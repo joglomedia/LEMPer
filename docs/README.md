@@ -26,7 +26,8 @@ Start with the project [README](../README.md) for the overview and quick start.
 - [Developer guide](../DEVELOPER.md), [contribution guide](../CONTRIBUTING.md)
   and [agent guidelines](../AGENTS.md).
 - [Architecture](ARCHITECTURE.md) and [architecture alignment](ARCHITECTURE_ALIGNMENT.md).
-- Hosting panel pilot — [installation and signed packages](panel/PACKAGING.md), [priority tasks](panel/TASKS.md),
+- Hosting panel pilot — [installation and signed packages](panel/PACKAGING.md),
+  [account access and recovery](panel/ACCOUNT_ACCESS.md), [priority tasks](panel/TASKS.md),
   [product requirements](panel/PRD.md), [architecture](panel/ARCHITECTURE.md) and
   [delivery roadmap](panel/ROADMAP.md).
 - [Authoritative DNS proposal](AUTHORITATIVE_DNS_PROPOSAL.md) for the optional core service.

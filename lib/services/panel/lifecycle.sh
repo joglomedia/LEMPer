@@ -65,7 +65,7 @@ function lemper_panel_verify_release() {
         aarch64) arch=arm64; machine='b7 00' ;;
         *) return 1 ;;
     esac
-    asset="lemper-panel-v0.1.0-linux-$arch"
+    asset="lemper-panel-v0.2.0-linux-$arch"
     lemper_panel_root_file "$public_key" &&
         lemper_exec install -m 0600 -- "$public_key" "$stage/panel-release.pub" || return 1
     for file in "$release/SHA256SUMS" "$release/SHA256SUMS.sig" "$release/$asset"; do
@@ -81,7 +81,7 @@ function lemper_panel_verify_release() {
     digest=$(LC_ALL=C awk -v asset="$asset" '
         NF != 2 || length($1) != 64 || $1 ~ /[^[:xdigit:]]/ {bad=1; next}
         {name=$2; sub(/^\*/, "", name)}
-        name !~ /^lemper-panel-v0\.1\.0-linux-(amd64|arm64)$/ || seen[name]++ {bad=1}
+        name !~ /^lemper-panel-v0\.2\.0-linux-(amd64|arm64)$/ || seen[name]++ {bad=1}
         name == asset {digest=tolower($1)}
         END {if (bad || NR != 2 || !digest) exit 1; print digest}
     ' "$stage/SHA256SUMS") || return 1
@@ -90,7 +90,7 @@ function lemper_panel_verify_release() {
     [[ "$header" == "7f 45 4c 46 02 01 01 "* && "$header" =~ \ 0[23]\ 00\ $machine$ ]] || return 1
     lemper_exec install -m 0755 -- "$stage/$asset" "$candidate" || return 1
     lemper_panel_version "$candidate" > "$stage/version" &&
-        cmp -s "$stage/version" <(printf 'lemper-panel 0.1.0 inventory-v1\n')
+        cmp -s "$stage/version" <(printf 'lemper-panel 0.2.0 inventory-v1\n')
 }
 
 function lemper_panel_account() {
@@ -104,6 +104,17 @@ function lemper_panel_account() {
     [[ "$(id -G "$name")" == "$gid" ]] || return 1
     password_status=$(passwd -S "$name") && [[ "$password_status" == "$name L "* ]] || return 1
     printf '%s %s:%s\n' "$name" "$uid" "$gid"
+}
+
+function lemper_panel_check_state_directories() {
+    local account path credentials
+    for account in lemper-panel-tenant lemper-panel-admin; do
+        path="/var/lib/$account"
+        if [[ ! -e "$path" && ! -L "$path" ]]; then continue; fi
+        [[ -d "$path" && ! -L "$path" && -n "$1" ]] || return 1
+        credentials=$(lemper_panel_account "$account") || return 1
+        [[ "$(stat -c '%u:%g:%a' -- "$path")" == "${credentials#* }:700" ]] || return 1
+    done
 }
 
 function lemper_panel_units() {
@@ -232,7 +243,8 @@ function lemper_panel_rollback() {
     if [[ "$reload_attempted" == true ]]; then
         nginx -t && lemper_exec systemctl reload nginx || failed=true
     fi
-    if [[ "$accounts_changed" == true ]]; then
+    # Reserve any identities whose StateDirectory may have been created during health checks.
+    if [[ "$accounts_changed" == true && ! -d /var/lib/lemper-panel-tenant && ! -d /var/lib/lemper-panel-admin ]]; then
         lemper_exec rm -f -- "$identities" || failed=true
         for account in "${created_users[@]}"; do lemper_exec userdel "$account" || failed=true; done
     fi
@@ -259,6 +271,7 @@ function lemper_panel_lifecycle() (
     local action="$1" source stage name file account existing receipt role host pattern response
     local tenant="${PANEL_TENANT_HOST:-}" admin="${PANEL_ADMIN_HOST:-}" managed=false
     local identities=/etc/lemper/panel/identities marker=/etc/lemper/installed/panel
+    local installation=/var/lib/lemper-panel-installation installation_present=false
     local committed=false units_changed=false units_reloaded=false reload_attempted=false accounts_changed=false
     local web_sockets=(lemper-panel@tenant.socket lemper-panel@admin.socket)
     local templates=(
@@ -272,7 +285,8 @@ function lemper_panel_lifecycle() (
         [lemper-panel-tenant.conf]=/etc/nginx/conf.d/lemper-panel-tenant.conf
         [lemper-panel-admin.conf]=/etc/nginx/conf.d/lemper-panel-admin.conf
         [panel]="$marker"
-    ) modes=([lemper-panel]=0755 [panel]=0600) unit_set=(
+        [installation]="$installation"
+    ) modes=([lemper-panel]=0755 [panel]=0600 [installation]=0644) unit_set=(
         [lemper-panel@tenant.socket]=1 [lemper-panel@admin.socket]=1
         [lemper-panel@tenant.service]=1 [lemper-panel@admin.service]=1
     )
@@ -291,12 +305,22 @@ function lemper_panel_lifecycle() (
     fi
     [[ "$EUID" == 0 ]] || { error "Panel lifecycle requires root."; return 1; }
     umask 077
+    if [[ -e "$installation" || -L "$installation" ]]; then
+        if ! lemper_panel_root_file "$installation" ||
+            [[ "$(stat -c '%g:%a:%s' -- "$installation")" != 0:644:65 ]] ||
+            ! LC_ALL=C grep -Exq '[a-f0-9]{64}' "$installation"; then
+            error "Unsafe panel installation identifier."
+            return 1
+        fi
+        installation_present=true
+    fi
     lemper_directory_trusted "${marker%/*}" || { error "Unsafe panel receipt directory."; return 1; }
     if [[ -e "$marker" || -L "$marker" ]]; then
         lemper_panel_root_file "$marker" 07177 || { error "Unsafe panel installation receipt."; return 1; }
         managed=true
     elif [[ "$action" == remove ]]; then
         lemper_panel_invalidate_inventory || { error "Could not invalidate the published panel inventory."; return 1; }
+        if [[ "$installation_present" == true ]]; then lemper_exec rm -- "$installation" || return 1; fi
         info "No managed LEMPer panel installation."
         return 0
     fi
@@ -343,6 +367,10 @@ function lemper_panel_lifecycle() (
                 return 1
             fi
         done
+    fi
+    if [[ "$action" == install ]] && ! lemper_panel_check_state_directories "${existing:-}"; then
+        error "Panel state directories could not be verified."
+        return 1
     fi
     lemper_panel_units || { error "An unmanaged panel unit or override exists."; return 1; }
     for role in tenant admin; do
@@ -421,6 +449,11 @@ function lemper_panel_lifecycle() (
             changed+=("$name")
             lemper_panel_replace "$stage/next/$name" "$file" "${modes[$name]}" || return 1
         done
+        if [[ "$installation_present" != true ]]; then
+            openssl rand -hex 32 > "$stage/next/installation" || return 1
+            changed+=(installation)
+            lemper_panel_replace "$stage/next/installation" "$installation" 0644 || return 1
+        fi
         lemper_panel_nginx || { error "Nginx rejected the panel virtual hosts or an origin already exists."; return 1; }
         affected_units=("${web_sockets[@]}" lemper-panel@tenant.service lemper-panel@admin.service)
         if ((${#changed[@]})); then
@@ -467,6 +500,7 @@ function lemper_panel_lifecycle() (
     lemper_exec systemctl reload nginx || return 1
     if [[ "$action" == remove ]]; then
         lemper_panel_invalidate_inventory || { error "Could not invalidate the published panel inventory."; return 1; }
+        if [[ "$installation_present" == true ]]; then lemper_exec rm -- "$installation" || return 1; fi
     fi
     committed=true
     info "Panel $action complete."

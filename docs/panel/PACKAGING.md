@@ -1,9 +1,9 @@
 # Install the optional hosting panel
 
-The 0.1.0 pilot serves separate tenant and administrator landing pages, local brand assets and a
-readiness endpoint. Nginx terminates HTTPS and passes requests to separate non-root Go services
-over Unix sockets. Account sign-in, file browsing and stack controls come in later tasks.
-[Panel backlog](TASKS.md)
+The 0.2.0 pilot provides separate tenant and administrator sign-in pages, local brand assets and
+a readiness endpoint. Nginx terminates HTTPS and passes requests to separate non-root Go services
+over Unix sockets. The operator provisions panel access through the installed CLI.
+[Account access and recovery](ACCOUNT_ACCESS.md) · [Panel backlog](TASKS.md)
 
 ## Prepare a signed bundle
 
@@ -20,7 +20,7 @@ openssl pkey -in /secure/panel-signing.pem -pubout -out /tmp/panel-release.pub
 For project releases, the `panel-vX.Y.Z` tag workflow checks the tag against `panel/VERSION`,
 runs the Go tests and signs both builds with the repository's `PANEL_RELEASE_SIGNING_KEY`.
 Distribute the trusted public key or its verified fingerprint independently of the download.
-The current core adapter accepts panel version 0.1.0 and inventory contract v1.
+The current core adapter accepts panel version 0.2.0 and inventory contract v1.
 [Release workflow](../../.github/workflows/panel-release.yml) · [Compiler version](../../panel/go.mod)
 
 ## Install on a hosting server
@@ -36,7 +36,7 @@ The current core adapter accepts panel version 0.1.0 and inventory contract v1.
    sudo install -o root -g root -m 0644 /trusted/panel-release.pub /etc/lemper/panel-release.pub
    sudo install -d -o root -g root -m 0755 /var/cache/lemper/panel-release
    sudo install -o root -g root -m 0644 /incoming/{SHA256SUMS,SHA256SUMS.sig} \
-       /incoming/lemper-panel-v0.1.0-linux-{amd64,arm64} /var/cache/lemper/panel-release/
+       /incoming/lemper-panel-v0.2.0-linux-{amd64,arm64} /var/cache/lemper/panel-release/
    ```
 
 3. Set the two origins in the protected LEMPer profile. Use the existing profile update procedure
@@ -95,5 +95,7 @@ bash tests/uat/panel_package_container.sh ubuntu:24.04 "$artifacts"
 
 The builder verifies both Linux binaries. Each container runs the binary native to its host and
 checks the two HTTPS origins, worker identity, rejection of tampered artifacts, repeated install
-and removal while a separate hosted site continues serving. CI uses the committed core archive.
+and removal while a separate hosted site continues serving. The account checks exercise
+invitations, administrator MFA, password changes, recovery and disable through the installed
+CLI and HTTPS forms. CI uses the committed core archive.
 [Acceptance checks](../../tests/uat/panel_package.sh) · [CI matrix](../../.github/workflows/main.yml)

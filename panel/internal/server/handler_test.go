@@ -3,20 +3,15 @@ package server
 import (
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 )
 
-func TestWebRoles(t *testing.T) {
-	for _, tt := range []struct {
-		role  Role
-		title string
-	}{
-		{Tenant, "Hosting panel"},
-		{Admin, "Administration panel"},
-	} {
-		t.Run(string(tt.role), func(t *testing.T) {
-			handler, err := NewHandler(tt.role)
+func TestWebAssets(t *testing.T) {
+	for _, role := range []Role{Tenant, Admin} {
+		t.Run(string(role), func(t *testing.T) {
+			handler, err := NewHandler(role)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -25,10 +20,6 @@ func TestWebRoles(t *testing.T) {
 				contentType string
 				contents    []string
 			}{
-				{"/", "text/html; charset=utf-8", []string{
-					"<h1>" + tt.title + "</h1>", `src="/assets/lemper-logo.svg"`,
-					`href="/assets/lemper-icon.svg"`, `href="/assets/panel.css"`, `href="#main"`,
-				}},
 				{"/assets/panel.css", "text/css; charset=utf-8", []string{"#f8f9f4", "#176b49", ":focus-visible"}},
 				{"/assets/lemper-logo.svg", "image/svg+xml", []string{"<svg", "<title id=\"lemper-logo-title\">LEMPer</title>"}},
 				{"/assets/lemper-icon.svg", "image/svg+xml", []string{"<svg", "LEMPer icon</title>"}},
@@ -46,6 +37,13 @@ func TestWebRoles(t *testing.T) {
 				}
 				if response.Header().Get("Content-Security-Policy") == "" || response.Header().Get("Set-Cookie") != "" {
 					t.Errorf("GET %s unexpected headers %v", route.path, response.Header())
+				}
+				head := httptest.NewRecorder()
+				handler.ServeHTTP(head, httptest.NewRequest(http.MethodHead, route.path, nil))
+				if head.Code != http.StatusOK || head.Body.Len() != 0 ||
+					head.Header().Get("Content-Type") != route.contentType ||
+					head.Header().Get("Content-Length") != strconv.Itoa(response.Body.Len()) {
+					t.Errorf("HEAD %s = %d %v %d bytes", route.path, head.Code, head.Header(), head.Body.Len())
 				}
 			}
 		})

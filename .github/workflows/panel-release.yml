@@ -20,7 +20,9 @@ jobs:
         working-directory: panel
         run: |
           test "$GITHUB_REF_NAME" = "panel-v$(cat VERSION)"
-          go test -race ./...
+          go mod download
+          go mod verify
+          go test -mod=readonly -race ./...
       - name: Build and sign Linux binaries
         env:
           SIGNING_KEY: ${{ secrets.PANEL_RELEASE_SIGNING_KEY }}

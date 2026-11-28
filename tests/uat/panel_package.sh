@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Exercise the signed package through the installed CLI on a disposable host.
+set +x
 set -Eeuo pipefail
 umask 077
 
@@ -49,7 +50,8 @@ worker_socket="/run/lemper-panel-workers/$fixture_user.sock"
 tenant_socket=/run/lemper-panel/tenant.sock
 admin_socket=/run/lemper-panel/admin.sock
 arch=$(dpkg --print-architecture)
-artifact="lemper-panel-v0.1.0-linux-$arch"
+panel_version=0.2.0
+artifact="lemper-panel-v$panel_version-linux-$arch"
 curl_args=(--noproxy '*' --silent --show-error --max-time 10)
 
 check() {
@@ -106,7 +108,8 @@ NGINX
     id -u "$fixture_user" >"$work/fixture-uid"
     sha256sum "$site_conf" "$site_root/index.html" "/home/$fixture_user/probe" >"$work/site.sha256"
     install -m 0644 "$bundle/SHA256SUMS" "$bundle/SHA256SUMS.sig" "$cache/"
-    install -m 0755 "$bundle/lemper-panel-v0.1.0-linux-amd64" "$bundle/lemper-panel-v0.1.0-linux-arm64" "$cache/"
+    install -m 0755 "$bundle/lemper-panel-v$panel_version-linux-amd64" \
+        "$bundle/lemper-panel-v$panel_version-linux-arm64" "$cache/"
     install -o root -g root -m 0644 /artifacts/panel-release.pub "$pin"
     nginx -t
     systemctl restart nginx
@@ -206,8 +209,8 @@ check_process() {
 }
 
 web_origins() {
-    local role host socket other
-    [[ $("$binary" version) == 'lemper-panel 0.1.0 inventory-v1' ]]
+    local role host socket other asset
+    [[ $("$binary" version) == "lemper-panel $panel_version inventory-v1" ]]
     cmp "$bundle/$artifact" "$binary"
     [[ -S "$tenant_socket" && -S "$admin_socket" && ! "$tenant_socket" -ef "$admin_socket" ]]
     [[ $(id -u lemper-panel-tenant) != "$(id -u lemper-panel-admin)" ]]
@@ -226,7 +229,9 @@ web_origins() {
         [[ $(https_get "$host" /healthz "$host" "$other") == 421 ]]
         [[ $(https_get "$host" /) == 200 ]]
         grep -Fq 'href="/assets/panel.css"' "$work/response"
-        [[ $(https_get "$host" /assets/panel.css) == 200 && -s "$work/response" ]]
+        for asset in panel.css lemper-logo.svg lemper-icon.svg; do
+            [[ $(https_get "$host" "/assets/$asset") == 200 && -s "$work/response" ]]
+        done
         check_process "lemper-panel@$role.service" "lemper-panel-$role"
     done
 }
@@ -262,6 +267,9 @@ runtime_tools_absent() {
     if command -v go || command -v bun; then return 1; fi
 }
 
+# shellcheck source=tests/uat/panel_package_accounts.bash
+. /source/tests/uat/panel_package_accounts.bash
+
 check runtime-without-go-or-bun runtime_tools_absent
 check apt-update apt-get update -qq
 check nginx-prerequisite apt-get install -y -qq --no-install-recommends nginx openssl
@@ -278,6 +286,16 @@ check unprivileged-worker worker_health
 check repeat-install install_panel
 check origins-after-repeat-install web_origins
 check worker-after-repeat-install worker_health
+check publish-live-account-fixtures panel_account_fixtures
+check named-admin-bootstrap-and-tenant-invitation panel_account_issue
+check admin-redemption-requires-totp panel_admin_redeem
+check tenant-invitation-is-single-use panel_tenant_redeem
+check admin-login-and-role-isolation panel_account_isolation
+check accounts-survive-role-service-restarts panel_account_restart
+check tenant-password-change-and-logout panel_tenant_password_and_logout
+check recovery-invalidates-sessions-and-rotates-credentials panel_account_recovery
+check unpublished-subject-loses-access panel_account_unpublish
+check disable-invalidates-session-and-invitation panel_account_disable
 check remove-panel lemperctl stack remove panel --yes
 check routes-units-removed-and-site-preserved removed_origins
 check runtime-still-without-go-or-bun runtime_tools_absent

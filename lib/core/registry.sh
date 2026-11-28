@@ -40,6 +40,7 @@ lemper-monitor:lemper-monitor
 lemper-firewall:lemper-firewall
 lemper-hosting:lemper-hosting
 lemper-dns:lemper-dns
+lemper-panel:lemper-panel
 REGISTRY
 }
 

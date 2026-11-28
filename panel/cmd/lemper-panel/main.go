@@ -12,7 +12,7 @@ import (
 	"github.com/joglomedia/LEMPer/panel/internal/server"
 )
 
-const version = "lemper-panel 0.1.0 inventory-v1"
+const version = "lemper-panel 0.2.0 inventory-v1"
 
 func main() {
 	if err := run(os.Args[1:], os.Stdout); err != nil {
@@ -33,15 +33,32 @@ func run(args []string, stdout io.Writer) error {
 		role = server.Tenant
 	case len(args) == 2 && args[0] == "serve" && args[1] == "admin":
 		role = server.Admin
+	case len(args) == 4 && args[0] == "access" && validRoleSubject(server.Role(args[2]), args[3]) &&
+		(args[1] == "issue" || args[1] == "recover" || args[1] == "disable"):
+		return manageAccess(args[1], server.Role(args[2]), args[3])
 	default:
-		return errors.New("usage: lemper-panel {serve tenant|serve admin|worker|version}")
+		return errors.New("usage: lemper-panel {serve tenant|serve admin|worker|version|access {issue|recover|disable} {admin|tenant} SUBJECT}")
 	}
 
-	handler, err := server.NewHandler(role)
+	listener, err := activation.Listener()
 	if err != nil {
 		return err
 	}
-	listener, err := activation.Listener()
+	defer listener.Close()
+
+	var handler http.Handler
+	if role == server.Worker {
+		handler, err = server.NewHandler(role)
+	} else {
+		store, openErr := openAccess(role)
+		if openErr != nil {
+			return openErr
+		}
+		defer store.Close()
+		handler, err = server.NewAccessHandler(role, store, func(subject string) bool {
+			return enrolled(role, subject)
+		})
+	}
 	if err != nil {
 		return err
 	}

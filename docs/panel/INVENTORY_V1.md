@@ -2,8 +2,9 @@
 
 **Implemented for offline projection and installed site metadata publication.** Bash projects one
 subject's read-only inventory from two private inputs. The installed publisher rechecks named
-accounts and marked sites before writing role-scoped snapshots. Go parses the wire format and
-resolves actions in isolation. Web consumption, sessions and file serving are future integrations.
+accounts and marked sites before writing role-scoped snapshots. The CLI and web services check a
+subject's current snapshot before issuing or accepting panel credentials. Resource dashboards
+and file serving are planned. [Account access and recovery](ACCOUNT_ACCESS.md)
 [Bash producer](../../lib/services/panel/inventory.sh) · [Publisher](../../lib/services/panel/publication.sh) · [Go consumer](../../panel/internal/inventory/inventory.go) · [Shared fixtures](../../panel/internal/inventory/testdata/expected.json)
 
 ## Where authority comes from
@@ -77,17 +78,16 @@ An invocation revokes the previous tree before rechecking live state. Under the 
 the entire replacement privately and renames it into `/run/lemper-panel-inventory/current` in one
 step. A failed refresh or a busy core lock leaves the previous tree unavailable. Removed subjects
 and old role paths disappear with the previous tree. This directory is under `/run` so a reboot
-requires fresh publication. Read the current pathname on every request when web consumption is
-implemented. Publication cannot invalidate a snapshot already held in memory or on an open file
-descriptor.
+requires fresh publication. The web service opens the current pathname for each authenticated
+request. A change takes effect at the next check.
 
 The output paths are `current/tenant/<subject>.json` for hosting subjects and
 `current/admin/<subject>.json` for operators. Files are root-owned mode `0640` under root-owned role
 directories traversable by `lemper-panel-tenant` or `lemper-panel-admin`, respectively. The role
 groups are created by panel installation and must resolve to distinct GIDs. Each group can read
-snapshots for its own origin. Per-session subject enforcement belongs to the future consumer. The
-publisher reads core state, writes only its runtime snapshot store and uses the shared lock.
-Invocation is explicit. There are no enrollment, scheduling, session or HTTP hooks.
+snapshots for its own origin. Each web service binds the session to a subject and checks that
+subject against its own origin's inventory role. The operator invokes the publisher explicitly
+after changes. It reads core state, writes its runtime snapshot store and uses the shared lock.
 
 ## Wire format and decisions
 

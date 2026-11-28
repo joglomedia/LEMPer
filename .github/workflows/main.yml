@@ -17,7 +17,7 @@ on:
   workflow_dispatch:
 jobs:
   panel-inventory:
-    name: Panel inventory contract
+    name: Panel inventory and account access
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
@@ -25,9 +25,12 @@ jobs:
         with:
           go-version-file: panel/go.mod
           cache: false
-      - name: Verify Go decisions with Bash-produced inventory
+      - name: Verify panel dependencies, inventory and account access
         working-directory: panel
-        run: go test -race ./...
+        run: |
+          go mod download
+          go mod verify
+          go test -mod=readonly -race ./...
   panel-package-build:
     name: Build signed panel acceptance artifacts
     runs-on: ubuntu-24.04

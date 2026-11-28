@@ -27,13 +27,16 @@ func TestMain(m *testing.M) {
 
 func TestVersion(t *testing.T) {
 	var stdout bytes.Buffer
-	if err := run([]string{"version"}, &stdout); err != nil || stdout.String() != "lemper-panel 0.1.0 inventory-v1\n" {
+	if err := run([]string{"version"}, &stdout); err != nil || stdout.String() != "lemper-panel 0.2.0 inventory-v1\n" {
 		t.Fatalf("version stdout = %q, err = %v", stdout.String(), err)
 	}
 }
 
 func TestInvalidInvocation(t *testing.T) {
-	for _, args := range [][]string{nil, {"serve"}, {"serve", "worker"}, {"worker", "tenant"}, {"version", "extra"}} {
+	for _, args := range [][]string{
+		nil, {"serve"}, {"serve", "worker"}, {"worker", "tenant"}, {"version", "extra"},
+		{"access", "issue", "worker", "subject"}, {"access", "disable", "tenant", "../subject"},
+	} {
 		if err := run(args, io.Discard); err == nil || !strings.HasPrefix(err.Error(), "usage:") {
 			t.Errorf("run(%q) = %v, want usage error", args, err)
 		}
@@ -57,60 +60,50 @@ func TestRejectsInvalidActivationEnvironment(t *testing.T) {
 	}
 }
 
-func TestActivatedRoles(t *testing.T) {
-	dir := t.TempDir()
-	for _, tt := range []struct {
-		role string
-		args []string
-	}{
-		{"tenant", []string{"serve", "tenant"}},
-		{"admin", []string{"serve", "admin"}},
-		{"worker", []string{"worker"}},
-	} {
-		t.Run(tt.role, func(t *testing.T) {
-			path := filepath.Join(dir, tt.role+".sock")
-			listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer listener.Close()
-			listener.SetUnlinkOnClose(false)
-			file, err := listener.File()
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer file.Close()
+// The package acceptance tests activate both web services with their real
+// service accounts and StateDirectories.
+func TestActivatedWorker(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "worker.sock")
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	listener.SetUnlinkOnClose(false)
+	file, err := listener.File()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
 
-			cmd := activatedCommand(t, file, tt.args...)
-			cmd.Stderr = os.Stderr
-			if err := cmd.Start(); err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() {
-				cmd.Process.Kill()
-				cmd.Wait()
-			})
-			listener.Close()
-			file.Close()
+	cmd := activatedCommand(t, file, "worker")
+	cmd.Stderr = os.Stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		cmd.Process.Kill()
+		cmd.Wait()
+	})
+	listener.Close()
+	file.Close()
 
-			transport := &http.Transport{
-				DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-					var dialer net.Dialer
-					return dialer.DialContext(ctx, "unix", path)
-				},
-			}
-			defer transport.CloseIdleConnections()
-			client := http.Client{Transport: transport, Timeout: 5 * time.Second}
-			response, err := client.Get("http://panel/healthz")
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer response.Body.Close()
-			body, err := io.ReadAll(response.Body)
-			if err != nil || response.StatusCode != http.StatusOK || string(body) != tt.role+" ready\n" {
-				t.Fatalf("health = %d %q, err = %v", response.StatusCode, body, err)
-			}
-		})
+	transport := &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			var dialer net.Dialer
+			return dialer.DialContext(ctx, "unix", path)
+		},
+	}
+	defer transport.CloseIdleConnections()
+	client := http.Client{Transport: transport, Timeout: 5 * time.Second}
+	response, err := client.Get("http://panel/healthz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	body, err := io.ReadAll(response.Body)
+	if err != nil || response.StatusCode != http.StatusOK || string(body) != "worker ready\n" {
+		t.Fatalf("health = %d %q, err = %v", response.StatusCode, body, err)
 	}
 }
 

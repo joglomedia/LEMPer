@@ -11,15 +11,15 @@ setup() {
     public_key="$BATS_TEST_TMPDIR/public.pem"
     private_key="$BATS_TEST_TMPDIR/private.pem"
     mkdir -m 0700 "$stage" "$bundle"
-    native="$bundle/lemper-panel-v0.1.0-linux-amd64"
-    other="$bundle/lemper-panel-v0.1.0-linux-arm64"
+    native="$bundle/lemper-panel-v0.2.0-linux-amd64"
+    other="$bundle/lemper-panel-v0.2.0-linux-arm64"
     candidate="$stage/lemper-panel"
     # shellcheck disable=SC2317,SC2329 # The sourced release verifier invokes this stub.
     function lemper_panel_root_file() { [[ -f "$1" && ! -L "$1" ]]; }
     # shellcheck disable=SC2317,SC2329 # The sourced release verifier invokes this stub.
     function lemper_panel_version() {
         printf 'executed\n' >> "$BATS_TEST_TMPDIR/version-executed"
-        printf '%s\n' "${reported_version:-lemper-panel 0.1.0 inventory-v1}"
+        printf '%s\n' "${reported_version:-lemper-panel 0.2.0 inventory-v1}"
     }
 }
 
@@ -38,7 +38,7 @@ function release_fixture() {
 function sign_fixture() {
     (
         cd "$bundle" || return 1
-        sha256sum -- lemper-panel-v0.1.0-linux-amd64 lemper-panel-v0.1.0-linux-arm64 > SHA256SUMS
+        sha256sum -- lemper-panel-v0.2.0-linux-amd64 lemper-panel-v0.2.0-linux-arm64 > SHA256SUMS
         openssl dgst -sha256 -sign "$private_key" -out SHA256SUMS.sig SHA256SUMS
     )
 }
@@ -91,7 +91,7 @@ function uname() { printf 'x86_64\n'; }
     [ ! -e "$BATS_TEST_TMPDIR/version-executed" ]
 
     release_fixture
-    reported_version='lemper-panel 0.1.0 inventory-v2'
+    reported_version='lemper-panel 0.2.0 inventory-v2'
     run lemper_panel_verify_release "$candidate" "$bundle" "$public_key"
     [ "$status" -ne 0 ]
     [ -e "$BATS_TEST_TMPDIR/version-executed" ]
