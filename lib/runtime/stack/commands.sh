@@ -83,8 +83,16 @@ function lemper_stack_execute() {
     local state="${LEMPER_INSTALLED_DIR:-/etc/lemper/installed}"
     marker="$state/$service"
     [[ "$service" != php ]] || marker="$state/php-$php"
+    if [[ "$service" == panel && "$action" != install && "$action" != remove && ! -f "$marker" ]]; then
+        error "No LEMPer-managed hosting panel."
+        return 1
+    fi
     case "$action" in
         start|stop|restart|reload|status)
+            if [[ "$service" == panel && "$action" == reload ]]; then
+                error "Use stack restart panel to restart its activation sockets."
+                return 1
+            fi
             if [[ "$service" == mailer && "$action" =~ ^(restart|reload)$ && "${DRYRUN:-false}" != true &&
                   -f "$(lemper_mail_root)/managed" ]]; then lemper_mail_check || return 1; fi
             [[ "$units" != PHP ]] || units="php$php-fpm"
@@ -135,6 +143,9 @@ function lemper_stack_execute() {
             fi ;;
         update)
             case "$service" in
+                panel)
+                    source=$(stack_source_root "$source") || return 1
+                    stack_run_component install panel "$source" "" "$key" "$source/scripts/install_panel.sh" false ;;
                 dns)
                     lemper_load_module services/dns/lifecycle || return 1
                     local checker_package

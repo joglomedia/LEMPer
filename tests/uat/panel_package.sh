@@ -1,0 +1,284 @@
+#!/usr/bin/env bash
+# Exercise the signed package through the installed CLI on a disposable host.
+set -Eeuo pipefail
+umask 077
+
+if [[ $# != 1 || $1 != --disposable || $EUID != 0 || ! -f /run/.containerenv ||
+    $(cat /proc/1/comm) != systemd ]]; then
+    printf 'Run with --disposable inside a disposable Podman/systemd container.\n' >&2
+    exit 2
+fi
+for mountpoint in /source /artifacts; do
+    if [[ ! $(findmnt -no OPTIONS --mountpoint "$mountpoint") =~ (^|,)ro(,|$) ]]; then
+        printf '%s must be a read-only mount.\n' "$mountpoint" >&2
+        exit 2
+    fi
+done
+# shellcheck source=/dev/null
+. /etc/os-release
+if [[ "$ID:$VERSION_ID" != debian:12 && "$ID:$VERSION_ID" != ubuntu:24.04 ]]; then
+    printf 'Use Debian 12 or Ubuntu 24.04 for the panel pilot.\n' >&2
+    exit 2
+fi
+
+logs=/var/log/lemper-panel-uat
+step=fixture-initialization
+exec 3>&2
+trap 'printf "FAIL %s at %s:%s (log %s/%s.log)\n" "$step" "${BASH_SOURCE[0]}" "$LINENO" "$logs" "$step" >&3' ERR
+# shellcheck source=tests/uat/helpers.bash
+. /source/tests/uat/helpers.bash
+uat_wait_systemd
+work=$(mktemp -d /run/lemper-panel-uat.XXXXXXXX)
+trap 'rm -rf -- "$work"' EXIT
+install -d -m 0700 "$logs"
+
+bundle=/artifacts/panel-release
+cache=/var/cache/lemper/panel-release
+pin=/etc/lemper/panel-release.pub
+binary=/usr/local/lib/lemper-panel/lemper-panel
+config=/etc/lemper/lemper.conf
+tenant_host=tenant.panel-uat.test
+admin_host=admin.panel-uat.test
+site_host=site.panel-uat.test
+site_conf="/etc/nginx/sites-available/$site_host.conf"
+site_enabled="/etc/nginx/sites-enabled/$site_host.conf"
+site_root=/var/www/panel-uat
+fixture_user=paneluat
+worker_unit="lemper-panel-worker@$fixture_user"
+worker_socket="/run/lemper-panel-workers/$fixture_user.sock"
+tenant_socket=/run/lemper-panel/tenant.sock
+admin_socket=/run/lemper-panel/admin.sock
+arch=$(dpkg --print-architecture)
+artifact="lemper-panel-v0.1.0-linux-$arch"
+curl_args=(--noproxy '*' --silent --show-error --max-time 10)
+
+check() {
+    step="$1"
+    shift
+    "$@" >"$logs/$step.log" 2>&1
+    printf 'PASS %s\n' "$step"
+}
+
+bootstrap_cli() {
+    local version checksum archive
+    [[ ! -e /opt/lemper/current && ! -e "$config" ]]
+    read -r version </artifacts/core-version
+    [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+    archive="lemper-v$version.tar.gz"
+    (cd /artifacts && sha256sum --strict --check core.sha256)
+    checksum=$(sha256sum "/artifacts/$archive")
+    bash /artifacts/get-lemper --version "$version" --archive "/artifacts/$archive" --sha256 "${checksum%% *}"
+    [[ $(lemperctl --version) == "lemperctl version $version" ]]
+    grep -qx 'INSTALL_PANEL=false' "$config"
+    uat_profile_set "$config" PANEL_TENANT_HOST "\"$tenant_host\""
+    uat_profile_set "$config" PANEL_ADMIN_HOST "\"$admin_host\""
+}
+
+certificate() {
+    local host="$1" archive="/etc/letsencrypt/archive/$1" live="/etc/letsencrypt/live/$1"
+    install -d -m 0755 "$archive" "$live"
+    openssl req -x509 -newkey rsa:2048 -noenc -days 1 -subj "/CN=$host" \
+        -addext "subjectAltName=DNS:$host" -keyout "$archive/privkey1.pem" -out "$archive/fullchain1.pem"
+    ln -s "../../archive/$host/fullchain1.pem" "$live/fullchain.pem"
+    ln -s "../../archive/$host/privkey1.pem" "$live/privkey.pem"
+}
+
+seed_fixtures() {
+    local host
+    for host in "$tenant_host" "$admin_host" "$site_host"; do
+        certificate "$host"
+    done
+    install -d -m 0755 "$site_root" "$cache"
+    printf 'pre-existing hosted site\n' >"$site_root/index.html"
+    chmod 0644 "$site_root/index.html"
+    cat >"$site_conf" <<NGINX
+server {
+    listen 443 ssl default_server;
+    server_name $site_host;
+    ssl_certificate /etc/letsencrypt/live/$site_host/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/$site_host/privkey.pem;
+    root $site_root;
+}
+NGINX
+    ln -s "$site_conf" "$site_enabled"
+    useradd --create-home --shell /bin/bash "$fixture_user"
+    printf 'fixture home\n' | runuser -u "$fixture_user" -- tee "/home/$fixture_user/probe" >/dev/null
+    id -u "$fixture_user" >"$work/fixture-uid"
+    sha256sum "$site_conf" "$site_root/index.html" "/home/$fixture_user/probe" >"$work/site.sha256"
+    install -m 0644 "$bundle/SHA256SUMS" "$bundle/SHA256SUMS.sig" "$cache/"
+    install -m 0755 "$bundle/lemper-panel-v0.1.0-linux-amd64" "$bundle/lemper-panel-v0.1.0-linux-arm64" "$cache/"
+    install -o root -g root -m 0644 /artifacts/panel-release.pub "$pin"
+    nginx -t
+    systemctl restart nginx
+}
+
+https_get() {
+    local host="$1" path="$2" ca="${3:-$1}"
+    local headers=()
+    if [[ -n ${4:-} ]]; then headers=(--header "Host: $4"); fi
+    curl "${curl_args[@]}" "${headers[@]}" --resolve "$host:443:127.0.0.1" \
+        --cacert "/etc/letsencrypt/live/$ca/fullchain.pem" \
+        --output "$work/response" --write-out '%{http_code}' "https://$host$path"
+}
+
+wait_https() {
+    local host="$1" path="$2" expected="$3" result rc _attempt
+    # Nginx applies systemd reloads asynchronously.
+    for _attempt in {1..20}; do
+        rc=0
+        result=$(https_get "$host" "$path" 2>"$work/curl.stderr") || rc=$?
+        if [[ "$rc:$result" == "$expected" ]]; then return 0; fi
+        sleep 0.25
+    done
+    cat "$work/curl.stderr" >&2
+    printf 'HTTPS probe for %s%s returned %s:%s, expected %s.\n' "$host" "$path" "$rc" "$result" "$expected" >&2
+    return 1
+}
+
+socket_get() {
+    curl "${curl_args[@]}" --unix-socket "$1" --output "$work/response" \
+        --write-out '%{http_code}' "http://localhost$2"
+}
+
+site_survives() {
+    [[ $(readlink "$site_enabled") == "$site_conf" && $(id -u "$fixture_user") == "$(cat "$work/fixture-uid")" ]]
+    sha256sum --strict --check "$work/site.sha256"
+    [[ $(https_get "$site_host" /) == 200 ]]
+    cmp "$site_root/index.html" "$work/response"
+}
+
+panel_absent() {
+    local active units leftover state
+    [[ ! -e "$binary" && ! -L "$binary" && ! -e /etc/lemper/installed/panel ]]
+    for state in "$tenant_socket" "$admin_socket" "$worker_socket"; do
+        [[ ! -e "$state" && ! -L "$state" ]]
+    done
+    units=$(systemctl list-unit-files --no-legend --no-pager 'lemper-panel@*' 'lemper-panel-worker@*' 2>&1) ||
+        [[ $? == 1 && -z "$units" ]]
+    [[ -z "$units" ]]
+    leftover=$(find /etc/systemd/system /run/systemd/system \
+        \( -name 'lemper-panel@*' -o -name 'lemper-panel-worker@*' \) -print -quit)
+    [[ -z "$leftover" ]]
+    active=$(systemctl list-units --no-legend --no-pager --plain --state=active,activating \
+        'lemper-panel@*' 'lemper-panel-worker@*')
+    [[ -z "$active" ]]
+    nginx -T >"$work/nginx.conf" 2>&1
+    if grep -F -e "$tenant_host" -e "$admin_host" -e "$tenant_socket" -e "$admin_socket" "$work/nginx.conf"; then
+        return 1
+    fi
+    site_survives
+}
+
+panel_unprovisioned() {
+    panel_absent
+    if getent passwd lemper-panel-tenant || getent passwd lemper-panel-admin; then return 1; fi
+}
+
+install_panel() {
+    lemperctl stack install panel --yes
+}
+
+reject_tampered_binary() {
+    printf 'synthetic binary tamper\n' >>"$cache/$artifact"
+    if install_panel; then return 1; fi
+    panel_unprovisioned
+    install -m 0755 "$bundle/$artifact" "$cache/$artifact"
+}
+
+reject_tampered_manifest() {
+    # The manifest still contains the right binary digest, but its signature is stale.
+    printf '\n' >>"$cache/SHA256SUMS"
+    if install_panel; then return 1; fi
+    panel_unprovisioned
+    install -m 0644 "$bundle/SHA256SUMS" "$cache/SHA256SUMS"
+}
+
+check_process() {
+    local unit="$1" user="$2" pid uid executable
+    systemctl is-active --quiet "$unit"
+    uid=$(id -u "$user")
+    pid=$(systemctl show -p MainPID --value "$unit")
+    [[ "$uid" -gt 0 && "$pid" -gt 1 ]]
+    IFS= read -r -d '' executable <"/proc/$pid/cmdline"
+    [[ "$executable" == "$binary" ]]
+    awk -v uid="$uid" '$1 == "Uid:" && $2 == uid && $3 == uid && $4 == uid && $5 == uid {ok=1} END {exit !ok}' \
+        "/proc/$pid/status"
+}
+
+web_origins() {
+    local role host socket other
+    [[ $("$binary" version) == 'lemper-panel 0.1.0 inventory-v1' ]]
+    cmp "$bundle/$artifact" "$binary"
+    [[ -S "$tenant_socket" && -S "$admin_socket" && ! "$tenant_socket" -ef "$admin_socket" ]]
+    [[ $(id -u lemper-panel-tenant) != "$(id -u lemper-panel-admin)" ]]
+    for role in tenant admin; do
+        case "$role" in
+            tenant) host="$tenant_host"; socket="$tenant_socket"; other="$admin_host" ;;
+            admin) host="$admin_host"; socket="$admin_socket"; other="$tenant_host" ;;
+        esac
+        systemctl is-active --quiet "lemper-panel@$role.socket"
+        systemctl is-enabled --quiet "lemper-panel@$role.socket"
+        wait_https "$host" /healthz '0:200'
+        printf '%s ready\n' "$role" | cmp - "$work/response"
+        [[ $(socket_get "$socket" /healthz) == 200 ]]
+        printf '%s ready\n' "$role" | cmp - "$work/response"
+        if https_get "$host" /healthz "$other"; then return 1; fi
+        [[ $(https_get "$host" /healthz "$host" "$other") == 421 ]]
+        [[ $(https_get "$host" /) == 200 ]]
+        grep -Fq 'href="/assets/panel.css"' "$work/response"
+        [[ $(https_get "$host" /assets/panel.css) == 200 && -s "$work/response" ]]
+        check_process "lemper-panel@$role.service" "lemper-panel-$role"
+    done
+}
+
+activate_worker() {
+    systemctl enable --now "$worker_unit.socket"
+    [[ -S "$worker_socket" && ! "$worker_socket" -ef "$tenant_socket" && ! "$worker_socket" -ef "$admin_socket" ]]
+    [[ $(systemctl show -p ActiveState --value "$worker_unit.service") == inactive ]]
+}
+
+worker_health() {
+    [[ $(socket_get "$worker_socket" /healthz) == 200 ]]
+    printf 'worker ready\n' | cmp - "$work/response"
+    [[ $(socket_get "$worker_socket" /) == 404 ]]
+    check_process "$worker_unit.service" "$fixture_user"
+}
+
+removed_origins() {
+    local host
+    panel_absent
+    # A stale Nginx worker can still serve the old certificate after a reload.
+    # Verify the live listener in addition to the Nginx configuration on disk.
+    for host in "$tenant_host" "$admin_host"; do
+        wait_https "$host" /healthz '60:000'
+    done
+    cmp /artifacts/panel-release.pub "$pin"
+    for host in "$tenant_host" "$admin_host"; do
+        [[ -f "/etc/letsencrypt/live/$host/fullchain.pem" && -f "/etc/letsencrypt/live/$host/privkey.pem" ]]
+    done
+}
+
+runtime_tools_absent() {
+    if command -v go || command -v bun; then return 1; fi
+}
+
+check runtime-without-go-or-bun runtime_tools_absent
+check apt-update apt-get update -qq
+check nginx-prerequisite apt-get install -y -qq --no-install-recommends nginx openssl
+check cli-bootstrap bootstrap_cli
+check fixture-setup seed_fixtures
+check optional-panel-disabled panel_unprovisioned
+check tampered-binary-rejected reject_tampered_binary
+check tampered-manifest-rejected reject_tampered_manifest
+check normal-install install_panel
+check distinct-https-origins-and-sockets web_origins
+check existing-site-after-install site_survives
+check worker-socket-activation activate_worker
+check unprivileged-worker worker_health
+check repeat-install install_panel
+check origins-after-repeat-install web_origins
+check worker-after-repeat-install worker_health
+check remove-panel lemperctl stack remove panel --yes
+check routes-units-removed-and-site-preserved removed_origins
+check runtime-still-without-go-or-bun runtime_tools_absent
+printf 'Panel package acceptance passed on %s %s (%s).\n' "$ID" "$VERSION_ID" "$arch"

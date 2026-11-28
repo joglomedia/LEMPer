@@ -28,6 +28,68 @@ jobs:
       - name: Verify Go decisions with Bash-produced inventory
         working-directory: panel
         run: go test -race ./...
+  panel-package-build:
+    name: Build signed panel acceptance artifacts
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: panel/go.mod
+          cache: false
+      - name: Build and sign Linux amd64 and arm64 artifacts with a fixture key
+        run: bash tests/uat/panel_package_build.sh "$RUNNER_TEMP/panel-artifacts"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: panel-package-fixtures
+          path: ${{ runner.temp }}/panel-artifacts/
+          if-no-files-found: error
+  panel-package-uat:
+    name: Installed panel package (${{ matrix.image }})
+    needs: panel-package-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: debian:12
+            name: debian-12
+          - image: ubuntu:24.04
+            name: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: panel-package-fixtures
+          path: ${{ runner.temp }}/panel-artifacts/
+      - name: Test signed panel lifecycle in a disposable systemd environment
+        env:
+          BASE_IMAGE: ${{ matrix.image }}
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -q -y podman
+          rc=0
+          sudo bash tests/uat/panel_package_container.sh "$BASE_IMAGE" \
+            "$RUNNER_TEMP/panel-artifacts" "$RUNNER_TEMP/panel-logs" || rc=$?
+          if [[ -d "$RUNNER_TEMP/panel-logs" ]]; then
+            sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/panel-logs"
+          fi
+          exit "$rc"
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: panel-package-logs-${{ matrix.name }}
+          path: ${{ runner.temp }}/panel-logs/
+          if-no-files-found: ignore
   release-archive-acceptance:
     uses: ./.github/workflows/release-acceptance.yml
   protocol-acceptance:

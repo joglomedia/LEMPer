@@ -22,6 +22,7 @@ function lemper_component_present() {
     case "$service" in
         php) binary="php$php"; family="php$php" ;;
         dns) binary=knotd ;;
+        panel) [[ -e /usr/local/lib/lemper-panel/lemper-panel ]]; return ;;
         postgres|postgresql) binary=psql ;;
         mariadb|mysql) binary=mariadb ;;
         bun) binary=bun ;;

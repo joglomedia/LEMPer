@@ -34,7 +34,9 @@ which site, mount, mailbox or zone a grant permits and what account deletion or 
 
 ## 2. Read-only admin and tenant pilot
 
-After the contract is agreed, develop the tenant and operator views in the same repository.
+The signed package provides separate tenant and administrator landing pages and socket-activated
+workers. The next task adds account access and recovery. The authenticated views below build on
+that work. [Package installation and acceptance tests](PACKAGING.md)
 
 | Work | Reviewable result |
 |---|---|

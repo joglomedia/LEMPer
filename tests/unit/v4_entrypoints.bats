@@ -51,6 +51,7 @@ setup() {
 }
 
 @test "minimal profile retains security choices while disabling optional services and web panels" {
+    printf 'INSTALL_PANEL=true\n' >> "$TEST_TMPDIR/profile"
     run bash -c '
         . "$REAL_BASE_DIR/lib/core/loader.sh"
         . "$REAL_BASE_DIR/lib/runtime/stack/entry.sh"
@@ -58,12 +59,27 @@ setup() {
         target=$(mktemp "$TEST_TMPDIR/effective.XXXXXXXX")
         lemper_entry_profile "$REAL_BASE_DIR" "$TEST_TMPDIR/profile" "$target" install true true || exit 1
         grep -qx INSTALL_WEB_ADMIN=false "$target" || exit 1
+        grep -qx INSTALL_PANEL=false "$target" || exit 1
         grep -qx INSTALL_FTP_SERVER=false "$target" || exit 1
         grep -qx INSTALL_FAIL2BAN=true "$target" || exit 1
         grep -qx INSTALL_FW=true "$target" || exit 1
         grep -qx SSH_PASSWORDLESS=false "$target" || exit 1
         [ "$(stat -c %a "$target")" = 600 ]
     '
+    [ "$status" -eq 0 ]
+}
+
+@test "an opt-in panel install requires two distinct configured HTTPS origins" {
+    printf 'INSTALL_PANEL=true\nPANEL_TENANT_HOST=hosting.example.test\n' >> "$TEST_TMPDIR/profile"
+    run bash "$REAL_BASE_DIR/install.sh" --config "$TEST_TMPDIR/profile" --check-config
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"two distinct HTTPS hostnames"* ]]
+    printf 'PANEL_ADMIN_HOST=HOSTING.example.test\n' >> "$TEST_TMPDIR/profile"
+    run bash "$REAL_BASE_DIR/install.sh" --config "$TEST_TMPDIR/profile" --check-config
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"two distinct HTTPS hostnames"* ]]
+    sed -i 's/HOSTING.example.test/admin.example.test/' "$TEST_TMPDIR/profile"
+    run bash "$REAL_BASE_DIR/install.sh" --config "$TEST_TMPDIR/profile" --check-config
     [ "$status" -eq 0 ]
 }
 

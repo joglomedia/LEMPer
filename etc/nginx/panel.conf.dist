@@ -1,0 +1,22 @@
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    server_name @HOST@;
+
+    ssl_certificate /etc/letsencrypt/live/@CERT_HOST@/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/@CERT_HOST@/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+
+    if ($ssl_server_name !~* "^@HOST_PATTERN@$") { return 421; }
+    if ($host != @HOST@) { return 421; }
+    if ($http_host !~* "^@HOST_PATTERN@(:443)?$") { return 421; }
+
+    location / {
+        proxy_set_header Host @HOST@;
+        proxy_set_header X-Forwarded-Host @HOST@;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header Forwarded "";
+        proxy_pass http://unix:/run/lemper-panel/@ROLE@.sock;
+    }
+}

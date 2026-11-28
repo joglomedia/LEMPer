@@ -8,9 +8,10 @@ and managing its services. Each numbered item has a result to demonstrate on a d
 
 ## P0 — First installed pilot
 
-Task 01 is implemented and tested with synthetic hosting records. The versioned contract includes
-the Bash producer, Go consumer and legacy directory review. Next are packaging and account access.
-[Inventory v1](INVENTORY_V1.md)
+Tasks 01 and 02 deliver the inventory contract and the optional signed package. The tenant and
+admin services have separate HTTPS origins, Unix sockets and Unix identities. The worker pilot
+serves readiness. Task 03 adds account access and recovery.
+[Inventory v1](INVENTORY_V1.md) · [Install the package](PACKAGING.md)
 
 | Task | Depends on | Done when |
 |---|---|---|

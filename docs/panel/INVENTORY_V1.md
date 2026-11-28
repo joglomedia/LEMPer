@@ -1,10 +1,10 @@
 # Panel inventory contract v1
 
-**Implemented for offline projection and authorization.** Bash projects one subject's read-only
-inventory from two private inputs. Go parses the result and resolves a specific action against it.
-The examples are synthetic. The installed stack does not yet collect these inputs, publish
-snapshots, create sessions or serve files. Those are integration points for the pilot.
-[Bash producer](../../lib/services/panel/inventory.sh) · [Go consumer](../../panel/internal/inventory/inventory.go) · [Shared fixtures](../../panel/internal/inventory/testdata/expected.json)
+**Implemented for offline projection and installed site metadata publication.** Bash projects one
+subject's read-only inventory from two private inputs. The installed publisher rechecks named
+accounts and marked sites before writing role-scoped snapshots. Go parses the wire format and
+resolves actions in isolation. Web consumption, sessions and file serving are future integrations.
+[Bash producer](../../lib/services/panel/inventory.sh) · [Publisher](../../lib/services/panel/publication.sh) · [Go consumer](../../panel/internal/inventory/inventory.go) · [Shared fixtures](../../panel/internal/inventory/testdata/expected.json)
 
 ## Where authority comes from
 
@@ -29,12 +29,65 @@ bindings. Copying IDs from the enrollment file into observations would defeat re
 | Mailbox and aliases | Bind the current mailbox incarnation to a hosting subject explicitly. Read mailbox addresses and alias-to-target pairs from one committed mail generation. Virtual mailboxes share the service UID. Only aliases currently targeting the granted mailbox appear, including cross-domain aliases. [Mail maps](../../lib/services/mail/store.sh) |
 | Zone | Require a verified domain-control enrollment and match the current Knot zone owner to the hosting subject. Omit retired, external and unenrolled zones from local zone grants. Owning a site or mailbox at that domain is insufficient. [DNS enrollment](../DNS.md#enroll-and-publish-a-customer-zone) |
 
-Existing Unix records alone cannot distinguish deleting and recreating an account with **both**
-the same login and UID. The live publisher must invalidate its binding on deletion and issue a
-fresh subject ID on reenrollment. The same rule applies to a mailbox or site recreated under its
-old name. If lifecycle continuity cannot be established, withhold the observation pending review.
-Read private records only on the trusted side. Never copy password maps, private profiles, DNS
-keys or directory paths into a web-readable inventory.
+Existing Unix records cannot distinguish deleting and recreating an account with **both** the same
+login and UID. The operator responsible for lifecycle attestations retires the binding on deletion
+and issues a fresh subject ID on reenrollment. The same rule applies to a mailbox or site recreated
+under its old name. When continuity is unknown, remove the binding pending review. Read private
+records on the trusted side. Keep password maps, private profiles, DNS keys and directory paths out
+of the published inventory.
+
+## Publish on an installed host
+
+The root-only entry point accepts no input paths or profile overrides. Prepare these JSON documents
+in the root-controlled `/etc/lemper/panel` directory, using root-owned, single-link mode `0600` files.
+Write new documents by atomic rename. Serialize edits and review of lifecycle state with LEMPer
+operations and run the publisher after any change to enrollments, bindings, identities or sites.
+
+| File | Contents |
+|---|---|
+| `/etc/lemper/panel/enrollments.json` | The v1 enrollments contract used by the offline projector. |
+| `/etc/lemper/panel/current-bindings.json` | One object with `version: 1`, an `identities` array of `{subject, login, uid}` and a `resources` array of `{id, kind, key, owner}` with a canonical `root` for sites. `subject`, `id` and `owner` refer to independently maintained lifecycle IDs. `key` is the exact recorded domain for a site. The binding source attests the current account incarnation and site incarnation with its owner and root. |
+
+The operator maintains the bindings independently from enrollment and retires them before deleting,
+recreating or reassigning resources. A site attestation still needs the explicit enrollment and
+current evidence. Copying enrollments into `current-bindings.json` produces no independent evidence
+of continuity. A missing document or an empty binding set yields no published snapshots.
+
+```bash
+sudo /opt/lemper/current/scripts/panel_publish_inventory.sh
+```
+
+Under `/run/lemper/operation.lock`, the publisher first verifies the protected panel installation
+receipt at `/etc/lemper/installed/panel` against the installed panel binary, units and Nginx
+configuration. Removal clears that receipt, so retained enrollments and bindings cannot restore
+snapshots. The publisher then checks both directions of the Linux login/UID mapping. For a site it
+reads the root-owned `lemper-site-v1` record under
+`/etc/lemper/sites`, checks that the owner matches that login, checks the current registered root
+under `/etc/nginx/sites-available`, and matches the resolved directory and its numeric owner to the
+attestation. A root-owned vhost selector can point directly to the same site's protected
+`.ssl-conf` or `.nonssl-conf` file in that directory. A disabled but still registered site can
+appear. Unregistered sites, legacy sites
+without reviewed ownership metadata, unsafe roots and mismatched bindings are skipped. These checks
+authorize `site.read` metadata only. The installed collector omits all file actions pending a
+complete inventory of marked site and app roots, including unenrolled roots, and worker confinement
+checks. Stack health, app, directory, mailbox and zone grants are omitted. Hosting quota is always
+`unavailable` and operator quota is `inapplicable`.
+
+An invocation revokes the previous tree before rechecking live state. Under the core lock it builds
+the entire replacement privately and renames it into `/run/lemper-panel-inventory/current` in one
+step. A failed refresh or a busy core lock leaves the previous tree unavailable. Removed subjects
+and old role paths disappear with the previous tree. This directory is under `/run` so a reboot
+requires fresh publication. Read the current pathname on every request when web consumption is
+implemented. Publication cannot invalidate a snapshot already held in memory or on an open file
+descriptor.
+
+The output paths are `current/tenant/<subject>.json` for hosting subjects and
+`current/admin/<subject>.json` for operators. Files are root-owned mode `0640` under root-owned role
+directories traversable by `lemper-panel-tenant` or `lemper-panel-admin`, respectively. The role
+groups are created by panel installation and must resolve to distinct GIDs. Each group can read
+snapshots for its own origin. Per-session subject enforcement belongs to the future consumer. The
+publisher reads core state, writes only its runtime snapshot store and uses the shared lock.
+Invocation is explicit. There are no enrollment, scheduling, session or HTTP hooks.
 
 ## Wire format and decisions
 
@@ -61,10 +114,8 @@ from the wire document. Increment the generation for changes to ownership, actio
 bindings. Preserve the counter across revocation and regrant. Allocate a new ID before exhaustion.
 
 On reassignment, revoke first, retire outstanding work, verify the new owner and root, then publish
-a fresh grant. Recheck on every request and before committing queued work. The publisher must take
-one consistent observation under the core lock and replace snapshots atomically. A failed refresh,
-unverified subject or unsupported format must invalidate access, including access through cached
-snapshots. These publication and worker checks belong in tasks 02–04.
+a fresh grant. Consumers must verify the current snapshot on every request and before committing
+queued work. A missing snapshot, unverified subject or unsupported format must deny access.
 
 ## Legacy file-manager reconciliation
 
@@ -92,6 +143,8 @@ fixtures=panel/internal/inventory/testdata
 lemper_panel_inventory "$fixtures/enrollments.json" "$fixtures/observed.json" person-03
 lemper_panel_review_legacy "$fixtures/enrollments.json" "$fixtures/observed.json" "$fixtures/legacy.json"
 bats tests/unit/panel_inventory.bats
+# Run the publisher fixtures as root in disposable Linux.
+bats tests/unit/panel_publication.bats
 (cd panel && go test -race ./...)
 ```
 

@@ -4,6 +4,8 @@
 monorepo. Serve HTML through Nginx and run the web service and file workers under systemd. Bash
 retains ownership of installation, account provisioning and stack operations. See the
 [product requirements](PRD.md), [delivery roadmap](ROADMAP.md) and [priority tasks](TASKS.md).
+The opt-in package now implements the two web origins and worker socket activation.
+[Pilot installation](PACKAGING.md)
 
 ## Repository and technology decisions
 

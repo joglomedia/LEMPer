@@ -1,0 +1,37 @@
+name: panel-release
+on:
+  push:
+    tags:
+      - 'panel-v*.*.*'
+permissions:
+  contents: read
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: panel/go.mod
+          cache: false
+      - name: Check tag and test panel
+        working-directory: panel
+        run: |
+          test "$GITHUB_REF_NAME" = "panel-v$(cat VERSION)"
+          go test -race ./...
+      - name: Build and sign Linux binaries
+        env:
+          SIGNING_KEY: ${{ secrets.PANEL_RELEASE_SIGNING_KEY }}
+        run: |
+          umask 077
+          key=$(mktemp "$RUNNER_TEMP/panel-signing.XXXXXXXX")
+          trap 'rm -f -- "$key"' EXIT
+          printf '%s\n' "$SIGNING_KEY" > "$key"
+          unset SIGNING_KEY
+          bash scripts/build_panel_release.sh "$RUNNER_TEMP/panel-release" "$key"
+      - name: Publish signed panel bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes --latest=false "$RUNNER_TEMP"/panel-release/*

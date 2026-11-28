@@ -1,0 +1,30 @@
+[Unit]
+Description=LEMPer panel worker for %i
+BindsTo=lemper-panel-worker@%i.socket
+
+[Service]
+User=%i
+ExecCondition=/usr/bin/bash -c "(( EUID > 0 ))"
+ExecStart=/usr/local/lib/lemper-panel/lemper-panel worker
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+PrivateDevices=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHome=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectProc=invisible
+ProtectSystem=strict
+InaccessiblePaths=-/etc/lemper -/etc/letsencrypt -/srv -/var/www -/sys/firmware
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
