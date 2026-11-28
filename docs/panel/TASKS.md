@@ -1,0 +1,57 @@
+# LEMPer panel priority tasks
+
+**Proposed implementation order for a single hosting server.** The first milestone is a provider
+signing in to see stack health and two customers signing in to browse their own sites. The second
+is a provider provisioning a hosting account from the panel and the customer publishing a site
+and managing its services. Each numbered item has a result to demonstrate on a disposable host.
+[Product requirements](PRD.md) · [Architecture](ARCHITECTURE.md) · [Delivery roadmap](ROADMAP.md)
+
+## P0 — First installed pilot
+
+Task 01 is implemented and tested with synthetic hosting records. The versioned contract includes
+the Bash producer, Go consumer and legacy directory review. Next are packaging and account access.
+[Inventory v1](INVENTORY_V1.md)
+
+| Task | Depends on | Done when |
+|---|---|---|
+| 01. Define identities, ownership and grants | Start here | Bash and Go agree on the same versioned fixtures for a named operator, two hosting accounts, sites, an independently owned app mount, a mailbox with a cross-domain alias and an enrolled DNS zone. Each grant specifies a resource, permitted actions and a generation. An unknown owner, reused UID or revoked grant denies access. |
+| 02. Package the optional panel | 01 | The installed Go service runs unprivileged behind Nginx. A signed binary, two HTTPS origins and systemd worker sockets install and disable cleanly on disposable Debian 12 and Ubuntu 24.04 pilot hosts. Use pinned Bun for any JS build or test. The installed panel serves its assets locally. |
+| 03. Implement account access and recovery | 01 | The operator bootstraps a named MFA-protected administrator through the CLI and invites a hosting user. The user can redeem once, change their panel password and sign out. Recovery or disabling panel access invalidates existing sessions. Admin and tenant origins reject each other's sessions. |
+| 04. Deliver the hosting-user dashboard and read-only files | 02, 03 | A customer can select an enrolled site, see its runtime and disk/inode allowance, then browse and download inside an approved root as its UID. Reassign the site during a session and verify the next download is denied. Test distinct owners, nested mounts, unavailable quotas and keyboard-only use against the [welcome page](../../share/nginx/html/index.html). |
+| 05. Deliver the root-admin dashboard | 02, 03 | The named administrator sees installed component health, managed accounts, sites and ownership gaps. Test a stopped service and a host with optional DNS and mail absent. An ordinary hosting login cannot query this inventory or access the legacy administrator tools. |
+
+After task 01, packaging and identity work can proceed together. Tasks 04 and 05 can share the
+brand templates and the same two-tenant fixture. As part of task 01, map legacy file-manager
+accounts to verified roots and set aside ambiguous mappings for operator review. Enable the pilot
+only after both dashboards pass their access checks. [Pilot test matrix](ROADMAP.md#2-read-only-admin-and-tenant-pilot)
+
+## P1 — Hosting self-service and day-to-day administration
+
+Start tasks 06 and 07 after the pilot. The file worker handles customer file writes. Changes to
+LEMPer-managed services go through a separate operation gateway. Each service action is enabled
+only once its own acceptance case passes.
+
+| Task | Depends on | Done when |
+|---|---|---|
+| 06. Ship the writable file manager | 04 | Upload, create a folder, rename, move, edit text and trash/restore work on an opted-in root. A customer replaces the welcome page. A full quota, lost connection, conflicting save or revocation during upload preserves the existing file and cleans up staging. |
+| 07. Pilot audited jobs with one admin TLS renewal | 03, 05 | A named administrator reviews the target and requests renewal for one managed site. A fixed adapter rechecks authority, uses the core lock and verifies the served certificate. A duplicate submission runs once. A concurrent CLI operation respects the same lock. After interruption, reconcile the job against the actual certificate before retrying. Record actor, resource and result outside the web service's write access. |
+| 08. Let the admin onboard, change and offboard a hosting account | 07 | The admin provisions a non-sudo hosting account, assigns an available disk/inode plan, creates or enrolls its verified site and issues a panel invitation. A failed provisioning step can be resumed. A plan downgrade below usage is rejected. Revoking panel access ends sessions and queued access while retaining files. Show the separate effect of disabling site or mailbox service. |
+| 09. Manage an owned web app | 04, 07 | Show each granted site's app type, document root, mount and runtime. Pilot switching a granted Laravel mount to an installed, permitted FPM pool for the same UID. Verify the app responds and the parent site and sibling mounts still use their original pools. A failed switch restores the previous routing. [Core app operations](../PHP_RUNTIME_LARAVEL.md#laravel-under-an-existing-domain) |
+| 10. Delegate certificate management | 07 | Show hostname coverage, expiry and renewal outcome. An authorized customer can request renewal for a certificate dedicated to their site. A certificate covering another account's names stays operator-managed. Show “not due” separately from a newly served certificate. [Core renewal implementation](../../lib/services/ssl/site.sh) |
+| 11. Manage a granted mailbox and its assigned aliases | 04, 07 | The user sees the mailbox and aliases currently targeting it, including a cross-domain alias, and can rotate its password with a mailbox-management grant. An alias reassignment updates both views. Provisioning a mailbox requires authority over its domain. Routing an alias requires authority over its source and permission for its destination. Exercise reassignment and check that passwords stay out of job history. [Mail operations](../MAIL.md#domains-accounts-and-addresses) |
+| 12. Show DNS ownership and provider mode | 04, 05 | For external DNS, the customer can review suggested web/mail records and run an authoritative check for the verified domain. For local Knot, show enrollment, the last committed revision and pending publication. During CLI enrollment the administrator verifies domain control and binds the zone owner to the hosting account. A site or mailbox grant alone cannot authorize a zone edit. [Core DNS modes](../DNS.md) |
+| 13. Edit records in an enrolled Knot zone | 07, 12 | A customer with a zone-edit grant can add, edit and delete permitted A, AAAA, CNAME, MX and TXT record sets after preview. Rebuild from the complete committed zone, retain other records, advance the SOA serial and validate/apply against the reviewed base revision. Protect authority, delegated subtrees and provider-reserved records. A stale edit prompts a fresh review. Report primary publication separately from secondary convergence and exercise operator resume/rollback. [Zone publication and recovery](../DNS.md#enroll-and-publish-a-customer-zone) |
+| 14. Show database and backup status | 04 | A user can identify their site's assigned database and last verified backup or see that status is unavailable. Test a shared snapshot and an account reassignment. The view exposes only authorized metadata. Download and restore require their own grants and adapters. [Database backups](../DATABASE.md) · [Application backups](../DATA_BACKUP.md) |
+| 15. Add scoped admin service controls | 05, 07 | The administrator can validate and reload one managed service, starting with Nginx, and see affected sites and resulting health. Invalid configuration blocks reload. An unmanaged service, unauthorized operator or stale request is refused. Exercise CLI recovery when the panel is offline. [Core lifecycle](../CLI.md#service-lifecycle) |
+
+## P2 — Provider rollout and expansion
+
+| Task | Depends on | Done when |
+|---|---|---|
+| 16. Migrate TinyFileManager and rehearse recovery | 06 and verified legacy mappings | Migrate one cohort with fresh invitations. Each owner verifies their roots, including approved custom storage. Rehearse a failed panel update and rollback with sessions invalidated, then retire the old file route once all cohorts are accounted for. Confirm existing hosted sites and other admin tools still work. [Migration and release gates](ROADMAP.md#5-operator-actions-and-migration) |
+| 17. Expand the tenant and operator action catalogs | 09, 14 or 15, by action | Prioritize the next actions from pilot demand. Candidate slices are deploying one catalog web app into an empty owned project, creating a scoped database, and restoring a tenant-filtered backup to isolated staging. For the operator, add component install/update one service at a time with impact preview, health verification and a rehearsed recovery path. Each slice ships independently. |
+
+For a hosting-provider pilot, demonstrate the full handoff using tasks 08, 06, 09 and 10. Repeat
+with a mail-enabled customer and a Knot-hosted zone using tasks 11–13. Providers using external
+DNS can complete the same handoff with task 12. Schedule legacy cutover per cohort so migration
+can proceed independently of optional service adoption.

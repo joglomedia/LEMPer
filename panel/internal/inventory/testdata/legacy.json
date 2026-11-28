@@ -1,0 +1,7 @@
+[
+  {"login":"alicefm","subject":"person-02","root":"/home/alice/webapps/alice.example"},
+  {"login":"alicefm","subject":"person-02","root":"/srv/customer media/alice"},
+  {"login":"alicefm","subject":"person-02","root":"/home/bob/shop/public"},
+  {"login":"orphan","root":"/home/alice/webapps/alice.example"},
+  {"login":"bobfm","subject":"person-03","root":"/srv/shared"}
+]

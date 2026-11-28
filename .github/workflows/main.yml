@@ -16,6 +16,18 @@ on:
       - 'master'
   workflow_dispatch:
 jobs:
+  panel-inventory:
+    name: Panel inventory contract
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: panel/go.mod
+          cache: false
+      - name: Verify Go decisions with Bash-produced inventory
+        working-directory: panel
+        run: go test -race ./...
   release-archive-acceptance:
     uses: ./.github/workflows/release-acceptance.yml
   protocol-acceptance:

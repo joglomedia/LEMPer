@@ -26,6 +26,9 @@ Start with the project [README](../README.md) for the overview and quick start.
 - [Developer guide](../DEVELOPER.md), [contribution guide](../CONTRIBUTING.md)
   and [agent guidelines](../AGENTS.md).
 - [Architecture](ARCHITECTURE.md) and [architecture alignment](ARCHITECTURE_ALIGNMENT.md).
+- Proposed hosting panel — [priority tasks](panel/TASKS.md),
+  [product requirements](panel/PRD.md), [architecture](panel/ARCHITECTURE.md) and
+  [delivery roadmap](panel/ROADMAP.md).
 - [Authoritative DNS proposal](AUTHORITATIVE_DNS_PROPOSAL.md) for the optional core service.
 - [Roadmap](ROADMAP.md) and [remaining-scope audit](ROADMAP_AUDIT.md).
 - [Release preparation](RELEASE_V4.md) and [changelog](../CHANGELOG.md).

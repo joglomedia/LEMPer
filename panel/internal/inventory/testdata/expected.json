@@ -1,0 +1,16 @@
+{
+  "person-01":{"version":1,"subject":"person-01","role":"operator","quota":"inapplicable","grants":[
+    {"id":"res-01","kind":"stack","name":"localhost","generation":1,"actions":["health.read"]}
+  ]},
+  "person-02":{"version":1,"subject":"person-02","role":"hosting","quota":"available","grants":[
+    {"id":"res-02","kind":"site","name":"alice.example","generation":2,"actions":["site.read","files.list","files.download"]},
+    {"id":"res-03","kind":"site","name":"shop.example","generation":1,"actions":["site.read"]},
+    {"id":"res-05","kind":"directory","name":"Customer media","generation":1,"actions":["files.list"]},
+    {"id":"res-07","kind":"mailbox","name":"admin@alice.example","generation":1,"actions":["mailbox.read"],"aliases":["postmaster@alice.example"]}
+  ]},
+  "person-03":{"version":1,"subject":"person-03","role":"hosting","quota":"unavailable","grants":[
+    {"id":"res-04","kind":"app","name":"alice.example/shop","generation":3,"actions":["app.read","files.list"]},
+    {"id":"res-06","kind":"mailbox","name":"sales@shop.example","generation":1,"actions":["mailbox.read"],"aliases":["team@alice.example"]},
+    {"id":"res-08","kind":"zone","name":"shop.example","generation":4,"actions":["zone.read"]}
+  ]}
+}

@@ -1,0 +1,105 @@
+#!/usr/bin/env bats
+
+setup() {
+    local base="$BATS_TEST_DIRNAME/../.."
+    fixtures="$base/panel/internal/inventory/testdata"
+    enrollment="$fixtures/enrollments.json"
+    observed="$fixtures/observed.json"
+    changed="$BATS_TEST_TMPDIR/changed.json"
+    # shellcheck source=/dev/null
+    . "$base/lib/core/execution.sh"
+    lemper_load_module services/panel/inventory
+}
+
+@test "Bash produces the same private per-subject documents consumed by Go" {
+    local subject
+    for subject in person-01 person-02 person-03; do
+        run lemper_panel_inventory "$enrollment" "$observed" "$subject"
+        [ "$status" -eq 0 ]
+        jq -e --arg subject "$subject" --slurpfile expected "$fixtures/expected.json" \
+            '. == $expected[0][$subject]' <<< "$output"
+    done
+}
+
+@test "unknown subjects, deleted accounts, changed UIDs and reused login/UID pairs have no snapshot" {
+    local change
+    run lemper_panel_inventory "$enrollment" "$observed" absent
+    [ "$status" -ne 0 ]
+    for change in 'del(.identities[1])' '.identities[1].uid += 10' '.identities[1].subject = "replacement"'; do
+        jq "$change" "$observed" > "$changed"
+        run lemper_panel_inventory "$enrollment" "$changed" person-02
+        [ "$status" -ne 0 ]
+    done
+}
+
+@test "site and app grants require current resource incarnation, root UID and owner" {
+    local change
+    for change in '.resources[1].id = "replacement"' '.resources[1].root_uid = 1203' \
+        '.resources[1].owner = "unknown"' 'del(.resources[1].root)' '.resources[1].root = "/"' \
+        '.resources[1].root = "/home/alice"'; do
+        jq "$change" "$observed" > "$changed"
+        run lemper_panel_inventory "$enrollment" "$changed" person-02
+        [ "$status" -eq 0 ]
+        jq -e 'all(.grants[]; .id != "res-02") and any(.grants[]; .id == "res-03")' <<< "$output"
+    done
+}
+
+@test "reassignment requires a matching enrollment and revocation removes the resource immediately" {
+    jq '(.resources[] | select(.id == "res-08")).owner = "person-02"' "$observed" > "$changed"
+    local subject
+    for subject in person-02 person-03; do
+        run lemper_panel_inventory "$enrollment" "$changed" "$subject"
+        [ "$status" -eq 0 ]
+        jq -e 'all(.grants[]; .id != "res-08")' <<< "$output"
+    done
+    jq '(.resources[] | select(.id == "res-08")) |= (.owner = "person-02" | .generation += 1)' \
+        "$enrollment" > "$BATS_TEST_TMPDIR/new-owner.json"
+    run lemper_panel_inventory "$BATS_TEST_TMPDIR/new-owner.json" "$changed" person-02
+    [ "$status" -eq 0 ]
+    jq -e 'any(.grants[]; .id == "res-08" and .generation == 5)' <<< "$output"
+
+    jq '.resources[1].actions = [] | .resources[1].generation += 1' "$enrollment" > "$changed"
+    run lemper_panel_inventory "$changed" "$observed" person-02
+    [ "$status" -eq 0 ]
+    jq -e 'all(.grants[]; .id != "res-02")' <<< "$output"
+}
+
+@test "an independently owned nested root withholds file access while keeping site metadata" {
+    jq '.resources[3].root = (.resources[1].root + "/shop")' "$observed" > "$changed"
+    run lemper_panel_inventory "$enrollment" "$changed" person-02
+    [ "$status" -eq 0 ]
+    jq -e '.grants[] | select(.id == "res-02") | .actions == ["site.read"]' <<< "$output"
+}
+
+@test "cross-domain aliases follow their current target even when site ownership stays the same" {
+    jq '.aliases[0].target = "admin@alice.example"' "$observed" > "$changed"
+    run lemper_panel_inventory "$enrollment" "$changed" person-03
+    [ "$status" -eq 0 ]
+    jq -e '.grants[] | select(.kind == "mailbox") | .aliases == []' <<< "$output"
+    run lemper_panel_inventory "$enrollment" "$changed" person-02
+    [ "$status" -eq 0 ]
+    jq -e '.grants[] | select(.kind == "mailbox") | .aliases == ["postmaster@alice.example","team@alice.example"]' <<< "$output"
+}
+
+@test "incompatible versions, duplicate evidence and unsupported operations fail closed" {
+    local change
+    for change in '.version += 1' '.resources += [.resources[0]]' '.identities[2].uid = .identities[1].uid' \
+        '.aliases += [.aliases[0]]'; do
+        jq "$change" "$observed" > "$changed"
+        run lemper_panel_inventory "$enrollment" "$changed" person-02
+        [ "$status" -ne 0 ]
+    done
+    jq '.resources[1].actions += ["health.read"]' "$enrollment" > "$changed"
+    run lemper_panel_inventory "$changed" "$observed" person-02
+    [ "$status" -ne 0 ]
+}
+
+@test "legacy reconciliation matches approved custom roots and flags unclear mappings without granting access" {
+    run lemper_panel_review_legacy "$enrollment" "$observed" "$fixtures/legacy.json"
+    [ "$status" -eq 0 ]
+    jq -e --slurpfile expected "$fixtures/legacy-expected.json" '. == $expected[0]' <<< "$output"
+    jq '.resources[2].root = .resources[1].root' "$observed" > "$changed"
+    run lemper_panel_review_legacy "$enrollment" "$changed" "$fixtures/legacy.json"
+    [ "$status" -eq 0 ]
+    jq -e '.[0].status == "review"' <<< "$output"
+}
