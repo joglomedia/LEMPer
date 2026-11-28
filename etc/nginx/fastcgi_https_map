@@ -10,3 +10,24 @@ map $http_x_forwarded_proto $proto_https {
 	default $scheme;
 	https https;
 }
+
+# The server cache rules set a path only for tracking-only requests.
+map $request_uri $fastcgi_tracking_path {
+    default "";
+}
+# Nginx checks the cache before building the FastCGI request. A cold fill or
+# refresh must render the clean page, including when PHP echoes REQUEST_URI.
+# On BYPASS or without a cache, pass the original URL and query to PHP.
+map $upstream_cache_status $fastcgi_canonical_path {
+    default "";
+    MISS $fastcgi_tracking_path;
+    EXPIRED $fastcgi_tracking_path;
+}
+map $fastcgi_canonical_path $fastcgi_request_uri {
+    default $fastcgi_canonical_path;
+    "" $request_uri;
+}
+map $fastcgi_canonical_path $fastcgi_query_string {
+    default "";
+    "" $query_string;
+}

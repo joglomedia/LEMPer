@@ -143,7 +143,7 @@ function lemper_nginx_app_check_include() {
     relative="${include#"$root"/}"
     relative="${relative#/etc/nginx/}"
     [[ "$relative" == fastcgi_params ||
-        "$relative" =~ ^includes/(compression_gzip|compression_brotli|fastcgi|monitoring|rules_security|rules_restriction|rules_archives|rules_staticfiles|security_headers|ssl|http3)\.conf$ ||
+        "$relative" =~ ^includes/(compression_gzip|compression_brotli|fastcgi|monitoring|rules_security|rules_restriction|rules_archives|rules_staticfiles|cache_static|security_headers|ssl|http3)\.conf$ ||
         "$relative" =~ ^vhost/site_(default|drupal|laravel|phalcon|wordpress|symfony)\.conf$ ]] || return 1
     template=$(lemper_nginx_app_template) || return 1
     source="${template%/vhost/app_laravel.conf}/$relative"
@@ -155,7 +155,9 @@ function lemper_nginx_app_check_include() {
         lemper_nginx_app_check_include "$root/includes/rules_archives.conf" || return 1
     fi
     case "$relative" in
-        includes/rules_security.conf | includes/rules_staticfiles.conf)
+        includes/rules_staticfiles.conf)
+            lemper_nginx_app_check_include "$root/includes/cache_static.conf" ;;
+        includes/rules_security.conf | includes/cache_static.conf)
             lemper_nginx_app_check_include "$root/includes/security_headers.conf" ;;
         includes/monitoring.conf) lemper_nginx_app_check_include "$root/fastcgi_params" ;;
     esac

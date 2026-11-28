@@ -1,13 +1,10 @@
 ## Include this file if you want to use fastcgi_cache across many sites.
 # Designed to be included in /etc/nginx/nginx.conf http {} block.
 
-# TODO: move fastcgi_cache_path to fastcgi_cache_path.config (for multi vhost cache path key).
-#fastcgi_cache_path /var/cache/nginx/fastcgi_cache levels=1:2 keys_zone=LEMPERCACHE:100m max_size=1g inactive=60m use_temp_path=off;
 include /etc/nginx/includes/fastcgi_cache_path.conf;
 
-# Cache key. $cache_uri defaults to $request_uri and can be overridden by
-# per-site rules (for example WP SuperCache). Keep the purge key in
-# includes/rules_fastcgi_cache.conf in sync with this format.
+# The server rules use the original permalink for clean and tracking-only
+# requests. Keep this format in sync with the nginx-helper purge location.
 fastcgi_cache_key "$scheme$host$cache_uri";
 fastcgi_cache_revalidate on;
 fastcgi_cache_use_stale error timeout invalid_header updating http_500 http_503;
@@ -15,16 +12,43 @@ fastcgi_cache_use_stale error timeout invalid_header updating http_500 http_503;
 # FastCGI Log Format.
 log_format lp_cache '$remote_addr - X-FastCGI-Cache $upstream_cache_status [$time_local] '
                  '"$request" $status $body_bytes_sent '
-                 '"$http_referer" "$http_user_agent"';
+                 '"$http_referer" "$http_user_agent" request_time=$request_time '
+                 'upstream_header_time="$upstream_header_time" upstream_response_time="$upstream_response_time"';
 
 
 ## Initialize default caching conditions. ##
 
-# Skip caching for request method.
-map $request_method $skip_cache {
+# Accept complete, case-sensitive name=value pairs. A semicolon may also be
+# a PHP argument separator. Mixed, malformed and unknown queries bypass.
+map $args $cache_query_kind {
+    volatile;
+    default bypass;
+    "" clean;
+    "~^(?:(?:gclid|gclsrc|gad_source|gad_campaignid|gbraid|wbraid|dclid|fbclid|msclkid|ttclid|_gl|srsltid|utm_(?:source|medium|campaign|term|content|id))=[^&;]*+(?:&(?!$)|$))+$" tracking;
+}
+
+# $uri changes on WordPress's internal redirect to /index.php. Preserve the
+# original path spelling so separate permalinks retain their existing keys.
+map $request_uri $cache_request_path {
+    ~^(?<cache_original_path>[^?]+)\? $cache_original_path;
+    default $request_uri;
+}
+
+# Match the decoded route before the front-controller rewrite. The server
+# reads this map on its first rewrite pass; its result is cached per request.
+map $uri $skip_cache_route {
     default 0;
-    POST 1;
-    PURGE 1;
+    ~*^/(?:account|admin|backend|dashboard|addons|basket|cart|checkout|my-account|shop) 1;
+    ~*(?:apc|memcache|opcache|index|upgrade|update-core|wp(?:-[^/]*)?)\.php 1;
+    ~*/(?:wp-admin|wp-json|xmlrpc\.php|feed(?:/|$)) 1;
+    ~*sitemap[^/]*\.xml 1;
+}
+
+# Purge the same original path bytes used at lookup, including escaped
+# permalink characters that Nginx decodes in location regex captures.
+map $request_uri $cache_purge_path {
+    default "";
+    ~^/purge(?<cache_purge_permalink>/[^?]*) $cache_purge_permalink;
 }
 
 # Skip caching when the client explicitly requests revalidation
@@ -44,9 +68,23 @@ map $http_user_agent $is_mobile {
 #    ~*symbian|sony|samsung|lg|blackberry|nokia|mobile|mini|wap 1;
 }
 
-# Cache uri request method (used by WP SuperCache).
+# Apply these bypasses before a site tries a WP Super Cache file as well as
+# at the FastCGI location. Only GET and HEAD can read a public page.
+map "$request_method:$skip_cache_control:$is_mobile:$http_pragma:$http_authorization" $skip_cache {
+    default 1;
+    "GET:0:0::" 0;
+    "HEAD:0:0::" 0;
+}
+
+# Default URI for sites that use WP Super Cache without the FastCGI rules.
 map $request_method $cache_uri {
-    default $request_uri;
-    POST "null cache";
-    PURGE "null cache";
+    default "null cache";
+    GET $request_uri;
+    HEAD $request_uri;
+}
+
+# HEAD can read a warm GET entry. PHP may omit the body on a cold HEAD.
+map $request_method $fastcgi_head_no_store {
+    default 0;
+    HEAD 1;
 }

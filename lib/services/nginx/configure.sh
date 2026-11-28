@@ -54,6 +54,7 @@ function configure_nginx_files() {
     # Copy configuration directories
     run cp -fr "${SOURCE_DIR}/etc/nginx/conf.d" /etc/nginx/
     run cp -fr "${SOURCE_DIR}/etc/nginx/includes" /etc/nginx/
+    configure_nginx_cache_size "${RESOURCE_PROFILE}" /etc/nginx/includes/fastcgi_cache_path.conf || return 1
     run cp -fr "${SOURCE_DIR}/etc/nginx/vhost" /etc/nginx/
 
     # Copy custom error pages and index
@@ -62,7 +63,19 @@ function configure_nginx_files() {
     run cp -f "${SOURCE_DIR}/share/nginx/html/index.html" /usr/share/nginx/html/
 
     # Let's Encrypt acme challenge directory
-    [[ ! -d /usr/share/nginx/html/.well-known ]] && run mkdir -p /usr/share/nginx/html/.well-known/acme-challenge/
+    run mkdir -p /usr/share/nginx/html/.well-known/acme-challenge/
+}
+
+# Size the shared zone in the freshly installed template. Keep any additional
+# site zones and the stock medium/large limits intact.
+function configure_nginx_cache_size() {
+    local profile="$1" file="$2" zone_size disk_limit
+    case "$profile" in
+        micro) zone_size=8m; disk_limit=128m ;;
+        small) zone_size=16m; disk_limit=256m ;;
+        *) return 0 ;;
+    esac
+    sed_inplace "s/keys_zone=LEMPERCACHE:100m max_size=1g /keys_zone=LEMPERCACHE:$zone_size max_size=$disk_limit /" "$file"
 }
 
 ##

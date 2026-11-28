@@ -634,11 +634,15 @@ jobs:
           sudo podman exec lemper-priority-uat bash -c '
             set -e
             apt-get update -qq
-            apt-get install -q -y nginx php-fpm php-cli mariadb-server cron gnupg \
+            apt-get install -q -y nginx libnginx-mod-http-cache-purge php-fpm php-cli php-cgi mariadb-server cron gnupg \
               build-essential libpcre2-dev zlib1g-dev libssl-dev
             touch /run/lemper-priority-uat-authorized
             cp /source/tests/uat/priority_acceptance.sh /run/priority-acceptance.sh
           '
+      - name: Verify static, proxy and FastCGI caching
+        run: |
+          sudo podman exec lemper-priority-uat bash /source/tests/uat/nginx_cache_policy.sh
+          sudo podman exec lemper-priority-uat bash /source/tests/uat/nginx_fastcgi_tracking.sh
       - name: Verify service commands and compiled TLS integration
         run: |
           if [[ "${{ matrix.image }}" == ubuntu:24.04 ]]; then

@@ -21,6 +21,56 @@ FastCGI caching and per-site CORS. HTTP/2 is configured for TLS sites. HTTP/3 is
 opt-in through `NGINX_HTTP3` and requires a build with `--with-http_v3_module`;
 its UDP listener and `Alt-Svc` header are enabled only when supported.
 
+### FastCGI caching for ad landing pages
+
+On a site with FastCGI caching enabled, anonymous GET and HEAD requests share
+the clean permalink's cache entry when every query parameter is one of
+`gclid`, `gclsrc`, `gad_source`, `gad_campaignid`, `gbraid`, `wbraid`, `dclid`,
+`fbclid`, `msclkid`, `ttclid`, `_gl`, `srsltid`, `utm_source`, `utm_medium`,
+`utm_campaign`, `utm_term`, `utm_content` or `utm_id`. Use lowercase
+`name=value` pairs joined by `&`. The browser keeps the full URL for analytics.
+A HEAD request can read a warm entry. Only GET fills an empty entry.
+On a cold click PHP receives the clean permalink and an empty query string so
+the shared page can also serve the next visitor. Sites that render different
+content or require server-side attribution for these parameters should retain
+a query bypass for those requests.
+
+Search, preview, mixed or unknown queries, WordPress system routes and
+WordPress login or WooCommerce session cookies bypass the cache. PHP receives
+their original arguments. The nginx-helper purge endpoint for the clean
+permalink invalidates its tracking variants too.
+
+Generated vhosts append three timing fields to their `lp_cache` access logs.
+`request_time` measures the full request at Nginx in seconds.
+`upstream_header_time` and `upstream_response_time` measure the time to the
+upstream response headers and complete response. A cache hit normally shows
+`-` for both upstream fields. Group requests by `HIT`, `MISS` and `BYPASS`
+when comparing p95 timings.
+
+### Browser and reverse-proxy caching
+
+Public static files have a one-hour browser lifetime. A filename ending in an
+8–64 character hexadecimal fingerprint, optionally followed by `.min`, can use a
+one-year immutable lifetime. The token must include a letter so numeric photo
+dates and IDs keep the shorter lifetime. Publish a new fingerprint when the content changes.
+For example, `theme.a1b2c3d4.css` qualifies and `theme.css?ver=2` keeps the
+one-hour lifetime. JSON, feeds and manifests also keep the shorter lifetime.
+For JS, CSS, fonts and images with stable filenames, an application can publish
+`?asset_rev=<digest>.<etag>`. Use the first 16 lowercase hex characters of
+the file’s SHA-256 digest and Nginx’s static file ETag without quotes (hex
+modification time and byte length joined by a hyphen). A matching URL has a
+one-year browser lifetime. Regenerate the revision when publishing changed
+bytes. Stable filenames with stale validators or ordinary WordPress `?ver=`
+queries keep the one-hour lifetime.
+The shared static-file rules send `Cache-Control: no-store` on errors. When
+Nginx rejects an unsatisfiable range after adding headers, the 416 can also
+carry the original freshness directive. The `no-store` directive takes precedence.
+
+The optional reverse proxy uses fallback lifetimes of one hour for 200/302,
+one day for 301 and one minute for 404. Origin cache controls still apply.
+Server errors cannot populate the proxy cache. An expired successful entry
+can still be served during an upstream outage.
+
 ### Updating existing managed virtual hosts
 
 Package updates preserve the active Nginx configuration. Back up the current
@@ -51,14 +101,31 @@ with both HTTP and HTTPS configurations, update both variants before reloading.
 4. For an explicitly enabled reverse-proxy cache, merge both shipped proxy
    cache files. Check any custom bypass rules and disable shared caching on
    routes that use additional kinds of authentication.
-5. Run `sudo nginx -t` before reloading. After Nginx has opened the new access
+5. To adopt tracking-aware FastCGI caching on an existing installation, make
+   a timestamped backup of `/etc/nginx/fastcgi_cache`, `fastcgi_https_map`,
+   `fastcgi_params`, `includes/fastcgi_cache.conf` and
+   `includes/rules_fastcgi_cache.conf` (all under `/etc/nginx/`).
+   Load `includes/static_cache_map.conf` in the `http` block for the HSTS
+   variable used by cache locations. Merge the templates together, preserving
+   local bypass rules and purge allow addresses.
+6. For the static policy, load `includes/static_cache_map.conf` in the
+   `http` block and merge `includes/cache_static.conf` and
+   `includes/rules_staticfiles.conf` together. Merge the HSTS setting in
+   `includes/ssl.conf` to carry the site's TLS policy into cache locations.
+   Clients with earlier long-lived asset responses may need a new asset URL
+   to see a replacement immediately.
+7. Run `sudo nginx -t` before reloading. After Nginx has opened the new access
    log, update each existing Fail2ban jail to read the matching daemon-owned
    log and reload Fail2ban. Use `sudo lemperctl site update --enable-fail2ban
    <domain>` for a managed site with a supported filter. A site created with
    an optional jail request stays installed if the jail could not be enabled.
 
 `SERVER_PROFILE` selects `micro`, `small`, `medium`, `large` or automatic sizing
-from RAM. Installation tunes Nginx, PHP-FPM and MariaDB for that profile. See
+from RAM. The installer sets the shared FastCGI metadata zone and disk ceiling
+to 8 MiB / 128 MiB for micro, 16 MiB / 256 MiB for small, and 100 MiB / 1 GiB
+for medium and large. Existing hosts can adjust `keys_zone` and `max_size` in
+`/etc/nginx/includes/fastcgi_cache_path.conf` for their active page count,
+page sizes and available disk. Installation also tunes PHP-FPM and MariaDB. See
 [resource sizing](ARCHITECTURE.md) and [site feature commands](CLI.md#site-features).
 
 ## PHP

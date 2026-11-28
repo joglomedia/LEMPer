@@ -3,6 +3,13 @@
 
 proxy_cache_path /var/cache/nginx/proxy_cache levels=1:2 keys_zone=PROXYCACHE:100m max_size=10g inactive=60m use_temp_path=off;
 
+# Even an origin-supplied freshness header must not store a server error.
+# With upstream retries, use the final response status.
+map $upstream_status $proxy_cache_server_error {
+    default 0;
+    ~5[0-9][0-9]$ 1;
+}
+
 # use stale cache on backend fault
 proxy_cache_use_stale error timeout invalid_header updating http_500 http_502 http_503 http_504;
 
