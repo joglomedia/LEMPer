@@ -180,6 +180,22 @@ META
     [[ "$output" != *UNEXPECTED* ]]
 }
 
+@test "forced Bun removal purges only an exact package with installed or residual files" {
+    run bash -c "$priority_child"'
+        lemper_load_module services/bun/remove || exit 1
+        AUTO_REMOVE=true FORCE_REMOVE=true INSTALL_BUNJS=true DRYRUN=true
+        getent() { return 2; }
+        dpkg() { echo "ii  libbundle 1.0ubuntu1"; }
+        dpkg-query() { [[ "${!#}" == bun && -n "$state" ]] && echo "$state"; }
+        run() { if [[ "$1" == apt-get ]]; then printf "%s\n" "$*" >>"$TEST_TMPDIR/purges"; fi; }
+        for state in "" not-installed; do lemper_bun_remove_entry || exit 1; done
+        [[ ! -e "$TEST_TMPDIR/purges" ]] || exit 1
+        for state in installed config-files; do lemper_bun_remove_entry || exit 1; done
+        [[ $(grep -cxF "apt-get purge -q -y bun" "$TEST_TMPDIR/purges") == 2 ]]
+    '
+    [ "$status" -eq 0 ]
+}
+
 @test "invalid site IP arguments fail before package checks or vhost mutations" {
     run bash -c "$priority_child"'
         lemper_load_module runtime/site/create
