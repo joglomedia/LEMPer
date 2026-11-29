@@ -27,7 +27,7 @@ func TestMain(m *testing.M) {
 
 func TestVersion(t *testing.T) {
 	var stdout bytes.Buffer
-	if err := run([]string{"version"}, &stdout); err != nil || stdout.String() != "lemper-panel 0.2.0 inventory-v1\n" {
+	if err := run([]string{"version"}, &stdout); err != nil || stdout.String() != "lemper-panel 0.4.0 inventory-v1\n" {
 		t.Fatalf("version stdout = %q, err = %v", stdout.String(), err)
 	}
 }

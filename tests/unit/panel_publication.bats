@@ -10,14 +10,20 @@ setup() {
     # shellcheck source=/dev/null
     . "$base/lib/core/config.sh"
     # shellcheck source=/dev/null
+    . "$base/lib/core/registry.sh"
+    # shellcheck source=/dev/null
     . "$base/lib/core/execution.sh"
     lemper_load_module services/panel/inventory
     lemper_load_module services/panel/lifecycle
+    lemper_load_module services/hosting/plans
+    lemper_load_module services/hosting/quota
     lemper_load_module runtime/site/state
     # shellcheck source=/dev/null
     . "$base/lib/services/nginx/site.sh"
     # shellcheck source=/dev/null
     . "$base/lib/services/panel/publication.sh"
+    # shellcheck source=/dev/null
+    . "$base/lib/services/panel/stack-dashboard.sh"
     tree=$(mktemp -d /tmp/lemper-panel-test.XXXXXXXX)
     chmod 0711 "$tree"
     inputs="$tree/etc/lemper/panel"
@@ -49,7 +55,7 @@ setup() {
                          generation:1, actions:["mailbox.read"]}]}
         ' > "$enrollment"
         jq '{version, identities:[.subjects[] | {subject:.id, login, uid, quota:"available"}],
-             resources:[.resources[] | del(.generation, .actions)]}' "$enrollment" > "$bindings"
+             resources:[.resources[] | select(.kind != "stack") | del(.generation, .actions)]}' "$enrollment" > "$bindings"
     )
 }
 
@@ -77,13 +83,17 @@ install_panel_fixture() {
 }
 
 getent() {
-    case "$1:$2" in
+    case "$1:${2:-}" in
         group:lemper-panel-tenant|group:24001) printf 'lemper-panel-tenant:x:24001:\n' ;;
         group:lemper-panel-admin|group:24002) printf 'lemper-panel-admin:x:24002:\n' ;;
+        group:*) command getent "$@" ;;
         passwd:*)
             # All Linux identity checks must run inside the real operation lock.
             if flock -n "$lock" true; then return 1; fi
-            command getent "$@" ;;
+            command getent "$@" || return 1
+            if [[ $# == 1 && ${shared_primary_group:-false} == true ]]; then
+                printf 'shared:x:41000:%s::/nonexistent:/usr/sbin/nologin\n' "$(id -g daemon)"
+            fi ;;
         *) return 2 ;;
     esac
 }
@@ -95,10 +105,66 @@ record_site() {
     printf 'server {\n    root "%s";\n}\n' "$root" > "$tree/etc/nginx/sites-available/$domain.conf"
 }
 
+use_direct_export() {
+    local export="$tree/srv/lemper-panel-files/daemon/site-alice"
+    rm -- "$tree/etc/lemper/sites/unlisted.example.conf" "$tree/etc/nginx/sites-available/unlisted.example.conf"
+    mkdir -p "${export%/*}"
+    chmod 0700 "$tree/srv/lemper-panel-files"
+    mv -T -- "$webroot" "$export"
+    webroot="$export"
+    record_site alice.example daemon "$webroot"
+    # shellcheck disable=SC2016 # The expression expands jq's path argument.
+    edit_json "$enrollment" --arg path "$webroot" '.resources[0].root = $path'
+    # shellcheck disable=SC2016 # The expression expands jq's path argument.
+    edit_json "$bindings" --arg path "$webroot" '.resources[0].root = $path'
+}
+
+record_app() {
+    local project="$1" owner="$2" state="$tree/etc/lemper/site-apps/other.example"
+    mkdir -p "$project/public" "$state"
+    chown -- "$owner" "$project"
+    (
+        umask 077
+        printf 'OWNER_MARKER=lemper-app-v1\nDOMAIN=other.example\nMOUNT=/demo\nTYPE=laravel\nOWNER=%s\nWEBROOT=%s\nPUBLIC_ROOT=%s/public\nRUNTIME=php@8.4\n' \
+            "$owner" "$project" "$project" > "$state/demo.conf"
+    )
+}
+
 edit_json() {
     local file="$1"
     shift
     (umask 077; jq "$@" "$file" > "$file.next") && mv -T -- "$file.next" "$file"
+}
+
+bind_local_stack() {
+    edit_json "$bindings" '.resources += [{id:"stack-host", kind:"stack", key:"localhost", owner:"person-ops"}]'
+}
+
+lemper_php_inventory() {
+    [[ "$1" == fpm ]] && printf '8.4\nbad*.service\n'
+}
+
+lemper_component_present() {
+    [[ "$1" == restic || "$1" == panel ]]
+}
+
+dpkg-query() { return 1; }
+
+systemctl() {
+    case "$1:${*: -1}" in
+        'list-unit-files:php*-fpm.service') printf 'php8.3-fpm.service disabled\nphp8.4-fpm.service enabled\n' ;;
+        'list-units:php*-fpm.service') printf 'php8.5-fpm.service loaded active running PHP FPM\n' ;;
+        show:nginx.service|show:php8.4-fpm.service|show:php8.5-fpm.service)
+            printf 'ActiveState=active\nLoadState=loaded\n' ;;
+        show:mariadb.service|show:php8.3-fpm.service|show:memcached@*.service)
+            printf 'LoadState=loaded\nActiveState=inactive\n' ;;
+        show:redis-server.service) printf 'LoadState=loaded\nActiveState=failed\n' ;;
+        show:lemper-panel@admin.socket) printf 'LoadState=masked\nActiveState=inactive\n' ;;
+        show:dovecot.service) return 1 ;;
+        show:postfix.service) printf 'ActiveState=inactive\n'; return 1 ;;
+        show:*.service|show:*.timer|show:*.socket) printf 'LoadState=not-found\nActiveState=inactive\n'; return 4 ;;
+        *) return 2 ;;
+    esac
 }
 
 @test "publisher exposes only live site metadata by subject and service role" {
@@ -117,6 +183,271 @@ edit_json() {
     [ "$status" -ne 0 ]
     run setpriv --reuid 24002 --regid 24002 --clear-groups cat "$current/tenant/person-alice.json"
     [ "$status" -ne 0 ]
+}
+
+@test "only the verified operator with a current localhost health grant receives a stack dashboard" {
+    local dashboard="$current/admin/person-ops.dashboard.json" primary="$current/admin/person-ops.json"
+    lemper_panel_publish_inventory "$tree"
+    [ ! -e "$dashboard" ]
+    bind_local_stack
+    edit_json "$bindings" '.resources[-1].key = "remote"'
+    edit_json "$enrollment" '.resources[1].key = "remote"'
+    lemper_panel_publish_inventory "$tree"
+    jq -e '.grants == []' "$primary"
+    [ ! -e "$dashboard" ]
+    edit_json "$enrollment" '.resources[1].key = "localhost"'
+    edit_json "$bindings" '.resources[-1] |= (.key = "localhost" | .id = "recreated-stack")'
+    lemper_panel_publish_inventory "$tree"
+    jq -e '.grants == []' "$primary"
+    [ ! -e "$dashboard" ]
+    edit_json "$bindings" '.resources[-1] |= (.id = "stack-host" | .owner = "person-alice")'
+    lemper_panel_publish_inventory "$tree"
+    [ ! -e "$dashboard" ]
+    edit_json "$enrollment" '.resources[1].owner = "person-alice"'
+    lemper_panel_publish_inventory "$tree"
+    jq -e 'all(.grants[]; .kind != "stack")' "$current/tenant/person-alice.json"
+    [ ! -e "$dashboard" ]
+    edit_json "$enrollment" '.resources[1] |= (.owner = "person-ops" | .generation = 42)'
+    edit_json "$bindings" '.resources[-1].owner = "person-ops"'
+    lemper_panel_publish_inventory "$tree"
+    jq -e '.grants == [{id:"stack-host", kind:"stack", name:"localhost", generation:42, actions:["health.read"]}]' \
+        "$primary"
+    jq -e '.version == 1 and .subject == "person-ops" and .stack == "stack-host" and .generation == 42' "$dashboard"
+    [ "$(stat -c '%u:%g:%a' "$dashboard")" = 0:24002:640 ]
+    run setpriv --reuid 24001 --regid 24001 --clear-groups cat "$dashboard"
+    [ "$status" -ne 0 ]
+    edit_json "$enrollment" '.resources[1].actions = []'
+    lemper_panel_publish_inventory "$tree"
+    jq -e '.grants == []' "$primary"
+    [ ! -e "$dashboard" ]
+    edit_json "$enrollment" '.resources[1].actions = ["health.read"]'
+    edit_json "$bindings" '(.identities[] | select(.subject == "person-ops")).uid += 1'
+    lemper_panel_publish_inventory "$tree"
+    [ ! -e "$primary" ]
+    [ ! -e "$dashboard" ]
+}
+
+@test "stack dashboard reports local status and ownership gaps with identifier-only rows" {
+    local dashboard="$current/admin/person-ops.dashboard.json" accounts="$tree/etc/lemper/accounts"
+    bind_local_stack
+    (
+        umask 077
+        mkdir "$accounts"
+        touch "$tree/etc/memcached_memcache.conf"
+        printf 'PASSWORD=private-fixture-value\n' > "$accounts/daemon.conf"
+        touch "$accounts/nobody.conf" "$accounts/missinguser.conf" "$accounts/Bad+Username.conf"
+    )
+    cp "$tree/etc/nginx/sites-available/alice.example.conf" "$tree/etc/nginx/sites-available/unmanaged.example"
+    cp "$tree/etc/lemper/sites/alice.example.conf" "$tree/etc/lemper/sites/invalid.example.conf"
+    cp "$tree/etc/lemper/sites/alice.example.conf" "$tree/etc/lemper/sites/Bad+Domain.conf"
+    edit_json "$enrollment" '.resources += [{id:"stale-site", kind:"site", key:"stale.example",
+        owner:"person-alice", root:"/private/claimed/root", generation:1, actions:["site.read"]}]'
+    lemper_panel_publish_inventory "$tree"
+    jq -e '
+        (keys == ["accounts","components","generation","observed_at","sites","stack","subject","version"]) and
+        (.observed_at | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$")) and
+        .accounts == [{login:"daemon", state:"verified"}, {login:"missinguser", state:"unverified"},
+                      {login:"nobody", state:"unenrolled"}] and
+        .sites == [{domain:"alice.example", owner:"daemon", state:"verified"},
+                   {domain:"invalid.example", owner:"", state:"unverified"},
+                   {domain:"stale.example", owner:"", state:"unverified"},
+                   {domain:"unlisted.example", owner:"bin", state:"unenrolled"},
+                   {domain:"unmanaged.example", owner:"", state:"unverified"}] and
+        (.components | all(.[]; keys == ["name","state"])) and
+        (.components | INDEX(.name) | map_values(.state)) ==
+          {"dovecot":"unknown","knot":"absent","lemper-panel@admin.socket":"unknown",
+           "lemper-panel@tenant.socket":"absent","mariadb":"stopped","memcached@memcache":"stopped","nginx":"active",
+           "php8.3-fpm":"stopped","php8.4-fpm":"active","php8.5-fpm":"active","postfix":"unknown",
+           "redis-server":"failed","restic":"installed"}
+    ' "$dashboard"
+    edit_json "$bindings" '.resources[0].owner = "person-bob" | .identities[0].uid += 1000'
+    cp "$tree/etc/nginx/sites-available/unlisted.example.conf" "$tree/etc/nginx/sites-available/UNLISTED.example.conf"
+    lemper_panel_publish_inventory "$tree"
+    jq -e '(.sites[] | select(.domain == "alice.example")) == {domain:"alice.example", owner:"", state:"unverified"}
+        and ([.sites[] | select((.domain | ascii_downcase) == "unlisted.example")] ==
+             [{domain:"unlisted.example", owner:"", state:"unverified"}])
+        and (.accounts[] | select(.login == "daemon")).state == "unverified"' "$dashboard"
+}
+
+@test "an incomplete stack scan withholds the dashboard and publishes tenant metadata" {
+    local dashboard="$current/admin/person-ops.dashboard.json" fail_scan=false
+    bind_local_stack
+    mkdir "$tree/etc/lemper/accounts"
+    find() {
+        if [[ "$fail_scan" == true && "$1" == "$tree/etc/lemper/accounts" ]]; then return 1; fi
+        command find "$@"
+    }
+    lemper_panel_publish_inventory "$tree"
+    [ -f "$dashboard" ]
+    fail_scan=true
+    lemper_panel_publish_inventory "$tree"
+    [ ! -e "$dashboard" ]
+    jq -e '.grants[0].id == "stack-host"' "$current/admin/person-ops.json"
+    jq -e '.grants[0].actions == ["site.read"]' "$current/tenant/person-alice.json"
+    jq -e '.sites[0].id == "site-alice"' "$current/tenant/person-alice.dashboard.json"
+}
+
+@test "publisher stages path-free tenant dashboard and file grants with exact inode strings and permissions" {
+    use_direct_export
+    local vhost="$tree/etc/nginx/sites-available/alice.example.conf" worker="$current/workers/$alice_uid.json"
+    local dashboard="$current/tenant/person-alice.dashboard.json" alice_gid
+    alice_gid=$(id -g daemon)
+    sed -i '/^}/i\    fastcgi_pass unix:/run/php/php8.4-fpm.daemon.sock;' "$vhost"
+    stat() {
+        if [[ "$*" == "-c %d:%i -- $webroot" ]]; then
+            printf '%s\n' '9007199254740993:18446744073709551614'
+        else
+            command stat "$@"
+        fi
+    }
+    lemper_panel_publish_inventory "$tree"
+    jq -e --argjson uid "$alice_uid" '. == {version:1, subject:"person-alice", login:"daemon", uid:$uid, quota:null,
+                                            sites:[{id:"site-alice", generation:5, runtime:"php@8.4"}]}' "$dashboard"
+    jq -e --argjson uid "$alice_uid" --slurpfile inventory "$current/tenant/person-alice.json" '
+        . == {version:1, subject:"person-alice", uid:$uid,
+              sites:[{id:"site-alice", generation:5, dev:"9007199254740993", ino:"18446744073709551614",
+                      actions:$inventory[0].grants[0].actions}]}
+        and .sites[0].actions == ["site.read", "files.list", "files.download"]
+    ' "$worker"
+    [ "$(stat -c '%u:%g:%a' "${worker%/*}")" = 0:0:711 ]
+    [ "$(stat -c '%u:%g:%a' "$worker")" = "0:$alice_gid:640" ]
+    [ "$(stat -c '%u:%g:%a' "$dashboard")" = 0:24001:640 ]
+    [ ! -e "$current/admin/person-ops.dashboard.json" ]
+    sed -i 's/php8\.4-fpm/php8.5-fpm/' "$vhost"
+    edit_json "$enrollment" '.resources[0].actions = ["files.download"]'
+    lemper_panel_publish_inventory "$tree"
+    jq -e '.sites[0].runtime == ""' "$dashboard"
+    jq -e '.sites[0].actions == ["files.download"]' "$worker"
+}
+
+@test "publisher withholds file authority on overlapping unenrolled roots or unknown application state" {
+    use_direct_export
+    local snapshot="$current/tenant/person-alice.json" worker="$current/workers/$alice_uid.json"
+    record_site unlisted.example bin "$webroot/nested"
+    lemper_panel_publish_inventory "$tree"
+    jq -e '.grants[0].actions == ["site.read"]' "$snapshot"
+    jq -e '.sites == []' "$worker"
+    rm -- "$tree/etc/lemper/sites/unlisted.example.conf" "$tree/etc/nginx/sites-available/unlisted.example.conf"
+
+    record_app "$tree/other-app" bin
+    lemper_panel_publish_inventory "$tree"
+    jq -e '.sites | length == 1' "$worker"
+    record_app "$webroot/nested" bin
+    lemper_panel_publish_inventory "$tree"
+    jq -e '.grants[0].actions == ["site.read"]' "$snapshot"
+    jq -e '.sites == []' "$worker"
+
+    record_app "$tree/other-app" bin
+    chmod 0000 "$tree/etc/lemper/site-apps/other.example/demo.conf"
+    lemper_panel_publish_inventory "$tree"
+    jq -e '.grants[0].actions == ["site.read"]' "$snapshot"
+    jq -e '.sites == []' "$worker"
+
+    rm -- "$tree/etc/lemper/site-apps/other.example/demo.conf"
+    mkdir -p "$tree/etc/nginx/site-apps/other.example"
+    printf 'alias "%s/";\n' "$webroot/nested" > "$tree/etc/nginx/site-apps/other.example/demo.conf"
+    lemper_panel_publish_inventory "$tree"
+    jq -e '.grants[0].actions == ["site.read"]' "$snapshot"
+    jq -e '.sites == []' "$worker"
+}
+
+@test "publisher requires a protected alias with the authoritative device and inode" {
+    local alias="$tree/srv/lemper-panel-files/daemon/site-alice" worker="$current/workers/$alice_uid.json" read_only=true mapped=true
+    rm -- "$tree/etc/lemper/sites/unlisted.example.conf" "$tree/etc/nginx/sites-available/unlisted.example.conf"
+    mkdir -p "$alias"
+    chmod 0700 "$tree/srv/lemper-panel-files"
+    stat() {
+        if [[ "$*" == "-c %d:%i -- $alias" && "$mapped" == true ]]; then
+            command stat -c '%d:%i' -- "$webroot"
+        else
+            command stat "$@"
+        fi
+    }
+    # shellcheck disable=SC2329 # Invoked by the sourced publisher.
+    findmnt() {
+        if [[ "$*" == "-rn -o VFS-OPTIONS --mountpoint $alias" ]]; then
+            if [[ "$read_only" == true ]]; then printf 'ro,relatime\n'; else printf 'rw,relatime\n'; fi
+        else
+            command findmnt "$@"
+        fi
+    }
+    lemper_panel_publish_inventory "$tree"
+    jq -e '.sites | length == 1' "$worker"
+    read_only=false
+    lemper_panel_publish_inventory "$tree"
+    jq -e '.sites == []' "$worker"
+    read_only=true
+    mapped=false
+    lemper_panel_publish_inventory "$tree"
+    jq -e '.sites == []' "$worker"
+    mapped=true
+    chmod 0775 "${alias%/*}"
+    lemper_panel_publish_inventory "$tree"
+    jq -e '.sites == []' "$worker"
+}
+
+@test "publisher withholds file authority for nested or unreadable mounts" {
+    use_direct_export
+    local worker="$current/workers/$alice_uid.json" snapshot="$current/tenant/person-alice.json" child_mount
+    child_mount="$webroot-other/nested"
+    # shellcheck disable=SC2329 # Invoked by the sourced publisher.
+    findmnt() {
+        if [[ "$*" == '--json --list -o TARGET' ]]; then
+            [[ -n "$child_mount" ]] || return 1
+            jq -nc --arg child "$child_mount" '{filesystems:[{target:"/"},{target:$child}]}'
+        else
+            command findmnt "$@"
+        fi
+    }
+    lemper_panel_publish_inventory "$tree"
+    jq -e '.sites | length == 1' "$worker"
+    child_mount="$webroot/nested"
+    lemper_panel_publish_inventory "$tree"
+    jq -e '.grants[0].actions == ["site.read"]' "$snapshot"
+    jq -e '.sites == []' "$worker"
+    child_mount=''
+    lemper_panel_publish_inventory "$tree"
+    jq -e '.grants[0].actions == ["site.read"]' "$snapshot"
+    jq -e '.sites == []' "$worker"
+}
+
+@test "shared hosting groups and public export parents cannot expose private site grants" {
+    use_direct_export
+    local snapshot="$current/tenant/person-alice.json" worker="$current/workers/$alice_uid.json"
+    chmod 0711 "$tree/srv/lemper-panel-files"
+    lemper_panel_publish_inventory "$tree"
+    jq -e '.grants[0].actions == ["site.read"]' "$snapshot"
+    chmod 0700 "$tree/srv/lemper-panel-files"
+    local shared_primary_group=true
+    lemper_panel_publish_inventory "$tree"
+    jq -e '.grants[0].actions == ["site.read"]' "$snapshot"
+    [ ! -e "$worker" ]
+}
+
+@test "publisher uses live quota usage and hard limits only for the matching active managed plan" {
+    local hosting="$tree/etc/lemper/hosting" account="$tree/etc/lemper/accounts/daemon.conf"
+    local assignment="$hosting/assignments/daemon.conf" dashboard="$current/tenant/person-alice.dashboard.json"
+    local quota_uuid=582bf17f-2e23-4f87-af1c-46f9e4136467 quota_report='101 17 100 200 10 20'
+    (
+        umask 077
+        mkdir -p "${account%/*}" "$hosting/assignments" "$hosting/plans"
+        : > "$account"
+        printf '100 200 10 20\n' > "$hosting/plans/starter.conf"
+        printf '1 starter %s /home %s 0 0 0 0 0 0 0 0 100 200 10 20 active\n' "$alice_uid" "$quota_uuid" > "$assignment"
+    )
+    lemper_hosting_user() { [[ "$1:$2" == daemon:/home ]] && printf '%s\n' "$alice_uid"; }
+    lemper_quota_mount() { [[ "$1" == /home ]] && printf '%s\n' "$quota_uuid"; }
+    lemper_quota_read() { [[ "$1:$2" == "$alice_uid:/home" ]] && printf '%s\n' "$quota_report"; }
+    lemper_panel_publish_inventory "$tree"
+    jq -e '.quota == {disk_used_kib:101, disk_limit_kib:200, inodes_used:17, inodes_limit:20}' "$dashboard"
+    jq -e '.quota == "available"' "$current/tenant/person-alice.json"
+    quota_report='101 17 100 240 10 30'
+    lemper_panel_publish_inventory "$tree"
+    jq -e '.quota == null' "$dashboard"
+    quota_report='101 17 100 200 10 20'
+    sed -i 's/active$/pending/' "$assignment"
+    lemper_panel_publish_inventory "$tree"
+    jq -e '.quota == null' "$dashboard"
 }
 
 @test "missing bindings and a reused Linux name and UID cannot authorize an old enrollment" {

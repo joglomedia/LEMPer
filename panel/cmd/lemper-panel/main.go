@@ -9,10 +9,11 @@ import (
 	"time"
 
 	"github.com/joglomedia/LEMPer/panel/internal/activation"
+	"github.com/joglomedia/LEMPer/panel/internal/fileworker"
 	"github.com/joglomedia/LEMPer/panel/internal/server"
 )
 
-const version = "lemper-panel 0.2.0 inventory-v1"
+const version = "lemper-panel 0.4.0 inventory-v1"
 
 func main() {
 	if err := run(os.Args[1:], os.Stdout); err != nil {
@@ -48,16 +49,19 @@ func run(args []string, stdout io.Writer) error {
 
 	var handler http.Handler
 	if role == server.Worker {
-		handler, err = server.NewHandler(role)
+		handler, err = fileworker.New()
 	} else {
 		store, openErr := openAccess(role)
 		if openErr != nil {
 			return openErr
 		}
 		defer store.Close()
-		handler, err = server.NewAccessHandler(role, store, func(subject string) bool {
-			return enrolled(role, subject)
-		})
+		check := func(subject string) bool { return enrolled(role, subject) }
+		if role == server.Tenant {
+			handler, err = server.NewHostingHandler(store, check, hostingBackend{})
+		} else {
+			handler, err = server.NewAdminHandler(store, check, currentAdmin)
+		}
 	}
 	if err != nil {
 		return err
@@ -69,6 +73,12 @@ func run(args []string, stdout io.Writer) error {
 		WriteTimeout:      10 * time.Second,
 		IdleTimeout:       30 * time.Second,
 		MaxHeaderBytes:    16 << 10,
+	}
+	if role == server.Worker {
+		httpServer.ConnContext = fileworker.ConnContext
+	}
+	if role == server.Tenant || role == server.Worker {
+		httpServer.WriteTimeout = transferTimeout
 	}
 	return httpServer.Serve(listener)
 }

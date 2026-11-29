@@ -41,10 +41,15 @@ func (g Grant) clone() Grant {
 	return g
 }
 
+// Matches checks identity without copying the subject's resource list.
+func (s *Snapshot) Matches(subject, role string) bool {
+	return s != nil && s.subject == subject && s.role == role
+}
+
 // List provides the quota status and current grant generations used to build
 // one subject's resource selector. Keep its ordering stable across refreshes.
 func (s *Snapshot) List(subject, role string) (quota string, grants []Grant, ok bool) {
-	if s == nil || s.subject != subject || s.role != role {
+	if !s.Matches(subject, role) {
 		return "", nil, false
 	}
 	grants = make([]Grant, 0, len(s.grants))
@@ -77,7 +82,9 @@ func object(data []byte, fields map[string]any) error {
 		if err := d.Decode(&value); err != nil {
 			return err
 		}
-		if bytes.Equal(value, []byte("null")) {
+		// An explicitly raw field (e.g. the nullable allowance) is validated
+		// by its caller. All typed authorization fields require a value.
+		if _, raw := dest.(*json.RawMessage); !raw && bytes.Equal(value, []byte("null")) {
 			return errors.New("null inventory field")
 		}
 		if err := json.Unmarshal(value, dest); err != nil {
@@ -196,7 +203,7 @@ func Parse(data []byte) (*Snapshot, error) {
 // Resolve uses the authenticated subject and origin role plus the reviewed
 // resource generation. Names, parent sites and other resources confer no rights.
 func (s *Snapshot) Resolve(subject, role, id, action string, generation int32) (Grant, bool) {
-	if s == nil || s.subject != subject || s.role != role {
+	if !s.Matches(subject, role) {
 		return Grant{}, false
 	}
 	g, ok := s.grants[id]

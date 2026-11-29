@@ -8,9 +8,9 @@ and managing its services. Each numbered item has a result to demonstrate on a d
 
 ## P0 — First installed pilot
 
-Tasks 01–03 cover the inventory contract, the signed package and account access. Administrators
-use MFA on a separate origin. Hosting users can redeem an invitation, sign in and change their
-password. The next tenant task adds the site selector and read-only file access.
+Tasks 01–05 are implemented. The pilot includes signed packaging, account access, tenant
+file browsing and the read-only administrator stack overview. **Task 06** (writable files)
+and **Task 07** (audited TLS renewal) can start independently. Tasks 06–17 remain open.
 [Inventory v1](INVENTORY_V1.md) · [Install the package](PACKAGING.md) · [Account access and recovery](ACCOUNT_ACCESS.md)
 
 | Task | Depends on | Done when |

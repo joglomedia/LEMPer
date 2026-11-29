@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck shell=bash
 # Secrets and response bodies stay in the root-only temporary UAT directory.
-# shellcheck disable=SC2154 # The entry point supplies the fixture, work path, and HTTPS settings.
+# shellcheck disable=SC2154 # The entry point and dashboard helpers supply the fixtures and HTTPS settings.
 # shellcheck source=tests/uat/panel_package_totp.bash
 . /source/tests/uat/panel_package_totp.bash
 
@@ -13,25 +13,23 @@ panel_publication=/run/lemper-panel-inventory/current
 panel_publisher=/opt/lemper/current/scripts/panel_publish_inventory.sh
 
 panel_account_fixtures() {
-    local tenant_uid admin_uid
     useradd --no-create-home --shell /usr/sbin/nologin "$admin_fixture_user"
-    read -r tenant_uid <"$work/fixture-uid"
-    admin_uid=$(id -u "$admin_fixture_user")
     install -d -o root -g root -m 0700 "$panel_inputs"
-    jq -n --arg tenant "$tenant_subject" --arg admin "$admin_subject" \
-        --arg tenant_login "$fixture_user" --arg admin_login "$admin_fixture_user" \
-        --argjson tenant_uid "$tenant_uid" --argjson admin_uid "$admin_uid" '
-        {version:1, subjects:[{id:$tenant, role:"hosting", login:$tenant_login, uid:$tenant_uid},
-                              {id:$admin, role:"operator", login:$admin_login, uid:$admin_uid}], resources:[]}
-        ' >"$panel_inputs/enrollments.json"
-
-    # Bindings attest the two fixture account incarnations using the live account database.
+    panel_file_resources >"$work/file-resources.json"
     {
-        getent passwd "$fixture_user" | jq -Rn --arg subject "$tenant_subject" \
-            'input | split(":") | {subject:$subject, login:.[0], uid:(.[2] | tonumber)}'
-        getent passwd "$admin_fixture_user" | jq -Rn --arg subject "$admin_subject" \
-            'input | split(":") | {subject:$subject, login:.[0], uid:(.[2] | tonumber)}'
-    } | jq -s '{version:1, identities:., resources:[]}' >"$panel_inputs/current-bindings.json"
+        panel_account_identity "$tenant_subject" hosting "$fixture_user"
+        panel_account_identity "$second_subject" hosting "$second_fixture_user"
+        panel_account_identity "$admin_subject" operator "$admin_fixture_user"
+    } | jq -s --slurpfile resources "$work/file-resources.json" --arg admin "$admin_subject" \
+        --arg stack "$admin_stack" --argjson generation "$admin_stack_generation" '
+        {version:1, subjects:., resources:($resources[0] + [
+            {id:$stack, kind:"stack", key:"localhost", owner:$admin, generation:$generation, actions:["health.read"]}
+        ])}
+        ' >"$panel_inputs/enrollments.json"
+    # The operator's enrollment does not establish a current stack binding.
+    jq '{version, identities:[.subjects[] | {subject:.id, login, uid}],
+         resources:[.resources[] | select(.kind == "site") | del(.generation, .actions)]}' \
+        "$panel_inputs/enrollments.json" >"$panel_inputs/current-bindings.json"
 
     "$panel_publisher"
     jq -e --arg subject "$tenant_subject" '.subject == $subject and .role == "hosting"' \
@@ -40,9 +38,14 @@ panel_account_fixtures() {
         "$panel_publication/admin/$admin_subject.json" >/dev/null
 
     local password
-    for password in admin-initial admin-recovered tenant-initial tenant-new tenant-recovered rejected; do
+    for password in admin-initial admin-recovered tenant-initial tenant-new tenant-recovered second-initial rejected; do
         openssl rand -hex 24 | tr -d '\n' >"$work/$password.password"
     done
+}
+
+panel_account_identity() {
+    getent passwd "$3" | jq -Rn --arg subject "$1" --arg role "$2" \
+        'input | split(":") | {id:$subject, role:$role, login:.[0], uid:(.[2] | tonumber)}'
 }
 
 panel_account_cli() {

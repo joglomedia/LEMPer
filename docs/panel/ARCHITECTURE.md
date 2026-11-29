@@ -6,7 +6,9 @@ retains ownership of installation, account provisioning and stack operations. Se
 [product requirements](PRD.md), [delivery roadmap](ROADMAP.md) and [priority tasks](TASKS.md).
 The opt-in package implements the two web origins, worker socket activation and role-specific
 account stores. The operator provisions access locally. The web services check the current
-published subject inventory when authenticating a request.
+published subject inventory when authenticating a request. The tenant service renders sites,
+quota and file listings in Go. A socket-activated worker opens each file under its hosting UID.
+The admin service renders published stack health and ownership for an explicitly granted operator.
 [Pilot installation](PACKAGING.md) · [Account access and recovery](ACCOUNT_ACCESS.md)
 
 ## Repository and technology decisions
@@ -66,7 +68,8 @@ flowchart LR
     web -->|Scoped file request| worker
     worker -->|Bound directory| files[Tenant files]
     operator[Named root administrator] -->|Separate HTTPS origin and MFA| admin[Unprivileged admin service]
-    admin -->|Operator socket| gateway[Local operation gateway]
+    admin -->|Checks current health grant and reads overview| inventory
+    admin -.->|Planned operator socket| gateway[Local operation gateway]
     web -->|Delegated actions socket| gateway
     gateway -->|Resolve current owner and operation grant| inventory
     gateway -->|Fixed adapter under core lock| cli
@@ -99,12 +102,16 @@ flowchart LR
 
 ### File operations
 
-Use directory-handle-relative operations with the tenant UID and a read-only filesystem view for the
-pilot. Constrain workers to enrolled trees and explicitly exclude nested mounts and independently
-owned subtrees. Go's `os.Root` resists path traversal but permits crossing mount points. The pilot
-must demonstrate filesystem confinement on supported Linux hosts before writes are enabled. Accept
-ordinary files and directories, and serve downloads as attachments.
-[Go filesystem guarantees](https://pkg.go.dev/os#Root)
+For a read request the tenant service checks the session, current site action and generation.
+It reads the worker login from the root-owned companion to the same published snapshot. A
+systemd bind exposes the operator's per-login export directory read-only inside the worker.
+The worker checks the Unix peer UID and its own current manifest, pins the exported site's
+device and inode, and opens each component with `openat`, `O_PATH` and `O_NOFOLLOW`. It checks
+Linux `statx` mount IDs and the kernel path of the held descriptor. Its file API accepts
+owned directories and single-link regular files. It refuses symlinks, mount crossings and
+special files, holds the file descriptor, and rechecks the pathname and publication before
+sending a listing or attachment. The web service streams the download from the Unix socket.
+[Provision the export](PACKAGING.md#give-a-customer-read-only-file-access) · [Inventory publication](INVENTORY_V1.md)
 
 For writes, stream with limits on request size, time and simultaneous uploads. Configure Nginx
 request buffering for the upload route so request bodies stream to the worker. Stage new content and
@@ -116,11 +123,16 @@ semantics. [Quota behavior](../HOSTING.md)
 
 ### Admin and hosting-user service actions
 
-The root administrator manages the stack through a separate admin origin, service identity,
-session and socket. Publish a redacted, read-only health and account inventory for the first pilot.
-The first privileged action is single-site certificate renewal, followed by account provisioning,
-plan assignment and selected service controls. Require MFA and recent authentication for privileged
-admin changes. Give the admin service a host-wide inventory view through its own permissions.
+The named administrator signs in with MFA at the separate admin origin. On `GET` or `HEAD /stack`
+the unprivileged service resolves the operator's current local stack grant and reads its protected
+companion. The root publisher inspects systemd, managed account filenames, site records and Nginx
+registration under the core lock. The web service needs only the published observations. It displays the UTC observation time
+alongside the component states and ownership gaps.
+[Administrator observations](INVENTORY_V1.md#administrator-observations)
+
+The first planned privileged action is single-site certificate renewal, followed by account
+provisioning, plan assignment and selected service controls. Require MFA and recent
+authentication for privileged admin changes.
 
 Use a local gateway with separate operator and tenant sockets and check the connecting service
 identity. Bind the actor to the authenticated session on the server. The tenant socket accepts

@@ -50,7 +50,7 @@ worker_socket="/run/lemper-panel-workers/$fixture_user.sock"
 tenant_socket=/run/lemper-panel/tenant.sock
 admin_socket=/run/lemper-panel/admin.sock
 arch=$(dpkg --print-architecture)
-panel_version=0.2.0
+panel_version=0.4.0
 artifact="lemper-panel-v$panel_version-linux-$arch"
 curl_args=(--noproxy '*' --silent --show-error --max-time 10)
 
@@ -153,7 +153,7 @@ site_survives() {
 panel_absent() {
     local active units leftover state
     [[ ! -e "$binary" && ! -L "$binary" && ! -e /etc/lemper/installed/panel ]]
-    for state in "$tenant_socket" "$admin_socket" "$worker_socket"; do
+    for state in "$tenant_socket" "$admin_socket" "$worker_socket" "$second_worker_socket"; do
         [[ ! -e "$state" && ! -L "$state" ]]
     done
     units=$(systemctl list-unit-files --no-legend --no-pager 'lemper-panel@*' 'lemper-panel-worker@*' 2>&1) ||
@@ -269,6 +269,10 @@ runtime_tools_absent() {
 
 # shellcheck source=tests/uat/panel_package_accounts.bash
 . /source/tests/uat/panel_package_accounts.bash
+# shellcheck source=tests/uat/panel_package_files.bash
+. /source/tests/uat/panel_package_files.bash
+# shellcheck source=tests/uat/panel_package_admin.bash
+. /source/tests/uat/panel_package_admin.bash
 
 check runtime-without-go-or-bun runtime_tools_absent
 check apt-update apt-get update -qq
@@ -281,6 +285,7 @@ check tampered-manifest-rejected reject_tampered_manifest
 check normal-install install_panel
 check distinct-https-origins-and-sockets web_origins
 check existing-site-after-install site_survives
+check provision-tenant-file-exports panel_file_fixtures
 check worker-socket-activation activate_worker
 check unprivileged-worker worker_health
 check repeat-install install_panel
@@ -291,6 +296,15 @@ check named-admin-bootstrap-and-tenant-invitation panel_account_issue
 check admin-redemption-requires-totp panel_admin_redeem
 check tenant-invitation-is-single-use panel_tenant_redeem
 check admin-login-and-role-isolation panel_account_isolation
+check explicit-local-stack-binding-and-empty-inventory panel_admin_enrollment
+check published-stack-health-and-ownership panel_admin_health
+check stale-stack-companion-denies-until-republish panel_admin_companion_recovery
+check operator-stack-origin-and-legacy-path-isolation panel_admin_isolation
+check second-hosting-account-and-file-grants panel_file_accounts
+check authenticated-site-dashboard-and-read-only-files panel_file_routes
+check worker-export-isolation panel_file_sandbox
+check file-access-reassignment-revokes-live-session-grants panel_file_reassign
+check stack-health-revocation-keeps-account-sessions panel_admin_revoke
 check accounts-survive-role-service-restarts panel_account_restart
 check tenant-password-change-and-logout panel_tenant_password_and_logout
 check recovery-invalidates-sessions-and-rotates-credentials panel_account_recovery
@@ -298,5 +312,6 @@ check unpublished-subject-loses-access panel_account_unpublish
 check disable-invalidates-session-and-invitation panel_account_disable
 check remove-panel lemperctl stack remove panel --yes
 check routes-units-removed-and-site-preserved removed_origins
+check remove-test-export-mounts panel_file_cleanup
 check runtime-still-without-go-or-bun runtime_tools_absent
 printf 'Panel package acceptance passed on %s %s (%s).\n' "$ID" "$VERSION_ID" "$arch"

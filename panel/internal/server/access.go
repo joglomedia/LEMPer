@@ -17,13 +17,14 @@ import (
 	"strings"
 
 	"github.com/joglomedia/LEMPer/panel/internal/auth"
+	"github.com/joglomedia/LEMPer/panel/internal/inventory"
 )
 
 //go:embed assets/index.html
 var indexHTML string
 
 var (
-	index     = template.Must(template.New("index").Parse(indexHTML))
+	pages     = template.Must(template.New("index").Parse(indexHTML + hostingHTML + stackHTML))
 	subjectID = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,63}$`)
 )
 
@@ -38,6 +39,8 @@ type accessHandler struct {
 	store       *auth.Store
 	enrolled    func(string) bool
 	static      http.Handler
+	hosting     Hosting
+	overview    func(string) (*inventory.AdminDashboard, error)
 	sessionName string
 	csrfName    string
 	failures    submissionLimiter
@@ -46,6 +49,10 @@ type accessHandler struct {
 // NewAccessHandler serves account access for a web role. enrolled must check
 // the current subject snapshot for that role each time it is called.
 func NewAccessHandler(role Role, store *auth.Store, enrolled func(subject string) bool) (http.Handler, error) {
+	return newAccessHandler(role, store, enrolled, nil, nil)
+}
+
+func newAccessHandler(role Role, store *auth.Store, enrolled func(string) bool, hosting Hosting, overview func(string) (*inventory.AdminDashboard, error)) (http.Handler, error) {
 	var title string
 	switch role {
 	case Tenant:
@@ -64,8 +71,8 @@ func NewAccessHandler(role Role, store *auth.Store, enrolled func(subject string
 	}
 	prefix := "__Host-lemper-" + string(role)
 	return &accessHandler{
-		role: role, title: title, store: store, enrolled: enrolled, static: static,
-		sessionName: prefix + "-session", csrfName: prefix + "-csrf",
+		role: role, title: title, store: store, enrolled: enrolled, static: static, hosting: hosting,
+		overview: overview, sessionName: prefix + "-session", csrfName: prefix + "-csrf",
 	}, nil
 }
 
@@ -83,6 +90,14 @@ func (h *accessHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/password", "/logout":
 		post = true
 	default:
+		if h.hosting != nil && (path == "/sites" || path == "/files" || path == "/download") {
+			h.serveHosting(w, r, path)
+			return
+		}
+		if h.overview != nil && path == "/stack" {
+			h.serveStack(w, r)
+			return
+		}
 		h.static.ServeHTTP(w, r)
 		return
 	}
@@ -161,12 +176,14 @@ func (h *accessHandler) csrfToken(r *http.Request) string {
 }
 
 type page struct {
-	Title   string
-	View    string
-	Subject string
-	CSRF    string
-	Admin   bool
-	Failed  bool
+	Title         string
+	View          string
+	Subject       string
+	CSRF          string
+	Admin         bool
+	Failed        bool
+	Dashboard     bool
+	StackOverview bool
 }
 
 func (h *accessHandler) render(w http.ResponseWriter, r *http.Request, status int, view, subject string, failed bool) {
@@ -174,11 +191,16 @@ func (h *accessHandler) render(w http.ResponseWriter, r *http.Request, status in
 	if token == "" {
 		token = h.newCSRF(w)
 	}
-	var out bytes.Buffer
-	if err := index.Execute(&out, page{
+	renderPage(w, status, "index", page{
 		Title: h.title, View: view, Subject: subject, CSRF: token,
-		Admin: h.role == Admin, Failed: failed,
-	}); err != nil {
+		Admin: h.role == Admin, Failed: failed, Dashboard: h.hosting != nil,
+		StackOverview: h.overview != nil,
+	})
+}
+
+func renderPage(w http.ResponseWriter, status int, name string, data any) {
+	var out bytes.Buffer
+	if err := pages.ExecuteTemplate(&out, name, data); err != nil {
 		requestError(w, http.StatusInternalServerError)
 		return
 	}

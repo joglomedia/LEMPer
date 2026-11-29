@@ -33,8 +33,12 @@ root=$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P) || exit 1
 . "$root/lib/services/nginx/site.sh" || exit 1
 # shellcheck source=lib/services/panel/publication.sh
 . "$root/lib/services/panel/publication.sh" || exit 1
+# shellcheck source=lib/services/panel/stack-dashboard.sh
+. "$root/lib/services/panel/stack-dashboard.sh" || exit 1
 lemper_load_module services/panel/inventory && lemper_load_module services/panel/lifecycle &&
-    lemper_load_module runtime/site/state || exit 1
+    lemper_load_module runtime/site/state && lemper_load_module services/hosting/plans &&
+    lemper_load_module services/hosting/quota && lemper_load_module services/inventory &&
+    lemper_load_module services/php/lifecycle || exit 1
 
 if ! lemper_panel_publish_inventory '' 2>/dev/null; then
     printf 'Panel inventory refresh failed.\n' >&2

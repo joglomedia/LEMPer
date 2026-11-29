@@ -41,23 +41,34 @@ function lemper_panel_publication_installed() {
 }
 
 function lemper_panel_publication_account() {
-    local login="$1" uid="$2" record
+    local login="$1" uid="$2" record gid
     record=$(getent passwd "$login") || return 1
     [[ "$record" == "$login":*:"$uid":*:*:*:* && "$record" != *$'\n'* &&
-        "$(getent passwd "$uid")" == "$record" ]]
+        "$(getent passwd "$uid")" == "$record" ]] || return 1
+    IFS=: read -r _ _ _ gid _ <<< "$record"
+    [[ "$gid" =~ ^(0|[1-9][0-9]{0,9})$ && "$gid" -lt 4294967295 ]] || return 1
+    printf '%s\n' "$gid"
 }
 
-function lemper_panel_publication_site() {
-    local domain="$1" login="$2" uid="$3" root="$4" tree="$5" conf resolved vhost target owner mode links
-    local LEMPER_SITE_STATE_DIR="$tree/etc/lemper/sites"
-    # shellcheck disable=SC2034 # Contain the state reader's dynamically scoped outputs.
-    local LEMPER_SITE_OWNER LEMPER_SITE_WEBROOT LEMPER_SITE_DATABASE
-    core_is_valid_fqdn "$domain" && lemper_directory_trusted "$LEMPER_SITE_STATE_DIR" || return 1
-    lemper_panel_publication_private_file "$LEMPER_SITE_STATE_DIR/$domain.conf" || return 1
-    lemper_site_read_state "$domain" && [[ "$LEMPER_SITE_OWNER" == "$login" ]] || return 1
-    resolved=$(safe_webroot "$LEMPER_SITE_WEBROOT" "$login") || return 1
-    [[ "$resolved" == "$root" && "$(stat -c %u -- "$resolved")" == "$uid" ]] || return 1
+function lemper_panel_publication_private_group() {
+    local login="$1" gid="$2" accounts="$3" entry group number members
+    [[ "$gid" != 0 ]] || return 1
+    entry=$(getent group "$gid") && [[ "$entry" != *$'\n'* ]] || return 1
+    IFS=: read -r group _ number members <<< "$entry"
+    [[ -n "$group" && "$number" == "$gid" && ( -z "$members" || "$members" == "$login" ) ]] || return 1
+    awk -F: -v user="$login" -v gid="$gid" '$2 == gid { count++; owner=$1 }
+        END { exit !(count == 1 && owner == user) }' "$accounts"
+}
 
+function lemper_panel_publication_root_file() {
+    local owner mode links
+    [[ -f "$1" && ! -L "$1" ]] || return 1
+    read -r owner mode links < <(stat -c '%u %a %h' -- "$1") || return 1
+    [[ "$owner:$links" == 0:1 ]] && (( (8#$mode & 0022) == 0 ))
+}
+
+function lemper_panel_publication_vhost() {
+    local tree="$1" domain="$2" conf vhost target
     # Core retains the ownership record after a non-purge unregister.
     vhost="$tree/etc/nginx/sites-available/$domain"
     conf="$vhost.conf"
@@ -71,10 +82,249 @@ function lemper_panel_publication_site() {
             *) return 1 ;;
         esac
     fi
-    [[ -f "$conf" && ! -L "$conf" ]] || return 1
-    read -r owner mode links < <(stat -c '%u %a %h' -- "$conf") || return 1
-    [[ "$owner:$links" == 0:1 ]] && (( (8#$mode & 0022) == 0 )) || return 1
-    [[ "$(lemper_nginx_site_webroots "$conf")" == "$LEMPER_SITE_WEBROOT" ]]
+    lemper_panel_publication_root_file "$conf" || return 1
+    printf '%s\n' "$conf"
+}
+
+function lemper_panel_publication_site() {
+    local domain="$1" login="$2" uid="$3" root="$4" tree="$5" conf resolved
+    local LEMPER_SITE_STATE_DIR="$tree/etc/lemper/sites"
+    # shellcheck disable=SC2034 # Contain the state reader's dynamically scoped outputs.
+    local LEMPER_SITE_OWNER LEMPER_SITE_WEBROOT LEMPER_SITE_DATABASE
+    core_is_valid_fqdn "$domain" && lemper_directory_trusted "$LEMPER_SITE_STATE_DIR" || return 1
+    lemper_panel_publication_private_file "$LEMPER_SITE_STATE_DIR/$domain.conf" || return 1
+    lemper_site_read_state "$domain" && [[ "$LEMPER_SITE_OWNER" == "$login" ]] || return 1
+    resolved=$(safe_webroot "$LEMPER_SITE_WEBROOT" "$login") || return 1
+    [[ "$resolved" == "$root" && "$(stat -c %u -- "$resolved")" == "$uid" ]] || return 1
+    conf=$(lemper_panel_publication_vhost "$tree" "$domain") || return 1
+    [[ "$(lemper_nginx_site_webroots "$conf")" == "$LEMPER_SITE_WEBROOT" ]] || return 1
+    printf '%s\n' "$conf"
+}
+
+# These are records written by LEMPer, with literal values after the first equals sign.
+# Reject duplicate fields and incomplete reads before using any record as file authority.
+function lemper_panel_publication_record() {
+    local file="$1" key value parsed
+    local -n fields="$2"
+    lemper_panel_publication_private_file "$file" || return 1
+    parsed=$(LC_ALL=C awk '
+        /^[[:space:]]*($|#)/ { next }
+        !/^[A-Z_][A-Z_0-9]*=/ || /[[:cntrl:]]/ { exit 1 }
+        { at = index($0, "="); key = substr($0, 1, at - 1);
+          if (seen[key]++) exit 1; print key "\t" substr($0, at + 1) }
+    ' "$file") && [[ -n "$parsed" ]] || return 1
+    fields=()
+    # shellcheck disable=SC2034,SC2004 # Assign into the caller's associative array.
+    while IFS=$'\t' read -r key value; do fields[$key]="$value"; done <<< "$parsed"
+}
+
+function lemper_panel_publication_runtime() {
+    local state="$1" conf="$2" login="$3" version
+    local -A record=()
+    lemper_panel_publication_record "$state" record || return 1
+    version="${record[RUNTIME]:-}"
+    [[ "$version" =~ ^php@([0-9]+\.[0-9]+)$ ]] || return 1
+    # The selected registered vhost must agree with the marked runtime and pool owner.
+    awk -v php="php${BASH_REMATCH[1]}-fpm.$login.sock" '
+        /^[[:space:]]*#/ { next }
+        /(^|[[:space:];{])fastcgi_pass([[:space:]]|$)/ {
+            if ($1 != "fastcgi_pass" || ($3 != "" && $3 !~ /^#/) ||
+                ($2 != "unix:/run/php/" php ";" && $2 != "unix:/var/run/php/" php ";")) exit 1
+            found = 1
+        }
+        END { if (!found) exit 1 }
+    ' "$conf" || return 1
+    printf '%s\n' "$version"
+}
+
+function lemper_panel_publication_quota() {
+    local tree="$1" login="$2" uid="$3" plan mount uuid limits report value
+    local LEMPER_HOSTING_ROOT="$tree/etc/lemper/hosting" LEMPER_HOSTING_ACCOUNT_ROOT="$tree/etc/lemper/accounts"
+    local LEMPER_HOSTING_STATE=() quota=()
+    lemper_directory_trusted "$LEMPER_HOSTING_ROOT/assignments" &&
+        lemper_panel_publication_private_file "$LEMPER_HOSTING_ROOT/assignments/$login.conf" &&
+        lemper_hosting_state_read "$login" || return 1
+    [[ "${LEMPER_HOSTING_STATE[2]}" == "$uid" && "${LEMPER_HOSTING_STATE[17]}" == active ]] || return 1
+    plan="${LEMPER_HOSTING_STATE[1]}"
+    mount="${LEMPER_HOSTING_STATE[3]}"
+    lemper_directory_trusted "$LEMPER_HOSTING_ACCOUNT_ROOT" &&
+        lemper_panel_publication_private_file "$LEMPER_HOSTING_ACCOUNT_ROOT/$login.conf" &&
+        [[ "$(lemper_hosting_user "$login" "$mount")" == "$uid" ]] || return 1
+    lemper_directory_trusted "$LEMPER_HOSTING_ROOT/plans" &&
+        lemper_panel_publication_private_file "$LEMPER_HOSTING_ROOT/plans/$plan.conf" || return 1
+    limits=$(lemper_hosting_plan_read "$plan") &&
+        [[ "$limits" == "${LEMPER_HOSTING_STATE[*]:13:4}" ]] || return 1
+    uuid=$(lemper_quota_mount "$mount") && [[ "$uuid" == "${LEMPER_HOSTING_STATE[4]}" ]] || return 1
+    report=$(lemper_quota_read "$uid" "$mount") || return 1
+    read -r -a quota <<< "$report"
+    [[ "${quota[*]:2:4}" == "$limits" ]] || return 1
+    for value in "${quota[@]:0:2}"; do
+        [[ "$value" =~ ^(0|[1-9][0-9]{0,15})$ && "$value" -le 9007199254740991 ]] || return 1
+    done
+    printf '{"disk_used_kib":%s,"disk_limit_kib":%s,"inodes_used":%s,"inodes_limit":%s}\n' \
+        "${quota[0]}" "${quota[3]}" "${quota[1]}" "${quota[5]}"
+}
+
+# Recover a directory's path within its filesystem so alternate bind paths cannot
+# hide that two marked roots share an inode or cover the same subtree.
+function lemper_panel_publication_fsroot() {
+    local path="$1" mount target fsroot
+    mount=$(findmnt -n --json -o TARGET,FSROOT --target "$path") || return 1
+    target=$(jq -er '.filesystems | select(length == 1) | .[0].target | strings' <<< "$mount") &&
+        fsroot=$(jq -er '.filesystems[0].fsroot | strings' <<< "$mount") || return 1
+    [[ "$target" == /* && "$fsroot" == /* && "$target$fsroot" != *[[:cntrl:]]* &&
+        ( "$path" == "$target" || "$path" == "${target%/}/"* ) ]] || return 1
+    realpath -ms -- "${fsroot%/}/${path#"$target"}"
+}
+
+function lemper_panel_publication_root_row() {
+    local kind="$1" key="$2" path="$3" identity fsroot
+    [[ "$path" == /* && "$path" != *[[:cntrl:]]* && -d "$path" ]] || return 1
+    [[ "$(realpath -e -- "$path")" == "$path" ]] || return 1
+    identity=$(stat -c '%d:%i' -- "$path") && fsroot=$(lemper_panel_publication_fsroot "$path") || return 1
+    [[ "$identity" =~ ^[0-9]+:[0-9]+$ && "$fsroot" == /* && "$fsroot" != *[[:cntrl:]]* ]] || return 1
+    printf '%s\t%s\t%s\t%s\t%s\n' "$kind" "$key" "$path" "$identity" "$fsroot"
+}
+
+function lemper_panel_publication_scan_sites() {
+    local tree="$1" stage="$2" state="$1/etc/lemper/sites" nginx="$1/etc/nginx/sites-available"
+    local file domain path roots conf
+    local -A record=() marked=()
+    lemper_directory_trusted "$state" && lemper_directory_trusted "$nginx" || return 1
+    if [[ -d "$state" ]]; then
+        find "$state" -mindepth 1 -maxdepth 1 -name '*.conf' -print0 > "$stage/site-records" || return 1
+        while IFS= read -r -d '' file; do
+            domain="${file##*/}"
+            domain="${domain%.conf}"
+            core_is_valid_fqdn "$domain" && lemper_panel_publication_record "$file" record || return 1
+            [[ "${record[OWNER_MARKER]:-}" == lemper-site-v1 && "${record[DOMAIN]:-}" == "$domain" ]] || return 1
+            is_valid_username "${record[OWNER]:-}" || return 1
+            path="${record[WEBROOT]:-}"
+            [[ -n "$path" && "$(safe_webroot "$path" "${record[OWNER]}")" == "$path" ]] || return 1
+            lemper_panel_publication_root_row site "$domain" "$path" || return 1
+            marked[$domain]="$path"
+        done < "$stage/site-records"
+    fi
+    [[ -d "$nginx" ]] || return 0
+    # Also protect roots in registered vhosts which have no enrollment or marker.
+    find "$nginx" -mindepth 1 -maxdepth 1 -name '*.conf' -print0 > "$stage/site-vhosts" || return 1
+    while IFS= read -r -d '' file; do
+        domain="${file##*/}"
+        domain="${domain%.conf}"
+        core_is_valid_fqdn "$domain" || return 1
+        conf=$(lemper_panel_publication_vhost "$tree" "$domain") || return 1
+        roots=$(lemper_nginx_site_webroots "$conf") || return 1
+        while IFS= read -r path; do
+            [[ -n "$path" ]] || continue
+            path=$(realpath -e -- "$path") || return 1
+            [[ "$path" != "${marked[$domain]:-}" ]] || continue
+            lemper_panel_publication_root_row vhost "$domain" "$path" || return 1
+        done <<< "$roots"
+    done < "$stage/site-vhosts"
+}
+
+function lemper_panel_publication_scan_apps() {
+    local tree="$1" stage="$2" directory file key domain mount path public alias
+    local -A record=() mounts=()
+    # Scan both directories so a fragment with missing state cannot hide a mount.
+    for directory in "$tree/etc/lemper/site-apps" "$tree/etc/nginx/site-apps"; do
+        lemper_directory_trusted "$directory" || return 1
+        [[ -d "$directory" ]] || continue
+        find "$directory" -mindepth 1 -maxdepth 2 \( -type l -o -name '*.conf' \) -print0 > "$stage/app-records" ||
+            return 1
+        while IFS= read -r -d '' file; do
+            key="${file#"$directory/"}"
+            domain="${key%%/*}"
+            mount="/${key#*/}"
+            mount="${mount%.conf}"
+            [[ "$key" == "$domain$mount.conf" && "$mount" =~ ^/[a-z][a-z0-9_-]{0,63}$ ]] &&
+                core_is_valid_fqdn "$domain" && lemper_directory_trusted "${file%/*}" || return 1
+            if [[ "$directory" == "$tree/etc/lemper/site-apps" ]]; then
+                lemper_panel_publication_record "$file" record || return 1
+                [[ "${record[OWNER_MARKER]:-}" == lemper-app-v1 && "${record[DOMAIN]:-}" == "$domain" &&
+                    "${record[MOUNT]:-}" == "$mount" ]] || return 1
+                is_valid_username "${record[OWNER]:-}" && [[ "${record[OWNER]}" != root ]] || return 1
+                path="${record[WEBROOT]:-}"
+                [[ -n "$path" && "$(safe_webroot "$path" "${record[OWNER]}")" == "$path" ]] || return 1
+                public="${record[PUBLIC_ROOT]:-}"
+                [[ "$public" == "$path/public" && "$(realpath -e -- "$public")" == "$public" ]] || return 1
+                mounts[$key]="$public"
+                lemper_panel_publication_root_row app "$key" "$path" || return 1
+            else
+                public="${mounts[$key]:-}"
+                [[ -n "$public" ]] && lemper_panel_publication_root_file "$file" || return 1
+                alias=$(awk '$1 == "alias" { sub(/^[[:space:]]*alias[[:space:]]+/, ""); print }' "$file") || return 1
+                [[ "$alias" == "\"$public/\";" && "$(lemper_nginx_site_webroots "$file")" == "$public" ]] || return 1
+            fi
+        done < "$stage/app-records"
+    done
+}
+
+function lemper_panel_publication_root_index() (
+    # Propagate a failed vhost read through lemper_nginx_site_webroots' pipeline.
+    set -o pipefail
+    lemper_panel_publication_scan_sites "$@" && lemper_panel_publication_scan_apps "$@"
+)
+
+function lemper_panel_publication_overlap() {
+    [[ "$1" == "$2" || "$1" == "${2%/}/"* || "$2" == "${1%/}/"* ]]
+}
+
+function lemper_panel_publication_export() {
+    local tree="$1" stage="$2" id="$3" domain="$4" login="$5" uid="$6" root="$7"
+    local parent="$tree/srv/lemper-panel-files/$login" alias identity fsroot device
+    local kind key path other other_fsroot options matched=false
+    alias="$parent/$id"
+    lemper_directory_trusted "$parent" && [[ -d "$alias" && ! -L "$alias" ]] || return 1
+    # Only systemd may expose an alias. Otherwise the bind can bypass the
+    # original webroot's private ancestors for local shell or FTP users.
+    [[ "$(stat -c '%u:%g:%a' -- "${parent%/*}")" == 0:0:700 ]] || return 1
+    # A nonrecursive bind reveals any original files normally hidden by a child mount.
+    jq -e --arg source "$root/" --arg export "$alias/" '
+        all(.[]; (startswith($source) or startswith($export)) | not)
+    ' "$stage/mount-targets" >/dev/null || return 1
+    [[ "$(safe_webroot "$root" "$login")" == "$root" && "$(stat -c '%u' -- "$root")" == "$uid" ]] || return 1
+    identity=$(stat -c '%d:%i' -- "$root") && [[ "$identity" =~ ^[0-9]+:[0-9]+$ ]] || return 1
+    [[ "$(stat -c '%d:%i' -- "$alias")" == "$identity" ]] || return 1
+    if [[ "$alias" != "$root" ]]; then
+        options=$(findmnt -rn -o VFS-OPTIONS --mountpoint "$alias") || return 1
+        [[ ",$options," == *,ro,* && "$options" != *$'\n'* ]] || return 1
+    fi
+    fsroot=$(lemper_panel_publication_fsroot "$root") || return 1
+    device="${identity%:*}"
+    while IFS=$'\t' read -r kind key path other other_fsroot; do
+        if [[ "$kind" == site && "$key" == "$domain" && "$path" == "$root" && "$other" == "$identity" &&
+            "$other_fsroot" == "$fsroot" ]]; then
+            matched=true
+            continue
+        fi
+        if lemper_panel_publication_overlap "$root" "$path" || [[ "$identity" == "$other" ]] ||
+            { [[ "$device" == "${other%:*}" ]] && lemper_panel_publication_overlap "$fsroot" "$other_fsroot"; }; then
+            return 1
+        fi
+    done < "$stage/roots"
+    [[ "$matched" == true ]] || return 1
+    printf '%s\n' "$identity"
+}
+
+function lemper_panel_publication_file_authority() {
+    local tree="$1" stage="$2" id domain login uid root identity
+    : > "$stage/file-authority" || return 1
+    lemper_panel_publication_root_index "$tree" "$stage" > "$stage/roots" || return 0
+    findmnt --json --list -o TARGET > "$stage/mount-table" && jq -e '
+        .filesystems | select(type == "array" and length > 0) | map(.target)
+        | select(all(.[]; type == "string" and startswith("/") and (explode | all(.[]; . >= 32 and . != 127))))
+    ' "$stage/mount-table" > "$stage/mount-targets" || return 0
+    jq -r '
+        INDEX(.identities[]; .subject) as $current
+        | .resources[] | select(.kind == "site" and $current[.owner].gid != "")
+        | [.id, .key, $current[.owner].login, .root_uid, .root] | join("\t")
+    ' "$stage/observations" > "$stage/exports" || return 1
+    while IFS=$'\t' read -r id domain login uid root; do
+        identity=$(lemper_panel_publication_export "$tree" "$stage" "$id" "$domain" "$login" "$uid" "$root") || continue
+        jq -nc --arg id "$id" --arg dev "${identity%:*}" --arg ino "${identity#*:}" \
+            '{id:$id, dev:$dev, ino:$ino}' >> "$stage/file-authority" || return 1
+    done < "$stage/exports"
 }
 
 function lemper_panel_publication_bindings() {
@@ -94,30 +344,47 @@ function lemper_panel_publication_bindings() {
                  and all(.[]; (.id | id) and (.owner | id) and (.kind | text) and (.key | text)
                           and (if .kind == "site" then (.root | root) else true end))))
         | {identities: [.identities[] | {subject, login, uid}],
-           resources: [.resources[] | select(.kind == "site") | {id, kind, key, owner, root}]}
+           resources: [.resources[] | if .kind == "site" then {id, kind, key, owner, root}
+                                      elif .kind == "stack" and .key == "localhost" then {id, kind, key, owner}
+                                      else empty end]}
     ' "$1"
 }
 
 function lemper_panel_publication_observe() {
-    local tree="$1" stage="$2" id login uid domain subject root
+    local tree="$1" stage="$2" id login uid domain subject root gid quota conf runtime
     local -A logins=() uids=()
     jq -r '.identities[] | [.subject, .login, .uid] | join("\t")' "$stage/bindings" > "$stage/accounts" &&
-        jq -r '.resources[] | [.id, .key, .owner, .root] | join("\t")' "$stage/bindings" > "$stage/sites" || return 1
+        jq -r '.resources[] | select(.kind == "site") | [.id, .key, .owner, .root] | join("\t")' \
+            "$stage/bindings" > "$stage/sites" || return 1
     : > "$stage/identities" && : > "$stage/resources" || return 1
+    if ! (set -o pipefail; getent passwd | awk -F: 'NF == 7 {print $1 ":" $4}' > "$stage/host-gids"); then
+        : > "$stage/host-gids" || return 1
+    fi
     while IFS=$'\t' read -r subject login uid; do
-        lemper_panel_publication_account "$login" "$uid" || continue
+        gid=$(lemper_panel_publication_account "$login" "$uid") || continue
+        lemper_panel_publication_private_group "$login" "$gid" "$stage/host-gids" || gid=""
         logins[$subject]="$login"
         uids[$subject]="$uid"
+        quota=$(lemper_panel_publication_quota "$tree" "$login" "$uid") || quota=null
         jq -nc --arg subject "$subject" --arg login "$login" --argjson uid "$uid" \
-            '{subject:$subject, login:$login, uid:$uid}' >> "$stage/identities" || return 1
+            --arg gid "$gid" --argjson metrics "$quota" \
+            '{subject:$subject, login:$login, uid:$uid, gid:$gid, metrics:$metrics,
+              quota:(if $metrics == null then "unavailable" else "available" end)}' >> "$stage/identities" || return 1
     done < "$stage/accounts"
     while IFS=$'\t' read -r id domain subject root; do
         [[ -n "${uids[$subject]:-}" ]] || continue
         uid="${uids[$subject]}"
-        lemper_panel_publication_site "$domain" "${logins[$subject]}" "$uid" "$root" "$tree" || continue
+        login="${logins[$subject]}"
+        conf=$(lemper_panel_publication_site "$domain" "$login" "$uid" "$root" "$tree") || continue
+        runtime=$(lemper_panel_publication_runtime "$tree/etc/lemper/sites/$domain.conf" "$conf" "$login") || runtime=""
         jq -nc --arg id "$id" --arg key "$domain" --arg owner "$subject" --arg root "$root" --argjson uid "$uid" \
-            '{id:$id, kind:"site", key:$key, owner:$owner, root:$root, root_uid:$uid}' >> "$stage/resources" || return 1
+            --arg runtime "$runtime" '{id:$id, kind:"site", key:$key, owner:$owner, root:$root,
+                                       root_uid:$uid, runtime:$runtime}' >> "$stage/resources" || return 1
     done < "$stage/sites"
+    jq -c --slurpfile live "$stage/identities" '
+        INDEX($live[]; .subject) as $current
+        | .resources[] | select(.kind == "stack" and $current[.owner])
+    ' "$stage/bindings" >> "$stage/resources" || return 1
     jq -n --slurpfile identities "$stage/identities" --slurpfile resources "$stage/resources" \
         '{version:1, identities:$identities, resources:$resources, aliases:[]}' > "$stage/observations"
 }
@@ -130,6 +397,31 @@ function lemper_panel_publication_gid() {
     [[ "$group" == "lemper-panel-$role" && "$gid" =~ ^[1-9][0-9]{0,9}$ && "$gid" -lt 4294967295 &&
         "$(getent group "$gid")" == "$record" ]] || return 1
     printf '%s\n' "$gid"
+}
+
+function lemper_panel_publication_companions() {
+    local stage="$1" subject="$2" tenant_gid="$3" uid gid
+    read -r uid gid < <(jq -r --arg subject "$subject" '
+        .identities[] | select(.subject == $subject) | [.uid, .gid] | @tsv
+    ' "$stage/observations") || return 1
+    jq --slurpfile live "$stage/observations" '
+        .subject as $subject
+        | ($live[0].identities[] | select(.subject == $subject)) as $account
+        | INDEX($live[0].resources[]; .id) as $sites
+        | {version, subject, login:$account.login, uid:$account.uid, quota:$account.metrics,
+           sites:[.grants[] | select(.kind == "site")
+                  | {id, generation, runtime:$sites[.id].runtime}]}
+    ' "$stage/snapshot" > "$stage/dashboard" &&
+        lemper_exec install -o 0 -g "$tenant_gid" -m 0640 -- "$stage/dashboard" \
+            "$stage/current/tenant/$subject.dashboard.json" || return 1
+    [[ -n "$gid" ]] || return 0
+    jq --argjson uid "$uid" --slurpfile files "$stage/file-authority" '
+        INDEX($files[]; .id) as $checked
+        | {version, subject, uid:$uid,
+           sites:[.grants[] | select(.kind == "site" and (.actions | any(. == "files.list" or . == "files.download")))
+                  | $checked[.id] as $root | {id, generation, dev:$root.dev, ino:$root.ino, actions}]}
+    ' "$stage/snapshot" > "$stage/worker" &&
+        lemper_exec install -o 0 -g "$gid" -m 0640 -- "$stage/worker" "$stage/current/workers/$uid.json"
 }
 
 function lemper_panel_publication_build() {
@@ -149,13 +441,17 @@ function lemper_panel_publication_build() {
     # An empty legacy review runs the shared v1 input validation even with no verified subjects.
     printf '[]\n' > "$stage/empty" &&
         lemper_panel_review_legacy "$enrollment" "$stage/observations" "$stage/empty" > /dev/null || return 1
-    # The complete set of marked site and app roots is needed before authorizing any file action.
-    jq '
-        .resources |= map(select(.kind == "site") | .actions -= ["files.list", "files.download"])
+    lemper_panel_publication_file_authority "$tree" "$stage" || return 1
+    jq --slurpfile files "$stage/file-authority" '
+        INDEX($files[]; .id) as $checked
+        | .resources |= map(if .kind == "site" then
+                              if $checked[.id] then . else .actions -= ["files.list", "files.download"] end
+                            elif .kind == "stack" and .key == "localhost" then .
+                            else empty end)
     ' "$enrollment" > "$stage/enrollments" &&
         jq -r --slurpfile live "$stage/observations" '
             INDEX($live[0].identities[]; .subject) as $current
-            | .subjects[] | select($current[.id] == {subject:.id, login, uid})
+            | .subjects[] | select(($current[.id] | {subject, login, uid}) == {subject:.id, login, uid})
             | [(.role | if . == "hosting" then "tenant" else "admin" end), .id] | @tsv
         ' "$stage/enrollments" > "$stage/subjects" || return 1
     [[ -s "$stage/subjects" ]] || return 0
@@ -163,13 +459,20 @@ function lemper_panel_publication_build() {
         [[ "$tenant_gid" != "$admin_gid" ]] || return 1
     lemper_exec mkdir -m 0711 -- "$stage/current" &&
         lemper_exec install -d -o 0 -g "$tenant_gid" -m 0710 -- "$stage/current/tenant" &&
-        lemper_exec install -d -o 0 -g "$admin_gid" -m 0710 -- "$stage/current/admin" || return 1
+        lemper_exec install -d -o 0 -g "$admin_gid" -m 0710 -- "$stage/current/admin" &&
+        lemper_exec install -d -o 0 -g 0 -m 0711 -- "$stage/current/workers" || return 1
     while IFS=$'\t' read -r role subject; do
         file="$stage/current/$role/$subject.json"
         gid="$tenant_gid"
         [[ "$role" != admin ]] || gid="$admin_gid"
         lemper_panel_inventory "$stage/enrollments" "$stage/observations" "$subject" > "$stage/snapshot" &&
             lemper_exec install -o 0 -g "$gid" -m 0640 -- "$stage/snapshot" "$file" || return 1
+        if [[ "$role" == tenant ]]; then
+            lemper_panel_publication_companions "$stage" "$subject" "$tenant_gid" || return 1
+        else
+            lemper_panel_publication_stack_dashboard "$tree" "$stage" "$enrollment" "$subject" "$admin_gid" ||
+                return 1
+        fi
     done < "$stage/subjects"
     lemper_exec mv -T -- "$stage/current" "$current"
 }

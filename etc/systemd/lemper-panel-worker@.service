@@ -20,6 +20,7 @@ ProtectKernelModules=yes
 ProtectKernelTunables=yes
 ProtectProc=invisible
 ProtectSystem=strict
+BindReadOnlyPaths=-/srv/lemper-panel-files/%i:/run/lemper-panel-files
 InaccessiblePaths=-/etc/lemper -/etc/letsencrypt -/srv -/var/www -/sys/firmware
 RestrictAddressFamilies=AF_UNIX
 RestrictNamespaces=yes

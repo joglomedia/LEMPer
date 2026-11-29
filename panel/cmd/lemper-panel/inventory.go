@@ -16,46 +16,73 @@ const (
 	searchDirectory = 0x200000 | syscall.O_DIRECTORY | syscall.O_NOFOLLOW | syscall.O_CLOEXEC
 )
 
-func enrolled(role server.Role, subject string) bool {
+var errDenied = errors.New("panel access denied")
+
+// Keep the primary inode open while reading companions, then check it is
+// still published. A request racing replacement must discard its result.
+func withCurrentSnapshot(role server.Role, subject string, use func(*inventory.Snapshot) error) error {
 	if !validRoleSubject(role, subject) {
-		return false
+		return errDenied
 	}
-	file, stat, err := openSnapshot(role, subject)
+	file, before, err := openSnapshot(role, subject)
 	if err != nil {
-		return false
+		return errDenied
 	}
 	defer file.Close()
+	snapshot, ok := subjectSnapshot(file, role, subject)
+	if !ok {
+		return errDenied
+	}
+	if use != nil {
+		if err := use(snapshot); err != nil {
+			return err
+		}
+	}
+	check, after, err := openSnapshot(role, subject)
+	if err != nil {
+		return errDenied
+	}
+	check.Close()
+	if before.Dev != after.Dev || before.Ino != after.Ino {
+		return errDenied
+	}
+	return nil
+}
+
+func readCompanion(role server.Role, subject string) ([]byte, error) {
+	file, _, err := openRoleFile(role, subject+".dashboard.json")
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	return readBounded(file, maxInventoryBytes)
+}
+
+func enrolled(role server.Role, subject string) bool {
+	return withCurrentSnapshot(role, subject, nil) == nil
+}
+
+func subjectSnapshot(file io.Reader, role server.Role, subject string) (*inventory.Snapshot, bool) {
+	data, err := readBounded(file, maxInventoryBytes)
+	if err != nil {
+		return nil, false
+	}
+	snapshot, err := inventory.Parse(data)
+	if err != nil {
+		return nil, false
+	}
 	wireRole := "hosting"
 	if role == server.Admin {
 		wireRole = "operator"
 	}
-	if !inventoryLists(file, subject, wireRole) {
-		return false
-	}
-	// Publication replaces the entire current directory. Confirm this snapshot
-	// is still published after parsing it.
-	current, currentStat, err := openSnapshot(role, subject)
-	if err != nil {
-		return false
-	}
-	current.Close()
-	return stat.Dev == currentStat.Dev && stat.Ino == currentStat.Ino
-}
-
-func inventoryLists(file io.Reader, subject, wireRole string) bool {
-	data, err := io.ReadAll(io.LimitReader(file, maxInventoryBytes+1))
-	if err != nil || len(data) > maxInventoryBytes {
-		return false
-	}
-	snapshot, err := inventory.Parse(data)
-	if err != nil {
-		return false
-	}
-	_, _, ok := snapshot.List(subject, wireRole)
-	return ok
+	return snapshot, snapshot.Matches(subject, wireRole)
 }
 
 func openSnapshot(role server.Role, subject string) (*os.File, syscall.Stat_t, error) {
+	return openRoleFile(role, subject+".json")
+}
+
+func openRoleFile(role server.Role, name string) (*os.File, syscall.Stat_t, error) {
 	fd, err := syscall.Open("/", searchDirectory, 0)
 	if err != nil {
 		return nil, syscall.Stat_t{}, err
@@ -86,7 +113,7 @@ func openSnapshot(role server.Role, subject string) (*os.File, syscall.Stat_t, e
 			return nil, syscall.Stat_t{}, errors.New("unexpected inventory directory ownership or mode")
 		}
 	}
-	return openProtectedFile(fd, subject+".json", gid, 0o640)
+	return openProtectedFile(fd, name, gid, 0o640)
 }
 
 func openProtectedFile(dir int, path string, gid, mode uint32) (*os.File, syscall.Stat_t, error) {

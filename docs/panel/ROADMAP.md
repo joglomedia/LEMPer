@@ -35,8 +35,10 @@ which site, mount, mailbox or zone a grant permits and what account deletion or 
 ## 2. Read-only admin and tenant pilot
 
 The signed package provides separate tenant and administrator sign-in pages and socket-activated
-workers. The operator can issue, recover and disable accounts through the CLI. The site, file
-and stack-health views below build on those accounts.
+workers. The operator can issue, recover and disable accounts through the CLI. Hosting users
+can select a site, see its verified runtime and account allowance, and download from an explicitly
+exported root. A named operator with the local stack grant can inspect observed component
+health, managed accounts, sites and ownership gaps at `/stack` on the admin origin.
 [Package installation and acceptance tests](PACKAGING.md) · [Account access](ACCOUNT_ACCESS.md)
 
 | Work | Reviewable result |

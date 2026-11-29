@@ -3,8 +3,13 @@
 A provider uses `lemperctl panel` on the hosting server to issue, recover or disable access. A
 customer signs in at the configured tenant hostname. A named administrator signs in at the
 admin hostname using a password and a time-based one-time password (TOTP). Both sign in with
-their enrolled panel subject ID. Hosting files, site selection and stack controls are scheduled
-for the next dashboard tasks. [Panel backlog](TASKS.md)
+their enrolled panel subject ID. A signed-in customer can open the hosting dashboard, select a site
+and browse its published file grants. A named administrator with the local stack's `health.read`
+grant can choose **Open stack overview** on their account page to inspect components, managed
+hosting accounts and site ownership. The observation time is shown in UTC. An administrator
+with only account access can change their password and sign out.
+[Grant and refresh stack access](PACKAGING.md#give-an-administrator-read-only-stack-access)
+[Read-only file setup](PACKAGING.md#give-a-customer-read-only-file-access) · [Panel backlog](TASKS.md)
 
 ## Issue access
 

@@ -65,7 +65,7 @@ function lemper_panel_verify_release() {
         aarch64) arch=arm64; machine='b7 00' ;;
         *) return 1 ;;
     esac
-    asset="lemper-panel-v0.2.0-linux-$arch"
+    asset="lemper-panel-v0.4.0-linux-$arch"
     lemper_panel_root_file "$public_key" &&
         lemper_exec install -m 0600 -- "$public_key" "$stage/panel-release.pub" || return 1
     for file in "$release/SHA256SUMS" "$release/SHA256SUMS.sig" "$release/$asset"; do
@@ -81,7 +81,7 @@ function lemper_panel_verify_release() {
     digest=$(LC_ALL=C awk -v asset="$asset" '
         NF != 2 || length($1) != 64 || $1 ~ /[^[:xdigit:]]/ {bad=1; next}
         {name=$2; sub(/^\*/, "", name)}
-        name !~ /^lemper-panel-v0\.2\.0-linux-(amd64|arm64)$/ || seen[name]++ {bad=1}
+        name !~ /^lemper-panel-v0\.4\.0-linux-(amd64|arm64)$/ || seen[name]++ {bad=1}
         name == asset {digest=tolower($1)}
         END {if (bad || NR != 2 || !digest) exit 1; print digest}
     ' "$stage/SHA256SUMS") || return 1
@@ -90,7 +90,7 @@ function lemper_panel_verify_release() {
     [[ "$header" == "7f 45 4c 46 02 01 01 "* && "$header" =~ \ 0[23]\ 00\ $machine$ ]] || return 1
     lemper_exec install -m 0755 -- "$stage/$asset" "$candidate" || return 1
     lemper_panel_version "$candidate" > "$stage/version" &&
-        cmp -s "$stage/version" <(printf 'lemper-panel 0.2.0 inventory-v1\n')
+        cmp -s "$stage/version" <(printf 'lemper-panel 0.4.0 inventory-v1\n')
 }
 
 function lemper_panel_account() {

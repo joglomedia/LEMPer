@@ -1,10 +1,10 @@
 # Panel inventory contract v1
 
-**Implemented for offline projection and installed site metadata publication.** Bash projects one
-subject's read-only inventory from two private inputs. The installed publisher rechecks named
-accounts and marked sites before writing role-scoped snapshots. The CLI and web services check a
-subject's current snapshot before issuing or accepting panel credentials. Resource dashboards
-and file serving are planned. [Account access and recovery](ACCOUNT_ACCESS.md)
+Bash projects each subject's read-only inventory from two private inputs. The installed
+publisher verifies named accounts, marked sites and the local stack assignment before writing
+role-scoped snapshots. The CLI and web services check a subject's current snapshot before
+issuing or accepting panel credentials. Both dashboards and the file worker consume companion
+documents from the same publication. [Account access and recovery](ACCOUNT_ACCESS.md)
 [Bash producer](../../lib/services/panel/inventory.sh) · [Publisher](../../lib/services/panel/publication.sh) · [Go consumer](../../panel/internal/inventory/inventory.go) · [Shared fixtures](../../panel/internal/inventory/testdata/expected.json)
 
 ## Where authority comes from
@@ -25,6 +25,7 @@ bindings. Copying IDs from the enrollment file into observations would defeat re
 | Resource | Evidence required for a live collector |
 |---|---|
 | Account and quota | Reconcile the enrolled subject with the managed account incarnation and current Unix login/UID. Report quota availability only after checking the active assignment, UID, filesystem identity and live quota report. A missing or pending quota produces “unavailable”. [Quota implementation](../../lib/services/hosting/plans.sh) |
+| Local stack | Require a verified operator identity, an independent binding for `kind=stack` and `key=localhost`, and an explicit `health.read` grant. The protected installation receipt establishes the local installation. |
 | Site | Verify the marked site record, domain, configured document root, canonical directory and owner. A legacy vhost first needs reviewed adoption. Two sites for the same UID still require separate grants. [Site records](../../lib/runtime/site/state.sh) |
 | App or custom directory | Read the app's own domain/mount, owner and approved root. Independently attest a custom root outside site directories. Withhold file actions on a root that equals or contains another recorded root. At worker startup also validate actual mounts, links and filesystem confinement. [App records](../../lib/runtime/site/apps.sh) |
 | Mailbox and aliases | Bind the current mailbox incarnation to a hosting subject explicitly. Read mailbox addresses and alias-to-target pairs from one committed mail generation. Virtual mailboxes share the service UID. Only aliases currently targeting the granted mailbox appear, including cross-domain aliases. [Mail maps](../../lib/services/mail/store.sh) |
@@ -69,10 +70,14 @@ attestation. A root-owned vhost selector can point directly to the same site's p
 `.ssl-conf` or `.nonssl-conf` file in that directory. A disabled but still registered site can
 appear. Unregistered sites, legacy sites
 without reviewed ownership metadata, unsafe roots and mismatched bindings are skipped. These checks
-authorize `site.read` metadata only. The installed collector omits all file actions pending a
-complete inventory of marked site and app roots, including unenrolled roots, and worker confinement
-checks. Stack health, app, directory, mailbox and zone grants are omitted. Hosting quota is always
-`unavailable` and operator quota is `inapplicable`.
+authorize enrolled site metadata. File actions additionally require a matching per-login export
+and a complete check for overlapping site and application roots, including unenrolled records.
+Conflicting or unverifiable roots withhold file actions. The runtime is displayed only when the
+registered vhost agrees with the marked PHP runtime and pool owner. The publisher reports account
+usage and hard limits only for a verified active quota assignment whose filesystem, UID and live
+limits still agree. Otherwise the UI shows “Unavailable”. Operator quota is `inapplicable`.
+The installed collector publishes hosting sites and the local stack overview. Standalone app,
+directory, mailbox and zone grant collection remain roadmap work.
 
 An invocation revokes the previous tree before rechecking live state. Under the core lock it builds
 the entire replacement privately and renames it into `/run/lemper-panel-inventory/current` in one
@@ -88,6 +93,44 @@ groups are created by panel installation and must resolve to distinct GIDs. Each
 snapshots for its own origin. Each web service binds the session to a subject and checks that
 subject against its own origin's inventory role. The operator invokes the publisher explicitly
 after changes. It reads core state, writes its runtime snapshot store and uses the shared lock.
+
+The tenant's `<subject>.dashboard.json` companion holds its subject, worker login and UID,
+per-site ID, generation, runtime, and nullable account quota. The web service joins it to
+explicit grants in the primary snapshot. The worker reads `current/workers/<uid>.json`,
+root-owned mode `0640` with the hosting account's private primary GID. Shared groups retain
+dashboard metadata and receive no worker manifest or file actions. That manifest binds the subject,
+UID, site ID, generation and actions to decimal device/inode strings. Neither companion includes
+the original filesystem paths. Both use companion version 1. Revoke and republish before
+moving a root, modifying a mount or changing ownership.
+
+### Administrator observations
+
+For a granted operator, `current/admin/<subject>.dashboard.json` contains companion version 1,
+the subject, the local stack ID, the grant generation, `observed_at` in UTC, and three lists.
+The service reads it with the role directory and file protections described above, validates its
+fields and joins it to this publication's explicit local `health.read` grant. The service
+limits each input document to 2 MiB. An oversized or incomplete companion makes the overview
+unavailable. If the publisher replaces the primary snapshot during the read, the service
+discards the result.
+
+| List | Published evidence |
+|---|---|
+| `components` | Unit or component name and observed state. A loaded inactive unit is `stopped`. Systemd can also report `active` or `failed`. A missing unit is `absent`. An inconclusive probe is `unknown`. A detected component without a service can be `installed`. |
+| `accounts` | Managed logins from the names of core account records. The publisher checks their file metadata and live Unix identities. It never needs the passwords in those files. |
+| `sites` | Domains from site records, Nginx registration or lifecycle claims, plus an ownership state and the verified Unix owner when available. |
+
+The overview always includes Nginx, MariaDB, PHP-FPM discovery, Knot, Postfix and Dovecot.
+It also lists detected components from the core registry, including configured Memcached
+instances and the two panel sockets. A host with no local DNS or mail still gets explicit
+`absent` rows for the corresponding units.
+
+A verified enrollment agrees with current identity and ownership evidence. **No panel enrollment**
+means the core resource is observable without a current panel grant. **Unverified** flags
+missing or conflicting evidence for review. The publisher withholds the owner of an unverified
+site. These rows let an administrator find gaps without granting tenants access to those sites.
+The timestamp describes the last publication. Unit state describes systemd's view of the unit
+at that time. DNS resolution, mail delivery and application readiness require their own probes.
+[Operator setup](PACKAGING.md#give-an-administrator-read-only-stack-access)
 
 ## Wire format and decisions
 

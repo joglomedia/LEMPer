@@ -1,0 +1,102 @@
+{{define "hosting"}}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    {{template "head" .Title}}
+</head>
+<body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <div class="container">
+        {{template "brand"}}
+        <main id="main" class="hosting" tabindex="-1">
+            <nav class="hosting-nav" aria-label="Hosting">
+                <a href="/">Account</a>
+                <a href="/sites"{{if eq .Route "/sites"}} aria-current="page"{{end}}>All sites</a>
+            </nav>
+            <h1>{{.Title}}</h1>
+            {{if .Sites}}
+                <nav aria-label="Your sites">
+                    <ul class="site-picker">
+                        {{range .Sites}}
+                            <li><a href="{{.URL}}"{{if .Current}} aria-current="page"{{end}}><bdi>{{.Name}}</bdi></a></li>
+                        {{end}}
+                    </ul>
+                </nav>
+            {{end}}
+            {{if .Error}}
+                <p class="error" role="alert">{{.Error}}</p>
+            {{end}}
+            {{if eq .Route "/sites"}}
+                {{if .Site}}
+                    <div class="hosting-overview">
+                        <section class="card" aria-labelledby="site-name">
+                            <h2 id="site-name"><bdi>{{.Site.Name}}</bdi></h2>
+                            <dl class="facts">
+                                <dt>Runtime</dt>
+                                <dd>{{if .Site.Runtime}}{{.Site.Runtime}}{{else}}Unavailable{{end}}</dd>
+                            </dl>
+                            {{if .BrowseURL}}
+                                <a class="browse-link" href="{{.BrowseURL}}">Browse files</a>
+                            {{else}}
+                                <p>File browsing is unavailable for this site.</p>
+                            {{end}}
+                        </section>
+                        <section class="card" aria-labelledby="quota">
+                            <h2 id="quota">Account quota</h2>
+                            {{if .Quota}}
+                                <dl class="facts">
+                                    <dt>Disk used / hard limit</dt>
+                                    <dd>{{.Quota.DiskUsedKiB}} KiB / {{.Quota.DiskLimitKiB}} KiB</dd>
+                                    <dt>Inodes used / hard limit</dt>
+                                    <dd>{{.Quota.InodesUsed}} / {{.Quota.InodesLimit}}</dd>
+                                </dl>
+                            {{else}}
+                                <p>Unavailable</p>
+                            {{end}}
+                        </section>
+                    </div>
+                {{else if not .Error}}
+                    <p>No sites are enrolled for your account.</p>
+                {{end}}
+            {{else if .Site}}
+                <section class="card" aria-labelledby="site-name">
+                    <h2 id="site-name"><a href="{{.SiteURL}}"><bdi>{{.Site.Name}}</bdi></a></h2>
+                    <nav aria-label="Folder path">
+                        <ol class="breadcrumbs">
+                            {{if .Folder}}
+                                <li><a href="{{.BrowseURL}}">Site root</a></li>
+                                <li><span aria-hidden="true">/</span> <bdi aria-current="page">{{.Folder}}</bdi></li>
+                            {{else}}
+                                <li><span aria-current="page">Site root</span></li>
+                            {{end}}
+                        </ol>
+                        {{if .ParentURL}}<a href="{{.ParentURL}}">Parent folder</a>{{end}}
+                    </nav>
+                    {{if .Truncated}}<p>Only part of this folder is shown.</p>{{end}}
+                    {{if .Entries}}
+                        <table class="files" aria-label="Folder contents">
+                            <thead>
+                                <tr><th scope="col">Name</th><th scope="col">Size</th><th scope="col">Action</th></tr>
+                            </thead>
+                            <tbody>
+                                {{range .Entries}}
+                                    <tr>
+                                        <th scope="row">
+                                            {{if .Dir}}<a href="{{.URL}}"><bdi>{{.Name}}</bdi></a>{{else}}<bdi>{{.Name}}</bdi>{{end}}
+                                        </th>
+                                        <td>{{if not .Dir}}{{.Size}} B{{end}}</td>
+                                        <td>{{if and (not .Dir) .URL}}<a href="{{.URL}}" aria-label="Download {{.Name}}">Download</a>{{end}}</td>
+                                    </tr>
+                                {{end}}
+                            </tbody>
+                        </table>
+                    {{else if not .Error}}
+                        {{if .Truncated}}<p>No entries are available to display.</p>{{else}}<p>This folder is empty.</p>{{end}}
+                    {{end}}
+                </section>
+            {{end}}
+        </main>
+    </div>
+</body>
+</html>
+{{end}}

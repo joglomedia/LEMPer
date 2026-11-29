@@ -1,19 +1,12 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="robots" content="noindex, nofollow">
-    <title>{{.Title}} | LEMPer</title>
-    <link rel="icon" href="/assets/lemper-icon.svg" type="image/svg+xml">
-    <link rel="stylesheet" href="/assets/panel.css">
+    {{template "head" .Title}}
 </head>
 <body>
     <a class="skip-link" href="#main">Skip to content</a>
     <div class="container">
-        <header class="header">
-            <img class="brand" src="/assets/lemper-logo.svg" width="424" height="96" alt="LEMPer">
-        </header>
+        {{template "brand"}}
         <main id="main" tabindex="-1">
             <h1>{{.Title}}</h1>
             <section class="card" aria-labelledby="actions">
@@ -49,6 +42,8 @@
                 {{else if eq .View "/account"}}
                     <h2 id="actions">Your account</h2>
                     <p>Signed in as <strong>{{.Subject}}</strong>.</p>
+                    {{if .Dashboard}}<p><a href="/sites">Open hosting dashboard</a></p>{{end}}
+                    {{if .StackOverview}}<p><a href="/stack">Open stack overview</a></p>{{end}}
                     <p>Changing your password signs you out everywhere.</p>
                     {{template "error" .}}
                     <form method="post" action="/password">
@@ -70,6 +65,19 @@
     </div>
 </body>
 </html>
+{{define "head"}}
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex, nofollow">
+    <title>{{.}} | LEMPer</title>
+    <link rel="icon" href="/assets/lemper-icon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="/assets/panel.css">
+{{end}}
+{{define "brand"}}
+    <header class="header">
+        <img class="brand" src="/assets/lemper-logo.svg" width="424" height="96" alt="LEMPer">
+    </header>
+{{end}}
 {{define "csrf"}}
     <input type="hidden" name="csrf" value="{{.CSRF}}">
 {{end}}
