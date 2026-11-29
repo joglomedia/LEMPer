@@ -79,9 +79,10 @@ app_child='
 @test "actual supported project files satisfy the install contract and permit ownership recording" {
     run bash -c "$app_child"'
         lemper_legacy_site_create() {
-            mkdir -p "$TEST_TMPDIR/project/public"
+            mkdir -p "$TEST_TMPDIR/project/public" "$TEST_TMPDIR/project/vendor"
             printf "<?php // Laravel CLI\n" > "$TEST_TMPDIR/project/artisan"
             printf "<?php // Laravel HTTP entry\n" > "$TEST_TMPDIR/project/public/index.php"
+            printf "<?php // Composer bootstrap\n" > "$TEST_TMPDIR/project/vendor/autoload.php"
             printf "server {\n root %s/project/public;\n}\n" "$TEST_TMPDIR" > "$LEMPER_NGINX_DIR/sites-available/example.test.conf"
         }
         nginx() { :; }
@@ -193,6 +194,10 @@ app_child='
     touch "$TEST_TMPDIR/project/artisan"
     run bash -c "$app_child"'lemper_site_application_check_files laravel "$TEST_TMPDIR/project"'
     [ "$status" -ne 0 ]
+    printf '<?php\n' > "$TEST_TMPDIR/project/artisan"
+    run bash -c "$app_child"'lemper_site_application_check_files laravel "$TEST_TMPDIR/project"'
+    [ "$status" -ne 0 ]
+    [[ "$output" == *vendor/autoload.php* ]]
     run bash -c "$app_child"'lemper_site_application_check_files wordpress "$TEST_TMPDIR/project"'
     [ "$status" -ne 0 ]
 }

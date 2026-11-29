@@ -134,7 +134,8 @@ function lemper_site_inspect() (
     if [[ -s "$vhost" ]]; then
         text=$(cat "$vhost") && content=$(lemper_site_inspect_redact "$vhost") || return 1
         [[ ! "$text" =~ fastcgi_pass[^\;]*php([0-9]+\.[0-9]+)-fpm ]] || php="${BASH_REMATCH[1]}"
-        [[ ! "$text" =~ include[^\;]*vhost/site_([^.]+)\.conf ]] || framework="${BASH_REMATCH[1]}"
+        lemper_load_module services/nginx/vhost || return 1
+        framework=$(lemper_nginx_vhost_type "$vhost") || return 1
         [[ ! "$text" =~ fastcgi_pass[^\;]*fpm\.([a-zA-Z0-9_-]+)\.sock ]] || user="${BASH_REMATCH[1]}"
         nginx=$(jq -nc --arg content "$content"$'\n' --arg php "$php" --arg framework "$framework" --arg user "$user" \
             '{content:$content,php_version:$php,framework:$framework,fpm_user:$user}') || return 1

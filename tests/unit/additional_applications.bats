@@ -33,6 +33,7 @@ setup() { unit_setup; }
 snappymail|the-djmaze/snappymail|v9.2.1|snappymail-9.2.1.tar.gz|9.2.1|-
 mybb|mybb/mybb|mybb_1899|mybb_1899.zip|1.8.99|only:Upload
 nextcloud|nextcloud-releases/server|v99.0.1|nextcloud-99.0.1.tar.bz2|99.0.1|nextcloud
+owncloud|owncloud/core|v11.0.1|owncloud-11.0.1.tar.bz2|11.0.1|owncloud
 CASES
     for app in phplist slim; do
         if [[ "$app" == phplist ]]; then repo=phpList/phplist3; else repo=slimphp/Slim-Skeleton; fi
@@ -45,6 +46,40 @@ CASES
         metadata_exec "$app" "$TEST_TMPDIR/bad"
         [ "$status" -ne 0 ]
     done
+}
+
+@test "ownCloud selects the newest numeric Core 11 tag and verifies its matching stable release" {
+    jq -n '["v11.2.0", "v11.0.1", "v11.10.0", "v11.11.0-rc1", "v10.16.8", "v12.0.0"]
+        | map({ref:("refs/tags/" + .)})' >"$TEST_TMPDIR/refs"
+    metadata_exec owncloud-tag "$TEST_TMPDIR/refs"
+    [ "$status" -eq 0 ]
+    [ "$output" = v11.10.0 ]
+    echo '[{"ref":"refs/tags/v11.11.0-rc1"}]' >"$TEST_TMPDIR/refs"
+    metadata_exec owncloud-tag "$TEST_TMPDIR/refs"
+    [ "$status" -ne 0 ]
+    release_fixture owncloud/core v11.0.1 owncloud-11.0.1.tar.bz2
+    metadata_exec owncloud "$TEST_TMPDIR/metadata" v11.1.0
+    [ "$status" -ne 0 ]
+    jq '.prerelease=true' "$TEST_TMPDIR/metadata" >"$TEST_TMPDIR/rc"
+    metadata_exec owncloud "$TEST_TMPDIR/rc" v11.0.1
+    [ "$status" -ne 0 ]
+    release_fixture owncloud/core v10.16.8 owncloud-10.16.8.tar.bz2
+    metadata_exec owncloud "$TEST_TMPDIR/metadata" v10.16.8
+    [ "$status" -ne 0 ]
+}
+
+@test "ownCloud installation rejects PHP 8.2 before mutation and accepts supported runtimes offline" {
+    run bash -c '
+        . "$REAL_BASE_DIR/lib/core/loader.sh"
+        lemper_load_module runtime/site/commands
+        for php in 8.3 8.4 8.5; do
+            lemper_site_create example.test --type=owncloud --runtime="php@$php" --runtime-user=lemper --install-app --dry-run || exit
+        done
+        lemper_site_create example.test --type=owncloud --runtime=php@8.2 --runtime-user=lemper --install-app
+    '
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"ownCloud Core 11 requires PHP 8.3"* ]]
+    [ ! -e "$LEMPER_OPERATION_LOCK" ]
 }
 
 @test "Nextcloud distribution must match the latest source release and PKP manifest URLs remain constrained" {
@@ -159,8 +194,8 @@ CASES
         done
     '
     [ "$status" -eq 0 ]
-    grep -Fq 'root "/srv/apps/project/public";' "$TEST_TMPDIR/slim.conf"
-    grep -Fq 'root "/srv/apps/project/public_html/lists";' "$TEST_TMPDIR/phplist.conf"
+    grep -Fq 'set $root_path "/srv/apps/project/public";' "$TEST_TMPDIR/slim.conf"
+    grep -Fq 'set $root_path "/srv/apps/project/public_html/lists";' "$TEST_TMPDIR/phplist.conf"
     grep -Fq 'location ^~ /.well-known' "$TEST_TMPDIR/nextcloud.conf"
     grep -Fq 'fastcgi_param PATH_INFO $saved_path_info;' "$TEST_TMPDIR/nextcloud.conf"
     grep -Fq 'try_files $uri $uri/ /index.php?$uri&$args;' "$TEST_TMPDIR/xenforo.conf"

@@ -46,10 +46,8 @@ function extract_vhost_php_version() {
 # Extract the framework name from a vhost config file.
 ##
 function extract_vhost_framework() {
-    local VHOST_FILE=${1}
-    grep -m1 'include.*vhost/site_' "${VHOST_FILE}" 2>/dev/null \
-        | sed -E 's/.*site_([^.]+)\.conf.*/\1/' \
-        | head -1
+    lemper_load_module services/nginx/vhost || return 1
+    lemper_nginx_vhost_type "$1"
 }
 
 ##

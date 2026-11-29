@@ -18,6 +18,12 @@
 # Read metadata as data; download hosts are constrained to official providers.
 function lemper_site_release_metadata() (
     local application="$1" metadata="$2" expected_tag="${3:-}" repository tag version name kind prefix url digest value normalized
+    if [[ "$application" == owncloud-tag ]]; then
+        # Core publishes 10.x maintenance releases alongside stable 11.x releases.
+        jq -er 'map(.ref | strings | select(test("^refs/tags/v11\\.[0-9]+\\.[0-9]+$")) | ltrimstr("refs/tags/"))
+            | max_by(ltrimstr("v") | split(".") | map(tonumber)) // empty' "$metadata"
+        return
+    fi
     if [[ "$application" == ojs ]]; then
         # PKP publishes this fixed relative DTD declaration. Remove it without
         # loading it; all other DTD/entity declarations remain forbidden.
@@ -44,6 +50,7 @@ function lemper_site_release_metadata() (
         snappymail) repository=the-djmaze/snappymail ;;
         nextcloud) repository=nextcloud-releases/server ;;
         nextcloud-tag) repository=nextcloud/server ;;
+        owncloud) repository=owncloud/core ;;
         mybb) repository=mybb/mybb ;;
         phplist) repository=phpList/phplist3 ;;
         slim) repository=slimphp/Slim-Skeleton ;;
@@ -73,6 +80,10 @@ function lemper_site_release_metadata() (
         roundcube) name="roundcubemail-$version-complete.tar.gz" kind=tar prefix="roundcubemail-$version" ;;
         snappymail) name="snappymail-$version.tar.gz" kind=tar prefix=- ;;
         nextcloud) name="nextcloud-$version.tar.bz2" kind=tar prefix=nextcloud ;;
+        owncloud)
+            [[ "$tag" =~ ^v11\.[0-9]+\.[0-9]+$ ]] || return 1
+            name="owncloud-$version.tar.bz2" kind=tar prefix=owncloud
+            ;;
         mybb) name="$tag.zip" kind=zip prefix=only:Upload ;;
     esac
     url="https://github.com/$repository/releases/download/$tag/$name"

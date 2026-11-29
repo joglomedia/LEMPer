@@ -55,7 +55,7 @@ function configure_nginx_files() {
     run cp -fr "${SOURCE_DIR}/etc/nginx/conf.d" /etc/nginx/
     run cp -fr "${SOURCE_DIR}/etc/nginx/includes" /etc/nginx/
     configure_nginx_cache_size "${RESOURCE_PROFILE}" /etc/nginx/includes/fastcgi_cache_path.conf || return 1
-    run cp -fr "${SOURCE_DIR}/etc/nginx/vhost" /etc/nginx/
+    configure_nginx_vhost_files "${SOURCE_DIR}/etc/nginx/vhost" /etc/nginx/vhost || return 1
 
     # Copy custom error pages and index
     [[ ! -d /usr/share/nginx/html ]] && run mkdir -p /usr/share/nginx/html/
@@ -64,6 +64,22 @@ function configure_nginx_files() {
 
     # Let's Encrypt acme challenge directory
     run mkdir -p /usr/share/nginx/html/.well-known/acme-challenge/
+}
+
+# A legacy site can include these files directly. Fill missing files on an
+# existing host without replacing the routing policy of its running sites.
+function configure_nginx_vhost_files() {
+    local source="$1" target="$2" directory file relative
+    for directory in "$target" "$target/apps" "$target/handlers" "$target/mounts"; do
+        [[ ! -L "$directory" ]] || return 1
+        [[ -d "$directory" ]] || run install -d -m 0755 -- "$directory" || return 1
+    done
+    for file in "$source"/{README.md,site.stub,site_*.conf,apps/*.stub,handlers/*.stub,mounts/*.stub}; do
+        relative="${file#"$source"/}"
+        [[ -f "$file" ]] || return 1
+        [[ -e "$target/$relative" || -L "$target/$relative" ]] ||
+            run install -m 0644 -- "$file" "$target/$relative" || return 1
+    done
 }
 
 # Size the shared zone in the freshly installed template. Keep any additional

@@ -28,6 +28,11 @@ sudo lemperctl site enable example.com
 sudo lemperctl site disable example.com
 ```
 
+Site creation renders the shared Nginx server stub with the selected app's
+document root and routing rules. `site update` retains local vhost edits.
+FastCGI caching requires both managed cache hooks in the selected profile.
+See the [Nginx template layout](../etc/nginx/vhost/README.md).
+
 Application installation is opt-in. Available types, release sources, setup
 routes and manual licensed deployments are grouped in
 [application capabilities](APPLICATIONS.md). Laravel root/subpath deployments

@@ -1,0 +1,18 @@
+# ownCloud Server stores configuration and user data alongside its front controllers.
+location ~* ^/(?:build|tests|config|lib|3rdparty|templates|data)(?:/|$) { return 404; }
+location ~* ^/(?:occ|console|autotest|db_|indie|issue) { return 404; }
+include /etc/nginx/includes/rules_restriction.conf;
+location = /.well-known/carddav { return 301 /remote.php/dav/; }
+location = /.well-known/caldav { return 301 /remote.php/dav/; }
+location / { try_files $uri $uri/ /index.php$request_uri; }
+location ~ ^/(?:index|remote|public|cron|status|ocs/v[12]|core/ajax/update)\.php(?:$|/) {
+    fastcgi_split_path_info ^(.+?\.php)(/.*)$;
+    set $saved_path_info $fastcgi_path_info;
+    try_files $fastcgi_script_name =404;
+    include /etc/nginx/fastcgi_params;
+    fastcgi_param PATH_INFO $saved_path_info;
+    include /etc/nginx/includes/fastcgi.conf;
+    fastcgi_pass unix:/run/php/php@PHP@-fpm.@OWNER@.sock;
+}
+location ~* \.(?:php[0-9]*|phtml|phar)(?:/|$) { return 404; }
+include /etc/nginx/includes/rules_staticfiles.conf;

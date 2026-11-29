@@ -187,6 +187,8 @@ command_plugins() {
     ln -s "$permission_fixture/private" "$dir/outside"
     chown -hR www-data:www-data "$dir"
 
+    mkdir -m 0700 "$permission_fixture/admin"
+    cd "$permission_fixture/admin"
     plugin_exec fixpermission "${dir}"
     [ "${status}" -eq 0 ]
     [[ "${output}" == *"Permissions fixed for"* ]]

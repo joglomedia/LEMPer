@@ -92,7 +92,7 @@ for type in mautic roundcube; do
     check "$type-release-private-receipt" test "$(stat -c %a "$project/.lemper-release")" = 600
     check "$type-no-fictional-database" grep -qx 'DATABASE=' "/etc/lemper/sites/$domain.conf"
     if [[ "$type" == roundcube ]]; then
-        check roundcube-public-root grep -Fq "root \"$project/public_html\";" "/etc/nginx/sites-available/$domain.conf"
+        check roundcube-public-root grep -Fq "set \$root_path \"$project/public_html\";" "/etc/nginx/sites-available/$domain.conf"
         check roundcube-installer-css curl --noproxy '*' -fsS -H "Host: $domain" http://127.0.0.1/static.php/installer/styles.css
         route=/installer.php
     else

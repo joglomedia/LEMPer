@@ -198,7 +198,7 @@ release_child='
         lemper_site_release_render mautic example.test "/srv/apps/site with space" lemper 8.3 > "$TEST_TMPDIR/mautic.conf"
     '
     [ "$status" -eq 0 ]
-    grep -Fq 'root "/srv/apps/site with space/public_html";' "$TEST_TMPDIR/roundcube.conf"
+    grep -Fq 'set $root_path "/srv/apps/site with space/public_html";' "$TEST_TMPDIR/roundcube.conf"
     grep -Fq 'location ~ ^/(index|static)\.php(/|$)' "$TEST_TMPDIR/roundcube.conf"
     grep -Fq 'location ~ ^/(index\.php/)?installer(/|$)' "$TEST_TMPDIR/mautic.conf"
     grep -Fq 'fastcgi_param SCRIPT_FILENAME $document_root/index.php;' "$TEST_TMPDIR/mautic.conf"

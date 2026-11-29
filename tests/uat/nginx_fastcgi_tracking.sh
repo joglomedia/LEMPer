@@ -43,9 +43,10 @@ NGINX
 port=$((18000 + BASHPID % 1000))
 backend=$((port + 1000))
 base="http://127.0.0.1:$port"
-# shellcheck source=lib/services/nginx/vhost.sh
-source "$root/lib/services/nginx/vhost.sh"
-DRYRUN=false DOMAIN=cache.test SERVERNAME=cache.test WEBROOT="$work/www" \
+# shellcheck source=lib/core/loader.sh
+source "$root/lib/core/loader.sh"
+lemper_load_module services/nginx/vhost
+LEMPER_NGINX_DIR="$work/nginx" DRYRUN=false DOMAIN=cache.test SERVERNAME=cache.test WEBROOT="$work/www" \
     FRAMEWORK=wordpress USERNAME=fixture PHP_VERSION=8.2 create_vhost_default |
     sed -e '/listen \[::\]:80;/d' -e "s/listen 80;/listen 127.0.0.1:$port;/" \
         -e 's/#include \(.*fastcgi_cache\.conf;\)/include \1/' \

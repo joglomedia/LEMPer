@@ -270,8 +270,8 @@ and nginx keep headroom.
 
 #### 2.3.2 Nginx Configuration Layout
 
-The shipped configuration is split by scope, and every file is copied verbatim
-from `etc/nginx/` to `/etc/nginx/`:
+The Nginx installer uses the files under `etc/nginx/`. The site CLI renders
+managed virtual hosts from the shared server stub and app routing profiles.
 
 | Path | Scope | Contents |
 |---|---|---|
@@ -279,7 +279,8 @@ from `etc/nginx/` to `/etc/nginx/`:
 | `conf.d/` | `http {}` | Optional drop-ins (`mail.conf`) |
 | `cors`, `fastcgi_cache`, `fastcgi_https_map`, `proxy_cache`, `upstream` | `http {}` | Glue maps included by the main config |
 | `includes/` | `server {}` or `location {}` | PHP handlers, monitoring, security, compression, TLS, cache, WAF |
-| `vhost/site_<framework>.conf` | `server {}` | Framework rewrite rules only |
+| `vhost/site.stub` | `server {}` | Common structure for CLI-managed sites |
+| `vhost/apps/<framework>.stub` | `server {}` | Application routing and PHP entry-point policy |
 | `sites-available/` | `server {}` | Full vhosts, including the generated default |
 | `sites-enabled/` | — | Symlinks into `sites-available/` |
 

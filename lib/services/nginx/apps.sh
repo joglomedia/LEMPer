@@ -16,17 +16,11 @@
 # +-------------------------------------------------------------------------+
 
 function lemper_nginx_app_dir() { printf '%s/site-apps/%s\n' "${LEMPER_NGINX_DIR:-/etc/nginx}" "$1"; }
-function lemper_nginx_app_template() {
-    local root
-    root=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../.." && pwd) || return 1
-    printf '%s/etc/nginx/vhost/app_laravel.conf\n' "$root"
-}
 function lemper_nginx_app_render() {
-    local mount="$1" public="$2" socket="$3" template
-    template=$(lemper_nginx_app_template) || return 1
-    # Validated values have no sed replacement or Nginx expression characters.
-    sed -e "s|@MOUNT@|$mount|g" -e "s|@NAME@|${mount#/}|g" \
-        -e "s|@PUBLIC@|$public|g" -e "s|@SOCKET@|$socket|g" "$template"
+    local mount="$1" public="$2" socket="$3" directory
+    lemper_load_module services/nginx/vhost || return 1
+    directory=$(lemper_nginx_vhost_dir) || return 1
+    lemper_nginx_render_stub "$directory/mounts/laravel.stub" MOUNT "$mount" NAME "${mount#/}" PUBLIC "$public" SOCKET "$socket"
 }
 
 # Inspect complete statements and block scope, independent of indentation.
@@ -138,16 +132,28 @@ function lemper_nginx_app_inspect() {
 # Only known LEMPer includes are accepted. Compare their installed contents
 # and known nested dependencies against the shipped templates.
 function lemper_nginx_app_check_include() {
-    local include="$1" root="${LEMPER_NGINX_DIR:-/etc/nginx}" relative template source
+    local include="$1" root="${LEMPER_NGINX_DIR:-/etc/nginx}" relative directory source profile
     [[ "$include" == "$root/"* || "$include" == /etc/nginx/* ]] || return 1
     relative="${include#"$root"/}"
     relative="${relative#/etc/nginx/}"
     [[ "$relative" == fastcgi_params ||
         "$relative" =~ ^includes/(compression_gzip|compression_brotli|fastcgi|monitoring|rules_security|rules_restriction|rules_archives|rules_staticfiles|cache_static|security_headers|ssl|http3)\.conf$ ||
-        "$relative" =~ ^vhost/site_(default|drupal|laravel|phalcon|wordpress|symfony)\.conf$ ]] || return 1
-    template=$(lemper_nginx_app_template) || return 1
-    source="${template%/vhost/app_laravel.conf}/$relative"
+        "$relative" =~ ^vhost/apps/(default|codeigniter|drupal|laravel|phalcon|wordpress|symfony)\.stub$ ||
+        "$relative" =~ ^vhost/site_(default|codeigniter|drupal|laravel|phalcon|wordpress|symfony)\.conf$ ]] || return 1
+    lemper_load_module services/nginx/vhost || return 1
+    directory=$(lemper_nginx_vhost_dir) || return 1
+    source="${directory%/vhost}/$relative"
     [[ -f "$root/$relative" && ! -L "$root/$relative" && -f "$source" ]] || return 1
+    if [[ "$relative" == vhost/site_*.conf ]]; then
+        profile="${relative#vhost/site_}"; profile="${profile%.conf}"
+        if cmp -s "$root/$relative" <(printf 'include /etc/nginx/vhost/apps/%s.stub;\n' "$profile"); then
+            lemper_nginx_app_check_include "$root/vhost/apps/$profile.stub"
+            return $?
+        fi
+        # Older installations contain the original routing directives at this path.
+        cmp -s "$directory/apps/$profile.stub" "$root/$relative" || cmp -s "$source" "$root/$relative"
+        return $?
+    fi
     if ! cmp -s "$source" "$root/$relative"; then
         [[ "$relative" == includes/rules_restriction.conf ]] || return 1
         cmp -s <(sed '/^#include \/etc\/nginx\/includes\/rules_archives.conf;$/s/^#//' "$source") "$root/$relative" ||

@@ -114,3 +114,15 @@ site_exec() {
     run jq -e '.app_metadata["example.test"].app_webroot | startswith("$(touch")' <<<"$output"
     [ "$status" -eq 0 ]
 }
+
+@test "site show identifies inline app stubs and legacy site includes" {
+    local vhost="$TEST_TMPDIR/etc/nginx/sites-available/example.test.conf"
+    printf '# LEMPer site type: slim\nserver {\n    server_name example.test;\n}\n' >"$vhost"
+    site_exec example.test --json
+    [ "$status" -eq 0 ]
+    [ "$(jq -r '.nginx_config.framework' <<<"$output")" = slim ]
+    printf 'server {\n    include /etc/nginx/vhost/site_wordpress.conf;\n}\n' >"$vhost"
+    site_exec example.test --json
+    [ "$status" -eq 0 ]
+    [ "$(jq -r '.nginx_config.framework' <<<"$output")" = wordpress ]
+}

@@ -26,7 +26,7 @@ include /etc/nginx/includes/compression_gzip.conf;
 include /etc/nginx/includes/rules_security.conf;
 include /etc/nginx/includes/rules_restriction.conf;
 include /etc/nginx/includes/rules_staticfiles.conf;
-include /etc/nginx/vhost/site_<framework>.conf;
+include /etc/nginx/vhost/apps/wordpress.stub;
 
 set $php_version "8.5";
 include /etc/nginx/includes/php_handlers.conf;

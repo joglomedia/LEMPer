@@ -461,7 +461,7 @@ refute_grep() {
 }
 
 @test "restriction rules are included before static-file rules" {
-    local gen="${BASE_DIR}/lib/services/nginx/vhost.sh"
+    local gen="${BASE_DIR}/etc/nginx/vhost/handlers/php.stub"
     local restrict_line static_line
     restrict_line=$(grep -n 'rules_restriction.conf' "${gen}" | head -1 | cut -d: -f1)
     static_line=$(grep -n 'rules_staticfiles.conf' "${gen}" | head -1 | cut -d: -f1)
@@ -514,9 +514,9 @@ refute_grep() {
 }
 
 @test "generated PHP locations reject missing scripts and scope FPM status" {
-    local gen="${BASE_DIR}/lib/services/nginx/vhost.sh"
-    # shellcheck disable=SC2016 # generator escapes the literal $uri
-    [ "$(grep -cF 'try_files \$uri =404;' "${gen}")" -ge 4 ]
+    local gen="${BASE_DIR}/etc/nginx/vhost/handlers/php.stub"
+    # shellcheck disable=SC2016 # literal Nginx variable
+    grep -qF 'try_files $uri =404;' "${gen}"
     refute_grep -q 'allow all;' "${gen}"
     refute_grep -qE 'location ~ \\\.php \{' "${gen}"
     grep -qE 'location ~ \^/php-fpm_\(status\|ping\)\$' "${gen}"
@@ -598,8 +598,8 @@ refute_grep() {
 }
 
 @test "generated vhosts enable gzip compression" {
-    local gen="${BASE_DIR}/lib/services/nginx/vhost.sh"
-    [ "$(grep -c '^    include /etc/nginx/includes/compression_gzip.conf;' "${gen}")" -ge 4 ]
+    local gen="${BASE_DIR}/etc/nginx/vhost/site.stub"
+    grep -qF 'include /etc/nginx/includes/compression_gzip.conf;' "${gen}"
     grep -qF 'include /etc/nginx/includes/compression_gzip.conf;' \
         "${BASE_DIR}/etc/nginx/sites-available/default"
 }

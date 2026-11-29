@@ -1,5 +1,82 @@
 # Podman UAT report
 
+## Nginx application profiles on 2026-11-29
+
+The working tree on `fix/nginx-cache-policy` at base `181689b` ran in a
+disposable Ubuntu 24.04 ARM64 container. Sites were created with `lemperctl
+site create` and served through Nginx 1.24.0 and a tenant PHP 8.3.6 FPM Unix
+socket. Applications used MariaDB 10.11.14 or SQLite as appropriate. The
+webmail tests used a local Dovecot mailbox.
+
+**All 22 requested CLI profiles passed across the initial run and the ownCloud
+Core 11 retest.** Sendy and XenForo were excluded. The initial run covered 20
+working web profiles after a PHP-FPM reload and one console application.
+The ownCloud follow-up used a fresh Ubuntu 24.04 ARM64 test environment.
+
+| CLI profile | Application behavior observed |
+|---|---|
+| `default` | An HTTP endpoint returned `LEMPer PHP 8.3.6 fpm-fcgi`. |
+| `wordpress` | Published a post with WP-CLI and read its title and content through the WordPress REST API. |
+| `wordpress-ms` | Created a subsite and fetched its homepage at `/uat/` with the title `UATSubsite`. |
+| `woocommerce` | Created a product and read `E2E Batik` with price `2500` in minor units through the Store API. |
+| `laravel`, `lumen`, `codeigniter`, `symfony` | Dispatched a test controller in each installed framework. Each JSON response contained route value `42` and query value `mobile`. The fresh Symfony project needed a defined route. |
+| `drupal` | Initialized Drupal 11.4.14 with SQLite and fetched the site's login form. |
+| `phalcon`, `phalcon-micro`, `phalcon-modules` | Generated the upstream skeletons and served their Phalcon welcome views. The modules console also ran. |
+| `phalcon-cli` | Ran the generated `./run` as the tenant and received the Phalcon CLI welcome message. The project has no HTTP index. |
+| `slim` | The upstream `/users` route returned five users in JSON. |
+| `mybb` | Completed the installer through HTTP forms with SQLite, then opened the board and the rewritten forum URL `/forum-2.html`. |
+| `snappymail`, `roundcube` | Logged into both webmail clients through Dovecot IMAP. SnappyMail read the seeded message subject and Roundcube rendered the inbox. |
+| `phplist`, `ojs`, `mautic` | Installed the MariaDB schemas and logged into the web interfaces. Reached the phpList dashboard, the OJS Hosted Journals page and the Mautic dashboard. |
+| `nextcloud` | Installed with `occ`, uploaded a file through authenticated WebDAV (201), downloaded it (200) and compared the bytes. |
+| `owncloud` | `lemperctl site create --install-app` selected Core 11.1.0 and verified its published SHA-256. Initialized SQLite with `occ` on PHP 8.3.6. Both `occ status` and HTTP `/status.php` reported installed version 11.1.0. WebDAV required authentication (401), accepted an upload (201) and returned the identical 1,024 bytes (200). PHP 8.2 was rejected before creating a site. |
+
+The initial ownCloud run used the legacy 10.16.0 distribution, which rejects
+PHP 8. The Core 11 installer resolves the highest numeric 11.x tag and verifies
+its matching release. The linked Core 11.0.1 package also passed SQLite
+installation and `occ status` on PHP 8.3.6. The HTTP and WebDAV retest used
+11.1.0. Nginx denied access to the config, data marker and release receipt with
+HTTP 404. The 40 targeted application and Nginx template tests passed.
+
+### Mounts and legacy includes
+
+Added a real Laravel app at `/demo` with `lemperctl site app add`, updated
+its runtime selection and removed the mount. The controller returned the
+expected JSON after add and update. After removal, the old URL returned 404
+and the standalone Laravel site still served the controller. The first request
+immediately after add reached the old Nginx configuration during graceful reload.
+
+| Legacy template | Result |
+|---|---|
+| Moodle | Installed 5.3.1, created a course, logged in through the browser form and opened that course. The theme's slash-argument URL served CSS. Moodle required MariaDB 11.4 or later, so this case used a separate MariaDB 11.4.14 instance. |
+| BoxBilling | The 4.22.1.5 web installer created 63 tables. Its 32-character session columns caused an application error page with HTTP 200 under LEMPer's 48-character session IDs. Widening `session.id` and `cart.session_id` to 128 characters in the **test database** let the client area, admin login and order page render and a cart persist. Unmodified upstream schemas still need this adjustment. |
+| WordPress plugin includes | Compiled Better WP Security, W3 Total Cache and WP Super Cache in real server blocks. Verified the Better WP Security login redirect and form, the WP Super Cache admin redirect with a query string, and WordPress post retrieval through the W3TC and WPSC vhosts. Plugin-specific cache generation was outside this run. |
+
+### Fixes and test limits
+
+The run corrected Composer bootstrap checks and Symfony package selection,
+Phalcon generation into a pre-created site root and console executable modes,
+ownCloud archive extraction and startup checks, and permission normalization
+from a private working directory. Two legacy WordPress includes also needed
+repairs before Nginx could load them. Better WP Security contained an HTTP-only
+`map` inside a server block, and WP Super Cache declared `location /` twice.
+
+CodeIgniter's Composer PSR-3 interfaces conflicted with the optional native
+`php-psr` extension in the fixture. CodeIgniter and the Phalcon 5.9.3 apps
+ran together after disabling that extension. The Phalcon DevTools generator
+used PHP 8.2 for its own dependencies. During a later reload a Laravel PHP-FPM
+worker exited with SIGSEGV and returned 502. Moving aside the test tenant's
+on-disk OPcache and restarting FPM restored service. The subsequent reload and
+application checks passed. The cause of that worker crash remains unconfirmed.
+
+`nginx -t`, Bash syntax and sourced ShellCheck passed for the changed shell
+sources in this run. All 50 targeted Bats cases passed across
+`application_capabilities`, `plugin_conventions`, `nginx_vhost_templates`,
+`application_releases` and `additional_applications`. Outbound email delivery
+was outside the test scope. The fixture had no sendmail transport for Multisite
+notifications.
+
+## Earlier acceptance runs
+
 Current v4 committed-candidate evidence is in [RELEASE_V4.md](RELEASE_V4.md#verified-candidate-9b3963e):
 24/24 CI jobs, 534 Bats tests and exact-archive native AMD64 acceptance on three
 distributions. Selected local protocol checks and pending external targets are

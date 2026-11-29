@@ -142,11 +142,11 @@ for type in snappymail mybb nextcloud ojs slim phplist; do
             check snappymail-css curl --noproxy '*' -fsS -H "Host: $domain" "http://127.0.0.1/snappymail/v/$version/static/css/app.min.css"
             ;;
         slim)
-            check slim-public-root grep -Fq "root \"$project/public\";" "/etc/nginx/sites-available/$domain.conf"
+            check slim-public-root grep -Fq "set \$root_path \"$project/public\";" "/etc/nginx/sites-available/$domain.conf"
             check slim-users-api curl --noproxy '*' -fsS -H "Host: $domain" http://127.0.0.1/users
             ;;
         phplist)
-            check phplist-public-root grep -Fq "root \"$project/public_html/lists\";" "/etc/nginx/sites-available/$domain.conf"
+            check phplist-public-root grep -Fq "set \$root_path \"$project/public_html/lists\";" "/etc/nginx/sites-available/$domain.conf"
             check phplist-css curl --noproxy '*' -fsS -H "Host: $domain" http://127.0.0.1/admin/ui/default/css/all.min.css
             ;;
         mybb) check mybb-installer-css curl --noproxy '*' -fsS -H "Host: $domain" http://127.0.0.1/install/stylesheet.css ;;

@@ -33,16 +33,19 @@ function enable_ssl() {
         if [[ "${ENVIRONMENT}" == prod* ]]; then
             echo "Certbot: Get Let's Encrypt certificate..."
 
-            # Get web root path from vhost config, first.
-            local WEBROOT \
-                && WEBROOT=$(grep -wE "set\ \\\$root_path" "/etc/nginx/sites-available/${DOMAIN}.conf" | awk '{print $3}' | cut -d'"' -f2)
-
             # Certbot get Let's Encrypt SSL.
             if [[ -n $(command -v certbot) ]]; then
                 # Is it wildcard vhost?
                 if grep -qwE "${DOMAIN}\ \*.${DOMAIN}" "/etc/nginx/sites-available/${DOMAIN}.conf"; then
                     request_dns01_certificate "${DOMAIN}" true || return 1
                 else
+                    local WEBROOT
+                    lemper_load_module services/nginx/site || return 1
+                    WEBROOT=$(lemper_nginx_site_webroots "/etc/nginx/sites-available/$DOMAIN.conf") || return 1
+                    [[ -n "$WEBROOT" && "$WEBROOT" != *$'\n'* ]] || {
+                        error "Cannot identify a single document root for $DOMAIN."
+                        return 1
+                    }
                     run certbot certonly --force-renewal --webroot --noninteractive --preferred-challenges http --agree-tos \
                         --webroot-path="${WEBROOT}" -d "${DOMAIN}"
                 fi
@@ -255,10 +258,6 @@ function renew_ssl() {
     if [[ -d "/etc/letsencrypt/live/${DOMAIN}" ]]; then
         if [[ "${ENVIRONMENT}" == prod* ]]; then
             echo "Certbot: Renew Let's Encrypt certificate..."
-
-            # Get web root path from vhost config, first.
-            local WEBROOT \
-                && WEBROOT=$(grep -wE "set\ \\\$root_path" "/etc/nginx/sites-available/${DOMAIN}.conf" | awk '{print $3}' | cut -d'"' -f2)
 
             # Certbot get Let's Encrypt SSL.
             if [[ -n $(command -v certbot) ]]; then

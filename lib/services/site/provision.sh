@@ -284,11 +284,10 @@ function lemper_site_provision() (
                 # Creates Well-Known URIs: RFC 8615.
                 echo "Creating .well-known directory (RFC8615)..."
 
-                if [[ -d "${WEBROOT}/public" ]]; then
-                    run runuser -u "$USERNAME" -- mkdir -p -- "${WEBROOT}/public/.well-known/acme-challenge" || return 1
-                else
-                    run runuser -u "$USERNAME" -- mkdir -p -- "${WEBROOT}/.well-known/acme-challenge" || return 1
-                fi
+                local public mode=site
+                [[ "$INSTALL_APP" != true ]] || mode=package
+                public=$(lemper_nginx_document_root "$requested_type" "$project_root" "$mode") || return 1
+                run runuser -u "$USERNAME" -- mkdir -p -- "$public/.well-known/acme-challenge" || return 1
 
                 # Assign IPv4 to server vhost.
                 if [[ $(validate_ipv4 "${IPv4}") == true ]]; then
@@ -327,14 +326,8 @@ function lemper_site_provision() (
                 if [[ ${ENABLE_FASTCGI_CACHE} == true ]]; then
                     echo "Enable FastCGI cache for ${SERVERNAME}..."
 
-                    if [[ -f /etc/nginx/includes/rules_fastcgi_cache.conf ]]; then
-                        # enable cached directives
-                        sed_inplace "s|#include\ /etc/nginx/includes/rules_fastcgi_cache.conf|include\ /etc/nginx/includes/rules_fastcgi_cache.conf|g" "${VHOST_FILE}"
-                        # enable fastcgi_cache conf
-                        sed_inplace "s|#include\ /etc/nginx/includes/fastcgi_cache.conf|include\ /etc/nginx/includes/fastcgi_cache.conf|g" "${VHOST_FILE}"
-                    else
-                        info "FastCGI cache is not enabled due to no cached version of ${FRAMEWORK^} directive."
-                    fi
+                    lemper_load_module services/nginx/features || return 1
+                    lemper_nginx_configure_fastcgi_cache "$VHOST_FILE" enable || return 1
                 fi
 
                 # Fix document root permission.
@@ -343,6 +336,10 @@ function lemper_site_provision() (
                     lemper_site_release_permissions "$requested_type" "$project_root" "$USERNAME" || return 1
                 else
                     fixpermission "$WEBROOT" "$USERNAME" || return 1
+                    if [[ "$INSTALL_APP" == true && ( "$requested_type" == phalcon-cli || "$requested_type" == phalcon-modules ) &&
+                        -f "$project_root/run" && ! -L "$project_root/run" ]]; then
+                        run runuser -u "$USERNAME" -- chmod u+x -- "$project_root/run" || return 1
+                    fi
                 fi
             else
                 info "New domain ${SERVERNAME} added in dry run mode."

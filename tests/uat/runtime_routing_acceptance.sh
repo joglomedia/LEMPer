@@ -202,7 +202,7 @@ function mount_update_and_remove() {
     nginx -t
 }
 function access_policy_guard() {
-    local framework=/etc/nginx/vhost/site_default.conf parent=/etc/nginx/sites-available/parent-uat.test.conf backup hash
+    local framework=/etc/nginx/vhost/apps/default.stub parent=/etc/nginx/sites-available/parent-uat.test.conf backup hash
     backup=$(mktemp -d)
     cp "$framework" "$backup/framework"
     cp "$parent" "$backup/parent"
