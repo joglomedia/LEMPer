@@ -1,6 +1,6 @@
 # Panel inventory contract v1
 
-Bash projects each subject's read-only inventory from two private inputs. The installed
+Bash projects each subject's inventory from two private inputs. The installed
 publisher verifies named accounts, marked sites and the local stack assignment before writing
 role-scoped snapshots. The CLI and web services check a subject's current snapshot before
 issuing or accepting panel credentials. Both dashboards and the file worker consume companion
@@ -103,7 +103,36 @@ UID, site ID, generation and actions to decimal device/inode strings. Neither co
 the original filesystem paths. Both use companion version 1. Revoke and republish before
 moving a root, modifying a mount or changing ownership.
 
+### Writable site grants
+
+A hosting site can request `files.write` alongside `site.read`, `files.list` and
+`files.download`. All four actions, the independent site binding, the verified read export
+and the verified write workspace are required. The publisher matches the public root by
+device and inode, checks both sibling directories and mount topology against managed roots,
+and validates any assigned hosting quota on that device. A missing write bind leaves a
+separately verified read export usable.
+
+For example, an enrollment resource can contain the following record. Its `root` is always
+the registered public directory. Use the current generation for that site.
+
+```json
+{"id":"site-main","kind":"site","key":"customer.example","root":"/var/www/customer-site/public","owner":"customer-01","generation":4,"actions":["site.read","files.list","files.download","files.write"]}
+```
+
+For a writable site only, the worker's site entry gains `"workspace":{"ino":"1234","private_ino":"1236"}`
+(example inode numbers). Its existing `dev` and `ino` still identify the public root. The
+worker verifies all three identities on the same device and checks the current manifest again
+before committing. Changing generation also retires access to that generation's trash.
+[Provision and revoke write access](PACKAGING.md#give-a-customer-writable-file-access)
+
 ### Administrator observations
+
+The optional top-level `tls_renewals` enrollment list grants individual operators an
+action on an independently enrolled hosting site. Publication writes a separate
+`current/tls/<actor>.json` companion under a root-only directory. It binds the site ID,
+generation, domain, hosting subject, login, UID and root. The gateway compares this evidence
+with the protected enrollment, current bindings and live host when servicing a request.
+[Configure TLS renewal](TLS_RENEWAL.md#grant-access)
 
 For a granted operator, `current/admin/<subject>.dashboard.json` contains companion version 1,
 the subject, the local stack ID, the grant generation, `observed_at` in UTC, and three lists.
@@ -144,7 +173,7 @@ are labels. The consumer resolves by ID.
 | Kind | v1 actions |
 |---|---|
 | stack (operator only) | `health.read` |
-| site | `site.read`, `files.list`, `files.download` |
+| site | `site.read`, `files.list`, `files.download`, `files.write` |
 | app | `app.read`, `files.list`, `files.download` |
 | directory | `files.list`, `files.download` |
 | mailbox | `mailbox.read` |

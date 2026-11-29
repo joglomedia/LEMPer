@@ -97,7 +97,7 @@ func object(data []byte, fields map[string]any) error {
 
 var allowed = map[string][]string{
 	"stack":     {"health.read"},
-	"site":      {"site.read", "files.list", "files.download"},
+	"site":      {"site.read", "files.list", "files.download", "files.write"},
 	"app":       {"app.read", "files.list", "files.download"},
 	"directory": {"files.list", "files.download"},
 	"mailbox":   {"mailbox.read"},
@@ -130,6 +130,10 @@ func (g *Grant) decode(data json.RawMessage) error {
 		if !slices.Contains(allowed[g.Kind], action) {
 			return errors.New("unsupported resource action")
 		}
+	}
+	if slices.Contains(g.Actions, "files.write") && (!slices.Contains(g.Actions, "site.read") ||
+		!slices.Contains(g.Actions, "files.list") || !slices.Contains(g.Actions, "files.download")) {
+		return errors.New("incomplete writable site grant")
 	}
 	if (g.Kind == "mailbox") != (g.Aliases != nil) || !unique(g.Aliases) {
 		return errors.New("invalid mailbox aliases")

@@ -1,9 +1,9 @@
 # LEMPer hosting panel delivery roadmap
 
-**Status — proposed sequence.** The first milestone ends when two tenants can browse their own sites
-on an installed LEMPer host, a named administrator can inspect stack health in the panel, and the
-operator can revoke access from the CLI. Use the priority list to pick up work and see which
-tasks can proceed together. [Priority tasks and dependencies](TASKS.md) ·
+**Pilot status.** Hosting users can browse their own sites and publish files on opted-in
+workspaces. An enrolled administrator can inspect stack health and request renewal of a
+dedicated TLS certificate. The next task adds hosting-account onboarding to the admin panel.
+[Priority tasks and dependencies](TASKS.md) ·
 [Product requirements](PRD.md) · [Architecture](ARCHITECTURE.md) ·
 [Supported platforms](../../README.md#quick-start)
 
@@ -65,9 +65,10 @@ peak memory during concurrent transfers on the `micro` profile to set documented
 
 ## 3. Writable file manager
 
-Add upload, folder creation, rename/move, bounded text editing with conflict handling, and
-quota-accounted trash/restore. Start on opted-in file roots. Extend the read-only tests to check
-real file ownership, permissions and content after each operation.
+Implemented in the 0.5.0 pilot on explicitly enrolled sites. Customers can create folders,
+upload, move or rename files, edit bounded UTF-8 text, and use quota-accounted trash and
+restore. The package tests check the served welcome page, ownership and modes through Nginx.
+[Operator setup](PACKAGING.md#give-a-customer-writable-file-access) · [Customer guide](ACCOUNT_ACCESS.md#manage-site-files)
 
 **Exit criteria.** On a quota-enabled ext4 fixture, exhaust bytes and inodes separately. Interrupt
 an upload, change a file after opening it in the editor, issue two simultaneous saves and revoke a
@@ -78,12 +79,15 @@ resumable transfers. [Quota test environment](../HOSTING.md#scope)
 
 ## 4. Hosting self-service
 
-In parallel with phase 3, pilot the privileged gateway with an operator renewing a single site's
-certificate. Use the same core action for delegated renewal on a tenant-exclusive certificate.
-Add app and runtime management, mailbox and assigned aliases, database and backup status, and
-DNS planning for external providers. Offer a record editor for enrolled Knot zones once the
-adapter can preserve the complete zone and reject stale edits. The hosting-account onboarding and
-service controls in phase 5 can proceed as soon as the gateway pilot passes.
+The 0.6.0 pilot implements the first privileged job. A named administrator reviews and
+renews a dedicated site certificate through the gateway. Installed tests cover duplicate
+requests, CLI contention, a verified replacement and recovery after interruption.
+[Enrollment, audit and recovery](TLS_RENEWAL.md)
+
+Delegating renewal to a hosting user is planned for Task 10. Other open work includes app
+and runtime management, mailboxes and their assigned aliases, database and backup status,
+and DNS planning for external providers. The planned Knot record editor must preserve the
+complete zone and reject stale edits. Task 08 will extend the gateway for hosting-account onboarding.
 [P1 dependencies](TASKS.md#p1--hosting-self-service-and-day-to-day-administration)
 
 **Exit criteria.** Fixtures cover an installed and absent service, a reassigned backup resource and

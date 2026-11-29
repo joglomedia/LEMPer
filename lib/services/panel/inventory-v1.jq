@@ -30,6 +30,10 @@ def positive_generation:
 
 def validate_inputs($en; $obs):
   if $en.version == 1 and $obs.version == 1
+     and ($en | (has("tls_renewals") | not) or
+          (.tls_renewals | type == "array" and distinct_by([.actor,.site])
+           and all(.[]; type == "object" and keys == ["actor","generation","site"]
+                   and (.actor | id) and (.site | id) and (.generation | positive_generation))))
      and ([$en.subjects, $en.resources, $obs.identities, $obs.resources, $obs.aliases] | all(type == "array"))
      and ($en.subjects | distinct_by(.id) and distinct_by(.login) and distinct_by(.uid)
           and all(.[]; (.id | id) and (.login | login) and (.uid | uid) and (.role == "operator" or .role == "hosting")))
@@ -42,9 +46,23 @@ def validate_inputs($en; $obs):
   then . else error("invalid or ambiguous inventory inputs") end;
 
 def permitted($kind):
-  {stack:["health.read"], site:["site.read","files.list","files.download"],
+  {stack:["health.read"], site:["site.read","files.list","files.download","files.write"],
    app:["app.read","files.list","files.download"], directory:["files.list","files.download"],
    mailbox:["mailbox.read"], zone:["zone.read"]}[$kind];
+
+def workspace_inode:
+  type == "string" and test("\\A[1-9][0-9]{0,19}\\z")
+  and (length < 20 or . <= "18446744073709551615");
+
+def writable_site($actions; $obs; $id):
+  (($actions | contains(["site.read","files.list","files.download"]))
+    and (.root | . != "/public" and endswith("/public"))
+    and (.workspace | type == "object" and keys == ["ino","private_ino"]
+         and (.ino | workspace_inode) and (.private_ino | workspace_inode) and .ino != .private_ino))
+  and ((.root | rtrimstr("/public")) as $workspace
+       | all($obs.resources[]; .id == $id or (.root | type != "string")
+           or ((.root == $workspace or (.root | startswith($workspace + "/"))
+                or (.root as $other | $workspace | startswith(($other | rtrimstr("/")) + "/"))) | not)));
 
 def actor($en; $obs; $subject):
   first($en.subjects[] | select(.id == $subject)) as $a
@@ -69,7 +87,9 @@ def grants($en; $obs; $a):
    | .root as $root
    | (if $root != null and any($obs.resources[]; .id != $r.id and (.root | type == "string")
                                and (.root == $root or (.root | startswith($root + "/"))))
-      then $r.actions - ["files.list","files.download"] else $r.actions end) as $actions
+      then $r.actions - ["files.list","files.download","files.write"]
+      elif ($r.actions | index("files.write")) != null and (writable_site($r.actions; $obs; $r.id) | not)
+      then $r.actions - ["files.write"] else $r.actions end) as $actions
    | select($actions | length > 0)
    | {id:$r.id, kind:$r.kind, name:$r.key, generation:$r.generation, actions:$actions}
      + (if $r.kind == "mailbox" then {aliases:[$obs.aliases[] | select(.target == $r.key) | .address] | sort} else {} end)]

@@ -3,6 +3,7 @@
 <html lang="en">
 <head>
     {{template "head" .Title}}
+    {{if .UploadURL}}<script src="/assets/upload-progress.js" defer></script>{{end}}
 </head>
 <body>
     <a class="skip-link" href="#main">Skip to content</a>
@@ -72,9 +73,34 @@
                         </ol>
                         {{if .ParentURL}}<a href="{{.ParentURL}}">Parent folder</a>{{end}}
                     </nav>
+                    {{if .CSRF}}
+                        <p id="upload-complete" class="file-notice" role="status" tabindex="-1">File uploaded.</p>
+                        <p id="mkdir-complete" class="file-notice" role="status">Folder created.</p>
+                        <p id="move-complete" class="file-notice" role="status">Item moved.</p>
+                        <p id="save-complete" class="file-notice" role="status">File saved.</p>
+                        <p id="trash-complete" class="file-notice" role="status">Item moved to Trash.</p>
+                        <a href="{{.TrashURL}}">View Trash</a>
+                        <div class="folder-tools">
+                            <form action="{{.UploadURL}}" method="post" enctype="multipart/form-data" data-upload-form>
+                                <input type="hidden" name="csrf" value="{{.CSRF}}">
+                                <label for="upload-file">Upload a new file</label>
+                                <small id="upload-limit">Up to {{.MaxUploadMiB}} MiB.</small>
+                                <input type="file" id="upload-file" name="file" aria-describedby="upload-limit" required>
+                                <button type="submit">Upload</button>
+                                <progress class="upload-progress" max="100" aria-label="Upload progress" hidden></progress>
+                                <p class="upload-status" role="status"></p>
+                            </form>
+                            <form action="{{.MkdirURL}}" method="post">
+                                <input type="hidden" name="csrf" value="{{.CSRF}}">
+                                <label for="folder-name">New folder name</label>
+                                <input type="text" id="folder-name" name="name" maxlength="255" required>
+                                <button type="submit">Create folder</button>
+                            </form>
+                        </div>
+                    {{end}}
                     {{if .Truncated}}<p>Only part of this folder is shown.</p>{{end}}
                     {{if .Entries}}
-                        <table class="files" aria-label="Folder contents">
+                        <table class="files{{if .CSRF}} files-writable{{end}}" aria-label="Folder contents">
                             <thead>
                                 <tr><th scope="col">Name</th><th scope="col">Size</th><th scope="col">Action</th></tr>
                             </thead>
@@ -85,7 +111,29 @@
                                             {{if .Dir}}<a href="{{.URL}}"><bdi>{{.Name}}</bdi></a>{{else}}<bdi>{{.Name}}</bdi>{{end}}
                                         </th>
                                         <td>{{if not .Dir}}{{.Size}} B{{end}}</td>
-                                        <td>{{if and (not .Dir) .URL}}<a href="{{.URL}}" aria-label="Download {{.Name}}">Download</a>{{end}}</td>
+                                        <td>
+                                            <div class="file-links">
+                                                {{if and (not .Dir) .URL}}<a href="{{.URL}}" aria-label="Download {{.Name}}">Download</a>{{end}}
+                                                {{if .EditURL}}<a href="{{.EditURL}}" aria-label="Edit {{.Name}}">Edit</a>{{end}}
+                                            </div>
+                                            {{if .MoveURL}}
+                                                <details class="file-tools">
+                                                    <summary aria-label="Manage {{.Name}}">Manage</summary>
+                                                    <form action="{{.MoveURL}}" method="post">
+                                                        <input type="hidden" name="csrf" value="{{$.CSRF}}">
+                                                        <label>Destination path
+                                                            <input type="text" name="destination" value="{{.Path}}" maxlength="4095" required>
+                                                        </label>
+                                                        <small>Enter a path from the site root to move or rename this item.</small>
+                                                        <button class="secondary" type="submit">Move or rename</button>
+                                                    </form>
+                                                    <form action="{{.TrashURL}}" method="post">
+                                                        <input type="hidden" name="csrf" value="{{$.CSRF}}">
+                                                        <button class="secondary" type="submit" aria-label="Move {{.Name}} to Trash">Move to Trash</button>
+                                                    </form>
+                                                </details>
+                                            {{end}}
+                                        </td>
                                     </tr>
                                 {{end}}
                             </tbody>

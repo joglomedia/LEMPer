@@ -146,3 +146,26 @@ func TestRejectInvalidSnapshot(t *testing.T) {
 		t.Fatal("accepted trailing document")
 	}
 }
+
+func TestWriteGrantRequiresCompleteSiteAccess(t *testing.T) {
+	wire := string(golden(t)["person-02"])
+	const read = `["site.read","files.list","files.download"]`
+	for _, actions := range []string{
+		`["site.read","files.list","files.download","files.write"]`,
+		`["files.list","files.download","files.write"]`,
+		`["site.read","files.download","files.write"]`,
+		`["site.read","files.list","files.write"]`,
+	} {
+		s, err := Parse([]byte(strings.Replace(wire, read, actions, 1)))
+		if actions == `["site.read","files.list","files.download","files.write"]` {
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, ok := s.Resolve("person-02", "hosting", "res-02", "files.write", 2); !ok {
+				t.Fatal("complete write grant unavailable")
+			}
+		} else if err == nil {
+			t.Errorf("accepted incomplete write grant %s", actions)
+		}
+	}
+}

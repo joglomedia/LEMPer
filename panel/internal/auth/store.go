@@ -17,6 +17,7 @@ import (
 const (
 	inviteLifetime  = 24 * time.Hour
 	sessionLifetime = 12 * time.Hour
+	adminFreshness  = 10 * time.Minute
 	attemptWindow   = 5 * time.Minute
 	attemptLimit    = 10
 )
@@ -367,20 +368,40 @@ SELECT ?, subject, ? FROM accounts WHERE subject = ? AND revision = ? AND state 
 
 // Session resolves a live session to its enrolled subject.
 func (s *Store) Session(session string) (string, error) {
+	subject, _, err := s.liveSession(session)
+	return subject, err
+}
+
+// AdminSession also reports whether the administrator authenticated with MFA
+// within the last ten minutes. Admin sessions are issued only by Login after
+// TOTP verification, and their absolute expiry is never extended.
+func (s *Store) AdminSession(session string) (subject string, fresh bool, err error) {
+	if s.role != "admin" {
+		return "", false, errDenied
+	}
+	subject, remaining, err := s.liveSession(session)
+	if err != nil {
+		return "", false, err
+	}
+	age := sessionLifetime - remaining
+	return subject, age >= 0 && age <= adminFreshness, nil
+}
+
+func (s *Store) liveSession(session string) (subject string, remaining time.Duration, err error) {
 	digest := tokenDigest(session)
 	if digest == nil {
-		return "", errDenied
+		return "", 0, errDenied
 	}
-	var subject string
 	var expires int64
 	if err := s.db.QueryRow(`SELECT s.subject, s.expires FROM sessions AS s JOIN accounts AS a ON a.subject = s.subject
 WHERE s.digest = ? AND a.state = 'active'`, digest).Scan(&subject, &expires); err != nil {
-		return "", authReadError(err)
+		return "", 0, authReadError(err)
 	}
-	if expires <= s.now().Unix() {
-		return "", errDenied
+	remaining = time.Unix(expires, 0).Sub(s.now())
+	if remaining <= 0 {
+		return "", 0, errDenied
 	}
-	return subject, nil
+	return subject, remaining, nil
 }
 
 // ChangePassword requires a live session and the current password. It revokes

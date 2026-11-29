@@ -8,6 +8,7 @@ import (
 
 	"github.com/joglomedia/LEMPer/panel/internal/auth"
 	"github.com/joglomedia/LEMPer/panel/internal/inventory"
+	"github.com/joglomedia/LEMPer/panel/internal/tlsjobs"
 )
 
 //go:embed assets/stack.html
@@ -20,10 +21,15 @@ var ErrAdminUnavailable = errors.New("stack overview unavailable")
 // NewAdminHandler serves the administrator account and its local stack overview.
 // overview must check the current stack health grant for subject on each call.
 func NewAdminHandler(store *auth.Store, enrolled func(string) bool, overview func(string) (*inventory.AdminDashboard, error)) (http.Handler, error) {
+	return NewAdminTLSHandler(store, enrolled, overview, nil)
+}
+
+// NewAdminTLSHandler adds the TLS renewal routes when backend is configured.
+func NewAdminTLSHandler(store *auth.Store, enrolled func(string) bool, overview func(string) (*inventory.AdminDashboard, error), backend tlsjobs.Backend) (http.Handler, error) {
 	if overview == nil {
 		return nil, errors.New("stack overview requires a backend")
 	}
-	return newAccessHandler(Admin, store, enrolled, nil, overview)
+	return newAccessHandler(Admin, store, enrolled, nil, overview, backend)
 }
 
 type stackPage struct {

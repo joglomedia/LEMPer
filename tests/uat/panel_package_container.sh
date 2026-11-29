@@ -17,6 +17,28 @@ base_image="docker.io/library/$base"
 platform="linux/$(podman info --format '{{.Host.Arch}}')"
 selinux_enabled=$(podman info --format '{{.Host.Security.SELinuxEnabled}}')
 run_options=(--cap-add SYS_ADMIN)
+container='' quota_dir='' quota_device=''
+# shellcheck disable=SC2329 # Invoked by the EXIT trap.
+cleanup() {
+    local status=$?
+    trap - EXIT
+    if [[ -n "$container" ]]; then podman rm --force --time 10 "$container" >/dev/null || status=1; fi
+    if [[ -n "$quota_device" ]]; then losetup --detach "$quota_device" || status=1; fi
+    if [[ -n "$quota_dir" ]]; then rm -r -- "$quota_dir" || status=1; fi
+    exit "$status"
+}
+trap 'cleanup' EXIT
+if [[ ${LEMPER_PANEL_UAT_QUOTA:-0} == 1 ]]; then
+    if [[ $(uname -s) != Linux || $EUID != 0 || $(findmnt -no FSTYPE --target /dev/shm) != tmpfs ]]; then
+        printf 'The quota fixture requires rootful Podman on Linux with /dev/shm on tmpfs.\n' >&2
+        exit 2
+    fi
+    quota_dir=$(mktemp -d /dev/shm/lemper-panel-quota.XXXXXXXX)
+    truncate -s 128M "$quota_dir/ext4.img"
+    quota_device=$(losetup --find --show --nooverlap "$quota_dir/ext4.img")
+    [[ "$quota_device" =~ ^/dev/loop[0-9]+$ ]]
+    run_options+=(--device "$quota_device:/dev/lemper-panel-uat-quota:rw")
+fi
 # SELinux labeling on the disposable container blocks systemd from setting up
 # the nested mounts required by the panel units' Protect* directives.
 if [[ "$selinux_enabled" == true ]]; then
@@ -31,7 +53,9 @@ podman build --platform "$platform" --pull="$pull" --layers --build-arg BASE_IMA
 container=$(podman run -d "${run_options[@]}" --systemd=always --cgroupns=private \
     --cpus 2 --memory 2g --tmpfs /run --tmpfs /tmp \
     -v "$root:/source:ro" -v "$artifacts:/artifacts:ro" "$image")
-trap 'podman rm --force --time 10 "$container" >/dev/null' EXIT
+if [[ -n "$quota_device" ]]; then
+    podman exec "$container" test -b /dev/lemper-panel-uat-quota
+fi
 if podman exec "$container" bash /source/tests/uat/panel_package.sh --disposable; then
     exit 0
 fi
@@ -39,6 +63,7 @@ if [[ -n ${3:-} ]]; then
     mkdir -p -- "$3"
     podman cp "$container:/var/log/lemper-panel-uat/." "$3/" || true
     podman exec "$container" journalctl --no-pager -b -u 'lemper-panel@*' -u 'lemper-panel-worker@*' \
+        -u 'lemper-panel-gateway.*' \
         >"$3/panel-journal.log" || true
 fi
 exit 1

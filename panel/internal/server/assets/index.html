@@ -44,6 +44,7 @@
                     <p>Signed in as <strong>{{.Subject}}</strong>.</p>
                     {{if .Dashboard}}<p><a href="/sites">Open hosting dashboard</a></p>{{end}}
                     {{if .StackOverview}}<p><a href="/stack">Open stack overview</a></p>{{end}}
+                    {{if .TLSRenewal}}<p><a href="/tls">Manage TLS certificates</a></p>{{end}}
                     <p>Changing your password signs you out everywhere.</p>
                     {{template "error" .}}
                     <form method="post" action="/password">

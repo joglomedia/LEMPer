@@ -92,3 +92,28 @@ func TestRequestLimits(t *testing.T) {
 		})
 	}
 }
+
+func TestUploadProgressAsset(t *testing.T) {
+	const path = "/assets/upload-progress.js"
+	for _, role := range []Role{Tenant, Admin, Worker} {
+		handler, err := NewHandler(role)
+		if err != nil {
+			t.Fatal(err)
+		}
+		asset := sendAccess(handler, httptest.NewRequest(http.MethodGet, path, nil))
+		if role != Tenant {
+			requireResponse(t, asset, http.StatusNotFound)
+			continue
+		}
+		requireResponse(t, asset, http.StatusOK, "XMLHttpRequest")
+		if asset.Header().Get("Content-Type") != "text/javascript; charset=utf-8" ||
+			asset.Header().Get("X-Content-Type-Options") != "nosniff" {
+			t.Errorf("progress asset headers = %v", asset.Header())
+		}
+		head := sendAccess(handler, httptest.NewRequest(http.MethodHead, path, nil))
+		requireResponse(t, head, http.StatusOK)
+		if head.Body.Len() != 0 || head.Header().Get("Content-Length") != strconv.Itoa(asset.Body.Len()) {
+			t.Errorf("HEAD progress asset = %v, %d bytes", head.Header(), head.Body.Len())
+		}
+	}
+}

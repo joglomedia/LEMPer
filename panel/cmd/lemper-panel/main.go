@@ -11,9 +11,11 @@ import (
 	"github.com/joglomedia/LEMPer/panel/internal/activation"
 	"github.com/joglomedia/LEMPer/panel/internal/fileworker"
 	"github.com/joglomedia/LEMPer/panel/internal/server"
+	"github.com/joglomedia/LEMPer/panel/internal/tlsgateway"
+	"github.com/joglomedia/LEMPer/panel/internal/tlsjobs"
 )
 
-const version = "lemper-panel 0.4.0 inventory-v1"
+const version = "lemper-panel 0.6.0 inventory-v1"
 
 func main() {
 	if err := run(os.Args[1:], os.Stdout); err != nil {
@@ -28,6 +30,13 @@ func run(args []string, stdout io.Writer) error {
 	case len(args) == 1 && args[0] == "version":
 		_, err := fmt.Fprintln(stdout, version)
 		return err
+	case len(args) == 1 && args[0] == "gateway":
+		listener, err := activation.Listener()
+		if err != nil {
+			return err
+		}
+		defer listener.Close()
+		return tlsgateway.Serve(listener)
 	case len(args) == 1 && args[0] == "worker":
 		role = server.Worker
 	case len(args) == 2 && args[0] == "serve" && args[1] == "tenant":
@@ -38,7 +47,7 @@ func run(args []string, stdout io.Writer) error {
 		(args[1] == "issue" || args[1] == "recover" || args[1] == "disable"):
 		return manageAccess(args[1], server.Role(args[2]), args[3])
 	default:
-		return errors.New("usage: lemper-panel {serve tenant|serve admin|worker|version|access {issue|recover|disable} {admin|tenant} SUBJECT}")
+		return errors.New("usage: lemper-panel {serve tenant|serve admin|worker|gateway|version|access {issue|recover|disable} {admin|tenant} SUBJECT}")
 	}
 
 	listener, err := activation.Listener()
@@ -60,7 +69,7 @@ func run(args []string, stdout io.Writer) error {
 		if role == server.Tenant {
 			handler, err = server.NewHostingHandler(store, check, hostingBackend{})
 		} else {
-			handler, err = server.NewAdminHandler(store, check, currentAdmin)
+			handler, err = server.NewAdminTLSHandler(store, check, currentAdmin, tlsjobs.NewClient())
 		}
 	}
 	if err != nil {
@@ -76,9 +85,20 @@ func run(args []string, stdout io.Writer) error {
 	}
 	if role == server.Worker {
 		httpServer.ConnContext = fileworker.ConnContext
+		// Move requests can carry two independently escaped 4095-byte paths.
+		httpServer.MaxHeaderBytes = 32 << 10
 	}
 	if role == server.Tenant || role == server.Worker {
 		httpServer.WriteTimeout = transferTimeout
+		httpServer.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodPost && r.URL.EscapedPath() == "/upload" {
+				if err := http.NewResponseController(w).SetReadDeadline(time.Now().Add(transferTimeout)); err != nil {
+					http.Error(w, "Upload unavailable", http.StatusServiceUnavailable)
+					return
+				}
+			}
+			handler.ServeHTTP(w, r)
+		})
 	}
 	return httpServer.Serve(listener)
 }

@@ -25,6 +25,7 @@ var hostingHTML string
 var ErrHostingUnavailable = errors.New("hosting data unavailable")
 
 // Hosting reads the current inventory and authorizes each operation for subject.
+// Sites includes only sites that currently grant site.read to subject.
 // A HEAD download returns the verified size without reading the file body.
 type Hosting interface {
 	Sites(subject string) ([]Site, *Quota, error)
@@ -36,6 +37,7 @@ type Site struct {
 	ID, Name, Runtime string
 	Generation        int32
 	List, Download    bool
+	Write             bool
 }
 
 type Quota struct {
@@ -58,7 +60,7 @@ func NewHostingHandler(store *auth.Store, enrolled func(string) bool, hosting Ho
 	if hosting == nil {
 		return nil, errors.New("hosting dashboard requires a backend")
 	}
-	return newAccessHandler(Tenant, store, enrolled, hosting, nil)
+	return newAccessHandler(Tenant, store, enrolled, hosting, nil, nil)
 }
 
 const (
@@ -128,19 +130,32 @@ func validFilePath(rel string) bool {
 
 func (h *accessHandler) serveHosting(w http.ResponseWriter, r *http.Request, route string) {
 	setHeaders(w, "'none'")
-	if r.Method != http.MethodGet && r.Method != http.MethodHead {
-		methodNotAllowed(w, "GET, HEAD")
+	read := r.Method == http.MethodGet || r.Method == http.MethodHead
+	post := r.Method == http.MethodPost
+	allow := "GET, HEAD"
+	switch route {
+	case "/trash":
+		allow = "GET, HEAD, POST"
+	case "/upload", "/mkdir", "/move", "/save", "/restore":
+		allow = "POST"
+	}
+	if !(read && allow != "POST" || post && allow != "GET, HEAD") {
+		methodNotAllowed(w, allow)
 		return
 	}
 	target, ok := parseHostingQuery(r.URL.RawQuery, route)
-	if !ok {
+	if !ok || !validActionPath(route, post, target.path) {
 		requestError(w, http.StatusBadRequest)
+		return
+	}
+	if post && !sameOrigin(r) {
+		requestError(w, http.StatusForbidden)
 		return
 	}
 
 	cookies := r.CookiesNamed(h.sessionName)
 	if len(cookies) == 0 {
-		hostingSignIn(w, r, route)
+		hostingSignIn(w, r, route, post)
 		return
 	}
 	attempt, ok := h.reserve(w, r)
@@ -150,7 +165,7 @@ func (h *accessHandler) serveHosting(w http.ResponseWriter, r *http.Request, rou
 	subject, err := h.store.Session(cookieValue(cookies, 256))
 	if err != nil {
 		setCookie(w, h.sessionName, "", -1)
-		hostingSignIn(w, r, route)
+		hostingSignIn(w, r, route, post)
 		return
 	}
 	attempt.succeeded()
@@ -166,11 +181,15 @@ func (h *accessHandler) serveHosting(w http.ResponseWriter, r *http.Request, rou
 		h.serveDownload(w, r, subject, target)
 		return
 	}
+	if fileActionRoute(route) {
+		h.serveFileAction(w, r, route, subject, target)
+		return
+	}
 	h.serveHostingPage(w, r, route, subject, target)
 }
 
-func hostingSignIn(w http.ResponseWriter, r *http.Request, route string) {
-	if route == "/download" {
+func hostingSignIn(w http.ResponseWriter, r *http.Request, route string, post bool) {
+	if route == "/download" || post {
 		requestError(w, http.StatusForbidden)
 		return
 	}
@@ -219,6 +238,9 @@ type hostingPage struct {
 	Folder                        string
 	Entries                       []fileEntry
 	Truncated                     bool
+	UploadURL, MkdirURL, TrashURL string
+	CSRF                          string
+	MaxUploadMiB                  int
 }
 
 type siteLink struct {
@@ -228,12 +250,12 @@ type siteLink struct {
 
 type fileEntry struct {
 	Entry
-	URL string
+	URL, EditURL, MoveURL, TrashURL, Path string
 }
 
 func hostingError(w http.ResponseWriter, route string, status int, message string) {
 	title := "Sites"
-	if route == "/files" {
+	if route != "/sites" {
 		title = "Files"
 	}
 	renderPage(w, status, "hosting", hostingPage{Title: title, Route: route, Error: message})
@@ -305,6 +327,16 @@ func (h *accessHandler) serveFiles(w http.ResponseWriter, r *http.Request, subje
 		renderPage(w, hostingStatus(err), "hosting", data)
 		return
 	}
+	if _, ok := h.writableSite(site); ok {
+		setHeaders(w, "'self'")
+		csp := w.Header().Get("Content-Security-Policy")
+		w.Header().Set("Content-Security-Policy", csp+"; script-src 'self'; connect-src 'self'")
+		data.CSRF = h.actionCSRF(w, r)
+		data.UploadURL = fileURL("/upload", site, rel)
+		data.MkdirURL = fileURL("/mkdir", site, rel)
+		data.TrashURL = fileURL("/trash", site, "")
+		data.MaxUploadMiB = maxUploadMiB
+	}
 	limit := min(len(listing.Entries), maxListingEntries)
 	data.Truncated = listing.Truncated || limit < len(listing.Entries)
 	for _, entry := range listing.Entries[:limit] {
@@ -319,11 +351,18 @@ func (h *accessHandler) serveFiles(w http.ResponseWriter, r *http.Request, subje
 			data.Truncated = true
 			continue
 		}
-		row := fileEntry{Entry: entry}
+		row := fileEntry{Entry: entry, Path: child}
 		if entry.Dir {
 			row.URL = fileURL("/files", site, child)
 		} else if site.Download {
 			row.URL = fileURL("/download", site, child)
+		}
+		if data.CSRF != "" {
+			row.MoveURL = fileURL("/move", site, child)
+			row.TrashURL = fileURL("/trash", site, child)
+			if !entry.Dir && entry.Size <= maxEditorBytes {
+				row.EditURL = fileURL("/edit", site, child)
+			}
 		}
 		data.Entries = append(data.Entries, row)
 	}

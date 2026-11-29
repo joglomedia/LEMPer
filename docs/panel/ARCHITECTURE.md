@@ -48,7 +48,9 @@ or JavaScript tests are needed, pin Bun in development and CI, commit `bun.lock`
 package manifest, use `bun install --frozen-lockfile` and run scripts with Bun. Verify the build
 with Node.js, npm and npx absent. Go can embed a browser-ready vendored asset directly. Each binary
 ships its CSS, JavaScript and copies of the canonical brand assets built from this checkout. The
-panel can run on hosts without the optional Bun component.
+panel can run on hosts without the optional Bun component. The embedded upload progress
+script enhances the native form. From `panel/`, run its dependency-free tests with
+`bun test internal/server/upload_progress.test.js` using Bun 1.4.2, as in CI.
 [Existing LEMPer Bun support](../FEATURES.md#optional-services)
 
 ## Request and ownership boundaries
@@ -69,8 +71,8 @@ flowchart LR
     worker -->|Bound directory| files[Tenant files]
     operator[Named root administrator] -->|Separate HTTPS origin and MFA| admin[Unprivileged admin service]
     admin -->|Checks current health grant and reads overview| inventory
-    admin -.->|Planned operator socket| gateway[Local operation gateway]
-    web -->|Delegated actions socket| gateway
+    admin -->|Administrator Unix socket| gateway[Local operation gateway]
+    web -.->|Future delegated actions| gateway
     gateway -->|Resolve current owner and operation grant| inventory
     gateway -->|Fixed adapter under core lock| cli
 ```
@@ -113,13 +115,26 @@ special files, holds the file descriptor, and rechecks the pathname and publicat
 sending a listing or attachment. The web service streams the download from the Unix socket.
 [Provision the export](PACKAGING.md#give-a-customer-read-only-file-access) · [Inventory publication](INVENTORY_V1.md)
 
-For writes, stream with limits on request size, time and simultaneous uploads. Configure Nginx
-request buffering for the upload route so request bodies stream to the worker. Stage new content and
-trash in private, tenant-owned storage on the target filesystem outside the public webroot. Account
-for both bytes and inodes. Serialize competing panel writes to a target, detect a changed editor
-baseline and replace a completed file atomically. Preserve intended file permissions and clean up
-partial transfers. Treat changes by PHP, SSH and FTP as concurrent external edits when defining save
-semantics. [Quota behavior](../HOSTING.md)
+For an opted-in site, the worker receives a second bind for a root-controlled workspace
+containing the tenant's public tree and private sibling. Each mutation runs on a disposable
+OS thread under a Landlock ruleset for those directories. Nginx streams a tenant upload
+through the tenant service to the worker. The service validates the origin, session, CSRF
+token and grant. It checks session and grant again at multipart completion. The worker
+stages content in a private unnamed file on the target filesystem, with up to four staged
+uploads or saves per worker. The kernel charges staged files and retained trash to the UID.
+
+The worker serializes panel commits, checks the current publication and verifies held paths
+before the filesystem mutation. New uploads and moves require a free name. Text saves
+compare the submitted revision with the file's metadata and contents before atomic replacement.
+Replacement retains the owner, group and ordinary permission bits except group/other write.
+If the hosting UID cannot assign the original group, the save is denied and the original survives.
+An independent PHP, SSH or FTP writer can still change a file between the final comparison
+and rename. Those writers do not participate in the worker's lock.
+
+Trash records bind the original relative path and inode to the subject, site and generation.
+Restore requires a free original pathname. Each scope supports up to 200 trash items. Directory
+moves, trash and restore check up to 4,096 entries and a depth of 64. Changing a grant generation
+retires its trash from the tenant view. [Workspace provisioning](PACKAGING.md#give-a-customer-writable-file-access) · [Quota behavior](../HOSTING.md)
 
 ### Admin and hosting-user service actions
 
@@ -130,20 +145,21 @@ registration under the core lock. The web service needs only the published obser
 alongside the component states and ownership gaps.
 [Administrator observations](INVENTORY_V1.md#administrator-observations)
 
-The first planned privileged action is single-site certificate renewal, followed by account
-provisioning, plan assignment and selected service controls. Require MFA and recent
-authentication for privileged admin changes.
+Single-site certificate renewal is the first privileged action. An administrator reviews a
+certificate at the admin origin and submits a CSRF-protected form within ten minutes of MFA.
+The admin service binds the request to its signed-in actor and sends the opaque site ID,
+generation and reviewed fingerprint to the socket-activated root gateway. Both services
+check the Unix peer identity. The gateway records the request ID and job transitions in a
+root-owned SQLite journal. Its fixed Bash adapter rechecks the site's grant and lifecycle
+bindings under the CLI operation lock before invoking Certbot. A renewal worker takes
+priority over status checks while it verifies the leaf on disk and at the Nginx listener.
+After interruption the gateway compares those observations with the recorded baseline.
+[Authorization, audit and recovery](TLS_RENEWAL.md)
 
-Use a local gateway with separate operator and tenant sockets and check the connecting service
-identity. Bind the actor to the authenticated session on the server. The tenant socket accepts
-only delegated operations. For each job, resolve the opaque target ID, check its current owner,
-operation grant and generation, then pass validated values to a fixed installed Bash adapter using
-a controlled environment. Have the adapter recheck authority under the core lock before mutation.
-Record a job ID and deduplicate retries. On
-interruption, inspect core state before retrying. Use bounded execution, verify the result and
-keep the authoritative audit outside either web service's write access. Return only job status
-authorized for that actor. Private keys, mailbox passwords and raw command output stay out of
-job records. Tenant file writes continue through the per-UID worker.
+Future tenant service actions require a separate gateway socket restricted to the tenant
+service and an explicit delegated grant per operation. Each adapter will recheck ownership,
+grant and generation, and record a verified outcome for the requesting actor. Tenant file
+writes use the existing per-UID worker.
 [Lifecycle and locking](../MODULE_DECOMPOSITION.md#component-contract)
 
 The DNS core publishes a complete unsigned zone while a tenant edits individual record sets.

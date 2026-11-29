@@ -25,6 +25,9 @@ var logoSVG string
 //go:embed assets/lemper-icon.svg
 var iconSVG string
 
+//go:embed assets/upload-progress.js
+var uploadProgressJS string
+
 type response struct {
 	contentType string
 	body        string
@@ -45,6 +48,9 @@ func NewHandler(role Role) (http.Handler, error) {
 		routes["/assets/panel.css"] = response{"text/css; charset=utf-8", panelCSS}
 		routes["/assets/lemper-logo.svg"] = response{"image/svg+xml", logoSVG}
 		routes["/assets/lemper-icon.svg"] = response{"image/svg+xml", iconSVG}
+	}
+	if role == Tenant {
+		routes["/assets/upload-progress.js"] = response{"text/javascript; charset=utf-8", uploadProgressJS}
 	}
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

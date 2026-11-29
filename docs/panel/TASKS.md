@@ -8,9 +8,11 @@ and managing its services. Each numbered item has a result to demonstrate on a d
 
 ## P0 — First installed pilot
 
-Tasks 01–05 are implemented. The pilot includes signed packaging, account access, tenant
-file browsing and the read-only administrator stack overview. **Task 06** (writable files)
-and **Task 07** (audited TLS renewal) can start independently. Tasks 06–17 remain open.
+Tasks 01–07 are implemented. The pilot includes signed packaging, account access, tenant
+file browsing and opt-in writes, the administrator stack overview, and audited administrator
+TLS renewal for an explicitly enrolled site. **Task 08** is next. It covers hosting account
+onboarding, plan changes and offboarding. Tasks 08–17 remain open.
+[Administrator TLS renewal](TLS_RENEWAL.md) ·
 [Inventory v1](INVENTORY_V1.md) · [Install the package](PACKAGING.md) · [Account access and recovery](ACCOUNT_ACCESS.md)
 
 | Task | Depends on | Done when |
@@ -28,14 +30,14 @@ only after both dashboards pass their access checks. [Pilot test matrix](ROADMAP
 
 ## P1 — Hosting self-service and day-to-day administration
 
-Start tasks 06 and 07 after the pilot. The file worker handles customer file writes. Changes to
+The file worker handles customer file writes. Changes to
 LEMPer-managed services go through a separate operation gateway. Each service action is enabled
 only once its own acceptance case passes.
 
 | Task | Depends on | Done when |
 |---|---|---|
 | 06. Ship the writable file manager | 04 | Upload, create a folder, rename, move, edit text and trash/restore work on an opted-in root. A customer replaces the welcome page. A full quota, lost connection, conflicting save or revocation during upload preserves the existing file and cleans up staging. |
-| 07. Pilot audited jobs with one admin TLS renewal | 03, 05 | A named administrator reviews the target and requests renewal for one managed site. A fixed adapter rechecks authority, uses the core lock and verifies the served certificate. A duplicate submission runs once. A concurrent CLI operation respects the same lock. After interruption, reconcile the job against the actual certificate before retrying. Record actor, resource and result outside the web service's write access. |
+| 07. Pilot audited jobs with one admin TLS renewal | 03, 05 | A named administrator reviews the target and requests renewal for one managed site. A fixed adapter rechecks authority, uses the core lock and verifies the served certificate. A duplicate submission runs once. A concurrent CLI operation respects the same lock. After interruption, reconcile the job against the actual certificate before retrying. Record actor, resource and result outside the web service's write access. [Installed renewal checks](../../tests/uat/panel_package_tls.bash) |
 | 08. Let the admin onboard, change and offboard a hosting account | 07 | The admin provisions a non-sudo hosting account, assigns an available disk/inode plan, creates or enrolls its verified site and issues a panel invitation. A failed provisioning step can be resumed. A plan downgrade below usage is rejected. Revoking panel access ends sessions and queued access while retaining files. Show the separate effect of disabling site or mailbox service. |
 | 09. Manage an owned web app | 04, 07 | Show each granted site's app type, document root, mount and runtime. Pilot switching a granted Laravel mount to an installed, permitted FPM pool for the same UID. Verify the app responds and the parent site and sibling mounts still use their original pools. A failed switch restores the previous routing. [Core app operations](../PHP_RUNTIME_LARAVEL.md#laravel-under-an-existing-domain) |
 | 10. Delegate certificate management | 07 | Show hostname coverage, expiry and renewal outcome. An authorized customer can request renewal for a certificate dedicated to their site. A certificate covering another account's names stays operator-managed. Show “not due” separately from a newly served certificate. [Core renewal implementation](../../lib/services/ssl/site.sh) |

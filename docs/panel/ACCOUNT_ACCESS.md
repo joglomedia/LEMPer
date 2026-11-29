@@ -11,6 +11,10 @@ with only account access can change their password and sign out.
 [Grant and refresh stack access](PACKAGING.md#give-an-administrator-read-only-stack-access)
 [Read-only file setup](PACKAGING.md#give-a-customer-read-only-file-access) · [Panel backlog](TASKS.md)
 
+An administrator with a site-specific renewal grant can open **Manage TLS certificates** from
+the account page. The renewal form requires an MFA sign-in within the last ten minutes.
+[Review a certificate and follow its job](TLS_RENEWAL.md#review-and-submit)
+
 ## Issue access
 
 1. Install the signed panel package, configure its two HTTPS origins, then enroll and publish
@@ -35,6 +39,28 @@ with only account access can change their password and sign out.
    invitation, which expires 24 hours after issuance. Subsequent visits use the sign-in form.
    Use a fresh six-digit authenticator code for each administrator sign-in. The authenticator
    uses SHA-1 and a 30-second period, and the server and authenticator need synchronized clocks.
+
+## Manage site files
+
+Open **Hosting dashboard**, select the site, then choose **Browse files**. Write controls
+appear for sites where your operator enabled them. All actions work as ordinary HTML forms.
+
+- **Upload** creates one new file, up to 32 MiB, in the current folder. If the name is in
+  use, choose a different name. **Create folder** also requires a new name.
+- **Edit** opens a UTF-8 text file up to 256 KiB. To publish your welcome page, open
+  `index.html`, edit it, save, then visit your site's URL. Saves use LF line endings.
+  If someone has changed the file, the editor keeps your draft on screen. Open the latest
+  file in a new tab, review the differences and apply your changes there.
+- **Manage** lets you move or rename an entry. Enter a destination relative to the site
+  root, such as `images/banner.jpg`. Its parent folder must exist and the name must be free.
+- **Move to Trash** keeps the item in private storage charged to your hosting account.
+  Open **View Trash** to restore it to its original path. Recreate a missing parent or
+  move an occupied name first. Contact your operator about retained trash if you need quota
+  space or your site's access changed.
+
+Uploads and saves need enough free disk space and inodes to stage the complete new file.
+The worker also limits concurrent transfers. If the browser loses its connection, reopen
+the folder and check the file before retrying. [Operator setup](PACKAGING.md#give-a-customer-writable-file-access)
 
 ## Change a password, sign out or recover
 

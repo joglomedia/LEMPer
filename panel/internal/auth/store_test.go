@@ -257,6 +257,55 @@ func codeAt(secret []byte, now time.Time) string {
 	return string(code[:])
 }
 
+func TestAdminSessionFreshness(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	clock := func() time.Time { return now }
+	dir := t.TempDir()
+	admin := openStore(t, filepath.Join(dir, "admin.db"), "admin", clock)
+	invite, secret := issue(t, admin, false)
+	redeemCode := codeAt(secret, now)
+	requireOK(t, admin.Redeem(testSubject, invite, testPassword, redeemCode))
+	for {
+		now = now.Add(2 * totpPeriod * time.Second)
+		if codeAt(secret, now) != redeemCode {
+			break
+		}
+	}
+	token := login(t, admin, testPassword, codeAt(secret, now))
+	loggedIn := now
+	for _, tc := range []struct {
+		age   time.Duration
+		fresh bool
+	}{
+		{-time.Second, false},
+		{0, true},
+		{10 * time.Minute, true},
+		{10*time.Minute + time.Nanosecond, false},
+		{sessionLifetime - time.Second, false},
+	} {
+		now = loggedIn.Add(tc.age)
+		subject, fresh, err := admin.AdminSession(token)
+		requireOK(t, err)
+		if subject != testSubject || fresh != tc.fresh {
+			t.Errorf("at age %v: subject = %q, fresh = %v", tc.age, subject, fresh)
+		}
+	}
+	now = loggedIn.Add(sessionLifetime)
+	_, _, err := admin.AdminSession(token)
+	requireDenied(t, err)
+	now = loggedIn
+	requireOK(t, admin.Disable(testSubject))
+	_, _, err = admin.AdminSession(token)
+	requireDenied(t, err)
+
+	tenant := openStore(t, filepath.Join(dir, "tenant.db"), "tenant", clock)
+	invite, _ = issue(t, tenant, false)
+	requireOK(t, tenant.Redeem(testSubject, invite, testPassword, ""))
+	token = login(t, tenant, testPassword, "")
+	_, _, err = tenant.AdminSession(token)
+	requireDenied(t, err)
+}
+
 func TestAdminMFAAndRecovery(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
 	clock := func() time.Time { return now }

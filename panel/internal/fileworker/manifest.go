@@ -19,6 +19,11 @@ type siteGrant struct {
 	Generation int32
 	Dev, Ino   uint64
 	Actions    []string
+	Workspace  workspaceGrant
+}
+
+type workspaceGrant struct {
+	Ino, PrivateIno uint64
 }
 
 type manifest struct {
@@ -31,7 +36,7 @@ type manifest struct {
 }
 
 // decodeObject requires each permission field exactly once, by its wire name.
-func decodeObject(data []byte, fields map[string]any) bool {
+func decodeObject(data []byte, fields, optional map[string]any) bool {
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	start, err := decoder.Token()
 	if err != nil || start != json.Delim('{') {
@@ -41,6 +46,10 @@ func decodeObject(data []byte, fields map[string]any) bool {
 		key, err := decoder.Token()
 		name, ok := key.(string)
 		dest, found := fields[name]
+		if !found {
+			dest, found = optional[name]
+			delete(optional, name)
+		}
 		if err != nil || !ok || !found {
 			return false
 		}
@@ -61,7 +70,7 @@ func parseManifest(data []byte) (manifest, bool) {
 	var m manifest
 	var version int
 	var sites []json.RawMessage
-	if !decodeObject(data, map[string]any{"version": &version, "subject": &m.subject, "uid": &m.uid, "sites": &sites}) ||
+	if !decodeObject(data, map[string]any{"version": &version, "subject": &m.subject, "uid": &m.uid, "sites": &sites}, nil) ||
 		version != 1 || !identifier.MatchString(m.subject) || m.uid == 0 || m.uid == ^uint32(0) {
 		return manifest{}, false
 	}
@@ -69,7 +78,9 @@ func parseManifest(data []byte) (manifest, bool) {
 	for _, raw := range sites {
 		var site siteGrant
 		var dev, ino string
-		if !decodeObject(raw, map[string]any{"id": &site.ID, "generation": &site.Generation, "dev": &dev, "ino": &ino, "actions": &site.Actions}) ||
+		var workspace json.RawMessage
+		if !decodeObject(raw, map[string]any{"id": &site.ID, "generation": &site.Generation, "dev": &dev, "ino": &ino, "actions": &site.Actions},
+			map[string]any{"workspace": &workspace}) ||
 			!identifier.MatchString(site.ID) || site.Generation < 1 || len(site.Actions) == 0 {
 			return manifest{}, false
 		}
@@ -81,7 +92,7 @@ func parseManifest(data []byte) (manifest, bool) {
 		}
 		for i, action := range site.Actions {
 			switch action {
-			case "site.read", "files.list", "files.download":
+			case "site.read", "files.list", "files.download", "files.write":
 			default:
 				return manifest{}, false
 			}
@@ -89,9 +100,28 @@ func parseManifest(data []byte) (manifest, bool) {
 				return manifest{}, false
 			}
 		}
+		if slices.Contains(site.Actions, "files.write") {
+			if len(site.Actions) != 4 || !decodeWorkspace(workspace, &site) {
+				return manifest{}, false
+			}
+		} else if workspace != nil {
+			return manifest{}, false
+		}
 		m.sites[site.ID] = site
 	}
 	return m, true
+}
+
+func decodeWorkspace(data []byte, site *siteGrant) bool {
+	var ino, private string
+	if !decodeObject(data, map[string]any{"ino": &ino, "private_ino": &private}, nil) {
+		return false
+	}
+	var inoOK, privateOK bool
+	site.Workspace.Ino, inoOK = decimal(ino, 64)
+	site.Workspace.PrivateIno, privateOK = decimal(private, 64)
+	return inoOK && privateOK && site.Workspace.Ino != 0 && site.Workspace.PrivateIno != 0 &&
+		site.Workspace.Ino != site.Workspace.PrivateIno && site.Workspace.Ino != site.Ino && site.Workspace.PrivateIno != site.Ino
 }
 
 func (m manifest) resolve(query request, workerUID uint32, action string) (siteGrant, bool) {

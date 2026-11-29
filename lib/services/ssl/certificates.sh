@@ -15,6 +15,14 @@
 # | Authors: Edi Septriyanto <me@masedi.net>                                |
 # +-------------------------------------------------------------------------+
 
+# Invoke Certbot's ordinary renewal of an existing named lineage. The caller
+# selects its own execution helper and any restrictions for that context.
+function lemper_ssl_renew_lineage() {
+    local execute="$1" domain="$2"
+    shift 2
+    "$execute" certbot renew --cert-name "$domain" "$@"
+}
+
 # Issuance is staged per domain; shared OpenSSL templates remain immutable.
 function lemper_ssl_directory_safe() {
     local directory="$1" parent

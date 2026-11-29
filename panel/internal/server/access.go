@@ -18,13 +18,14 @@ import (
 
 	"github.com/joglomedia/LEMPer/panel/internal/auth"
 	"github.com/joglomedia/LEMPer/panel/internal/inventory"
+	"github.com/joglomedia/LEMPer/panel/internal/tlsjobs"
 )
 
 //go:embed assets/index.html
 var indexHTML string
 
 var (
-	pages     = template.Must(template.New("index").Parse(indexHTML + hostingHTML + stackHTML))
+	pages     = template.Must(template.New("index").Parse(indexHTML + hostingHTML + fileActionsHTML + stackHTML + tlsHTML))
 	subjectID = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,63}$`)
 )
 
@@ -41,6 +42,7 @@ type accessHandler struct {
 	static      http.Handler
 	hosting     Hosting
 	overview    func(string) (*inventory.AdminDashboard, error)
+	tls         tlsjobs.Backend
 	sessionName string
 	csrfName    string
 	failures    submissionLimiter
@@ -49,10 +51,10 @@ type accessHandler struct {
 // NewAccessHandler serves account access for a web role. enrolled must check
 // the current subject snapshot for that role each time it is called.
 func NewAccessHandler(role Role, store *auth.Store, enrolled func(subject string) bool) (http.Handler, error) {
-	return newAccessHandler(role, store, enrolled, nil, nil)
+	return newAccessHandler(role, store, enrolled, nil, nil, nil)
 }
 
-func newAccessHandler(role Role, store *auth.Store, enrolled func(string) bool, hosting Hosting, overview func(string) (*inventory.AdminDashboard, error)) (http.Handler, error) {
+func newAccessHandler(role Role, store *auth.Store, enrolled func(string) bool, hosting Hosting, overview func(string) (*inventory.AdminDashboard, error), tls tlsjobs.Backend) (http.Handler, error) {
 	var title string
 	switch role {
 	case Tenant:
@@ -72,7 +74,7 @@ func newAccessHandler(role Role, store *auth.Store, enrolled func(string) bool, 
 	prefix := "__Host-lemper-" + string(role)
 	return &accessHandler{
 		role: role, title: title, store: store, enrolled: enrolled, static: static, hosting: hosting,
-		overview: overview, sessionName: prefix + "-session", csrfName: prefix + "-csrf",
+		overview: overview, tls: tls, sessionName: prefix + "-session", csrfName: prefix + "-csrf",
 	}, nil
 }
 
@@ -90,12 +92,16 @@ func (h *accessHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/password", "/logout":
 		post = true
 	default:
-		if h.hosting != nil && (path == "/sites" || path == "/files" || path == "/download") {
+		if h.hosting != nil && (path == "/sites" || path == "/files" || path == "/download" || fileActionRoute(path)) {
 			h.serveHosting(w, r, path)
 			return
 		}
 		if h.overview != nil && path == "/stack" {
 			h.serveStack(w, r)
+			return
+		}
+		if h.role == Admin && h.tls != nil && tlsRoute(path) {
+			h.serveTLS(w, r, path)
 			return
 		}
 		h.static.ServeHTTP(w, r)
@@ -132,6 +138,7 @@ func (h *accessHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 type headResponse struct{ http.ResponseWriter }
 
 func (headResponse) Write(data []byte) (int, error) { return len(data), nil }
+func (w headResponse) Unwrap() http.ResponseWriter  { return w.ResponseWriter }
 
 func sameOrigin(r *http.Request) bool {
 	// The TLS-only Nginx vhost sets Host to its configured public hostname
@@ -184,6 +191,7 @@ type page struct {
 	Failed        bool
 	Dashboard     bool
 	StackOverview bool
+	TLSRenewal    bool
 }
 
 func (h *accessHandler) render(w http.ResponseWriter, r *http.Request, status int, view, subject string, failed bool) {
@@ -194,7 +202,7 @@ func (h *accessHandler) render(w http.ResponseWriter, r *http.Request, status in
 	renderPage(w, status, "index", page{
 		Title: h.title, View: view, Subject: subject, CSRF: token,
 		Admin: h.role == Admin, Failed: failed, Dashboard: h.hosting != nil,
-		StackOverview: h.overview != nil,
+		StackOverview: h.overview != nil, TLSRenewal: h.tls != nil,
 	})
 }
 
@@ -246,6 +254,10 @@ func (h *accessHandler) view(w http.ResponseWriter, r *http.Request, path string
 }
 
 func parseForm(w http.ResponseWriter, r *http.Request, fields []string, optionalOTP bool) (url.Values, int) {
+	return parseBoundedForm(w, r, fields, optionalOTP, false, maxFormBytes)
+}
+
+func parseBoundedForm(w http.ResponseWriter, r *http.Request, fields []string, optionalOTP, strict bool, maxBytes int64) (url.Values, int) {
 	types := r.Header.Values("Content-Type")
 	if len(types) != 1 || len(r.Header.Values("Content-Encoding")) != 0 {
 		return nil, http.StatusUnsupportedMediaType
@@ -255,10 +267,10 @@ func parseForm(w http.ResponseWriter, r *http.Request, fields []string, optional
 		(len(params) > 0 && !(len(params) == 1 && strings.EqualFold(params["charset"], "utf-8"))) {
 		return nil, http.StatusUnsupportedMediaType
 	}
-	if r.ContentLength > maxFormBytes {
+	if r.ContentLength > maxBytes {
 		return nil, http.StatusRequestEntityTooLarge
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, maxFormBytes)
+	r.Body = http.MaxBytesReader(w, r.Body, maxBytes)
 	data, err := io.ReadAll(r.Body)
 	var limit *http.MaxBytesError
 	if errors.As(err, &limit) {
@@ -267,7 +279,15 @@ func parseForm(w http.ResponseWriter, r *http.Request, fields []string, optional
 	if err != nil {
 		return nil, http.StatusBadRequest
 	}
-	form, err := url.ParseQuery(string(data))
+	raw := string(data)
+	if strict {
+		for field := range strings.SplitSeq(raw, "&") {
+			if _, _, ok := strings.Cut(field, "="); !ok {
+				return nil, http.StatusBadRequest
+			}
+		}
+	}
+	form, err := url.ParseQuery(raw)
 	if err != nil {
 		return nil, http.StatusBadRequest
 	}
@@ -284,6 +304,11 @@ func parseForm(w http.ResponseWriter, r *http.Request, fields []string, optional
 		}
 	}
 	return form, 0
+}
+
+func (h *accessHandler) validCSRF(r *http.Request, submitted string) bool {
+	csrf := h.csrfToken(r)
+	return csrf != "" && subtle.ConstantTimeCompare([]byte(csrf), []byte(submitted)) == 1
 }
 
 func (h *accessHandler) submit(w http.ResponseWriter, r *http.Request, path string) {
@@ -309,8 +334,7 @@ func (h *accessHandler) submit(w http.ResponseWriter, r *http.Request, path stri
 		requestError(w, status)
 		return
 	}
-	csrf := h.csrfToken(r)
-	if csrf == "" || subtle.ConstantTimeCompare([]byte(csrf), []byte(form.Get("csrf"))) != 1 {
+	if !h.validCSRF(r, form.Get("csrf")) {
 		requestError(w, http.StatusForbidden)
 		return
 	}

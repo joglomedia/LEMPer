@@ -265,7 +265,8 @@ function renew_ssl() {
                 if grep -qwE "${DOMAIN}\ \*.${DOMAIN}" "/etc/nginx/sites-available/${DOMAIN}.conf"; then
                     request_dns01_certificate "${DOMAIN}" true || return 1
                 else
-                    run certbot renew --cert-name "${DOMAIN}"
+                    lemper_load_module services/ssl/certificates || return 1
+                    lemper_ssl_renew_lineage run "${DOMAIN}"
                 fi
             else
                 fail "Certbot executable binary not found. Install it first!"

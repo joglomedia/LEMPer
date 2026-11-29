@@ -1,4 +1,4 @@
-// Package fileworker serves scoped, read-only file requests over the worker socket.
+// Package fileworker serves scoped file requests over the worker socket.
 package fileworker
 
 import (
@@ -13,6 +13,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"unicode"
 	"unicode/utf8"
 
@@ -54,6 +56,8 @@ func New() (http.Handler, error) {
 type worker struct {
 	health   http.Handler
 	uid, gid uint32
+	commit   sync.Mutex
+	staging  atomic.Int32
 }
 
 type request struct {
@@ -74,6 +78,18 @@ func safeName(name string) bool {
 		strings.IndexFunc(name, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) }) < 0
 }
 
+func validPath(path string) bool {
+	if len(path) > 4095 || strings.Count(path, "/") >= 64 {
+		return false
+	}
+	for name := range strings.SplitSeq(path, "/") {
+		if !safeName(name) {
+			return false
+		}
+	}
+	return true
+}
+
 func parseRequest(raw string, list bool) (request, bool) {
 	if len(raw) > 16<<10 || strings.Count(raw, "&") != 3 {
 		return request{}, false
@@ -90,20 +106,14 @@ func parseRequest(raw string, list bool) (request, bool) {
 	}
 	query := request{subject: values.Get("subject"), site: values.Get("site"), path: values.Get("path")}
 	generation, ok := decimal(values.Get("generation"), 31)
-	if !ok || generation == 0 || !identifier.MatchString(query.subject) || !identifier.MatchString(query.site) ||
-		len(query.path) > 4095 || strings.Count(query.path, "/") >= 64 {
+	if !ok || generation == 0 || !identifier.MatchString(query.subject) || !identifier.MatchString(query.site) {
 		return request{}, false
 	}
 	query.generation = int32(generation)
 	if query.path == "" {
 		return query, list
 	}
-	for name := range strings.SplitSeq(query.path, "/") {
-		if !safeName(name) {
-			return request{}, false
-		}
-	}
-	return query, true
+	return query, validPath(query.path)
 }
 
 func (h *worker) tenantPeer(ctx context.Context) bool {
@@ -116,8 +126,11 @@ func (h *worker) tenantPeer(ctx context.Context) bool {
 }
 
 func (h *worker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	list := r.URL.EscapedPath() == "/list"
-	if !list && r.URL.EscapedPath() != "/download" {
+	endpoint := r.URL.EscapedPath()
+	list := endpoint == "/list"
+	readOnly := list || endpoint == "/download"
+	writeMethod := mutationMethod(endpoint)
+	if !readOnly && writeMethod == "" {
 		h.health.ServeHTTP(w, r)
 		return
 	}
@@ -125,6 +138,10 @@ func (h *worker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	if !h.tenantPeer(r.Context()) {
 		http.Error(w, http.StatusText(http.StatusForbidden), http.StatusForbidden)
+		return
+	}
+	if !readOnly {
+		h.serveWrite(w, r, endpoint, writeMethod)
 		return
 	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {

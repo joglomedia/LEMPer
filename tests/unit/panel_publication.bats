@@ -71,7 +71,8 @@ install_panel_fixture() {
     for file in usr/local/lib/lemper-panel/lemper-panel \
         etc/systemd/system/lemper-panel@.socket etc/systemd/system/lemper-panel@.service \
         etc/systemd/system/lemper-panel-worker@.socket etc/systemd/system/lemper-panel-worker@.service \
-        etc/nginx/conf.d/lemper-panel-tenant.conf etc/nginx/conf.d/lemper-panel-admin.conf; do
+        etc/nginx/conf.d/lemper-panel-tenant.conf etc/nginx/conf.d/lemper-panel-admin.conf \
+        etc/systemd/system/lemper-panel-gateway.socket etc/systemd/system/lemper-panel-gateway.service; do
         mkdir -p "$tree/${file%/*}"
         printf 'Fixture for %s\n' "$file" > "$tree/$file"
         chmod 0644 "$tree/$file"
@@ -117,6 +118,62 @@ use_direct_export() {
     edit_json "$enrollment" --arg path "$webroot" '.resources[0].root = $path'
     # shellcheck disable=SC2016 # The expression expands jq's path argument.
     edit_json "$bindings" --arg path "$webroot" '.resources[0].root = $path'
+}
+
+use_workspace_export() {
+    workspace_source="$tree/workspaces/alice site"
+    write_export="$tree/srv/lemper-panel-write/daemon/site-alice"
+    read_export="$tree/srv/lemper-panel-files/daemon/site-alice"
+    rm -- "$tree/etc/lemper/sites/unlisted.example.conf" "$tree/etc/nginx/sites-available/unlisted.example.conf"
+    mkdir -p "$workspace_source/private" "$write_export"/{public,private} "$read_export"
+    chmod 0700 "$tree/srv/lemper-panel-write" "$tree/srv/lemper-panel-files" "$workspace_source/private"
+    chown daemon "$workspace_source/private"
+    mv -T -- "$webroot" "$workspace_source/public"
+    webroot="$workspace_source/public"
+    record_site alice.example daemon "$webroot"
+    # shellcheck disable=SC2016 # Both expressions expand jq's path argument.
+    edit_json "$enrollment" --arg path "$webroot" '.resources[0] |= (.root = $path | .actions += ["files.write"])'
+    # shellcheck disable=SC2016
+    edit_json "$bindings" --arg path "$webroot" '.resources[0].root = $path'
+    workspace_fsroot=$(lemper_panel_publication_fsroot "$workspace_source")
+    workspace_device=$(command stat -c '%Hd:%Ld' -- "$workspace_source")
+    write_options=rw
+    read_options=ro
+    mounted_fsroot="$workspace_fsroot"
+    write_bound=true
+    extra_mount=''
+    extra_fsroot=''
+    stat() {
+        local path="${*: -1}"
+        case "$path" in
+            "$read_export") path="$webroot" ;;
+            "$write_export"|"$write_export/"*)
+                if [[ "$write_bound" == true ]]; then path="$workspace_source${path#"$write_export"}"; fi ;;
+        esac
+        command stat "${@:1:$#-1}" "$path"
+    }
+    findmnt() {
+        if [[ "$*" == "-rn -o VFS-OPTIONS --mountpoint $read_export" ]]; then
+            printf '%s,relatime\n' "$read_options"
+        elif [[ "$*" == '--json --list -o TARGET,FSROOT,MAJ:MIN,VFS-OPTIONS,FS-OPTIONS' ]]; then
+            command findmnt "$@" | jq --arg write "$write_export" --arg read "$read_export" \
+                --arg vfs "$write_options" --arg fsroot "$mounted_fsroot" --arg device "$workspace_device" \
+                --arg public "$workspace_fsroot/public" --arg extra "$extra_mount" --arg extra_root "$extra_fsroot" '
+                .filesystems += [
+                    {target:$write, fsroot:$fsroot, "maj:min":$device, "vfs-options":$vfs, "fs-options":"rw"},
+                    {target:$read, fsroot:$public, "maj:min":$device, "vfs-options":"ro", "fs-options":"rw"}
+                ] + (if $extra == "" then [] else [{target:$extra, fsroot:$extra_root, "maj:min":$device}] end)
+            '
+        else
+            command findmnt "$@"
+        fi
+    }
+}
+
+expect_read_only_workspace() {
+    jq -e '.grants[0].actions == ["site.read","files.list","files.download"]' "$current/tenant/person-alice.json"
+    jq -e '.sites[0].actions == ["site.read","files.list","files.download"] and (.sites[0] | has("workspace") | not)' \
+        "$current/workers/$alice_uid.json"
 }
 
 record_app() {
@@ -183,6 +240,37 @@ systemctl() {
     [ "$status" -ne 0 ]
     run setpriv --reuid 24002 --regid 24002 --clear-groups cat "$current/tenant/person-alice.json"
     [ "$status" -ne 0 ]
+}
+
+@test "TLS renewal authorization binds a named operator to a current verified hosting site" {
+    local tls="$current/tls/person-ops.json"
+    bind_local_stack
+    lemper_panel_publish_inventory "$tree"
+    jq -e '.targets == []' "$tls"
+    edit_json "$enrollment" '.tls_renewals = [
+        {actor:"person-ops",site:"site-alice",generation:5},
+        {actor:"person-bob",site:"site-alice",generation:5}]'
+    lemper_panel_publish_inventory "$tree"
+    jq -e --arg root "$webroot" --argjson uid "$alice_uid" '
+        . == {version:1, actor:"person-ops", targets:[
+            {site:"site-alice",generation:5,domain:"alice.example",owner:"person-alice",login:"daemon",uid:$uid,root:$root}
+        ]}' "$tls"
+    [ ! -e "$current/tls/person-bob.json" ]
+    [ "$(stat -c '%u:%g:%a' "$current/tls")" = 0:0:700 ]
+    [ "$(stat -c '%u:%g:%a' "$tls")" = 0:0:600 ]
+    run setpriv --reuid 24002 --regid 24002 --clear-groups test -r "$tls"
+    [ "$status" -ne 0 ]
+    edit_json "$enrollment" '(.resources[] | select(.id=="site-alice")).generation += 1'
+    lemper_panel_publish_inventory "$tree"
+    jq -e '.targets == []' "$tls"
+    edit_json "$enrollment" '.tls_renewals[0].generation = 6'
+    edit_json "$bindings" '.resources |= map(select(.id!="site-alice"))'
+    lemper_panel_publish_inventory "$tree"
+    jq -e '.targets == []' "$tls"
+    edit_json "$enrollment" '.tls_renewals += [.tls_renewals[0]]'
+    run lemper_panel_publish_inventory "$tree"
+    [ "$status" -ne 0 ]
+    [ ! -e "$current" ]
 }
 
 @test "only the verified operator with a current localhost health grant receives a stack dashboard" {
@@ -392,7 +480,7 @@ systemctl() {
     child_mount="$webroot-other/nested"
     # shellcheck disable=SC2329 # Invoked by the sourced publisher.
     findmnt() {
-        if [[ "$*" == '--json --list -o TARGET' ]]; then
+        if [[ "$*" == '--json --list -o TARGET,FSROOT,MAJ:MIN,VFS-OPTIONS,FS-OPTIONS' ]]; then
             [[ -n "$child_mount" ]] || return 1
             jq -nc --arg child "$child_mount" '{filesystems:[{target:"/"},{target:$child}]}'
         else
@@ -422,6 +510,120 @@ systemctl() {
     lemper_panel_publish_inventory "$tree"
     jq -e '.grants[0].actions == ["site.read"]' "$snapshot"
     [ ! -e "$worker" ]
+}
+
+@test "writable opt-in pins the workspace and private sibling and revokes with the enrollment" {
+    use_workspace_export
+    local snapshot="$current/tenant/person-alice.json" worker="$current/workers/$alice_uid.json"
+    lemper_panel_publish_inventory "$tree"
+    jq -e '.grants[0].actions == ["site.read","files.list","files.download","files.write"]' "$snapshot"
+    jq -e --arg ino "$(stat -c %i -- "$workspace_source")" --arg private "$(stat -c %i -- "$workspace_source/private")" \
+        --arg public "$(stat -c %i -- "$webroot")" --arg dev "$(stat -c %d -- "$webroot")" --slurpfile inventory "$snapshot" '
+        .sites == [{id:"site-alice",generation:5,dev:$dev,ino:$public,actions:$inventory[0].grants[0].actions,
+                    workspace:{ino:$ino,private_ino:$private}}]
+    ' "$worker"
+
+    edit_json "$enrollment" '.resources[0] |= (.actions -= ["files.write"] | .generation += 1)'
+    lemper_panel_publish_inventory "$tree"
+    expect_read_only_workspace
+    jq -e '.sites[0].generation == 6' "$worker"
+
+    edit_json "$enrollment" '.resources[0].actions += ["files.write"]'
+    edit_json "$bindings" '.resources[0].id = "replacement-site"'
+    lemper_panel_publish_inventory "$tree"
+    jq -e '.grants == []' "$snapshot"
+    jq -e '.sites == []' "$worker"
+}
+
+@test "write publication requires both bound exports and a stable private workspace" {
+    use_workspace_export
+    local snapshot="$current/tenant/person-alice.json" worker="$current/workers/$alice_uid.json"
+    read_options=rw
+    lemper_panel_publish_inventory "$tree"
+    jq -e '.grants[0].actions == ["site.read"]' "$snapshot"
+    jq -e '.sites == []' "$worker"
+
+    read_options=ro
+    write_options=ro
+    lemper_panel_publish_inventory "$tree"
+    expect_read_only_workspace
+    write_options=rw
+    mounted_fsroot="$workspace_fsroot-other"
+    lemper_panel_publish_inventory "$tree"
+    expect_read_only_workspace
+    mounted_fsroot="$workspace_fsroot"
+    write_bound=false
+    lemper_panel_publish_inventory "$tree"
+    expect_read_only_workspace
+    write_bound=true
+
+    chmod 0775 "$workspace_source"
+    lemper_panel_publish_inventory "$tree"
+    expect_read_only_workspace
+    chmod 0755 "$workspace_source"
+    chmod 0750 "$workspace_source/private"
+    lemper_panel_publish_inventory "$tree"
+    expect_read_only_workspace
+}
+
+@test "write publication rejects nested mounts and private exposure through registered roots" {
+    use_workspace_export
+    extra_fsroot="$workspace_fsroot/private"
+    extra_mount="$write_export/private"
+    lemper_panel_publish_inventory "$tree"
+    expect_read_only_workspace
+    extra_mount="$workspace_source/private"
+    lemper_panel_publish_inventory "$tree"
+    expect_read_only_workspace
+
+    local other="$tree/webroots/other"
+    mkdir -p "$other/exposure"
+    record_site other.example bin "$other"
+    extra_mount="$other/exposure"
+    lemper_panel_publish_inventory "$tree"
+    expect_read_only_workspace
+    extra_mount=''
+    lemper_panel_publish_inventory "$tree"
+    jq -e '.sites[0] | has("workspace")' "$current/workers/$alice_uid.json"
+    record_app "$workspace_source/private/application" daemon
+    lemper_panel_publish_inventory "$tree"
+    expect_read_only_workspace
+}
+
+@test "only unassigned accounts or verified quotas on the workspace device may opt in" {
+    use_workspace_export
+    local hosting="$tree/etc/lemper/hosting" account="$tree/etc/lemper/accounts/daemon.conf"
+    local assignment="$hosting/assignments/daemon.conf" worker="$current/workers/$alice_uid.json"
+    local quota_uuid=582bf17f-2e23-4f87-af1c-46f9e4136467 quota_report='101 17 100 200 10 20'
+    (
+        umask 077
+        mkdir -p "${account%/*}" "$hosting/assignments" "$hosting/plans"
+        : > "$account"
+        printf '100 200 10 20\n' > "$hosting/plans/starter.conf"
+        printf '1 starter %s %s %s 0 0 0 0 0 0 0 0 100 200 10 20 active\n' \
+            "$alice_uid" "$tree" "$quota_uuid" > "$assignment"
+    )
+    # shellcheck disable=SC2329 # The sourced publisher calls these quota stubs.
+    lemper_hosting_user() { [[ "$1" == daemon ]] && printf '%s\n' "$alice_uid"; }
+    # shellcheck disable=SC2329
+    lemper_quota_mount() { printf '%s\n' "$quota_uuid"; }
+    # shellcheck disable=SC2329
+    lemper_quota_read() { printf '%s\n' "$quota_report"; }
+    lemper_panel_publish_inventory "$tree"
+    jq -e '.sites[0] | has("workspace")' "$worker"
+    sed -i 's/active$/pending/' "$assignment"
+    lemper_panel_publish_inventory "$tree"
+    expect_read_only_workspace
+    sed -i -e 's/pending$/active/' -e "s|$tree|/dev|" "$assignment"
+    lemper_panel_publish_inventory "$tree"
+    expect_read_only_workspace
+    printf 'invalid\n' > "$assignment"
+    lemper_panel_publish_inventory "$tree"
+    expect_read_only_workspace
+    rm -- "$assignment"
+    ln -s -- "$assignment.missing" "$assignment"
+    lemper_panel_publish_inventory "$tree"
+    expect_read_only_workspace
 }
 
 @test "publisher uses live quota usage and hard limits only for the matching active managed plan" {

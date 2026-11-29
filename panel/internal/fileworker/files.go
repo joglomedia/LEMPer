@@ -35,21 +35,26 @@ func openDescriptor(dir int, name string, flags int, stayOnMount bool) (int, uni
 }
 
 func sameMount(first, second int) bool {
-	var a, b unix.Statx_t
+	a, aOK := mountID(first)
+	b, bOK := mountID(second)
+	return aOK && bOK && a == b
+}
+
+func differentMount(first, second int) bool {
+	a, aOK := mountID(first)
+	b, bOK := mountID(second)
+	return aOK && bOK && a != b
+}
+
+func mountID(fd int) (uint64, bool) {
+	var stat unix.Statx_t
 	const flags = unix.AT_EMPTY_PATH | unix.AT_SYMLINK_NOFOLLOW
-	if unix.Statx(first, "", flags, unix.STATX_MNT_ID, &a) == nil &&
-		unix.Statx(second, "", flags, unix.STATX_MNT_ID, &b) == nil &&
-		a.Mask&b.Mask&unix.STATX_MNT_ID != 0 && a.Mnt_id != 0 && b.Mnt_id != 0 {
-		return a.Mnt_id == b.Mnt_id
+	if unix.Statx(fd, "", flags, unix.STATX_MNT_ID, &stat) == nil && stat.Mask&unix.STATX_MNT_ID != 0 && stat.Mnt_id != 0 {
+		return stat.Mnt_id, true
 	}
 	// Some syscall translators report a supported statx field but return
 	// zero. The kernel also publishes the mount ID for the same held fd.
-	firstID, ok := procMountID(first)
-	if !ok {
-		return false
-	}
-	secondID, ok := procMountID(second)
-	return ok && firstID == secondID
+	return procMountID(fd)
 }
 
 func procMountID(fd int) (uint64, bool) {

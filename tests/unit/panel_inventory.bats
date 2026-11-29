@@ -71,6 +71,42 @@ setup() {
     jq -e '.grants[] | select(.id == "res-02") | .actions == ["site.read"]' <<< "$output"
 }
 
+@test "write projection requires a complete site grant and current workspace evidence" {
+    local approved="$BATS_TEST_TMPDIR/write-enrollment.json" live="$BATS_TEST_TMPDIR/write-observations.json" action
+    jq '.resources[1] |= (.root += "/public" | .actions += ["files.write"])' "$enrollment" > "$approved"
+    jq '.resources[1] |= (.root += "/public" | .workspace = {ino:"9223372036854775809",private_ino:"42"})' \
+        "$observed" > "$live"
+    run lemper_panel_inventory "$approved" "$live" person-02
+    [ "$status" -eq 0 ]
+    jq -e '.grants[] | select(.id == "res-02") | keys == ["actions","generation","id","kind","name"]
+        and .actions == ["site.read","files.list","files.download","files.write"]' <<< "$output"
+
+    for action in site.read files.list files.download; do
+        # shellcheck disable=SC2016 # The expression expands jq's action argument.
+        jq --arg action "$action" '.resources[1].actions -= [$action]' "$approved" > "$changed"
+        run lemper_panel_inventory "$changed" "$live" person-02
+        [ "$status" -eq 0 ]
+        jq -e '.grants[] | select(.id == "res-02") | (.actions | index("files.write")) == null' <<< "$output"
+    done
+
+    local change
+    for change in 'del(.resources[1].workspace)' '.resources[1].workspace.private_ino = "0"' \
+        '.resources[1].workspace.ino = "18446744073709551616"' \
+        '.resources[1].workspace.private_ino = .resources[1].workspace.ino' \
+        '.resources[3].root = (.resources[1].root | rtrimstr("/public") + "/private")'; do
+        jq "$change" "$live" > "$changed"
+        run lemper_panel_inventory "$approved" "$changed" person-02
+        [ "$status" -eq 0 ]
+        jq -e '.grants[] | select(.id == "res-02") | .actions == ["site.read","files.list","files.download"]' <<< "$output"
+    done
+}
+
+@test "non-site grants cannot opt in to file writes" {
+    jq '(.resources[] | select(.kind == "app")).actions += ["files.write"]' "$enrollment" > "$changed"
+    run lemper_panel_inventory "$changed" "$observed" person-03
+    [ "$status" -ne 0 ]
+}
+
 @test "cross-domain aliases follow their current target even when site ownership stays the same" {
     jq '.aliases[0].target = "admin@alice.example"' "$observed" > "$changed"
     run lemper_panel_inventory "$enrollment" "$changed" person-03

@@ -91,13 +91,19 @@ panel_account_issue() {
     panel_account_deny_issue invite "$tenant_subject"
 }
 
-panel_account_request() {
-    local host="$1" browser="$2" path="$3" jar="$work/$2.cookies"
-    shift 3
-    if ! account_status=$(curl "${curl_args[@]}" --resolve "$host:443:127.0.0.1" \
+panel_browser_request() {
+    local host="$1" browser="$2" path="$3" response="$4" jar="$work/$2.cookies"
+    shift 4
+    curl "${curl_args[@]}" --resolve "$host:443:127.0.0.1" \
         --cacert "/etc/letsencrypt/live/$host/fullchain.pem" --cookie "$jar" --cookie-jar "$jar" \
-        --dump-header "$work/account.headers" --output "$work/account.html" --write-out '%{http_code}' \
-        "$@" "https://$host$path" 2>/dev/null); then
+        --dump-header "$response.headers" --output "$response.html" --write-out '%{http_code}' \
+        "$@" "https://$host$path"
+}
+
+panel_account_request() {
+    local host="$1" browser="$2" path="$3"
+    shift 3
+    if ! account_status=$(panel_browser_request "$host" "$browser" "$path" "$work/account" "$@" 2>/dev/null); then
         printf 'HTTPS account request failed for %s%s.\n' "$host" "$path" >&2
         return 1
     fi

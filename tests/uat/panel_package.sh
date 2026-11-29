@@ -50,7 +50,7 @@ worker_socket="/run/lemper-panel-workers/$fixture_user.sock"
 tenant_socket=/run/lemper-panel/tenant.sock
 admin_socket=/run/lemper-panel/admin.sock
 arch=$(dpkg --print-architecture)
-panel_version=0.4.0
+panel_version=0.6.0
 artifact="lemper-panel-v$panel_version-linux-$arch"
 curl_args=(--noproxy '*' --silent --show-error --max-time 10)
 
@@ -153,20 +153,22 @@ site_survives() {
 panel_absent() {
     local active units leftover state
     [[ ! -e "$binary" && ! -L "$binary" && ! -e /etc/lemper/installed/panel ]]
-    for state in "$tenant_socket" "$admin_socket" "$worker_socket" "$second_worker_socket"; do
+    for state in "$tenant_socket" "$admin_socket" "$worker_socket" "$second_worker_socket" "$tls_gateway_socket"; do
         [[ ! -e "$state" && ! -L "$state" ]]
     done
-    units=$(systemctl list-unit-files --no-legend --no-pager 'lemper-panel@*' 'lemper-panel-worker@*' 2>&1) ||
+    units=$(systemctl list-unit-files --no-legend --no-pager \
+        'lemper-panel@*' 'lemper-panel-worker@*' 'lemper-panel-gateway.*' 2>&1) ||
         [[ $? == 1 && -z "$units" ]]
     [[ -z "$units" ]]
     leftover=$(find /etc/systemd/system /run/systemd/system \
-        \( -name 'lemper-panel@*' -o -name 'lemper-panel-worker@*' \) -print -quit)
+        \( -name 'lemper-panel@*' -o -name 'lemper-panel-worker@*' -o -name 'lemper-panel-gateway.*' \) -print -quit)
     [[ -z "$leftover" ]]
     active=$(systemctl list-units --no-legend --no-pager --plain --state=active,activating \
-        'lemper-panel@*' 'lemper-panel-worker@*')
+        'lemper-panel@*' 'lemper-panel-worker@*' 'lemper-panel-gateway.*')
     [[ -z "$active" ]]
     nginx -T >"$work/nginx.conf" 2>&1
-    if grep -F -e "$tenant_host" -e "$admin_host" -e "$tenant_socket" -e "$admin_socket" "$work/nginx.conf"; then
+    if grep -F -e "$tenant_host" -e "$admin_host" -e "$tenant_socket" -e "$admin_socket" -e "$tls_gateway_socket" \
+        "$work/nginx.conf"; then
         return 1
     fi
     site_survives
@@ -271,12 +273,16 @@ runtime_tools_absent() {
 . /source/tests/uat/panel_package_accounts.bash
 # shellcheck source=tests/uat/panel_package_files.bash
 . /source/tests/uat/panel_package_files.bash
+# shellcheck source=tests/uat/panel_package_write.bash
+. /source/tests/uat/panel_package_write.bash
 # shellcheck source=tests/uat/panel_package_admin.bash
 . /source/tests/uat/panel_package_admin.bash
+# shellcheck source=tests/uat/panel_package_tls.bash
+. /source/tests/uat/panel_package_tls.bash
 
 check runtime-without-go-or-bun runtime_tools_absent
 check apt-update apt-get update -qq
-check nginx-prerequisite apt-get install -y -qq --no-install-recommends nginx openssl
+check package-uat-prerequisites apt-get install -y -qq --no-install-recommends nginx openssl sqlite3
 check cli-bootstrap bootstrap_cli
 check fixture-setup seed_fixtures
 check optional-panel-disabled panel_unprovisioned
@@ -303,6 +309,20 @@ check operator-stack-origin-and-legacy-path-isolation panel_admin_isolation
 check second-hosting-account-and-file-grants panel_file_accounts
 check authenticated-site-dashboard-and-read-only-files panel_file_routes
 check worker-export-isolation panel_file_sandbox
+check read-only-admin-cannot-renew-tls panel_tls_readonly
+check publish-dedicated-tls-target-and-verify-review panel_tls_fixtures
+check tls-not-due-and-stale-review panel_tls_not_due
+check tls-operation-lock-deduplication-and-served-replacement panel_tls_replace
+check tls-gateway-outage-and-reconciliation panel_tls_reconcile
+check tls-revocation-and-durable-root-audit panel_tls_revoke
+check remove-tls-renewal-fixture panel_tls_cleanup
+check operator-writable-workspace-opt-in panel_write_fixtures
+check writable-browser-files-and-read-only-siblings panel_write_routes
+check stale-revoked-and-disconnected-uploads panel_write_interrupted
+if [[ -b "$panel_write_quota_device" ]]; then
+    check ext4-kernel-byte-and-inode-quota-enforcement panel_write_quotas
+fi
+check remove-writable-workspace-fixture panel_write_cleanup
 check file-access-reassignment-revokes-live-session-grants panel_file_reassign
 check stack-health-revocation-keeps-account-sessions panel_admin_revoke
 check accounts-survive-role-service-restarts panel_account_restart
@@ -312,6 +332,7 @@ check unpublished-subject-loses-access panel_account_unpublish
 check disable-invalidates-session-and-invitation panel_account_disable
 check remove-panel lemperctl stack remove panel --yes
 check routes-units-removed-and-site-preserved removed_origins
+check root-audit-preserved-after-removal sha256sum --strict --check "$work/tls-audit.sha256"
 check remove-test-export-mounts panel_file_cleanup
 check runtime-still-without-go-or-bun runtime_tools_absent
 printf 'Panel package acceptance passed on %s %s (%s).\n' "$ID" "$VERSION_ID" "$arch"

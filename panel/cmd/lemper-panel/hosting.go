@@ -4,19 +4,24 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"time"
 
+	"github.com/joglomedia/LEMPer/panel/internal/fileops"
 	"github.com/joglomedia/LEMPer/panel/internal/inventory"
 	"github.com/joglomedia/LEMPer/panel/internal/server"
 )
 
 const transferTimeout = 5 * time.Minute
+
+var revisionID = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
 type hostingBackend struct{}
 
@@ -75,29 +80,61 @@ func (hostingBackend) Sites(subject string) ([]server.Site, *server.Quota, error
 		if !ok || details.Generation != grant.Generation {
 			continue
 		}
+		list, download := slices.Contains(grant.Actions, "files.list"), slices.Contains(grant.Actions, "files.download")
 		sites = append(sites, server.Site{ID: grant.ID, Name: grant.Name, Runtime: details.Runtime,
-			Generation: grant.Generation, List: slices.Contains(grant.Actions, "files.list"),
-			Download: slices.Contains(grant.Actions, "files.download")})
+			Generation: grant.Generation, List: list, Download: download,
+			Write: list && download && slices.Contains(grant.Actions, "files.write")})
 	}
 	return sites, quota, nil
 }
 
-func workerResponse(ctx context.Context, method, subject, site string, generation int32, path, operation string) (*http.Response, error) {
+func workerResponse(ctx context.Context, method, subject, site string, generation int32, change fileops.Change, body io.Reader) (*http.Response, error) {
+	action := "files.write"
+	expectedStatus := http.StatusNoContent
+	switch change.Operation {
+	case "list", "download":
+		action = "files." + change.Operation
+		expectedStatus = http.StatusOK
+	case "edit", "trash-list":
+		expectedStatus = http.StatusOK
+	case "upload", "mkdir", "move", "save", "trash", "restore":
+		if method != http.MethodPost {
+			return nil, fileops.ErrInvalid
+		}
+	default:
+		return nil, fileops.ErrInvalid
+	}
+	if expectedStatus == http.StatusOK && method != http.MethodHead && method != http.MethodGet {
+		return nil, fileops.ErrInvalid
+	}
 	view, err := currentHosting(subject)
 	if err != nil {
 		return nil, err
 	}
-	grant, ok := view.snapshot.Resolve(subject, "hosting", site, "files."+operation, generation)
+	grant, ok := view.snapshot.Resolve(subject, "hosting", site, action, generation)
 	if !ok || grant.Kind != "site" || view.dashboard.Sites[site].Generation != generation {
+		return nil, errDenied
+	}
+	if action == "files.write" && (!slices.Contains(grant.Actions, "site.read") ||
+		!slices.Contains(grant.Actions, "files.list") || !slices.Contains(grant.Actions, "files.download")) {
 		return nil, errDenied
 	}
 	// The login is supplied by the protected publisher. Never dial a path or
 	// forward cookies, Host or other headers supplied by the browser.
 	socket := "/run/lemper-panel-workers/" + view.dashboard.Login + ".sock"
-	query := url.Values{"subject": {subject}, "site": {site}, "generation": {strconv.FormatInt(int64(generation), 10)}, "path": {path}}
-	req, err := http.NewRequestWithContext(ctx, method, "http://worker/"+operation+"?"+query.Encode(), nil)
+	query := url.Values{"subject": {subject}, "site": {site}, "generation": {strconv.FormatInt(int64(generation), 10)}, "path": {change.Path}}
+	req, err := http.NewRequestWithContext(ctx, method, "http://worker/"+change.Operation+"?"+query.Encode(), body)
 	if err != nil {
 		return nil, errDenied
+	}
+	if change.Destination != "" {
+		req.Header.Set("X-Lemper-Destination", url.QueryEscape(change.Destination))
+	}
+	if change.Revision != "" {
+		req.Header.Set("X-Lemper-Revision", change.Revision)
+	}
+	if change.Item != "" {
+		req.Header.Set("X-Lemper-Item", change.Item)
 	}
 	dialer := net.Dialer{Timeout: 3 * time.Second}
 	client := http.Client{Timeout: transferTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
@@ -107,35 +144,65 @@ func workerResponse(ctx context.Context, method, subject, site string, generatio
 			}}}
 	res, err := client.Do(req)
 	if err != nil {
+		// An interrupted multipart reader must abort the worker upload. Preserve a
+		// validation error from that reader without relaying transport diagnostics.
+		for _, known := range []error{fileops.ErrInvalid, fileops.ErrTooLarge, errDenied} {
+			if errors.Is(err, known) {
+				return nil, known
+			}
+		}
 		return nil, server.ErrHostingUnavailable
 	}
-	if res.StatusCode != http.StatusOK {
+	if res.StatusCode != expectedStatus {
 		res.Body.Close()
-		if res.StatusCode >= 500 {
-			return nil, server.ErrHostingUnavailable
-		}
-		return nil, errDenied
+		return nil, workerStatusError(res.StatusCode)
 	}
 	return res, nil
 }
 
+func workerStatusError(status int) error {
+	switch status {
+	case http.StatusBadRequest, http.StatusUnprocessableEntity:
+		return fileops.ErrInvalid
+	case http.StatusForbidden, http.StatusNotFound:
+		return errDenied
+	case http.StatusConflict:
+		return fileops.ErrConflict
+	case http.StatusRequestEntityTooLarge:
+		return fileops.ErrTooLarge
+	case http.StatusTooManyRequests:
+		return fileops.ErrBusy
+	case http.StatusInsufficientStorage:
+		return fileops.ErrQuota
+	default:
+		return server.ErrHostingUnavailable
+	}
+}
+
 func (hostingBackend) Files(ctx context.Context, subject, site string, generation int32, path string) (server.Listing, error) {
-	res, err := workerResponse(ctx, http.MethodGet, subject, site, generation, path, "list")
+	res, err := workerResponse(ctx, http.MethodGet, subject, site, generation, fileops.Change{Operation: "list", Path: path}, nil)
 	if err != nil {
 		return server.Listing{}, err
 	}
 	defer res.Body.Close()
-	data, err := readBounded(res.Body, 2<<20)
 	var listing server.Listing
-	if err != nil || !json.Valid(data) {
-		return server.Listing{}, server.ErrHostingUnavailable
-	}
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.DisallowUnknownFields()
-	if dec.Decode(&listing) != nil || listing.Entries == nil {
+	if decodeWorkerJSON(res.Body, 2<<20, &listing) != nil || listing.Entries == nil {
 		return server.Listing{}, server.ErrHostingUnavailable
 	}
 	return listing, nil
+}
+
+func decodeWorkerJSON(r io.Reader, limit int64, dest any) error {
+	data, err := readBounded(r, limit)
+	if err != nil || !json.Valid(data) {
+		return server.ErrHostingUnavailable
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if dec.Decode(dest) != nil {
+		return server.ErrHostingUnavailable
+	}
+	return nil
 }
 
 func (hostingBackend) Download(ctx context.Context, subject, site string, generation int32, path string, head bool) (io.ReadCloser, int64, error) {
@@ -143,7 +210,7 @@ func (hostingBackend) Download(ctx context.Context, subject, site string, genera
 	if head {
 		method = http.MethodHead
 	}
-	res, err := workerResponse(ctx, method, subject, site, generation, path, "download")
+	res, err := workerResponse(ctx, method, subject, site, generation, fileops.Change{Operation: "download", Path: path}, nil)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -152,4 +219,42 @@ func (hostingBackend) Download(ctx context.Context, subject, site string, genera
 		return nil, 0, server.ErrHostingUnavailable
 	}
 	return res.Body, res.ContentLength, nil
+}
+
+func (hostingBackend) Edit(ctx context.Context, subject, site string, generation int32, path string) (fileops.Editor, error) {
+	res, err := workerResponse(ctx, http.MethodGet, subject, site, generation, fileops.Change{Operation: "edit", Path: path}, nil)
+	if err != nil {
+		return fileops.Editor{}, err
+	}
+	defer res.Body.Close()
+	var editor fileops.Editor
+	// JSON can escape a single character as six bytes.
+	if decodeWorkerJSON(res.Body, 6*fileops.MaxEditBytes+256, &editor) != nil ||
+		len(editor.Text) > fileops.MaxEditBytes || !revisionID.MatchString(editor.Revision) {
+		return fileops.Editor{}, server.ErrHostingUnavailable
+	}
+	return editor, nil
+}
+
+func (hostingBackend) Trash(ctx context.Context, subject, site string, generation int32) ([]fileops.TrashEntry, error) {
+	res, err := workerResponse(ctx, http.MethodGet, subject, site, generation, fileops.Change{Operation: "trash-list"}, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	var entries []fileops.TrashEntry
+	const maxTrashJSON = fileops.MaxTrashItems * (4095*6 + 128)
+	if decodeWorkerJSON(res.Body, maxTrashJSON, &entries) != nil || entries == nil || len(entries) > fileops.MaxTrashItems {
+		return nil, server.ErrHostingUnavailable
+	}
+	return entries, nil
+}
+
+func (hostingBackend) Mutate(ctx context.Context, subject, site string, generation int32, change fileops.Change, body io.Reader) error {
+	res, err := workerResponse(ctx, http.MethodPost, subject, site, generation, change, body)
+	if err != nil {
+		return err
+	}
+	res.Body.Close()
+	return nil
 }
