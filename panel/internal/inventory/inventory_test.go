@@ -169,3 +169,19 @@ func TestWriteGrantRequiresCompleteSiteAccess(t *testing.T) {
 		}
 	}
 }
+
+func TestRuntimeSwitchGrantRequiresAppRead(t *testing.T) {
+	wire := string(golden(t)["person-03"])
+	const read = `["app.read","files.list"]`
+	const write = `["app.read","app.runtime.switch"]`
+	s, err := Parse([]byte(strings.Replace(wire, read, write, 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := s.Resolve("person-03", "hosting", "res-04", "app.runtime.switch", 3); !ok {
+		t.Fatal("complete runtime switch grant unavailable")
+	}
+	if _, err := Parse([]byte(strings.Replace(wire, read, `["app.runtime.switch"]`, 1))); err == nil {
+		t.Fatal("accepted runtime switch without app.read")
+	}
+}

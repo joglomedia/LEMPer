@@ -59,7 +59,7 @@ function lemper_panel_version() (
 
 function lemper_panel_verify_release() {
     local candidate="$1" release="$2" public_key="$3"
-    local version=0.7.0 arch machine asset file digest header modulus
+    local version=0.8.0 arch machine asset file digest header modulus
     case "$(uname -m)" in
         x86_64) arch=amd64; machine='3e 00' ;;
         aarch64) arch=arm64; machine='b7 00' ;;
@@ -119,7 +119,7 @@ function lemper_panel_check_state_directories() {
 
 function lemper_panel_units() {
     local unit fragment drop paths data state
-    local patterns=('lemper-panel@*' 'lemper-panel-worker@*' 'lemper-panel-gateway.*' 'lemper-panel-accounts.*')
+    local patterns=('lemper-panel@*' 'lemper-panel-worker@*' 'lemper-panel-gateway.*' 'lemper-panel-accounts.*' 'lemper-panel-apps.*')
     # A successful search with no matching unit files returns status 1.
     data=$(systemctl list-unit-files --no-legend --no-pager "${patterns[@]}" 2>&1) ||
         [[ $? == 1 && -z "$data" ]] || return 1
@@ -135,7 +135,8 @@ function lemper_panel_units() {
             lemper-panel@tenant.socket | lemper-panel@admin.socket | \
             lemper-panel@tenant.service | lemper-panel@admin.service) ;;
             lemper-panel-gateway.socket | lemper-panel-gateway.service | \
-            lemper-panel-accounts.socket | lemper-panel-accounts.service) [[ -v "unit_set[$unit]" ]] || return 1 ;;
+            lemper-panel-accounts.socket | lemper-panel-accounts.service | \
+            lemper-panel-apps.socket | lemper-panel-apps.service) [[ -v "unit_set[$unit]" ]] || return 1 ;;
             lemper-panel-worker@?*.socket | lemper-panel-worker@?*.service)
                 unit_set["${unit%.*}.socket"]=1
                 unit_set["${unit%.*}.service"]=1
@@ -292,7 +293,7 @@ function lemper_panel_lifecycle() (
     local installation=/var/lib/lemper-panel-installation installation_present=false
     local committed=false units_changed=false units_reloaded=false reload_attempted=false accounts_changed=false
     local web_sockets=(lemper-panel@tenant.socket lemper-panel@admin.socket)
-    local gateways=(lemper-panel-gateway lemper-panel-accounts) gateway previous_units=() unit_files=()
+    local gateways=(lemper-panel-gateway lemper-panel-accounts lemper-panel-apps) gateway previous_units=() unit_files=()
     local -a template_options=()
     local templates=(
         lemper-panel@.socket lemper-panel@.service lemper-panel-worker@.socket lemper-panel-worker@.service
@@ -358,6 +359,7 @@ function lemper_panel_lifecycle() (
     fi
     for gateway in "${gateways[@]}"; do
         file="/run/$gateway/admin.sock"
+        if [[ "$gateway" == lemper-panel-apps ]]; then file="/run/$gateway/tenant.sock"; fi
         lemper_directory_trusted "${file%/*}" || { error "Unsafe gateway socket directory."; return 1; }
         [[ -e "$file" || -L "$file" ]] || continue
         if [[ ! -v "unit_set[$gateway.socket]" || ! -S "$file" || -L "$file" ]] ||
@@ -366,7 +368,7 @@ function lemper_panel_lifecycle() (
             return 1
         fi
     done
-    for file in /var/lib/lemper-panel-jobs /var/lib/lemper-panel-accounts; do
+    for file in /var/lib/lemper-panel-jobs /var/lib/lemper-panel-accounts /var/lib/lemper-panel-apps; do
         [[ -e "$file" || -L "$file" ]] || continue
         if ! lemper_directory_trusted "$file" || [[ "$(stat -c '%u:%g:%a' -- "$file")" != 0:0:700 ]]; then
             error "Unsafe panel audit directory."
@@ -478,9 +480,13 @@ function lemper_panel_lifecycle() (
                 > "$stage/next/lemper-panel-$role.conf" || return 1
         done
         lemper_panel_receipt "$stage/next" > "$stage/next/panel" || return 1
-        for file in "${destination[lemper-panel]%/*}" "${marker%/*}" "${identities%/*}"; do
+        # systemd resolves ReadWritePaths when the app gateway starts, which can
+        # precede registration of the host's first mount.
+        for file in "${destination[lemper-panel]%/*}" "${marker%/*}" "${identities%/*}" \
+            /etc/lemper/site-apps /etc/nginx/site-apps; do
+            lemper_directory_trusted "$file" || { error "Unsafe panel directory: $file."; return 1; }
             if [[ -d "$file" ]]; then continue; fi
-            if [[ "$file" == /usr/local/lib/* ]]; then
+            if [[ "$file" == /usr/local/lib/* || "$file" == /etc/nginx/site-apps ]]; then
                 lemper_exec install -d -o root -g root -m 0755 -- "$file" || return 1
             else
                 lemper_exec install -d -o root -g root -m 0700 -- "$file" || return 1

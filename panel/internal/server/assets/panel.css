@@ -57,7 +57,7 @@ a { color: var(--green); text-underline-offset: 0.18em; }
 }
 .card form { display: grid; margin-top: 20px; }
 label { font-weight: 600; }
-input:not([type="hidden"]):not([type="checkbox"]), .accounts select {
+input:not([type="hidden"]):not([type="checkbox"]), .accounts select, .apps select {
     width: 100%;
     min-height: 44px;
     margin: 4px 0 16px;

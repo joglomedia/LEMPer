@@ -2,8 +2,9 @@
 
 **Pilot status.** Hosting users can browse their own sites and publish files on opted-in
 workspaces. An enrolled administrator can inspect stack health and request renewal of a
-dedicated TLS certificate. The 0.7.0 pilot adds customer onboarding, plan changes and
-panel-access revocation for named account managers. [Manage hosting accounts](HOSTING_ACCOUNTS.md)
+dedicated TLS certificate. Account managers can onboard customers, change plans and revoke panel
+access. The 0.8.0 pilot adds runtime switching for independently owned Laravel mounts.
+[Manage web apps](WEB_APPS.md) · [Manage hosting accounts](HOSTING_ACCOUNTS.md)
 [Priority tasks and dependencies](TASKS.md) ·
 [Product requirements](PRD.md) · [Architecture](ARCHITECTURE.md) ·
 [Supported platforms](../../README.md#quick-start)
@@ -85,8 +86,12 @@ renews a dedicated site certificate through the gateway. Installed tests cover d
 requests, CLI contention, a verified replacement and recovery after interruption.
 [Enrollment, audit and recovery](TLS_RENEWAL.md)
 
-Delegating renewal to a hosting user is planned for Task 10. Other open work includes app
-and runtime management, mailboxes and their assigned aliases, database and backup status,
+Hosting users can review granted sites and switch an approved Laravel mount to another installed
+pool for their UID. The gateway verifies the served mount and can restore its previous runtime.
+[Web app enrollment and recovery](WEB_APPS.md)
+
+Delegating renewal to a hosting user is planned for Task 10. Other open work includes deploying
+applications, managing mailboxes and their assigned aliases, database and backup status,
 and DNS planning for external providers. The planned Knot record editor must preserve the
 complete zone and reject stale edits.
 [P1 dependencies](TASKS.md#p1--hosting-self-service-and-day-to-day-administration)

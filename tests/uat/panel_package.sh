@@ -50,7 +50,7 @@ worker_socket="/run/lemper-panel-workers/$fixture_user.sock"
 tenant_socket=/run/lemper-panel/tenant.sock
 admin_socket=/run/lemper-panel/admin.sock
 arch=$(dpkg --print-architecture)
-panel_version=0.7.0
+panel_version=0.8.0
 artifact="lemper-panel-v$panel_version-linux-$arch"
 curl_args=(--noproxy '*' --silent --show-error --max-time 10)
 
@@ -154,23 +154,25 @@ panel_absent() {
     local active units leftover state
     [[ ! -e "$binary" && ! -L "$binary" && ! -e /etc/lemper/installed/panel ]]
     for state in "$tenant_socket" "$admin_socket" "$worker_socket" "$second_worker_socket" \
-        "$tls_gateway_socket" "$accounts_gateway_socket"; do
+        "$tls_gateway_socket" "$accounts_gateway_socket" "$apps_gateway_socket"; do
         [[ ! -e "$state" && ! -L "$state" ]]
     done
     units=$(systemctl list-unit-files --no-legend --no-pager \
-        'lemper-panel@*' 'lemper-panel-worker@*' 'lemper-panel-gateway.*' 'lemper-panel-accounts.*' 2>&1) ||
+        'lemper-panel@*' 'lemper-panel-worker@*' 'lemper-panel-gateway.*' 'lemper-panel-accounts.*' \
+        'lemper-panel-apps.*' 2>&1) ||
         [[ $? == 1 && -z "$units" ]]
     [[ -z "$units" ]]
     leftover=$(find /etc/systemd/system /run/systemd/system \
         \( -name 'lemper-panel@*' -o -name 'lemper-panel-worker@*' -o -name 'lemper-panel-gateway.*' \
-        -o -name 'lemper-panel-accounts.*' \) -print -quit)
+        -o -name 'lemper-panel-accounts.*' -o -name 'lemper-panel-apps.*' \) -print -quit)
     [[ -z "$leftover" ]]
     active=$(systemctl list-units --no-legend --no-pager --plain --state=active,activating \
-        'lemper-panel@*' 'lemper-panel-worker@*' 'lemper-panel-gateway.*' 'lemper-panel-accounts.*')
+        'lemper-panel@*' 'lemper-panel-worker@*' 'lemper-panel-gateway.*' 'lemper-panel-accounts.*' \
+        'lemper-panel-apps.*')
     [[ -z "$active" ]]
     nginx -T >"$work/nginx.conf" 2>&1
     if grep -F -e "$tenant_host" -e "$admin_host" -e "$tenant_socket" -e "$admin_socket" \
-        -e "$tls_gateway_socket" -e "$accounts_gateway_socket" \
+        -e "$tls_gateway_socket" -e "$accounts_gateway_socket" -e "$apps_gateway_socket" \
         "$work/nginx.conf"; then
         return 1
     fi
@@ -284,6 +286,8 @@ runtime_tools_absent() {
 . /source/tests/uat/panel_package_tls.bash
 # shellcheck source=tests/uat/panel_package_onboarding.bash
 . /source/tests/uat/panel_package_onboarding.bash
+# shellcheck source=tests/uat/panel_package_apps.bash
+. /source/tests/uat/panel_package_apps.bash
 
 check runtime-without-go-or-bun runtime_tools_absent
 check apt-update apt-get update -qq
@@ -294,6 +298,7 @@ check optional-panel-disabled panel_unprovisioned
 check tampered-binary-rejected reject_tampered_binary
 check tampered-manifest-rejected reject_tampered_manifest
 check normal-install install_panel
+check apps-gateway-ready-before-first-mount panel_apps_first_activation
 check distinct-https-origins-and-sockets web_origins
 check existing-site-after-install site_survives
 check provision-tenant-file-exports panel_file_fixtures
@@ -314,6 +319,16 @@ check operator-stack-origin-and-legacy-path-isolation panel_admin_isolation
 check second-hosting-account-and-file-grants panel_file_accounts
 check authenticated-site-dashboard-and-read-only-files panel_file_routes
 check worker-export-isolation panel_file_sandbox
+check apps-gateway-and-tenant-origin-boundaries panel_apps_boundaries
+if [[ "$ID" == ubuntu ]]; then
+    check apps-php-runtime-packages panel_apps_runtime_packages
+    check apps-installed-php-routing panel_apps_fixtures
+    check apps-published-grants-without-file-permissions panel_apps_publish
+    check apps-tenant-visibility-and-pool-ownership panel_apps_visibility
+    check apps-authorized-switch-and-stale-forms panel_apps_switch
+    check apps-unhealthy-candidate-restores-running-route panel_apps_rollback
+    check apps-live-withdrawal-and-independent-binding panel_apps_withdraw
+fi
 check read-only-admin-cannot-renew-tls panel_tls_readonly
 check publish-dedicated-tls-target-and-verify-review panel_tls_fixtures
 check tls-not-due-and-stale-review panel_tls_not_due
@@ -350,6 +365,9 @@ check unpublished-subject-loses-access panel_account_unpublish
 check disable-invalidates-session-and-invitation panel_account_disable
 check remove-panel lemperctl stack remove panel --yes
 check routes-units-removed-and-site-preserved removed_origins
+if [[ "$ID" == ubuntu ]]; then
+    check apps-routes-preserved-after-panel-removal panel_apps_preserved
+fi
 check root-audit-preserved-after-removal sha256sum --strict --check "$work/tls-audit.sha256"
 if [[ -b "$panel_write_quota_device" ]]; then
     check offboarded-hosting-account-survives-panel-removal panel_onboarding_preserved

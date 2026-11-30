@@ -18,6 +18,8 @@ setup() {
     # shellcheck source=/dev/null
     . "$base/lib/services/panel/publication.sh"
     # shellcheck source=/dev/null
+    . "$base/lib/services/panel/app-authority.sh"
+    # shellcheck source=/dev/null
     . "$base/lib/services/panel/account-host.sh"
     # shellcheck source=/dev/null
     . "$base/lib/services/panel/account-host-site.sh"

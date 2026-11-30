@@ -1,8 +1,9 @@
 # Install the optional hosting panel
 
-The 0.7.0 pilot adds opt-in hosting-account provisioning and plan changes to the administrator
-dashboard. Operators can also inspect stack health and renew certificates for granted sites.
-[Enable account management](HOSTING_ACCOUNTS.md) · [Configure administrator TLS renewal](TLS_RENEWAL.md)
+The 0.8.0 pilot lets hosting users inspect their sites and switch an enrolled Laravel mount
+to an approved PHP-FPM runtime. Operators can provision accounts, change plans, inspect stack
+health and renew certificates for granted sites.
+[Enable web apps](WEB_APPS.md) · [Enable account management](HOSTING_ACCOUNTS.md) · [Configure administrator TLS renewal](TLS_RENEWAL.md)
 The tenant dashboard provides site selection, runtime, account quota, directory listings
 and downloads. Operators can also enable file changes per site. Nginx serves the tenant and administrator HTTPS origins
 through separate non-root Go services. The installed CLI bootstraps administrators and supports
@@ -24,7 +25,7 @@ openssl pkey -in /secure/panel-signing.pem -pubout -out /tmp/panel-release.pub
 For project releases, the `panel-vX.Y.Z` tag workflow checks the tag against `panel/VERSION`,
 runs the Go tests and signs both builds with the repository's `PANEL_RELEASE_SIGNING_KEY`.
 Distribute the trusted public key or its verified fingerprint independently of the download.
-The current core adapter accepts panel version 0.7.0 and inventory contract v1.
+The current core adapter accepts panel version 0.8.0 and inventory contract v1.
 [Release workflow](../../.github/workflows/panel-release.yml) · [Compiler version](../../panel/go.mod)
 
 ## Install on a hosting server
@@ -40,7 +41,7 @@ The current core adapter accepts panel version 0.7.0 and inventory contract v1.
    sudo install -o root -g root -m 0644 /trusted/panel-release.pub /etc/lemper/panel-release.pub
    sudo install -d -o root -g root -m 0755 /var/cache/lemper/panel-release
    sudo install -o root -g root -m 0644 /incoming/{SHA256SUMS,SHA256SUMS.sig} \
-       /incoming/lemper-panel-v0.7.0-linux-{amd64,arm64} /var/cache/lemper/panel-release/
+       /incoming/lemper-panel-v0.8.0-linux-{amd64,arm64} /var/cache/lemper/panel-release/
    ```
 
 3. Set the two origins in the protected LEMPer profile. Use the existing profile update procedure
@@ -219,6 +220,11 @@ and revocation during upload. Quota mode requires rootful Podman on Linux, tmpfs
 to check byte and inode exhaustion separately. Omit the quota variable for a run without
 that fixture. The administrator checks exercise a stopped service, absent DNS and mail,
 enrollment gaps, role isolation and stack-grant revocation.
+
+Both containers check tenant access to the app gateway. Ubuntu installs PHP 8.3 and 8.4 and
+serves a parent site and two Laravel mounts. It checks the PHP version and serving UID after
+a switch and after rollback, then verifies all three routes after panel removal.
+[Installed web app checks](../../tests/uat/panel_package_apps.bash)
 
 The TLS checks use a fixture CA, a local Certbot stand-in and an actual Nginx TLS listener.
 They verify both the unchanged leaf and a served replacement, replay the same form, and

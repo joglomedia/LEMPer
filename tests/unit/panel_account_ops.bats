@@ -9,6 +9,7 @@ setup() {
     . "$base/lib/core/execution.sh"
     . "$base/lib/services/nginx/site.sh"
     . "$base/lib/services/panel/publication.sh"
+    . "$base/lib/services/panel/app-authority.sh"
     . "$base/lib/services/panel/stack-dashboard.sh"
     for module in account-ops-authority account-ops-ledger account-ops-stages account-ops; do
         . "$base/lib/services/panel/$module.sh"

@@ -33,6 +33,8 @@ root=$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P) || exit 1
 . "$root/lib/services/nginx/site.sh" || exit 1
 # shellcheck source=lib/services/panel/publication.sh
 . "$root/lib/services/panel/publication.sh" || exit 1
+# shellcheck source=lib/services/panel/app-authority.sh
+. "$root/lib/services/panel/app-authority.sh" || exit 1
 # shellcheck source=lib/services/panel/stack-dashboard.sh
 . "$root/lib/services/panel/stack-dashboard.sh" || exit 1
 lemper_load_module services/panel/inventory && lemper_load_module services/panel/lifecycle &&

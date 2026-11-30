@@ -10,6 +10,11 @@ hosting users from the administrator origin. The web services check the current
 published subject inventory when authenticating a request. The tenant service renders sites,
 quota and file listings in Go. A socket-activated worker opens each file under its hosting UID.
 The admin service renders published stack health and ownership for an explicitly granted operator.
+The tenant web service calls a dedicated socket-activated root gateway for the app catalog and
+runtime switch. The gateway authenticates the tenant service by Unix peer UID. Its fixed Bash
+adapter joins published and live authority, serializes changes with the CLI and publisher, and
+journals the selected mount's route and metadata in root-only storage.
+[Web app authorization and recovery](WEB_APPS.md)
 [Pilot installation](PACKAGING.md) · [Account access and recovery](ACCOUNT_ACCESS.md)
 
 ## Repository and technology decisions

@@ -28,6 +28,9 @@ def canonical_root:
 def positive_generation:
   type == "number" and floor == . and . >= 1 and . <= 2147483647;
 
+def app_runtime:
+  type == "string" and test("\\Aphp@8\\.[2-5]\\z");
+
 def validate_inputs($en; $obs):
   if $en.version == 1 and $obs.version == 1
      and ($en | (has("tls_renewals") | not) or
@@ -40,14 +43,24 @@ def validate_inputs($en; $obs):
      and ($obs.identities | distinct_by(.subject) and distinct_by(.login) and distinct_by(.uid))
      and ($en.resources | distinct_by(.id) and distinct_by([.kind, .key])
           and all(.[]; (.id | id) and (.key | display_name) and (.generation | positive_generation) and (.actions | type == "array")
-                  and (if .kind == "mailbox" then (.key | address) else true end)))
+                  and (if .kind == "mailbox" then (.key | address) else true end)
+                  and ((has("runtimes") | not) or
+                    (.kind == "app" and (.runtimes | type == "array" and distinct_by(.) and all(.[]; app_runtime))))
+                  and (if .kind == "app" then
+                         (.root | canonical_root)
+                         and (.key | test("\\A[^/]+/[a-z][a-z0-9_-]{0,63}\\z"))
+                         and (.actions | distinct_by(.) and
+                              (. - ["app.read","app.runtime.switch","files.list","files.download"] | length == 0))
+                       else true end)
+                  and (if (.actions | index("app.runtime.switch")) != null then
+                         .kind == "app" and (.actions | index("app.read")) != null else true end)))
      and ($obs.resources | distinct_by(.id) and distinct_by([.kind, .key]))
      and ($obs.aliases | distinct_by(.address) and all(.[]; (.address | address) and (.target | address)))
   then . else error("invalid or ambiguous inventory inputs") end;
 
 def permitted($kind):
   {stack:["health.read"], site:["site.read","files.list","files.download","files.write"],
-   app:["app.read","files.list","files.download"], directory:["files.list","files.download"],
+   app:["app.read","app.runtime.switch","files.list","files.download"], directory:["files.list","files.download"],
    mailbox:["mailbox.read"], zone:["zone.read"]}[$kind];
 
 def workspace_inode:
@@ -89,7 +102,8 @@ def grants($en; $obs; $a):
                                and (.root == $root or (.root | startswith($root + "/"))))
       then $r.actions - ["files.list","files.download","files.write"]
       elif ($r.actions | index("files.write")) != null and (writable_site($r.actions; $obs; $r.id) | not)
-      then $r.actions - ["files.write"] else $r.actions end) as $actions
+      then $r.actions - ["files.write"] else $r.actions end)
+   | (if ($r.runtimes // [] | length) == 0 then . - ["app.runtime.switch"] else . end) as $actions
    | select($actions | length > 0)
    | {id:$r.id, kind:$r.kind, name:$r.key, generation:$r.generation, actions:$actions}
      + (if $r.kind == "mailbox" then {aliases:[$obs.aliases[] | select(.target == $r.key) | .address] | sort} else {} end)]

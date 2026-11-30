@@ -1,0 +1,195 @@
+package appgateway
+
+import (
+	"context"
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/joglomedia/LEMPer/panel/internal/appjobs"
+)
+
+const validCatalog = `{"subject":"tenant-one"}`
+
+var validSwitch = `{"subject":"tenant-one","app":"desk","generation":2,"runtime":"php@8.4","revision":"` + strings.Repeat("a", 64) + `","request_id":"` + strings.Repeat("b", 32) + `"}`
+
+type stubAdapter struct {
+	catalog   func(context.Context, string) (appjobs.Catalog, error)
+	switchApp func(context.Context, appjobs.Submission) (appjobs.Result, error)
+}
+
+func (a stubAdapter) Catalog(ctx context.Context, subject string) (appjobs.Catalog, error) {
+	return a.catalog(ctx, subject)
+}
+
+func (a stubAdapter) Switch(ctx context.Context, input appjobs.Submission) (appjobs.Result, error) {
+	return a.switchApp(ctx, input)
+}
+
+func gatewayRequest(h http.Handler, ctx context.Context, path, body string) *httptest.ResponseRecorder {
+	r := httptest.NewRequestWithContext(ctx, http.MethodPost, path, strings.NewReader(body))
+	r.Host = "gateway"
+	r.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	return w
+}
+
+func TestAppsGatewayStrictProtocol(t *testing.T) {
+	calls := 0
+	h := &handler{lifetime: t.Context(), active: make(chan struct{}, 1), backend: stubAdapter{
+		catalog: func(_ context.Context, subject string) (appjobs.Catalog, error) {
+			calls++
+			if subject != "tenant-one" {
+				t.Error("catalog used wrong subject")
+			}
+			return appjobs.Catalog{Resources: []appjobs.Resource{}}, nil
+		},
+		switchApp: func(_ context.Context, s appjobs.Submission) (appjobs.Result, error) {
+			calls++
+			return appjobs.Result{App: s.App, Runtime: s.Runtime, State: "applied"}, nil
+		},
+	}}
+	for _, test := range []struct {
+		path, body string
+		status     int
+	}{
+		{appjobs.CatalogPath + "?", validCatalog, 400},
+		{"/v1/%63atalog", validCatalog, 404},
+		{"/v1/apply", validSwitch, 404},
+		{appjobs.CatalogPath, `{"subject":"tenant-one","actor":"operator"}`, 400},
+		{appjobs.CatalogPath, `{"subject":"tenant-one","subject":"other"}`, 400},
+		{appjobs.CatalogPath, `{"Subject":"tenant-one"}`, 400},
+		{appjobs.CatalogPath, `{"subject":null}`, 400},
+		{appjobs.CatalogPath, validCatalog + `{}`, 400},
+		{appjobs.CatalogPath, validCatalog + strings.Repeat(" ", appjobs.MaxRequest), 400},
+		{appjobs.SwitchPath, strings.Replace(validSwitch, `"generation":2`, `"generation":"2"`, 1), 400},
+		{appjobs.SwitchPath, strings.Replace(validSwitch, `"generation":2`, `"generation":2.0`, 1), 400},
+		{appjobs.SwitchPath, strings.Replace(validSwitch, `"generation":2`, `"generation":2e0`, 1), 400},
+		{appjobs.SwitchPath, strings.Replace(validSwitch, `"generation":2`, `"generation":0`, 1), 400},
+		{appjobs.SwitchPath, strings.Replace(validSwitch, `"generation":2`, `"generation":2147483648`, 1), 400},
+		{appjobs.SwitchPath, strings.Replace(validSwitch, `"generation":2,`, `"socket":"/run/private.sock",`, 1), 400},
+		{appjobs.SwitchPath, strings.Replace(validSwitch, "php@8.4", "php@8.1", 1), 400},
+		{appjobs.SwitchPath, strings.Replace(validSwitch, `"app":"desk"`, `"app":"shared.test/desk"`, 1), 400},
+		{appjobs.CatalogPath, validCatalog, 200},
+		{appjobs.SwitchPath, validSwitch, 200},
+	} {
+		if got := gatewayRequest(h, t.Context(), test.path, test.body); got.Code != test.status {
+			t.Errorf("request to %s has status %d, want %d", test.path, got.Code, test.status)
+		}
+	}
+	if calls != 2 {
+		t.Fatalf("adapter called %d times, want 2", calls)
+	}
+}
+
+func TestAppsGatewayDoesNotInterruptAdmittedSwitchOnDisconnect(t *testing.T) {
+	start, release := make(chan struct{}), make(chan struct{})
+	request, disconnect := context.WithCancel(t.Context())
+	defer disconnect()
+	done := make(chan *httptest.ResponseRecorder, 1)
+	h := &handler{lifetime: t.Context(), active: make(chan struct{}, 1), backend: stubAdapter{
+		switchApp: func(ctx context.Context, s appjobs.Submission) (appjobs.Result, error) {
+			close(start)
+			<-release
+			if ctx.Err() != nil {
+				t.Error("disconnect interrupted the switch")
+			}
+			return appjobs.Result{App: s.App, Runtime: "php@8.3", State: "rolled_back"}, nil
+		},
+	}}
+	go func() { done <- gatewayRequest(h, request, appjobs.SwitchPath, validSwitch) }()
+	<-start
+	disconnect()
+	busy := gatewayRequest(h, t.Context(), appjobs.CatalogPath, validCatalog)
+	close(release)
+	if busy.Code != http.StatusTooManyRequests {
+		t.Errorf("concurrent request status %d", busy.Code)
+	}
+	out := <-done
+	if out.Code != http.StatusOK || !strings.Contains(out.Body.String(), `"state":"rolled_back"`) {
+		t.Fatal("verification result was lost after disconnect")
+	}
+}
+
+func TestAppsGatewayUsesKernelPeerUID(t *testing.T) {
+	for _, uid := range []uint32{uint32(os.Geteuid()), uint32(os.Geteuid()) + 1} {
+		addr := &net.UnixAddr{Name: filepath.Join(t.TempDir(), "tenant.sock"), Net: "unix"}
+		listener, err := net.ListenUnix("unix", addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan error, 1)
+		var calls atomic.Int32
+		go func() {
+			done <- serve(ctx, listener, uid, stubAdapter{catalog: func(_ context.Context, _ string) (appjobs.Catalog, error) {
+				calls.Add(1)
+				return appjobs.Catalog{Resources: []appjobs.Resource{}}, nil
+			}})
+		}()
+		c := &http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{
+			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				return (&net.Dialer{}).DialContext(ctx, "unix", addr.Name)
+			},
+		}}
+		res, err := c.Post("http://gateway"+appjobs.CatalogPath, "application/json", strings.NewReader(validCatalog))
+		if uid == uint32(os.Geteuid()) {
+			if err != nil || res.StatusCode != http.StatusOK || calls.Load() != 1 {
+				t.Errorf("expected UID did not reach the adapter: %v", err)
+			}
+		} else if err == nil || calls.Load() != 0 {
+			t.Error("unexpected peer UID reached the gateway handler")
+		}
+		if res != nil {
+			res.Body.Close()
+		}
+		cancel()
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestAppAdapterUsesFixedEnvironmentAndBoundedOutput(t *testing.T) {
+	t.Setenv("APPS_TEST_INHERITED", "filtered")
+	a := commandAdapter{installation: strings.Repeat("a", 64)}
+	file := filepath.Join(t.TempDir(), "adapter")
+	for _, tc := range []struct {
+		name, script string
+		timeout      time.Duration
+		want         error
+	}{
+		{"controlled input", `[[ $# == 1 && "$1" == catalog && -z "$APPS_TEST_INHERITED" ]] || exit 2
+[[ "$PWD" == / && "${#LEMPER_PANEL_APPS_INSTALLATION}" == 64 ]] || exit 2
+[[ "$(cat)" == '{"subject":"tenant-one"}' ]] || exit 2
+printf '%s' 'discarded diagnostic' >&2
+printf '%s' '{"resources":[]}'`, time.Second, nil},
+		{"denied", "exit 3", time.Second, appjobs.ErrDenied},
+		{"conflict", "exit 4", time.Second, appjobs.ErrConflict},
+		{"busy", "exit 5", time.Second, appjobs.ErrBusy},
+		{"unavailable", "exit 1", time.Second, appjobs.ErrUnavailable},
+		{"unexpected output", `printf '%s' '{"resources":[],"unexpected":"detail"}'`, time.Second, appjobs.ErrUnavailable},
+		{"oversized output", fmt.Sprintf(`printf '{"resources":[]}'; head -c %d /dev/zero | tr '\000' ' '`, appjobs.MaxResponse), 3 * time.Second, appjobs.ErrUnavailable},
+		{"timed-out child", "sleep 30 & wait", 25 * time.Millisecond, appjobs.ErrUnavailable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := os.WriteFile(file, []byte("#!/bin/bash\n"+tc.script+"\n"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			start := time.Now()
+			var result appjobs.Catalog
+			err := a.runCommand(t.Context(), tc.timeout, file, "catalog", appjobs.CatalogRequest{Subject: "tenant-one"}, &result)
+			if err != tc.want || (err == nil && !result.Valid()) || time.Since(start) > 5*time.Second {
+				t.Fatalf("adapter got %v in %s, want %v", err, time.Since(start), tc.want)
+			}
+		})
+	}
+}

@@ -1,7 +1,7 @@
 # Panel inventory contract v1
 
 Bash projects each subject's inventory from two private inputs. The installed
-publisher verifies named accounts, marked sites and the local stack assignment before writing
+publisher verifies named accounts, marked sites, managed Laravel mounts and the local stack assignment before writing
 role-scoped snapshots. The CLI and web services check a subject's current snapshot before
 issuing or accepting panel credentials. Both dashboards and the file worker consume companion
 documents from the same publication. [Account access and recovery](ACCOUNT_ACCESS.md)
@@ -48,7 +48,7 @@ operations and run the publisher after any change to enrollments, bindings, iden
 | File | Contents |
 |---|---|
 | `/etc/lemper/panel/enrollments.json` | The v1 enrollments contract used by the offline projector. |
-| `/etc/lemper/panel/current-bindings.json` | One object with `version: 1`, an `identities` array of `{subject, login, uid}` and a `resources` array of `{id, kind, key, owner}` with a canonical `root` for sites. `subject`, `id` and `owner` refer to independently maintained lifecycle IDs. `key` is the exact recorded domain for a site. The binding source attests the current account incarnation and site incarnation with its owner and root. |
+| `/etc/lemper/panel/current-bindings.json` | One object with `version: 1`, an `identities` array of `{subject, login, uid}` and a `resources` array of `{id, kind, key, owner}` with a canonical `root` for sites and apps. `subject`, `id` and `owner` refer to independently maintained lifecycle IDs. A site key is its recorded domain. An app key combines that domain and the registered mount, such as `example.com/shop`. |
 
 The operator maintains the bindings independently from enrollment and retires them before deleting,
 recreating or reassigning resources. A site attestation still needs the explicit enrollment and
@@ -76,8 +76,11 @@ Conflicting or unverifiable roots withhold file actions. The runtime is displaye
 registered vhost agrees with the marked PHP runtime and pool owner. The publisher reports account
 usage and hard limits only for a verified active quota assignment whose filesystem, UID and live
 limits still agree. Otherwise the UI shows “Unavailable”. Operator quota is `inapplicable`.
-The installed collector publishes hosting sites and the local stack overview. Standalone app,
-directory, mailbox and zone grant collection remain roadmap work.
+The installed collector also publishes independently bound Laravel mounts and the local stack
+overview. Directory, mailbox and zone collection remain roadmap work. The root-only
+`current/apps/<subject>.json` companion carries the approved app policy. The app gateway checks
+it against the published grant, current private inputs and live host state on each request.
+[App enrollment and runtime policy](WEB_APPS.md)
 
 An invocation revokes the previous tree before rechecking live state. Under the core lock it builds
 the entire replacement privately and renames it into `/run/lemper-panel-inventory/current` in one
@@ -174,7 +177,7 @@ are labels. The consumer resolves by ID.
 |---|---|
 | stack (operator only) | `health.read` |
 | site | `site.read`, `files.list`, `files.download`, `files.write` |
-| app | `app.read`, `files.list`, `files.download` |
+| app | `app.read`, `app.runtime.switch`, `files.list`, `files.download` |
 | directory | `files.list`, `files.download` |
 | mailbox | `mailbox.read` |
 | zone | `zone.read` |

@@ -1,0 +1,80 @@
+{{define "apps"}}
+<!DOCTYPE html>
+<html lang="en">
+<head>{{template "head" "Web apps"}}</head>
+<body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <div class="container">
+        {{template "brand"}}
+        <main id="main" class="hosting apps" tabindex="-1">
+            <nav class="hosting-nav" aria-label="Hosting">
+                <a href="/">Account</a>
+                <a href="/sites">All sites</a>
+                <a href="/apps"{{if .List}} aria-current="page"{{end}}>Web apps</a>
+            </nav>
+            <h1>Web apps</h1>
+            {{if .Message}}<p class="error" role="alert">{{.Message}}</p>{{end}}
+            {{if .State}}
+                <section id="app-result" class="card" data-state="{{.State}}" aria-labelledby="app-status">
+                    <div role="status">
+                        {{if eq .State "applied"}}<h2 id="app-status">Runtime switched</h2>
+                        <p>The app is responding on <strong>{{.Result.Runtime}}</strong>.</p>
+                        {{else if eq .State "unchanged"}}<h2 id="app-status">Runtime unchanged</h2>
+                        <p>The app already uses <strong>{{.Result.Runtime}}</strong>.</p>
+                        {{else if eq .State "rolled_back"}}<h2 id="app-status">Previous runtime restored</h2>
+                        <p>The switch failed verification. The app is responding again on <strong>{{.Result.Runtime}}</strong>.</p>
+                        {{else if eq .State "recovery_required"}}<h2 id="app-status">Operator recovery required</h2>
+                        {{if eq .Result.Runtime "unknown"}}
+                            <p>The panel could not confirm the effective runtime.</p>
+                        {{else}}<p>Confirmed runtime <strong>{{.Result.Runtime}}</strong>.</p>{{end}}
+                        <p>Give your server operator the request ID below before making another change.</p>
+                        {{else}}<h2 id="app-status">Awaiting confirmation</h2>{{end}}
+                    </div>
+                    <p>Request ID <code>{{.RequestID}}</code></p>
+                    {{with .Retry}}
+                        <form action="/apps/runtime" method="post" data-app-id="{{.App}}">
+                            {{template "csrf" $}}
+                            <input type="hidden" name="app" value="{{.App}}">
+                            <input type="hidden" name="generation" value="{{.Generation}}">
+                            <input type="hidden" name="revision" value="{{.Revision}}">
+                            <input type="hidden" name="request_id" value="{{.RequestID}}">
+                            <label for="retry-runtime">Requested PHP runtime</label>
+                            <select id="retry-runtime" name="runtime" required><option value="{{.Runtime}}">{{.Runtime}}</option></select>
+                            <button type="submit">Retry this request</button>
+                        </form>
+                    {{end}}
+                </section>
+            {{end}}
+            {{range .Rows}}
+                <section class="card" aria-labelledby="app-{{.ID}}">
+                    <h2 id="app-{{.ID}}"><bdi>{{.Name}}</bdi>{{if eq .Kind "app"}} <bdi>{{.Mount}}</bdi>{{end}}</h2>
+                    <dl class="facts">
+                        <dt>Application type</dt><dd>{{if eq .AppType "laravel"}}Laravel{{else}}<bdi>{{.AppType}}</bdi>{{end}}</dd>
+                        <dt>Document root</dt><dd><bdi>{{.DocumentRoot}}</bdi></dd>
+                        <dt>Mount</dt><dd>{{.Mount}}</dd>
+                        <dt>Runtime</dt><dd>{{if eq .Runtime "unknown"}}Unknown{{else}}{{.Runtime}}{{end}}</dd>
+                    </dl>
+                    {{if .RequestID}}
+                        <form action="/apps/runtime" method="post" data-app-id="{{.ID}}">
+                            {{template "csrf" $}}
+                            <input type="hidden" name="app" value="{{.ID}}">
+                            <input type="hidden" name="generation" value="{{.Generation}}">
+                            <input type="hidden" name="revision" value="{{.Revision}}">
+                            <input type="hidden" name="request_id" value="{{.RequestID}}">
+                            <label for="runtime-{{.ID}}">Switch to PHP runtime</label>
+                            <select id="runtime-{{.ID}}" name="runtime" required>
+                                <option value="" selected disabled>Select a runtime</option>
+                                {{range .Choices}}<option value="{{.}}">{{.}}</option>{{end}}
+                            </select>
+                            <button type="submit">Switch runtime</button>
+                        </form>
+                    {{end}}
+                </section>
+            {{else}}
+                {{if .List}}<p>No sites or apps are available to your account.</p>{{end}}
+            {{end}}
+        </main>
+    </div>
+</body>
+</html>
+{{end}}

@@ -52,7 +52,7 @@ function lemper_cli_activate() {
     # Source code is public; secrets are never copied into this tree.
     chmod 0755 "$release/bin/lemper-cli.sh" || return 1
     # These entry points are executed directly by the operator or a systemd gateway.
-    for module in panel_publish_inventory panel_tls_job panel_account_job; do
+    for module in panel_publish_inventory panel_tls_job panel_account_job panel_app_job; do
         [[ -f "$release/scripts/$module.sh" ]] || continue
         chmod 0755 "$release/scripts/$module.sh" || return 1
     done

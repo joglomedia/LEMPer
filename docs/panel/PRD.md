@@ -1,9 +1,9 @@
 # LEMPer hosting panel product requirements
 
-The optional, single-host panel serves the hosting provider and its customers. The 0.7.0 pilot
-lets a named account manager provision a customer, assign a plan and issue a tenant invitation.
-Customers can publish files on explicitly enabled sites. Managing an owned app's runtime is the
-next milestone. [Priority tasks](TASKS.md) · [Roadmap](ROADMAP.md) ·
+The optional, single-host panel serves the hosting provider and its customers. A named account
+manager can provision a customer, assign a plan and issue a tenant invitation. With the 0.8.0
+pilot, customers can publish files on opted-in sites and switch the PHP runtime for a granted
+Laravel mount. Delegated certificate renewal is the next milestone. [Priority tasks](TASKS.md) · [Roadmap](ROADMAP.md) ·
 [Architecture](ARCHITECTURE.md)
 
 ## Why build it

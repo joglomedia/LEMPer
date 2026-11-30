@@ -1,0 +1,200 @@
+package server
+
+import (
+	"context"
+	"fmt"
+	"html"
+	"net/http"
+	"net/url"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/joglomedia/LEMPer/panel/internal/appjobs"
+	"github.com/joglomedia/LEMPer/panel/internal/auth"
+)
+
+const appSwitchRoute = "/apps/runtime"
+
+type testApps struct {
+	catalog   func(string) (appjobs.Catalog, error)
+	switchApp func(appjobs.Submission) (appjobs.Result, error)
+}
+
+func (b testApps) Catalog(_ context.Context, subject string) (appjobs.Catalog, error) {
+	return b.catalog(subject)
+}
+
+func (b testApps) Switch(_ context.Context, input appjobs.Submission) (appjobs.Result, error) {
+	return b.switchApp(input)
+}
+
+func appsCatalog() appjobs.Catalog {
+	return appjobs.Catalog{Resources: []appjobs.Resource{
+		{ID: "site-parent", Kind: "site", Name: "shared.test", AppType: "Website", DocumentRoot: "/srv/site/public", Mount: "/", Runtime: "static", Generation: 1, Choices: []string{}},
+		{ID: "app-desk", Kind: "app", Name: "shared.test", AppType: "laravel", DocumentRoot: "/srv/desk/public", Mount: "/desk", Runtime: "php@8.3", Generation: 3, Revision: strings.Repeat("a", 64), Choices: []string{"php@8.4"}},
+	}}
+}
+
+func appTenantSession(t *testing.T, store *auth.Store) *http.Cookie {
+	t.Helper()
+	invite, _, err := store.Issue(customerID, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Redeem(customerID, invite, firstPassword, ""); err != nil {
+		t.Fatal(err)
+	}
+	session, err := store.Login(customerID, firstPassword, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &http.Cookie{Name: "__Host-lemper-tenant-session", Value: session}
+}
+
+func TestAppsCatalogAndTenantRoutes(t *testing.T) {
+	store := openStore(t, filepath.Join(t.TempDir(), "tenant.db"), Tenant)
+	session := appTenantSession(t, store)
+	read := true
+	var catalogErr error
+	reads := 0
+	backend := testApps{catalog: func(subject string) (appjobs.Catalog, error) {
+		if subject != customerID {
+			t.Fatal("catalog did not use session subject")
+		}
+		reads++
+		return appsCatalog(), catalogErr
+	}}
+	hosting := &testHosting{sites: func(string) ([]Site, *Quota, error) { return nil, nil, nil }}
+	h, err := NewHostingAppsHandler(store, func(string) bool { return read }, hosting, backend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminStore := openStore(t, filepath.Join(t.TempDir(), "admin.db"), Admin)
+	admin := accessFor(t, Admin, adminStore, func(string) bool { return true })
+	adminSession := stackSession(t, adminStore, Admin)
+	requireResponse(t, getAccess(admin, "/apps", adminSession), http.StatusNotFound)
+	requireResponse(t, sendAccess(admin, formRequest(appSwitchRoute, ""), adminSession), http.StatusNotFound)
+	requireRedirect(t, getAccess(h, "/apps"), "/login")
+	requireRedirect(t, getAccess(h, "/apps", adminSession), "/login")
+	wrongRoleCookie := *adminSession
+	wrongRoleCookie.Name = session.Name
+	requireRedirect(t, getAccess(h, "/apps", &wrongRoleCookie), "/login")
+	requireResponse(t, getAccess(h, appSwitchRoute, session), http.StatusMethodNotAllowed)
+	requireResponse(t, getAccess(h, "/apps?subject=other", session), http.StatusBadRequest)
+	requireResponse(t, getAccess(h, "/", session), http.StatusOK, `href="/apps">Manage web apps`)
+	requireResponse(t, getAccess(h, "/sites", session), http.StatusOK, `href="/apps">Web apps`)
+	page := getAccess(h, "/apps", session)
+	requireResponse(t, page, http.StatusOK, "Laravel", "shared.test", "/srv/desk/public", "/srv/site/public", "php@8.3", "static",
+		`data-app-id="app-desk"`, `name="runtime"`, `value="php@8.4"`)
+	if strings.Count(page.Body.String(), `<form`) != 1 || strings.Contains(page.Body.String(), `data-app-id="site-parent"`) {
+		t.Fatal("site metadata included an app switch form")
+	}
+	if page.Header().Get("Cache-Control") != "no-store" || page.Header().Get("Referrer-Policy") != "no-referrer" {
+		t.Fatal("catalog did not set privacy headers")
+	}
+	catalogErr = fmt.Errorf("fixture /srv/other and /run/other.sock: %w", appjobs.ErrDenied)
+	denied := getAccess(h, "/apps", session)
+	requireResponse(t, denied, http.StatusForbidden)
+	if strings.Contains(denied.Body.String(), "other") {
+		t.Fatal("backend details reached the browser")
+	}
+	read = false
+	requireResponse(t, getAccess(h, "/apps", session), http.StatusForbidden)
+	if reads != 2 {
+		t.Fatalf("catalog called %d times, want 2", reads)
+	}
+}
+
+func TestAppSwitchRequiresSessionBoundCSRFAndPreservesRetry(t *testing.T) {
+	store := openStore(t, filepath.Join(t.TempDir(), "tenant.db"), Tenant)
+	session := appTenantSession(t, store)
+	var calls []appjobs.Submission
+	var switchErr error
+	state := "applied"
+	backend := testApps{
+		catalog: func(string) (appjobs.Catalog, error) { return appsCatalog(), nil },
+		switchApp: func(input appjobs.Submission) (appjobs.Result, error) {
+			calls = append(calls, input)
+			runtime := input.Runtime
+			switch state {
+			case "rolled_back":
+				runtime = "php@8.3"
+			case "recovery_required":
+				runtime = "unknown"
+			}
+			return appjobs.Result{App: input.App, Runtime: runtime, State: state}, switchErr
+		},
+	}
+	h, err := NewHostingAppsHandler(store, func(string) bool { return true }, &testHosting{}, backend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := getAccess(h, "/apps", session)
+	requireResponse(t, page, http.StatusOK)
+	nonce := responseCookie(t, page, Tenant, "csrf")
+	form := url.Values{"runtime": {"php@8.4"}}
+	for _, field := range []string{"csrf", "app", "generation", "revision", "request_id"} {
+		match := regexp.MustCompile(`name="` + field + `" value="([^"]+)"`).FindStringSubmatch(page.Body.String())
+		if len(match) != 2 {
+			t.Fatalf("catalog omitted %s", field)
+		}
+		form.Set(field, html.UnescapeString(match[1]))
+	}
+	if form.Get("csrf") == nonce.Value || len(form.Get("request_id")) != 32 {
+		t.Fatal("catalog omitted a session-bound CSRF token or request ID")
+	}
+	requireResponse(t, sendAccess(h, formRequest(appSwitchRoute, form.Encode()), session), http.StatusForbidden)
+	requireResponse(t, sendAccess(h, formRequest(appSwitchRoute, form.Encode()+"&subject=other"), session, nonce), http.StatusBadRequest)
+	requireResponse(t, sendAccess(h, formRequest(appSwitchRoute, form.Encode()+"&runtime=php%408.5"), session, nonce), http.StatusBadRequest)
+	requireResponse(t, sendAccess(h, formRequest(appSwitchRoute, form.Encode()+"&"), session, nonce), http.StatusBadRequest)
+	requireResponse(t, sendAccess(h, formRequest(appSwitchRoute, strings.Replace(form.Encode(), "generation=3", "generation=03", 1)), session, nonce), http.StatusBadRequest)
+	requireResponse(t, sendAccess(h, formRequest(appSwitchRoute+"?", form.Encode()), session, nonce), http.StatusBadRequest)
+	foreign := formRequest(appSwitchRoute, form.Encode())
+	foreign.Header.Set("Origin", "https://other.test")
+	requireResponse(t, sendAccess(h, foreign, session, nonce), http.StatusForbidden)
+	extraOrigin := formRequest(appSwitchRoute, form.Encode())
+	extraOrigin.Header.Add("Origin", panelOrigin)
+	requireResponse(t, sendAccess(h, extraOrigin, session, nonce), http.StatusForbidden)
+	rebound := *session
+	rebound.Value, err = store.Login(customerID, firstPassword, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireResponse(t, sendAccess(h, formRequest(appSwitchRoute, form.Encode()), &rebound, nonce), http.StatusForbidden)
+	if len(calls) != 0 {
+		t.Fatal("an invalid form reached the switch backend")
+	}
+	body := form.Encode()
+	switchErr = appjobs.ErrBusy
+	busy := sendAccess(h, formRequest(appSwitchRoute, body), session, nonce)
+	requireResponse(t, busy, http.StatusServiceUnavailable, `id="app-result" class="card" data-state="pending"`,
+		`name="request_id" value="`+form.Get("request_id")+`"`, `Retry this request`, `name="runtime" required><option value="php@8.4"`)
+	if len(calls) != 1 {
+		t.Fatal("busy request retried without a postback")
+	}
+	switchErr = fmt.Errorf("diagnostic /srv/private: %w", appjobs.ErrConflict)
+	stale := sendAccess(h, formRequest(appSwitchRoute, body), session, nonce)
+	requireResponse(t, stale, http.StatusConflict, "Review its runtime")
+	if strings.Contains(stale.Body.String(), "Retry this request") || strings.Contains(stale.Body.String(), "/srv/private") {
+		t.Fatal("conflict echoed a retry or backend diagnostics")
+	}
+	switchErr = nil
+	for _, result := range []string{"applied", "unchanged", "rolled_back", "recovery_required"} {
+		state = result
+		w := sendAccess(h, formRequest(appSwitchRoute, body), session, nonce)
+		requireResponse(t, w, http.StatusOK, `data-state="`+result+`"`, form.Get("request_id"))
+		if strings.Contains(w.Body.String(), "Retry this request") {
+			t.Fatal("confirmed result included an automatic retry path")
+		}
+		if result == "recovery_required" && !strings.Contains(w.Body.String(), "Give your server operator") {
+			t.Fatal("recovery status omitted operator instructions")
+		}
+	}
+	want := appjobs.Submission{Subject: customerID, App: "app-desk", Generation: 3, Revision: form.Get("revision"), Runtime: "php@8.4", RequestID: form.Get("request_id")}
+	if !slices.Equal(calls, []appjobs.Submission{want, want, want, want, want, want}) {
+		t.Fatal("postbacks changed a request's identity or reviewed values")
+	}
+}

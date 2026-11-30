@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	"github.com/joglomedia/LEMPer/panel/internal/accountjobs"
+	"github.com/joglomedia/LEMPer/panel/internal/appjobs"
 	"github.com/joglomedia/LEMPer/panel/internal/auth"
 	"github.com/joglomedia/LEMPer/panel/internal/inventory"
 	"github.com/joglomedia/LEMPer/panel/internal/tlsjobs"
@@ -26,7 +27,7 @@ import (
 var indexHTML string
 
 var (
-	pages     = template.Must(template.New("index").Parse(indexHTML + hostingHTML + fileActionsHTML + stackHTML + tlsHTML + accountsHTML))
+	pages     = template.Must(template.New("index").Parse(indexHTML + hostingHTML + fileActionsHTML + stackHTML + tlsHTML + accountsHTML + appsHTML))
 	subjectID = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,63}$`)
 )
 
@@ -42,6 +43,7 @@ type accessHandler struct {
 	enrolled    func(string) bool
 	static      http.Handler
 	hosting     Hosting
+	apps        appjobs.Backend
 	overview    func(string) (*inventory.AdminDashboard, error)
 	tls         tlsjobs.Backend
 	accounts    accountjobs.Backend
@@ -53,10 +55,10 @@ type accessHandler struct {
 // NewAccessHandler serves account access for a web role. enrolled must check
 // the current subject snapshot for that role each time it is called.
 func NewAccessHandler(role Role, store *auth.Store, enrolled func(subject string) bool) (http.Handler, error) {
-	return newAccessHandler(role, store, enrolled, nil, nil, nil, nil)
+	return newAccessHandler(role, store, enrolled, nil, nil, nil, nil, nil)
 }
 
-func newAccessHandler(role Role, store *auth.Store, enrolled func(string) bool, hosting Hosting, overview func(string) (*inventory.AdminDashboard, error), tls tlsjobs.Backend, accounts accountjobs.Backend) (http.Handler, error) {
+func newAccessHandler(role Role, store *auth.Store, enrolled func(string) bool, hosting Hosting, apps appjobs.Backend, overview func(string) (*inventory.AdminDashboard, error), tls tlsjobs.Backend, accounts accountjobs.Backend) (http.Handler, error) {
 	var title string
 	switch role {
 	case Tenant:
@@ -75,7 +77,7 @@ func newAccessHandler(role Role, store *auth.Store, enrolled func(string) bool, 
 	}
 	prefix := "__Host-lemper-" + string(role)
 	return &accessHandler{
-		role: role, title: title, store: store, enrolled: enrolled, static: static, hosting: hosting,
+		role: role, title: title, store: store, enrolled: enrolled, static: static, hosting: hosting, apps: apps,
 		overview: overview, tls: tls, accounts: accounts, sessionName: prefix + "-session", csrfName: prefix + "-csrf",
 	}, nil
 }
@@ -94,6 +96,10 @@ func (h *accessHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/password", "/logout":
 		post = true
 	default:
+		if h.role == Tenant && h.apps != nil && (path == "/apps" || path == "/apps/runtime") {
+			h.serveApps(w, r, path == "/apps/runtime")
+			return
+		}
 		if h.hosting != nil && (path == "/sites" || path == "/files" || path == "/download" || fileActionRoute(path)) {
 			h.serveHosting(w, r, path)
 			return
@@ -196,6 +202,7 @@ type page struct {
 	Admin         bool
 	Failed        bool
 	Dashboard     bool
+	AppCatalog    bool
 	StackOverview bool
 	TLSRenewal    bool
 	AccountOps    bool
@@ -208,7 +215,7 @@ func (h *accessHandler) render(w http.ResponseWriter, r *http.Request, status in
 	}
 	renderPage(w, status, "index", page{
 		Title: h.title, View: view, Subject: subject, CSRF: token,
-		Admin: h.role == Admin, Failed: failed, Dashboard: h.hosting != nil,
+		Admin: h.role == Admin, Failed: failed, Dashboard: h.hosting != nil, AppCatalog: h.apps != nil,
 		StackOverview: h.overview != nil, TLSRenewal: h.tls != nil, AccountOps: h.accounts != nil,
 	})
 }

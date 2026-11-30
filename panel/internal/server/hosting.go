@@ -14,6 +14,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/joglomedia/LEMPer/panel/internal/appjobs"
 	"github.com/joglomedia/LEMPer/panel/internal/auth"
 )
 
@@ -57,10 +58,15 @@ type Entry struct {
 
 // NewHostingHandler serves the tenant account and its hosting dashboard.
 func NewHostingHandler(store *auth.Store, enrolled func(string) bool, hosting Hosting) (http.Handler, error) {
+	return NewHostingAppsHandler(store, enrolled, hosting, nil)
+}
+
+// NewHostingAppsHandler adds the app catalog and runtime changes to hosting.
+func NewHostingAppsHandler(store *auth.Store, enrolled func(string) bool, hosting Hosting, apps appjobs.Backend) (http.Handler, error) {
 	if hosting == nil {
 		return nil, errors.New("hosting dashboard requires a backend")
 	}
-	return newAccessHandler(Tenant, store, enrolled, hosting, nil, nil, nil)
+	return newAccessHandler(Tenant, store, enrolled, hosting, apps, nil, nil, nil)
 }
 
 const (
@@ -231,6 +237,7 @@ func (h *accessHandler) serveDownload(w http.ResponseWriter, r *http.Request, su
 
 type hostingPage struct {
 	Title, Route, Error           string
+	AppCatalog                    bool
 	Sites                         []siteLink
 	Site                          *Site
 	Quota                         *Quota
@@ -268,7 +275,7 @@ func (h *accessHandler) serveHostingPage(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	if route == "/sites" {
-		serveSites(w, sites, quota, target.site)
+		h.serveSites(w, sites, quota, target.site)
 		return
 	}
 	for _, site := range sites {
@@ -290,8 +297,8 @@ func fileURL(route string, site Site, rel string) string {
 	}).Encode()
 }
 
-func serveSites(w http.ResponseWriter, sites []Site, quota *Quota, selected string) {
-	data := hostingPage{Title: "Sites", Route: "/sites", Quota: quota}
+func (h *accessHandler) serveSites(w http.ResponseWriter, sites []Site, quota *Quota, selected string) {
+	data := hostingPage{Title: "Sites", Route: "/sites", Quota: quota, AppCatalog: h.apps != nil}
 	if selected == "" && len(sites) > 0 {
 		selected = sites[0].ID
 	}
@@ -316,7 +323,7 @@ func serveSites(w http.ResponseWriter, sites []Site, quota *Quota, selected stri
 func (h *accessHandler) serveFiles(w http.ResponseWriter, r *http.Request, subject string, site Site, rel string) {
 	data := hostingPage{
 		Title: "Files", Route: "/files", Site: &site, SiteURL: siteURL(site.ID), Folder: rel,
-		BrowseURL: fileURL("/files", site, ""),
+		BrowseURL: fileURL("/files", site, ""), AppCatalog: h.apps != nil,
 	}
 	if parent := path.Dir(rel); parent != "." {
 		data.ParentURL = fileURL("/files", site, parent)

@@ -13,6 +13,7 @@
             <nav class="hosting-nav" aria-label="Hosting">
                 <a href="/">Account</a>
                 <a href="/sites"{{if eq .Route "/sites"}} aria-current="page"{{end}}>All sites</a>
+                {{if .AppCatalog}}<a href="/apps">Web apps</a>{{end}}
             </nav>
             <h1>{{.Title}}</h1>
             {{if .Sites}}

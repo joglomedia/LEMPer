@@ -28,6 +28,8 @@ function lemper_panel_publication_installed() {
     templates+=(lemper-panel-gateway.socket lemper-panel-gateway.service)
     names+=(lemper-panel-accounts.socket lemper-panel-accounts.service)
     templates+=(lemper-panel-accounts.socket lemper-panel-accounts.service)
+    names+=(lemper-panel-apps.socket lemper-panel-apps.service)
+    templates+=(lemper-panel-apps.socket lemper-panel-apps.service)
     local -A destination=(
         [lemper-panel]="$tree/usr/local/lib/lemper-panel/lemper-panel"
         [lemper-panel-tenant.conf]="$tree/etc/nginx/conf.d/lemper-panel-tenant.conf"
@@ -435,16 +437,18 @@ function lemper_panel_publication_bindings() {
                  and all(.[]; (.subject | id) and (.login | login) and (.uid | uid)))
             and (.resources | type == "array" and distinct_by(.id) and distinct_by([.kind, .key])
                  and all(.[]; (.id | id) and (.owner | id) and (.kind | text) and (.key | text)
-                          and (if .kind == "site" then (.root | root) else true end))))
+                          and (if .kind == "site" or .kind == "app" then (.root | root) else true end)
+                          and (if .kind == "app" then (.key | test("\\A[^/]+/[a-z][a-z0-9_-]{0,63}\\z"))
+                               else true end))))
         | {identities: [.identities[] | {subject, login, uid}],
-           resources: [.resources[] | if .kind == "site" then {id, kind, key, owner, root}
+           resources: [.resources[] | if .kind == "site" or .kind == "app" then {id, kind, key, owner, root}
                                       elif .kind == "stack" and .key == "localhost" then {id, kind, key, owner}
                                       else empty end]}
     ' "$1"
 }
 
 function lemper_panel_publication_observe() {
-    local tree="$1" stage="$2" id login uid domain subject root gid quota conf runtime
+    local tree="$1" stage="$2" id login uid domain subject root gid quota conf runtime key mount
     local -A logins=() uids=()
     jq -r '.identities[] | [.subject, .login, .uid] | join("\t")' "$stage/bindings" > "$stage/accounts" &&
         jq -r '.resources[] | select(.kind == "site") | [.id, .key, .owner, .root] | join("\t")' \
@@ -474,6 +478,19 @@ function lemper_panel_publication_observe() {
             --arg runtime "$runtime" '{id:$id, kind:"site", key:$key, owner:$owner, root:$root,
                                        root_uid:$uid, runtime:$runtime}' >> "$stage/resources" || return 1
     done < "$stage/sites"
+    jq -r '.resources[] | select(.kind == "app") | [.id, .key, .owner, .root] | join("\t")' \
+        "$stage/bindings" > "$stage/apps" || return 1
+    while IFS=$'\t' read -r id key subject root; do
+        [[ -n "${uids[$subject]:-}" ]] || continue
+        uid="${uids[$subject]}"
+        login="${logins[$subject]}"
+        domain="${key%%/*}"
+        mount="/${key#*/}"
+        lemper_panel_apps_mount "$tree" "$domain" "$mount" "$login" "$uid" "$root" >/dev/null || continue
+        jq -nc --arg id "$id" --arg key "$key" --arg owner "$subject" --arg root "$root" --argjson uid "$uid" \
+            '{id:$id, kind:"app", key:$key, owner:$owner, root:$root, root_uid:$uid}' >> "$stage/resources" ||
+            return 1
+    done < "$stage/apps"
     jq -c --slurpfile live "$stage/identities" '
         INDEX($live[]; .subject) as $current
         | .resources[] | select(.kind == "stack" and $current[.owner])
@@ -516,6 +533,20 @@ function lemper_panel_publication_companions() {
                     + (if (.actions | index("files.write") != null) then {workspace:$root.workspace} else {} end)]}
     ' "$stage/snapshot" > "$stage/worker" &&
         lemper_exec install -o 0 -g "$gid" -m 0640 -- "$stage/worker" "$stage/current/workers/$uid.json"
+}
+
+# Keep roots and runtime policies in the root gateway's private authority. The
+# tenant snapshot still contains only opaque grant IDs and display names.
+function lemper_panel_publication_apps() {
+    local stage="$1" subject="$2" claims
+    claims=$(lemper_panel_apps_claims "$stage/enrollments" "$stage/bindings" "$subject") || return 1
+    jq -e --slurpfile claims <(printf '%s\n' "$claims") '
+        INDEX(.grants[]; .id) as $grants
+        | $claims[0] | .resources |= map(select(. as $r | $grants[$r.id] as $g
+            | $g.kind == $r.kind and $g.name == $r.key and $g.generation == $r.generation
+              and all($r.actions[]; . as $action | $g.actions | index($action) != null)))
+    ' "$stage/snapshot" > "$stage/app-authority" &&
+        lemper_exec install -o 0 -g 0 -m 0600 -- "$stage/app-authority" "$stage/current/apps/$subject.json"
 }
 
 function lemper_panel_publication_tls_targets() {
@@ -569,6 +600,7 @@ function lemper_panel_publication_build() {
         | .resources |= map(if .kind == "site" then
                               if $checked[.id] then .
                               else .actions -= ["files.list", "files.download", "files.write"] end
+                            elif .kind == "app" then .actions -= ["files.list", "files.download"]
                             elif .kind == "stack" and .key == "localhost" then .
                             else empty end)
     ' "$enrollment" > "$stage/enrollments" &&
@@ -583,6 +615,7 @@ function lemper_panel_publication_build() {
         [[ "$tenant_gid" != "$admin_gid" ]] || return 1
     lemper_exec mkdir -m 0711 -- "$stage/current" &&
         lemper_exec install -d -o 0 -g 0 -m 0700 -- "$stage/current/tls" &&
+        lemper_exec install -d -o 0 -g 0 -m 0700 -- "$stage/current/apps" &&
         lemper_exec install -d -o 0 -g 0 -m 0700 -- "$stage/current/account-operators" &&
         lemper_exec install -d -o 0 -g "$tenant_gid" -m 0710 -- "$stage/current/tenant" &&
         lemper_exec install -d -o 0 -g "$admin_gid" -m 0710 -- "$stage/current/admin" &&
@@ -594,7 +627,8 @@ function lemper_panel_publication_build() {
         lemper_panel_inventory "$stage/enrollments" "$stage/verified-observations" "$subject" > "$stage/snapshot" &&
             lemper_exec install -o 0 -g "$gid" -m 0640 -- "$stage/snapshot" "$file" || return 1
         if [[ "$role" == tenant ]]; then
-            lemper_panel_publication_companions "$stage" "$subject" "$tenant_gid" || return 1
+            lemper_panel_publication_companions "$stage" "$subject" "$tenant_gid" &&
+                lemper_panel_publication_apps "$stage" "$subject" || return 1
         else
             lemper_panel_publication_tls_targets "$stage" "$subject" || return 1
             jq --arg subject "$subject" '
@@ -614,7 +648,8 @@ function lemper_panel_publication_build() {
 function lemper_panel_publication_tenant_locked() (
     local tree="$1" subject="$2" uid="$3" site="${4:-}" store="$1/run/lemper-panel-inventory" stage current
     current="$store/current"
-    lemper_directory_trusted "$current/tenant" && lemper_directory_trusted "$current/workers" &&
+    lemper_directory_trusted "$current/tenant" && lemper_directory_trusted "$current/apps" &&
+        lemper_directory_trusted "$current/workers" &&
         [[ -d "$current/tenant" && -d "$current/workers" ]] || return 1
     lemper_panel_publication_worker_owner "$current/workers/$uid.json" "$subject" "$uid" || return 4
     stage=$(lemper_exec mktemp -d "$store/.account-stage.XXXXXXXX") || return 1
@@ -630,7 +665,11 @@ function lemper_panel_publication_tenant_locked() (
     else
         lemper_exec rm -f -- "$current/workers/$uid.json" || return 1
     fi
-    lemper_exec mv -Tf -- "$stage/next/tenant/$subject.dashboard.json" "$current/tenant/$subject.dashboard.json" &&
+    if [[ ! -d "$current/apps" ]]; then
+        lemper_exec install -d -o 0 -g 0 -m 0700 -- "$current/apps" || return 1
+    fi
+    lemper_exec mv -Tf -- "$stage/next/apps/$subject.json" "$current/apps/$subject.json" &&
+        lemper_exec mv -Tf -- "$stage/next/tenant/$subject.dashboard.json" "$current/tenant/$subject.dashboard.json" &&
         lemper_exec mv -Tf -- "$stage/next/tenant/$subject.json" "$current/tenant/$subject.json"
 )
 
@@ -647,10 +686,12 @@ function lemper_panel_publication_worker_owner() {
 # The worker checks its manifest before committing a file operation.
 function lemper_panel_publication_withdraw_locked() {
     local tree="$1" subject="$2" uid="$3" current="$1/run/lemper-panel-inventory/current"
-    lemper_directory_trusted "$current/workers" && lemper_directory_trusted "$current/tenant" || return 1
+    lemper_directory_trusted "$current/workers" && lemper_directory_trusted "$current/tenant" &&
+        lemper_directory_trusted "$current/apps" || return 1
     local manifest="$current/workers/$uid.json"
     lemper_panel_publication_worker_owner "$manifest" "$subject" "$uid" || return 4
-    lemper_exec rm -f -- "$manifest" "$current/tenant/$subject.json" "$current/tenant/$subject.dashboard.json"
+    lemper_exec rm -f -- "$manifest" "$current/tenant/$subject.json" "$current/tenant/$subject.dashboard.json" \
+        "$current/apps/$subject.json"
 }
 
 function lemper_panel_publish_inventory() (

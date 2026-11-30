@@ -59,12 +59,19 @@ func peerUID(conn net.Conn) (uint32, bool) {
 }
 
 func AdminUID(listener net.Listener, path string) (uint32, bool) {
-	const adminAccount = "lemper-panel-admin"
-	account, err := user.Lookup(adminAccount)
+	return serviceUID(listener, path, "lemper-panel-admin")
+}
+
+func TenantUID(listener net.Listener, path string) (uint32, bool) {
+	return serviceUID(listener, path, "lemper-panel-tenant")
+}
+
+func serviceUID(listener net.Listener, path, name string) (uint32, bool) {
+	account, err := user.Lookup(name)
 	if err != nil {
 		return 0, false
 	}
-	group, err := user.LookupGroup(adminAccount)
+	group, err := user.LookupGroup(name)
 	if err != nil || account.Gid != group.Gid {
 		return 0, false
 	}

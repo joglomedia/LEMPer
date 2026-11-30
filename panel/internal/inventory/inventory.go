@@ -98,7 +98,7 @@ func object(data []byte, fields map[string]any) error {
 var allowed = map[string][]string{
 	"stack":     {"health.read"},
 	"site":      {"site.read", "files.list", "files.download", "files.write"},
-	"app":       {"app.read", "files.list", "files.download"},
+	"app":       {"app.read", "app.runtime.switch", "files.list", "files.download"},
 	"directory": {"files.list", "files.download"},
 	"mailbox":   {"mailbox.read"},
 	"zone":      {"zone.read"},
@@ -130,6 +130,9 @@ func (g *Grant) decode(data json.RawMessage) error {
 		if !slices.Contains(allowed[g.Kind], action) {
 			return errors.New("unsupported resource action")
 		}
+	}
+	if slices.Contains(g.Actions, "app.runtime.switch") && !slices.Contains(g.Actions, "app.read") {
+		return errors.New("incomplete runtime switch grant")
 	}
 	if slices.Contains(g.Actions, "files.write") && (!slices.Contains(g.Actions, "site.read") ||
 		!slices.Contains(g.Actions, "files.list") || !slices.Contains(g.Actions, "files.download")) {

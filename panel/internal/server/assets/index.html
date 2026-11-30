@@ -43,6 +43,7 @@
                     <h2 id="actions">Your account</h2>
                     <p>Signed in as <strong>{{.Subject}}</strong>.</p>
                     {{if .Dashboard}}<p><a href="/sites">Open hosting dashboard</a></p>{{end}}
+                    {{if .AppCatalog}}<p><a href="/apps">Manage web apps</a></p>{{end}}
                     {{if .StackOverview}}<p><a href="/stack">Open stack overview</a></p>{{end}}
                     {{if .TLSRenewal}}<p><a href="/tls">Manage TLS certificates</a></p>{{end}}
                     {{if .AccountOps}}<p><a href="/accounts">Manage hosting accounts</a></p>{{end}}
