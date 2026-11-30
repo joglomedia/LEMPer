@@ -1,0 +1,86 @@
+# Implementation handoff — per-site FastCGI cache for LEMPer
+
+**Owner:** LEMPer hosting-panel counterpart. **Status:** ready for implementation, 30 November 2026. **First release target:** a managed, single-site WordPress installation on a shared LEMPer host. The [design and two-vhost experiment](../FASTCGI_CACHE_ISOLATION_PROPOSAL.md) establish feasibility. The Go worker, MU plugin, installed lifecycle and live migration still need implementation and verification.
+
+## Assignment
+
+Deliver one workflow from WordPress, the operator CLI and the hosting panel. An edit invalidates the affected URLs. Clearing Autoptimize assets invalidates the site's HTML. A neighboring site keeps its warm entries. The WordPress path must continue to work when the panel UI is stopped, updated or removed. Keep Autoptimize and Nginx Helper on their upstream release channels.
+
+Start from the current branch and read the applicable [agent instructions](../../AGENTS.md). At handoff, hosting account management was committed in `e304335` on `feat/hosting-panel`, with application gateway work already in progress. Recheck HEAD and the working tree. Coordinate shared Go dispatch, gateway, packaging and panel task-list changes with their current owner. Use a separate worktree if useful. Keep the existing Task 09 owners and numbering intact. [Panel priorities](TASKS.md) · [Panel architecture](ARCHITECTURE.md)
+
+**First deliverable:** a two-site fixture and a versioned manifest/API example that Bash, Go and PHP agree on. Land the vertical slice from a real WordPress purge to verified HTML on two disposable sites before adding the panel button. At each milestone report the diff, exact checks, pass/fail evidence and any remaining dependency. Production rollout is a separately scheduled operator step.
+
+## Source map
+
+| Change | Start here |
+|---|---|
+| Site enrollment, cache rendering and lifecycle | [Site provisioning](../../lib/services/site/provision.sh), [Nginx feature toggle](../../lib/services/nginx/features.sh), [cache sizing](../../lib/services/nginx/configure.sh), [module lifecycle](../MODULE_DECOMPOSITION.md) |
+| Cache lookup and purge key | [HTTP maps and key](../../etc/nginx/fastcgi_cache), [zone declaration](../../etc/nginx/includes/fastcgi_cache_path.conf), [PHP location](../../etc/nginx/includes/fastcgi_cache.conf), [purge route](../../etc/nginx/includes/rules_fastcgi_cache.conf) |
+| WordPress provisioning | [WordPress and multisite skeletons](../../lib/services/site/skeletons.sh). Add the MU plugin as a versioned, LEMPer-owned artifact. Detect and preserve user-managed files on reinstall or removal. |
+| Go entry point, job state and authority | [Mode dispatcher](../../panel/cmd/lemper-panel/main.go), [socket activation](../../panel/internal/activation/listener.go), [peer identity](../../panel/internal/gateway/unix.go), [TLS job journal](../../panel/internal/tlsgateway/journal.go), [site grants](INVENTORY_V1.md) |
+| Signed artifact, systemd and integration tests | [Release builder](../../scripts/build_panel_release.sh), [packaging](PACKAGING.md), [installed package test](../../tests/uat/panel_package.sh), [existing FastCGI tests](../../tests/uat/nginx_fastcgi_tracking.sh) |
+
+## Contract to freeze in the first change
+
+**Site binding.** CLI provisioning writes a root-owned manifest with a stable site ID, ownership generation, permitted submitting UID, canonical host and aliases, zone name, disk root, verified purge-key format and allowed warm targets. Keep the job journal outside the cache tree. Revalidate ownership and generation before mutation and when serving job status. Site transfers must revoke the former binding and drain or invalidate outstanding work before the new binding goes live. Multiple PHP pools running under one Unix UID have one trust boundary. Sites that need independent tenant authority need distinct identities.
+
+**Submission.** Proposed v1 contract over a site-bound Unix socket. The plugin sends a local canonical path only for a page operation. The receiver derives the site, zone and origin from its trusted binding. Example request to `POST /v1/jobs`:
+
+```json
+{"request_id":"a26915e6-a179-4d23-8654-2f74ab5b4bc2","operation":"purge_url","path":"/batik-simbut-banten/"}
+```
+
+Use `{"request_id":"3d76d02b-4c41-4cf3-8599-39d58b5ce7c7","operation":"purge_site"}` for a full purge. Return HTTP 202 and a job ID only after durable acceptance. An identical retry under the same binding returns the existing job. Reusing an ID with different content returns a conflict. Provide authorized `GET /v1/jobs/{job_id}` with queued, running, verified, failed or revoked state and a diagnostic reason. Reject absolute URLs, control characters, ambiguous paths and caller-supplied cache roots or hosts. Preserve the escaped path semantics used by Nginx, including UTF-8 permalinks. Cap queue depth, payload size and verification concurrency per site and across the host.
+
+**Execution.** Serialize destructive work per site. A pending full purge may absorb earlier URL jobs and should link their outcomes. A new change arriving during execution must survive as a later pass. Recover accepted jobs after a crash or reboot even if WordPress receives no further traffic. Retry transient failures with backoff. Recheck the site grant on every retry. Track cache removal and the subsequent warm/verification step separately so a failed warm can be retried without repeatedly evicting good HTML.
+
+## Delivery roadmap
+
+| Phase | Depends on | Implementation and evidence required to close |
+|---|---|---|
+| **1. Contract and fixture** | Existing site inventory | Create two sites A/B with distinct UIDs, Nginx zones, cache directories and distinguishable origin body versions. Capture two warm paths per site. Record the live and template cache-key formats as separate fixtures, and agree on socket, manifest and job schemas. Show both sites HIT before changing either origin. |
+| **2. Per-vhost Nginx and CLI** | 1 | Generate an HTTP-level cache path/zone and matching PHP and purge configuration from one site record. Distribute host RAM/disk budgets across enabled sites. Support aliases, add/enable/disable, repeat-run, dry-run, upgrade and remove. Keep the shared zone for unmigrated sites. Stage and validate the complete Nginx configuration, restore on reload failure. Demonstrate a targeted purge in A and two untouched HITs in B. |
+| **3. Go worker and host lifecycle** | 1 and 2 | Add `cache-worker` mode to the existing Go binary. Implement per-site job storage, URL and site operations, restart recovery and verification. Provision dedicated systemd service/socket bindings and a signed binary usable on a host with no panel web service. Give the worker access to the site's actual Nginx-created cache subdirectories and its private state. Prove filesystem permissions and systemd restrictions after a cold fill. Expose submit/status via `lemperctl` using the same job logic. |
+| **4. WordPress and asset lifecycle** | 3 | Install the MU plugin only for enrolled sites. Bridge the upstream hooks, retry interrupted submissions with the same ID, and show queued/failed/verified states truthfully. Test an edit, the real Autoptimize dashboard clear, Nginx Helper's dashboard action and WP-CLI. Serve old hashed assets during the HTML overlap window. Publish evidence from the actual plugin/runtime versions. This closes the first usable release. |
+| **5. Hosting panel controls** | 3 and existing site grants | Add purge URL, purge site and job status on an owned site's page. Reuse the current session, CSRF, authorization and site-generation checks. The panel and PHP use entry points authorized for their respective identities. Exercise cross-tenant denial, stale grants, repeated clicks and an unavailable worker. A panel UI outage must leave phase 4 usable. |
+| **6. Packaging, staging and pilot** | 2–5 | Test install, update, rollback, stop/start and removal with cache-only, panel-only and combined installations. Run the acceptance matrix below on disposable hosts, then stage two real WordPress sites. Deliver a single-vhost pilot runbook with rollback and attach actual evidence before reporting rollout readiness. |
+
+### Decisions for the implementer
+
+- **Nginx.** Give each cache-enabled logical site its own zone and directory. Aliases may share the zone and still have different host keys. Source both read and purge keys from the same rendering contract. The inspected production key includes a literal `GET`, while the current repository key omits it. Preserve tracking-only query normalization, GET/HEAD behavior and private-session bypasses. Inventory optional HTML caches that may answer before FastCGI, including the WordPress Super Cache profile.
+- **Worker permissions and transport.** Keep browser handlers, account gateways and tenant file workers at their current privilege levels. Isolate the cache service to the provisioned root and job state. A writable systemd mount still requires valid Unix permissions on Nginx-created hash directories. A private socket with peer checks provides caller identity. Restrict native purge access as well, so another local PHP process cannot directly select a different vhost's purge target. The current activation helper accepts exactly one listener. Give separate callers a gateway or service entry point with the correct grant, or deliberately extend activation with compatibility tests. Preserve the existing one-listener services.
+- **Purge backend.** Use the native per-key module against the exact normalized key where supported. For a site-wide purge, support walking only its verified directory, retaining the root, preventing symlink/mount escapes and surfacing partial failures. Debian 12's tested module rejected the Torden `purge_all` directive. Feature-detect other builds through behavior. Advertise only supported operations and keep existing working cache configurations operable when the optional module is absent.
+- **WordPress hook ownership.** Under managed `get_request` mode, preserve Nginx Helper's dependency calculation for posts, old permalinks and archive pages. Intercept only its own per-URL HTTP calls. Use `rt_nginx_helper_after_fastcgi_purge_all` for its manual/CLI full-purge paths. Configure its filesystem pass to an empty, stack-owned read-only directory visible inside the PHP pool. Handle `autoptimize_action_cachepurged` directly as well and coalesce a propagated clear reaching both hooks. A shutdown hook firing establishes submission only. Preserve Autoptimize's behavior for clears with propagation deliberately disabled. Persist an unacknowledged event for bounded retry even after that PHP request exits.
+- **Asset and fill races.** For changes that retire hashed files, retain old URLs *before* Autoptimize deletes them. Validate the retention mechanism on the actual plugin, for the effective HTML TTL plus stale-serving/CDN windows. Check both a browser holding yesterday's HTML and a new anonymous navigation. During an overlapping origin fill, a directory walk can finish before old HTML is written back. Reconcile the in-flight generation or drain and repeat invalidation before declaring verification. Use a fixed-vhost loopback origin, the registered hostname/SNI and bounded anonymous GETs. Verify freshness against a known release marker or origin observation. An unchanged page may legitimately have the same HTML after a redundant purge.
+- **Packaging.** Core Bash owns provisioning, permissions and Nginx reload. Use the shared Go build and release signing. Track which installed components require the binary and manage worker units independently from the panel UI. Exercise recovery at boot with no incoming socket request. Keep previous asset copies, job state and rollback metadata outside paths cleared by a purge. Scope the initial pilot to single-site WordPress. Document multisite scope and mapped domains before enrolling a network.
+
+## Acceptance matrix
+
+Use a new body marker for each fixture origin while the previous generation is still cached. Record response body/version, HTTP status and `X-FastCGI-Cache` for each URL. Record the job ID, transitions and ownership generation. In production, use an unaffected registered control URL with the operator. The disposable A/B fixture is the place to exercise failures and cross-site denials.
+
+| Test | Required observation |
+|---|---|
+| Purge A's article | A article yields current body, then HIT. A home and both B pages retain their original warm bodies. An allowed tracking-only variant shares the article result. |
+| Full purge from WordPress | Actual Autoptimize clear creates one effective full purge. Two A pages serve the current generation and warm to HIT. Both B pages stay HIT with their original bodies. New and retained referenced assets return HTTP 200 with the correct MIME. Verify dashboard and WP-CLI paths too. |
+| HTTP and authorization | Logged-in/cart/admin/functional-query traffic keeps its expected bypass. An ungranted peer, forged site field, other tenant's job ID and old owner after transfer cannot submit, read or complete a job for the other site. |
+| Overlap, retries and failure | Inject a duplicate request, a new edit during purge, an old in-flight fill, socket outage, partial cache deletion and a failed warm. Observe deduplication, later-pass execution, bounded retry and a visible failure if verification cannot complete. |
+| Process and packaging | Stop the panel UI before a WordPress submit. Kill the cache worker immediately after acceptance and again after invalidation. Reboot with queued work and no new traffic. Verify recovery, independently working WordPress, and correct component ownership on uninstall/rollback. |
+| Migration | Exercise legacy plus dedicated zones at once, alias host keys, PHP pool restrictions, package/source module differences, failed `nginx -t` and failed reload. A dry-run writes nothing. An interrupted migration or rollback preserves site B and the last known working A configuration. |
+
+Follow the repository's Linux CI. The existing commands below are starting points. Add tests through the new installed entry points to cover the matrix. Run the Nginx and package UAT only in the designated disposable Debian/Ubuntu environments with their documented prerequisites.
+
+```sh
+(cd panel && go test -mod=readonly -race ./... && go vet ./...)
+bats tests/unit/nginx_vhost_templates.bats tests/unit/panel_lifecycle.bats
+bash tests/uat/nginx_fastcgi_tracking.sh
+git diff --check
+```
+
+Lint changed PHP with `php -l`. Run Bash syntax checks and ShellCheck on affected scripts. Exercise the signed installed package on Debian 12 and Ubuntu 24.04 and record actual build, module, PHP, WordPress and plugin versions. Label each platform as built or runtime-tested. [CI commands](../../.github/workflows/main.yml) · [Package fixture builder](../../tests/uat/panel_package_build.sh) · [Disposable package runner](../../tests/uat/panel_package_container.sh)
+
+## Production pilot, rollback and operator handover
+
+1. **Inventory.** Use ProduksiBatik as the pilot candidate. Record exact vhost, cache key/zone, aliases, FPM identity and open_basedir, OPcache policy, installed plugin modes, TTLs, alternate HTML caches and six existing warm URLs. Back up the active vhost/includes, managed WordPress settings, MU-plugin state and unit/manifest versions. Take a baseline of anonymous TTFB, HIT/MISS/BYPASS and first-party asset errors. Keep credentials and raw visitor identifiers out of evidence.
+2. **Cut over one site.** Install the worker and check its socket, permissions and job journal before enabling the bridge. Stage the asset retention path first. Coordinate the site-specific Nginx switch with activation of the bridge, reload after validating the full config, refresh PHP OPcache as required, and warm the priority URLs. Exercise one URL purge and one site purge scoped to the new zone. Verify HTML, CSS/JS, aliases and control-site HITs. Separate warmer/test requests from user traffic when comparing cache hit rate and TTFB.
+3. **Roll back on failed isolation, stale HTML/assets, persistent queue failure or cold-cache pressure the origin cannot sustain.** Stop new submissions for A, quiesce in-flight jobs and retire its current binding generation. Restore the previous vhost and WordPress integration as a pair. Before returning traffic to the legacy route, use bypass or a fresh site-specific key namespace until that site's legacy pages are fresh or expired. Keep previous assets reachable. Validate Nginx, reload, warm and verify A and B. Preserve the journal for diagnosis. Never flush the shared zone to roll back one site.
+4. **Close out.** Supply the operator with enable/disable, per-URL/site purge, status, recovery, asset retention and rollback commands as actually implemented. Attach the two-site observations, job/retry counts, oldest pending age, purge/warm durations, asset errors and HIT/MISS/BYPASS samples. Report shipped, staged and live status separately. Decide on the next vhost from that evidence. Field LCP can be reviewed after the CrUX window turns over.

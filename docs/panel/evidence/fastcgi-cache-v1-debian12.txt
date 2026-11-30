@@ -1,0 +1,41 @@
+2026-11-30 07:34:46 UTC
+Debian 12.15 aarch64
+nginx version: nginx/1.22.1
+PHP 8.2.36 (cli) (built: Nov 18 2026 20:02:04) (NTS)
+go version go1.27.4 linux/arm64
+jq-1.6
+GNU bash, version 5.2.15(1)-release (aarch64-unknown-linux-gnu)
+nginx	1.22.1-9+deb12u11
+php-fpm	2:8.2+93
+python3-bashate	2.1.0-2
+shellcheck	0.9.0-1
+No syntax errors detected in /source/tests/uat/fastcgi_cache_v1/contract.php
+No syntax errors detected in /source/tests/uat/fastcgi_cache_v1/origin.php
+ok  	github.com/joglomedia/LEMPer/panel/internal/cachecontract	1.052s
+PHP -> jq -> Go: 2 submissions, 30 request vectors, 14 HTTP examples passed
+jq rejected an unsupported version, a nested cache root, a journal in the cache and a shared fixture UID.
+site-a uid=12001 zone=CACHE_A root=/var/cache/nginx/lemper/site-a key_format=scheme-get-host-path
+site-b uid=12002 zone=CACHE_B root=/var/cache/nginx/lemper/site-b key_format=scheme-host-path
+nginx: the configuration file /tmp/tmp.nqrS7EL5X4/nginx.conf syntax is ok
+nginx: configuration file /tmp/tmp.nqrS7EL5X4/nginx.conf test is successful
+[30-Nov-2026 07:35:18] NOTICE: configuration file /tmp/tmp.nqrS7EL5X4/fpm.conf test is successful
+
+GET a.cache.test/ 200 MISS site-a-v1 uid=12001 /
+GET a.cache.test/caf%C3%A9/ 200 MISS site-a-v1 uid=12001 /caf%C3%A9/
+GET b.cache.test/ 200 MISS site-b-v1 uid=12002 /
+GET b.cache.test/caf%C3%A9/ 200 MISS site-b-v1 uid=12002 /caf%C3%A9/
+GET a.cache.test/ 200 HIT site-a-v1 uid=12001 /
+GET a.cache.test/caf%C3%A9/ 200 HIT site-a-v1 uid=12001 /caf%C3%A9/
+GET b.cache.test/ 200 HIT site-b-v1 uid=12002 /
+GET b.cache.test/caf%C3%A9/ 200 HIT site-b-v1 uid=12002 /caf%C3%A9/
+KEY: httpGETa.cache.test/caf%C3%A9/
+KEY: httpb.cache.test/caf%C3%A9/
+GET a.cache.test/ 200 BYPASS site-a-v2 uid=12001 /
+GET a.cache.test/caf%C3%A9/ 200 BYPASS site-a-v2 uid=12001 /caf%C3%A9/
+GET b.cache.test/ 200 BYPASS site-b-v2 uid=12002 /
+GET b.cache.test/caf%C3%A9/ 200 BYPASS site-b-v2 uid=12002 /caf%C3%A9/
+GET a.cache.test/ 200 HIT site-a-v1 uid=12001 /
+GET a.cache.test/caf%C3%A9/ 200 HIT site-a-v1 uid=12001 /caf%C3%A9/
+GET b.cache.test/ 200 HIT site-b-v1 uid=12002 /
+GET b.cache.test/caf%C3%A9/ 200 HIT site-b-v1 uid=12002 /caf%C3%A9/
+PASS cache contract v1 and both isolated warm sites
