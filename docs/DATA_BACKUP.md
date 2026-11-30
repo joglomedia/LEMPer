@@ -44,6 +44,30 @@ path, with SSH keys/known-host verification configured separately. Remote backen
 credentials, permissions and restore access must be tested for that destination.
 Local encrypted repositories were used in this implementation's UAT.
 
+## Verify site files for the hosting panel
+
+On a server with the hosting panel, an operator can back up one or more
+enrolled site roots together and verify the resulting site-files backup.
+Pass the panel's site IDs. Each site needs an independently verified owner,
+an eligible backup source and the `site.backup.read` and `site.read` grants.
+One command accepts up to 64 distinct sites with nonoverlapping webroots.
+
+```bash
+sudo lemperctl data backup-sites site-bakery site-florist
+sudo /opt/lemper/current/scripts/panel_publish_inventory.sh
+```
+
+The command confirms that the new snapshot contains every requested directory,
+then reads back its archived data. On success it writes a private verification
+receipt for each site under `/var/lib/lemper-panel-site-backups/`. Allow time
+and repository bandwidth to read the selected sites in full. Use `--dry-run`
+to check the site selection before starting.
+
+The operator can include sites belonging to different customers in one snapshot.
+Each dashboard receives only that site's timestamps. Ordinary backups, including
+the existing daily schedule, do not refresh those timestamps.
+[Panel setup and interpretation](panel/PACKAGING.md#show-database-and-backup-status-for-a-site)
+
 ## Scheduling and retention
 
 ```bash

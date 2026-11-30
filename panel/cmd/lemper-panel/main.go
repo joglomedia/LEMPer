@@ -23,7 +23,7 @@ import (
 	"github.com/joglomedia/LEMPer/panel/internal/tlsjobs"
 )
 
-const version = "lemper-panel 0.12.0 inventory-v1"
+const version = "lemper-panel 0.13.0 inventory-v1"
 
 func main() {
 	if err := run(os.Args[1:], os.Stdout); err != nil {

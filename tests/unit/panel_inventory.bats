@@ -107,6 +107,24 @@ setup() {
     [ "$status" -ne 0 ]
 }
 
+@test "site status actions require an explicit site read on the same resource" {
+    local action
+    for action in site.database.read site.backup.read; do
+        jq --arg action "$action" '.resources[1].actions += [$action]' "$enrollment" > "$changed"
+        run lemper_panel_inventory "$changed" "$observed" person-02
+        [ "$status" -eq 0 ]
+        jq -e --arg action "$action" 'any(.grants[]; .id == "res-02" and (.actions | index($action) != null))
+            and all(.grants[]; (has("database") or has("backup")) | not)' <<< "$output"
+        jq --arg action "$action" '.resources[1].actions = [$action]' "$enrollment" > "$changed"
+        run lemper_panel_inventory "$changed" "$observed" person-02
+        [ "$status" -ne 0 ]
+        jq --arg action "$action" '(.resources[] | select(.kind == "mailbox")).actions += ["site.read",$action]' \
+            "$enrollment" > "$changed"
+        run lemper_panel_inventory "$changed" "$observed" person-02
+        [ "$status" -ne 0 ]
+    done
+}
+
 @test "cross-domain aliases follow their current target even when site ownership stays the same" {
     jq '.aliases[0].target = "admin@alice.example"' "$observed" > "$changed"
     run lemper_panel_inventory "$enrollment" "$changed" person-03

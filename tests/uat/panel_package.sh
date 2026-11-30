@@ -50,7 +50,7 @@ worker_socket="/run/lemper-panel-workers/$fixture_user.sock"
 tenant_socket=/run/lemper-panel/tenant.sock
 admin_socket=/run/lemper-panel/admin.sock
 arch=$(dpkg --print-architecture)
-panel_version=0.12.0
+panel_version=0.13.0
 artifact="lemper-panel-v$panel_version-linux-$arch"
 curl_args=(--noproxy '*' --silent --show-error --max-time 10)
 
@@ -284,6 +284,8 @@ runtime_tools_absent() {
 . /source/tests/uat/panel_package_write.bash
 # shellcheck source=tests/uat/panel_package_admin.bash
 . /source/tests/uat/panel_package_admin.bash
+# shellcheck source=tests/uat/panel_package_site_status.bash
+. /source/tests/uat/panel_package_site_status.bash
 # shellcheck source=tests/uat/panel_package_tls.bash
 . /source/tests/uat/panel_package_tls.bash
 # shellcheck source=tests/uat/panel_package_onboarding.bash
@@ -325,6 +327,10 @@ check published-stack-health-and-ownership panel_admin_health
 check stale-stack-companion-denies-until-republish panel_admin_companion_recovery
 check operator-stack-origin-and-legacy-path-isolation panel_admin_isolation
 check second-hosting-account-and-file-grants panel_file_accounts
+check site-status-grants-and-unavailable-evidence panel_status_fixtures
+check shared-site-backup-and-tenant-https-isolation panel_status_shared_backup
+check site-status-revocation-reassignment-and-stale-receipt panel_status_reassign
+check restore-site-status-fixtures panel_status_cleanup
 check dns-attested-owner-and-published-zone-grant panel_dns_enrollment
 check dns-authoritative-udp-tcp-and-apex-records panel_dns_external
 check dns-live-withdrawal-reenrollment-and-stale-forms panel_dns_withdrawal

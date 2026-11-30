@@ -52,6 +52,15 @@ and revoke tenant panel access from **Hosting accounts** on the admin origin.
    Use a fresh six-digit authenticator code for each administrator sign-in. The authenticator
    uses SHA-1 and a 30-second period, and the server and authenticator need synchronized clocks.
 
+## Check a site's database and backup
+
+Open **Hosting dashboard** and select the site. **Assigned database** shows the
+database name recorded for that site. **Last verified site backup** shows when
+the site's files were backed up and when the backup was verified, in UTC.
+Each field appears when the operator grants access. **Unavailable** means the
+panel has no matching evidence for the current assignment. Ask the operator
+about SQL backups or restoring files. [Operator setup](PACKAGING.md#show-database-and-backup-status-for-a-site)
+
 ## Manage site files
 
 Open **Hosting dashboard**, select the site, then choose **Browse files**. Write controls

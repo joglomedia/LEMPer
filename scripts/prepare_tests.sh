@@ -34,7 +34,7 @@ if ! apt-cache show bashate >/dev/null 2>&1; then
     test_lint_packages=(python3-venv)
 fi
 apt-get install -q -y bash bats bc bind9-utils ca-certificates curl git gnupg iproute2 jq mariadb-client nginx \
-    openssh-server "${test_lint_packages[@]}" "$dns_checker" libxml2-utils quota rsync shfmt socat sudo unzip zip xz-utils
+    openssh-server "${test_lint_packages[@]}" "$dns_checker" libxml2-utils quota restic rsync shfmt socat sudo unzip zip xz-utils
 if [[ "${test_lint_packages[0]}" != bashate ]]; then
     python3 -m venv /opt/lemper-test-tools/bashate
     /opt/lemper-test-tools/bashate/bin/pip install --disable-pip-version-check bashate

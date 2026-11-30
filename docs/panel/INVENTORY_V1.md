@@ -190,7 +190,7 @@ are labels. The consumer resolves by ID.
 | Kind | v1 actions |
 |---|---|
 | stack (operator only) | `health.read` |
-| site | `site.read`, `files.list`, `files.download`, `files.write` |
+| site | `site.read`, `site.database.read`, `site.backup.read`, `files.list`, `files.download`, `files.write` |
 | app | `app.read`, `app.runtime.switch`, `files.list`, `files.download` |
 | directory | `files.list`, `files.download` |
 | mailbox | `mailbox.read`, `mailbox.password.rotate` (requires read and a bound 32-hex-digit incarnation) |
@@ -201,6 +201,12 @@ and expected generation match the current snapshot. Parentage, equal UIDs and ma
 convey no additional access. An empty action set in enrollments revokes the grant and removes it
 from the wire document. Increment the generation for changes to ownership, actions or protected
 bindings. Preserve the counter across revocation and regrant. Allocate a new ID before exhaustion.
+
+Database and backup status each require `site.read` and their own site action.
+The tenant dashboard companion can include a `database` name and a `backup`
+object with `backed_up_at` and `verified_at` in Unix seconds. An authorized field
+with unavailable evidence is null. The publisher omits each field for sites
+without its grant. [Grant status access](PACKAGING.md#show-database-and-backup-status-for-a-site)
 
 On reassignment, revoke first, retire outstanding work, verify the new owner and root, then publish
 a fresh grant. Consumers must verify the current snapshot on every request and before committing

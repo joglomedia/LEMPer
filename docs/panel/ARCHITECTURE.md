@@ -206,6 +206,15 @@ that candidate, records the attempt and calls the existing Knot publication rout
 Secondary checks use the configured remote addresses. The provider manages Knot setup,
 transfer keys, zone enrollment and recovery. [Core DNS workflow](../DNS.md)
 
+The read-only site dashboard obtains database and backup status through the existing
+tenant inventory publication. For an authorized database field, the publisher resolves
+the marked site assignment and checks for conflicting claims. For an authorized backup
+field, it compares the private verification receipt with the current installation,
+site, account, grant generation and root directory identity. It publishes only the two
+timestamps for a matching receipt. The web process reads the dashboard alongside the
+same tenant's current grant snapshot. Restic and its repository credentials stay on
+the operator's CLI path. [Site status enrollment](PACKAGING.md#show-database-and-backup-status-for-a-site)
+
 ## Release, upgrade and recovery
 
 Build tagged `panel-vX.Y.Z` releases for Linux amd64 and arm64. Publish the binaries with a signed

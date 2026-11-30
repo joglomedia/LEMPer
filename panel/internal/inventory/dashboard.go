@@ -6,19 +6,22 @@ import (
 	"errors"
 	"regexp"
 	"strings"
+	"time"
 	"unicode"
 )
 
 var loginName = regexp.MustCompile("^[a-z_][a-z0-9_-]{0,31}$")
+var databaseName = regexp.MustCompile("^app_[a-z0-9]{1,60}$")
 var errDashboard = errors.New("invalid hosting dashboard")
 
 // Dashboard supplies metadata and worker routing alongside the v1 snapshot.
 // Only the snapshot and the worker's own current grants authorize actions.
 type Dashboard struct {
-	Login string
-	UID   uint32
-	Quota *Allowance
-	Sites map[string]SiteDetails
+	Subject string
+	Login   string
+	UID     uint32
+	Quota   *Allowance
+	Sites   map[string]SiteDetails
 }
 
 type Allowance struct {
@@ -28,10 +31,22 @@ type Allowance struct {
 type SiteDetails struct {
 	Generation int32
 	Runtime    string
+	Database   string
+	Backup     *SiteBackup
 }
 
-func requiredObject(data []byte, fields map[string]any) error {
-	if err := object(data, fields); err != nil || len(fields) != 0 {
+type SiteBackup struct {
+	BackedUpAt, VerifiedAt time.Time
+}
+
+func requiredObject(data []byte, fields map[string]any, optional ...string) error {
+	if err := object(data, fields); err != nil {
+		return errDashboard
+	}
+	for _, name := range optional {
+		delete(fields, name)
+	}
+	if len(fields) != 0 {
 		return errDashboard
 	}
 	return nil
@@ -42,13 +57,12 @@ func ParseDashboard(data []byte, subject string) (*Dashboard, error) {
 		return nil, errDashboard
 	}
 	var version int
-	var owner string
 	var quota json.RawMessage
 	var sites []json.RawMessage
 	d := Dashboard{}
-	if err := requiredObject(data, map[string]any{"version": &version, "subject": &owner,
+	if err := requiredObject(data, map[string]any{"version": &version, "subject": &d.Subject,
 		"uid": &d.UID, "login": &d.Login, "quota": &quota, "sites": &sites}); err != nil ||
-		version != 1 || owner != subject || !loginName.MatchString(d.Login) ||
+		version != 1 || d.Subject != subject || !loginName.MatchString(d.Login) ||
 		d.UID == 0 || d.UID == ^uint32(0) {
 		return nil, errDashboard
 	}
@@ -64,11 +78,9 @@ func ParseDashboard(data []byte, subject string) (*Dashboard, error) {
 
 	d.Sites = make(map[string]SiteDetails, len(sites))
 	for _, raw := range sites {
-		var id string
 		var site SiteDetails
-		if err := requiredObject(raw, map[string]any{"id": &id, "generation": &site.Generation, "runtime": &site.Runtime}); err != nil ||
-			!identifier.MatchString(id) || site.Generation <= 0 || len(site.Runtime) > 128 ||
-			strings.IndexFunc(site.Runtime, unicode.IsControl) >= 0 {
+		id, err := site.decode(raw)
+		if err != nil {
 			return nil, errDashboard
 		}
 		if _, exists := d.Sites[id]; exists {
@@ -77,4 +89,29 @@ func ParseDashboard(data []byte, subject string) (*Dashboard, error) {
 		d.Sites[id] = site
 	}
 	return &d, nil
+}
+
+func (s *SiteDetails) decode(data []byte) (string, error) {
+	var id string
+	var database, backup json.RawMessage
+	if err := requiredObject(data, map[string]any{"id": &id, "generation": &s.Generation, "runtime": &s.Runtime,
+		"database": &database, "backup": &backup}, "database", "backup"); err != nil ||
+		!identifier.MatchString(id) || s.Generation <= 0 || len(s.Runtime) > 128 ||
+		strings.IndexFunc(s.Runtime, unicode.IsControl) >= 0 {
+		return "", errDashboard
+	}
+	if database != nil && !bytes.Equal(database, []byte("null")) {
+		if err := json.Unmarshal(database, &s.Database); err != nil || !databaseName.MatchString(s.Database) {
+			return "", errDashboard
+		}
+	}
+	if backup != nil && !bytes.Equal(backup, []byte("null")) {
+		var backedUpAt, verifiedAt int64
+		if err := requiredObject(backup, map[string]any{"backed_up_at": &backedUpAt, "verified_at": &verifiedAt}); err != nil ||
+			backedUpAt <= 0 || verifiedAt < backedUpAt {
+			return "", errDashboard
+		}
+		s.Backup = &SiteBackup{BackedUpAt: time.Unix(backedUpAt, 0).UTC(), VerifiedAt: time.Unix(verifiedAt, 0).UTC()}
+	}
+	return id, nil
 }

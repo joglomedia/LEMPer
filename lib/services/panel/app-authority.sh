@@ -29,7 +29,8 @@ function lemper_panel_apps_claims() {
             | select(({id, kind, key, owner, root}) == $bindings[.id])
             | if .kind == "site" and (.actions | index("site.read") != null
                      and length == (unique | length)
-                     and (. - ["site.read","files.list","files.download","files.write"] | length == 0))
+                     and (. - ["site.read","files.list","files.download","files.write",
+                               "site.database.read","site.backup.read"] | length == 0))
               then .actions = ["site.read"]
               elif .kind == "app" and (.actions | index("app.read")) != null
               then .runtimes as $runtimes

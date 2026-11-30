@@ -47,6 +47,8 @@ def validate_inputs($en; $obs):
      and ($en.resources | distinct_by(.id) and distinct_by([.kind, .key])
           and all(.[]; (.id | id) and (.key | display_name) and (.generation | positive_generation) and (.actions | type == "array")
                   and (if .kind == "mailbox" then (.key | address) else true end)
+                  and (if (.actions | any(. == "site.database.read" or . == "site.backup.read")) then
+                         .kind == "site" and (.actions | index("site.read") != null) else true end)
                   and ((has("runtimes") | not) or
                     (.kind == "app" and (.runtimes | type == "array" and distinct_by(.) and all(.[]; app_runtime))))
                   and (if .kind == "app" then
@@ -64,7 +66,7 @@ def validate_inputs($en; $obs):
   then . else error("invalid or ambiguous inventory inputs") end;
 
 def permitted($kind):
-  {stack:["health.read"], site:["site.read","files.list","files.download","files.write"],
+  {stack:["health.read"], site:["site.read","files.list","files.download","files.write","site.database.read","site.backup.read"],
    app:["app.read","app.runtime.switch","files.list","files.download"], directory:["files.list","files.download"],
    mailbox:["mailbox.read","mailbox.password.rotate"], zone:["zone.read","zone.edit"]}[$kind];
 

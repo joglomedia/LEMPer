@@ -12,6 +12,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/joglomedia/LEMPer/panel/internal/inventory"
 )
 
 type testHosting struct {
@@ -55,8 +58,10 @@ func signedInHosting(t *testing.T, backend Hosting, enrolled func(string) bool) 
 
 func TestHostingSitesAndAccount(t *testing.T) {
 	sites := []Site{
-		{ID: "site-first", Name: "first.test", Runtime: "PHP 8.4", Generation: 3, List: true},
-		{ID: "site-second", Name: "second.test", Generation: 2},
+		{ID: "site-first", Name: "first.test", Runtime: "PHP 8.4", Generation: 3, List: true,
+			ReadDatabase: true, Database: "app_first", ReadBackup: true, Backup: &inventory.SiteBackup{
+				BackedUpAt: time.Unix(1704067200, 0).UTC(), VerifiedAt: time.Unix(1704067277, 0).UTC()}},
+		{ID: "site-second", Name: "second.test", Generation: 2, ReadDatabase: true},
 	}
 	quota := &Quota{DiskUsedKiB: 1024, DiskLimitKiB: 4096, InodesUsed: 5, InodesLimit: 200}
 	var sitesErr error
@@ -73,6 +78,9 @@ func TestHostingSitesAndAccount(t *testing.T) {
 	page := getAccess(handler, "/sites", session)
 	requireResponse(t, page, http.StatusOK, `href="/sites?site=site-first" aria-current="page"`,
 		`href="/sites?site=site-second"`, `src="/assets/lemper-logo.svg"`, "PHP 8.4", "Account quota",
+		"<dt>Assigned database</dt>", "<bdi>app_first</bdi>", "<dt>Last verified site backup</dt>",
+		`<time datetime="2024-01-01T00:00:00Z">2024-01-01 00:00:00 UTC</time>`,
+		`<time datetime="2024-01-01T00:01:17Z">2024-01-01 00:01:17 UTC</time>`,
 		"1024 KiB / 4096 KiB", "5 / 200", `href="/files?generation=3&amp;path=&amp;site=site-first"`)
 	requireMatchingHead(t, handler, "/sites", page, session)
 	if csp := page.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "default-src 'none'") || page.Header().Get("Cache-Control") != "no-store" {
@@ -81,11 +89,29 @@ func TestHostingSitesAndAccount(t *testing.T) {
 	quota = nil
 	page = getAccess(handler, "/sites?site=site-second", session)
 	requireResponse(t, page, http.StatusOK, `href="/sites?site=site-second" aria-current="page"`,
-		"<dd>Unavailable</dd>", "<p>Unavailable</p>", "File browsing is unavailable")
-	if strings.Contains(page.Body.String(), "PHP 8.4") || strings.Contains(page.Body.String(), "Browse files") {
-		t.Fatal("a different site's runtime or file link was shown for the selected site")
+		"<p>Unavailable</p>", "File browsing is unavailable")
+	if !strings.Contains(strings.Join(strings.Fields(page.Body.String()), " "), "<dt>Assigned database</dt> <dd>Unavailable</dd>") {
+		t.Fatal("missing unavailable database status")
 	}
-	requireResponse(t, getAccess(handler, "/sites?site=other-site", session), http.StatusForbidden, "This site is unavailable")
+	for _, excluded := range []string{"PHP 8.4", "Browse files", "app_first", "Last verified site backup", "<time "} {
+		if strings.Contains(page.Body.String(), excluded) {
+			t.Errorf("selected site exposed %q", excluded)
+		}
+	}
+	sites[1].ReadDatabase, sites[1].ReadBackup = false, true
+	page = getAccess(handler, "/sites?site=site-second", session)
+	requireResponse(t, page, http.StatusOK)
+	if !strings.Contains(strings.Join(strings.Fields(page.Body.String()), " "), "<dt>Last verified site backup</dt> <dd>Unavailable</dd>") {
+		t.Fatal("missing unavailable backup status")
+	}
+	if strings.Contains(page.Body.String(), "Assigned database") || strings.Contains(page.Body.String(), "<time ") {
+		t.Fatal("backup-only site with unavailable evidence exposed a database or timestamp")
+	}
+	page = getAccess(handler, "/sites?site=other-site", session)
+	requireResponse(t, page, http.StatusForbidden, "This site is unavailable")
+	if strings.Contains(page.Body.String(), "Assigned database") || strings.Contains(page.Body.String(), "Last verified site backup") {
+		t.Fatal("unavailable site exposed metadata")
+	}
 	sites = nil
 	requireResponse(t, getAccess(handler, "/sites", session), http.StatusOK, "No sites are enrolled")
 	sitesErr = fmt.Errorf("private loader diagnostic: %w", ErrHostingUnavailable)

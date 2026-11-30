@@ -113,9 +113,14 @@ The 0.12.0 pilot lets a customer with both `zone.read` and `zone.edit` preview a
 publish a change to one Knot record set. The preview shows the complete old and new
 sets and proposed SOA serial. A change to the base revision requires a fresh review.
 The result shows primary publication and secondary confirmation separately.
-Task 14 adds the assigned database and last verified backup to the tenant view.
 [Knot editing and recovery](DNS_ACCESS.md#grant-record-set-editing-for-local-knot) ·
 [P1 dependencies](TASKS.md#p1--hosting-self-service-and-day-to-day-administration)
+
+The 0.13.0 pilot shows the assigned database name and verified site-files backup times
+under separate site grants. One Restic snapshot can cover several customers. After
+reassignment, the new owner's site needs its own verified backup. Task 15 begins
+scoped administrator service controls with Nginx.
+[Site status enrollment](PACKAGING.md#show-database-and-backup-status-for-a-site)
 
 **Exit criteria.** Fixtures cover an installed and absent service, a reassigned backup resource and
 an alias routed between domains. Reassign the alias and verify both mailbox views update. A hosting

@@ -1,3 +1,4 @@
+{{define "backup-time"}}<time datetime="{{.Format "2006-01-02T15:04:05Z07:00"}}">{{.Format "2006-01-02 15:04:05 MST"}}</time>{{end}}
 {{define "hosting"}}
 <!DOCTYPE html>
 <html lang="en">
@@ -36,6 +37,15 @@
                             <dl class="facts">
                                 <dt>Runtime</dt>
                                 <dd>{{if .Site.Runtime}}{{.Site.Runtime}}{{else}}Unavailable{{end}}</dd>
+                                {{if .Site.ReadDatabase}}
+                                    <dt>Assigned database</dt>
+                                    <dd>{{if .Site.Database}}<bdi>{{.Site.Database}}</bdi>{{else}}Unavailable{{end}}</dd>
+                                {{end}}
+                                {{if .Site.ReadBackup}}
+                                    <dt>Last verified site backup</dt>
+                                    <dd>{{with .Site.Backup}}Site files backed up {{template "backup-time" .BackedUpAt}}<br>
+                                        Verified {{template "backup-time" .VerifiedAt}}{{else}}Unavailable{{end}}</dd>
+                                {{end}}
                             </dl>
                             {{if .BrowseURL}}
                                 <a class="browse-link" href="{{.BrowseURL}}">Browse files</a>

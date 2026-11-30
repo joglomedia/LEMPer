@@ -3,6 +3,7 @@ package inventory
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestDashboardBindsRoutingAndRequiresCompleteEvidence(t *testing.T) {
@@ -26,6 +27,52 @@ func TestDashboardBindsRoutingAndRequiresCompleteEvidence(t *testing.T) {
 	} {
 		if _, err := ParseDashboard([]byte(invalid), "person-a"); err == nil {
 			t.Errorf("accepted invalid evidence %s", invalid)
+		}
+	}
+}
+
+func TestDashboardOptionalSiteMetadata(t *testing.T) {
+	const prefix = `{"version":1,"subject":"person-a","login":"customer","uid":1001,"quota":null,"sites":[{"id":"site-a","generation":2,"runtime":""`
+	const suffix = `}]}`
+	const backup = `"backup":{"backed_up_at":123,"verified_at":456}`
+	for _, tc := range []struct {
+		fields, database string
+		verifiedAt       int64
+	}{
+		{"", "", 0},
+		{`,"database":null`, "", 0},
+		{`,"backup":null,"database":null`, "", 0},
+		{`,"database":"app_a19"`, "app_a19", 0},
+		{"," + backup, "", 456},
+		{`,"database":"app_a19",` + backup, "app_a19", 456},
+		{`,"backup":{"backed_up_at":123,"verified_at":123}`, "", 123},
+	} {
+		d, err := ParseDashboard([]byte(prefix+tc.fields+suffix), "person-a")
+		if err != nil {
+			t.Fatalf("fields %q: %v", tc.fields, err)
+		}
+		site := d.Sites["site-a"]
+		if site.Database != tc.database || (site.Backup != nil) != (tc.verifiedAt != 0) {
+			t.Fatalf("fields %q: unexpected metadata %+v", tc.fields, site)
+		}
+		if b := site.Backup; b != nil && (b.BackedUpAt.Unix() != 123 || b.VerifiedAt.Unix() != tc.verifiedAt ||
+			b.BackedUpAt.Location() != time.UTC || b.VerifiedAt.Location() != time.UTC) {
+			t.Fatalf("wrong UTC backup evidence %+v", b)
+		}
+	}
+	for _, invalid := range []string{
+		`"database":""`, `"database":"../app_a"`, `"database":"information_schema"`, `"database":"app_A"`,
+		`"database":"app_` + strings.Repeat("a", 61) + `"`, `"database":{}`, `"Database":null`,
+		`"database":null,"database":"app_a"`, `"backup":null,"backup":null`, `"repository":"private"`,
+		`"backup":[]`, `"backup":{}`, `"backup":{"verified_at":5}`, `"backup":{"backed_up_at":5}`,
+		`"backup":{"backed_up_at":null,"verified_at":5}`, `"backup":{"backed_up_at":1,"verified_at":"5"}`,
+		`"backup":{"backed_up_at":1.5,"verified_at":5}`, `"backup":{"backed_up_at":0,"verified_at":5}`,
+		`"backup":{"backed_up_at":-1,"verified_at":5}`, `"backup":{"backed_up_at":5,"verified_at":4}`,
+		`"backup":{"backed_up_at":1,"verified_at":5,"verified_at":6}`,
+		`"backup":{"backed_up_at":1,"verified_at":5,"path":"/private"}`,
+	} {
+		if _, err := ParseDashboard([]byte(prefix+","+invalid+suffix), "person-a"); err == nil {
+			t.Errorf("accepted invalid site metadata %s", invalid)
 		}
 	}
 }

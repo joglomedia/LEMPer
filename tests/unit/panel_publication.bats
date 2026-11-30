@@ -205,6 +205,221 @@ bind_local_stack() {
     edit_json "$bindings" '.resources += [{id:"stack-host", kind:"stack", key:"localhost", owner:"person-ops"}]'
 }
 
+site_status_fixture() {
+    lemper_load_module services/panel/site-status
+    dashboard="$current/tenant/person-alice.dashboard.json"
+    state="$tree/etc/lemper/sites/alice.example.conf"
+    fence="$tree/var/lib/lemper-panel-installation"
+    receipts="$tree/var/lib/lemper-panel-site-backups"
+    receipt="$receipts/site-alice.json"
+    mkdir -p "${receipts%/*}"
+    mkdir -m 0700 "$receipts"
+    printf '%064d\n' 17 > "$fence"
+    chmod 0644 "$fence"
+}
+
+locked_site_binding() {
+    # shellcheck disable=SC2034 # Read by the lock helper.
+    local LEMPER_OPERATION_LOCK="$lock"
+    lemper_with_lock lemper_panel_site_backup_binding "$tree" "$1"
+}
+
+record_site_backup() {
+    local site="$1" binding
+    binding=$(locked_site_binding "$site") || return 1
+    (umask 077; jq -n --argjson binding "$binding" \
+        '{version:1,$binding,backed_up_at:1700000000,verified_at:1700000010}' > "$receipts/$site.json")
+}
+
+@test "optional site status fields follow independent grants and preserve the file worker manifest" {
+    use_direct_export
+    site_status_fixture
+    sed -i 's/^DATABASE=.*/DATABASE=app_a1/' "$state"
+    lemper_panel_publish_inventory "$tree"
+    jq -e '.sites[0] | keys == ["generation","id","runtime"]' "$dashboard"
+    run locked_site_binding site-alice
+    [ "$status" -ne 0 ]
+
+    edit_json "$enrollment" '.resources[0].actions += ["site.database.read"]'
+    lemper_panel_publish_inventory "$tree"
+    jq -e '.sites[0] | .database == "app_a1" and (has("backup") | not)' "$dashboard"
+    run locked_site_binding site-alice
+    [ "$status" -ne 0 ]
+    edit_json "$enrollment" '.resources[0].actions += ["site.backup.read"]'
+    lemper_panel_publish_inventory "$tree"
+    jq -e '.sites[0] | .database == "app_a1" and has("backup") and .backup == null' "$dashboard"
+    record_site_backup site-alice
+    jq -e --arg root "$webroot" --argjson uid "$alice_uid" --arg dev "$(stat -c %d "$webroot")" \
+        --arg ino "$(stat -c %i "$webroot")" --arg installation "$(cat "$fence")" '
+        .binding == {site:"site-alice",domain:"alice.example",subject:"person-alice",login:"daemon",
+                     $uid,generation:5,$root,$dev,$ino,$installation}' "$receipt"
+    edit_json "$enrollment" '.resources[0].actions -= ["site.database.read"]'
+    lemper_panel_publish_inventory "$tree"
+    jq -e '.sites[0] | .backup == {backed_up_at:1700000000,verified_at:1700000010} and (has("database") | not)' "$dashboard"
+    jq -e '.sites[0].actions == ["site.read","files.list","files.download"]' "$current/workers/$alice_uid.json"
+    jq -e '.grants[0] | keys == ["actions","generation","id","kind","name"]' "$current/tenant/person-alice.json"
+    jq -e '.sites == []' "$current/tenant/person-bob.dashboard.json"
+}
+
+@test "database projection rejects conflicting and untrusted core metadata without withdrawing file access" {
+    use_direct_export
+    site_status_fixture
+    local legacy="$tree/etc/lemper/vhost.d" other="$tree/etc/lemper/sites/unlisted.example.conf"
+    edit_json "$enrollment" '.resources[0].actions += ["site.database.read"]'
+    mkdir -m 0700 "$legacy"
+    (umask 077; printf '[alice.example]\nAPP_DB_NAME="app_a1"\nAPP_DB_PASS=synthetic\n' > "$legacy/alice.example.conf")
+    lemper_panel_publish_inventory "$tree"
+    jq -e '.sites[0] | has("database") and .database == null' "$dashboard"
+    sed -i 's/^DATABASE=.*/DATABASE=app_a1/' "$state"
+    run lemper_panel_site_databases "$tree"
+    [[ "$status" == 0 && "$output" == $'alice.example\tapp_a1' ]]
+
+    cp "$state" "$other"
+    run lemper_panel_site_databases "$tree"
+    [[ "$status" == 0 && -z "$output" ]]
+    rm -- "$other"
+    cp "$legacy/alice.example.conf" "$legacy/legacy.example.conf"
+    run lemper_panel_site_databases "$tree"
+    [[ "$status" == 0 && -z "$output" ]]
+    printf 'APP_DB_\000NAME=app_a1\n' > "$legacy/legacy.example.conf"
+    run lemper_panel_site_databases "$tree"
+    [[ "$status" != 0 && -z "$output" ]]
+    rm -- "$legacy/legacy.example.conf"
+    sed -i 's/app_a1/app_other/' "$legacy/alice.example.conf"
+    run lemper_panel_site_databases "$tree"
+    [[ "$status" == 0 && -z "$output" ]]
+    chmod 0660 "$legacy/alice.example.conf"
+    run lemper_panel_site_databases "$tree"
+    [ "$status" -ne 0 ]
+    rm -- "$legacy/alice.example.conf"
+    printf 'DATABASE=app_a1\n' >> "$state"
+    lemper_panel_publish_inventory "$tree"
+    jq -e '.sites[0] | has("database") and .database == null' "$dashboard"
+    jq -e '.sites[0].actions == ["site.read","files.list","files.download"]' "$current/workers/$alice_uid.json"
+    sed -i '/^DATABASE=/d' "$state"
+    printf 'DATABASE=app_%060d\n' 1 >> "$state"
+    run lemper_panel_site_databases "$tree"
+    [[ "$status" == 0 && "$output" == "$(printf 'alice.example\tapp_%060d' 1)" ]]
+    sed -i '/^DATABASE=/s/$/1/' "$state"
+    run lemper_panel_site_databases "$tree"
+    [[ "$status" == 0 && -z "$output" ]]
+    sed -i 's/^DATABASE=.*/DATABASE=invalid-name/' "$state"
+    lemper_panel_publish_inventory "$tree"
+    jq -e '.sites[0] | .id == "site-alice" and has("database") and .database == null' "$dashboard"
+    jq -e '.sites[0].actions == ["site.read","files.list","files.download"]' "$current/workers/$alice_uid.json"
+}
+
+@test "two customers sharing backup times require separate site bindings and receive only their own metadata" {
+    site_status_fixture
+    local bob_root="$tree/webroots/bob" bob_dashboard="$current/tenant/person-bob.dashboard.json"
+    mkdir "$bob_root"
+    record_site bob.example bin "$bob_root"
+    sed -i 's/^DATABASE=.*/DATABASE=app_alice/' "$state"
+    sed -i 's/^DATABASE=.*/DATABASE=app_bob/' "$tree/etc/lemper/sites/bob.example.conf"
+    # shellcheck disable=SC2016 # jq receives the fixture root as a parameter.
+    edit_json "$enrollment" --arg root "$bob_root" '
+        .resources[0].actions += ["site.database.read","site.backup.read"]
+        | .resources += [{id:"site-bob",kind:"site",key:"bob.example",owner:"person-bob",$root,
+                          generation:7,actions:["site.read","site.backup.read"]}]'
+    # shellcheck disable=SC2016
+    edit_json "$bindings" --arg root "$bob_root" \
+        '.resources += [{id:"site-bob",kind:"site",key:"bob.example",owner:"person-bob",$root}]'
+    record_site_backup site-alice
+    cp "$receipt" "$receipts/site-bob.json"
+    lemper_panel_publish_inventory "$tree"
+    jq -e '.sites | length == 1 and (.[0] | .id == "site-bob" and has("backup") and .backup == null
+                                           and (has("database") | not))' "$bob_dashboard"
+    record_site_backup site-bob
+    lemper_panel_publish_inventory "$tree"
+    jq -e '.sites | length == 1 and (.[0] | .id == "site-alice" and .database == "app_alice"
+        and .backup == {backed_up_at:1700000000,verified_at:1700000010})' "$dashboard"
+    jq -e '.sites | length == 1 and (.[0] | .id == "site-bob" and (has("database") | not)
+        and .backup == {backed_up_at:1700000000,verified_at:1700000010})' "$bob_dashboard"
+}
+
+@test "backup evidence cannot follow a replaced site root, grant generation, installation or account" {
+    site_status_fixture
+    edit_json "$enrollment" '.resources[0].actions += ["site.backup.read"]'
+    record_site_backup site-alice
+    mv -- "$webroot" "$webroot.saved"
+    mkdir "$webroot" && chown daemon "$webroot"
+    lemper_panel_publish_inventory "$tree"
+    jq -e '.sites[0] | has("backup") and .backup == null' "$dashboard"
+    rmdir "$webroot" && mv -- "$webroot.saved" "$webroot"
+    printf '%064d\n' 18 > "$fence"
+    lemper_panel_publish_inventory "$tree"
+    jq -e '.sites[0].backup == null' "$dashboard"
+    printf '%064d\n' 17 > "$fence"
+    edit_json "$enrollment" '.resources[0].generation += 1'
+    lemper_panel_publish_inventory "$tree"
+    jq -e '.sites[0] | .generation == 6 and .backup == null' "$dashboard"
+    edit_json "$enrollment" '.resources[0] |= (.owner = "person-bob" | .generation = 5)'
+    run locked_site_binding site-alice
+    [ "$status" -ne 0 ]
+    edit_json "$bindings" '.resources[0].owner = "person-bob"'
+    run locked_site_binding site-alice
+    [ "$status" -ne 0 ]
+    record_site alice.example bin "$webroot"
+    lemper_panel_publish_inventory "$tree"
+    jq -e '.sites == []' "$dashboard"
+    jq -e '.sites[0] | .id == "site-alice" and has("backup") and .backup == null' "$current/tenant/person-bob.dashboard.json"
+    (
+        # shellcheck disable=SC2329 # Simulate a partial read by the registered vhost parser.
+        lemper_nginx_site_webroots() { printf '%s\n' "$webroot"; return 1; }
+        run locked_site_binding site-alice
+        [ "$status" -ne 0 ]
+    )
+    chmod 0660 "$bindings"
+    run locked_site_binding site-alice
+    [ "$status" -ne 0 ]
+    chmod 0600 "$bindings"
+    rm -- "$marker"
+    run locked_site_binding site-alice
+    [ "$status" -ne 0 ]
+}
+
+@test "only a private single-document receipt with the exact live binding and ordered historical seconds is accepted" {
+    site_status_fixture
+    edit_json "$enrollment" '.resources[0].actions += ["site.backup.read"]'
+    record_site_backup site-alice
+    local claim installation change
+    claim=$(jq -c '.binding | del(.dev,.ino,.installation)' "$receipt")
+    installation=$(cat "$fence")
+    cp -- "$receipt" "$receipt.original"
+    for change in '.version = 2' '.binding.site = "other-site"' '.binding.extra = ""' '.fail = ""' \
+        '.backed_up_at = 0' '.backed_up_at = 1.5' '.verified_at = "1700000010"' \
+        '.verified_at = .backed_up_at - 1' '.verified_at = (now + 86400)'; do
+        jq "$change" "$receipt.original" > "$receipt"
+        run lemper_panel_site_backup_receipt "$tree" "$claim" "$installation"
+        [[ "$status" != 0 && -z "$output" ]]
+    done
+    sed 's/"version":/"version": 2, "version":/' "$receipt.original" > "$receipt"
+    run lemper_panel_site_backup_receipt "$tree" "$claim" "$installation"
+    [ "$status" -ne 0 ]
+    cat "$receipt.original" "$receipt.original" > "$receipt"
+    run lemper_panel_site_backup_receipt "$tree" "$claim" "$installation"
+    [ "$status" -ne 0 ]
+    cp -- "$receipt.original" "$receipt"
+    chmod 0640 "$receipt"
+    run lemper_panel_site_backup_receipt "$tree" "$claim" "$installation"
+    [ "$status" -ne 0 ]
+    chmod 0600 "$receipt" && chmod 0750 "$receipts"
+    run lemper_panel_site_backup_receipt "$tree" "$claim" "$installation"
+    [ "$status" -ne 0 ]
+    chmod 0700 "$receipts"
+    rm -- "$receipt" && ln -s "$receipt.original" "$receipt"
+    run lemper_panel_site_backup_receipt "$tree" "$claim" "$installation"
+    [ "$status" -ne 0 ]
+    rm -- "$receipt" && ln "$receipt.original" "$receipt"
+    run lemper_panel_site_backup_receipt "$tree" "$claim" "$installation"
+    [ "$status" -ne 0 ]
+    chmod 0664 "$fence"
+    run locked_site_binding site-alice
+    [ "$status" -ne 0 ]
+    lemper_panel_publish_inventory "$tree"
+    jq -e '.sites[0] | .id == "site-alice" and has("backup") and .backup == null' "$dashboard"
+}
+
 lemper_php_inventory() {
     [[ "$1" == fpm ]] && printf '8.4\nbad*.service\n'
 }
@@ -824,6 +1039,43 @@ systemctl() {
     [ ! -e "$current" ]
     run find "${current%/*}" -mindepth 1
     [ -z "$output" ]
+}
+
+@test "interrupted tenant replacement withdraws its primary before any companion moves and can be retried" {
+    use_direct_export
+    site_status_fixture
+    lemper_panel_publish_inventory "$tree"
+    local primary="$current/tenant/person-alice.json" sibling="$current/tenant/person-bob.json"
+    local original other stop_before_primary=true directory_lock
+    original=$(stat -c %i "$primary")
+    other=$(stat -c %i "$sibling")
+    edit_json "$enrollment" '.resources[0] |= (.generation += 1 | .actions += ["site.database.read"])'
+    exec {directory_lock}<"${current%/*}"
+    flock "$directory_lock"
+    # shellcheck disable=SC2034 # The account adapter owns both locks here.
+    local LEMPER_OPERATION_LOCK="$lock"
+    run lemper_with_lock lemper_panel_publication_tenant_locked "$tree" person-alice "$alice_uid" missing-site
+    [ "$status" -ne 0 ]
+    [ "$(stat -c %i "$primary")" = "$original" ]
+
+    lemper_exec() {
+        if [[ "$1" == mv && "${*: -1}" == "$current/"* ]]; then
+            [[ ! -e "$primary" ]] || touch "$tree/overlap"
+            if [[ "${*: -1}" == "$primary" && "$stop_before_primary" == true ]]; then return 1; fi
+        fi
+        "$@"
+    }
+    run lemper_with_lock lemper_panel_publication_tenant_locked "$tree" person-alice "$alice_uid" site-alice
+    [ "$status" -ne 0 ]
+    [ ! -e "$tree/overlap" ]
+    [ ! -e "$primary" ]
+    jq -e '.sites[0] | .generation == 6 and has("database")' "${primary%.json}.dashboard.json"
+    [ "$(stat -c %i "$sibling")" = "$other" ]
+    stop_before_primary=false
+    lemper_with_lock lemper_panel_publication_tenant_locked "$tree" person-alice "$alice_uid" site-alice
+    [ ! -e "$tree/overlap" ]
+    jq -e '.grants[0] | .generation == 6 and (.actions | index("site.database.read") != null)' "$primary"
+    exec {directory_lock}>&-
 }
 
 @test "publisher pins live mailbox assignments and excludes invalid mail metadata independently" {

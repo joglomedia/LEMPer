@@ -103,6 +103,7 @@ update_json() {
 }
 
 @test "publication exposes an independent Laravel mount while site and worker grants stay scoped" {
+    update_json "$enrollment" '.resources[0].actions += ["site.database.read","site.backup.read"]'
     lemper_panel_publish_inventory "$tree"
     jq -e '.grants == [{id:"app-shop", kind:"app", name:"parent.example/shop",
         generation:2, actions:["app.read","app.runtime.switch"]}]' "$current/tenant/owner-app.json"

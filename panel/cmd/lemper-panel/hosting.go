@@ -25,29 +25,18 @@ var revisionID = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
 type hostingBackend struct{}
 
-type hostingView struct {
-	snapshot  *inventory.Snapshot
-	dashboard *inventory.Dashboard
-}
-
-func currentHosting(subject string) (*hostingView, error) {
-	var view hostingView
-	err := withCurrentSnapshot(server.Tenant, subject, func(snapshot *inventory.Snapshot) error {
+func withCurrentHosting(subject string, use func(*inventory.Snapshot, *inventory.Dashboard) error) error {
+	return withCurrentSnapshot(server.Tenant, subject, func(snapshot *inventory.Snapshot) error {
 		data, err := readCompanion(server.Tenant, subject)
 		if err != nil {
 			return server.ErrHostingUnavailable
 		}
-		view.dashboard, err = inventory.ParseDashboard(data, subject)
+		dashboard, err := inventory.ParseDashboard(data, subject)
 		if err != nil {
 			return server.ErrHostingUnavailable
 		}
-		view.snapshot = snapshot
-		return nil
+		return use(snapshot, dashboard)
 	})
-	if err != nil {
-		return nil, err
-	}
-	return &view, nil
 }
 
 func readBounded(r io.Reader, limit int64) ([]byte, error) {
@@ -59,16 +48,25 @@ func readBounded(r io.Reader, limit int64) ([]byte, error) {
 }
 
 func (hostingBackend) Sites(subject string) ([]server.Site, *server.Quota, error) {
-	view, err := currentHosting(subject)
+	var sites []server.Site
+	var quota *server.Quota
+	err := withCurrentHosting(subject, func(snapshot *inventory.Snapshot, dashboard *inventory.Dashboard) error {
+		sites, quota = visibleSites(snapshot, dashboard)
+		return nil
+	})
 	if err != nil {
 		return nil, nil, err
 	}
-	status, grants, ok := view.snapshot.List(subject, "hosting")
+	return sites, quota, nil
+}
+
+func visibleSites(snapshot *inventory.Snapshot, dashboard *inventory.Dashboard) ([]server.Site, *server.Quota) {
+	status, grants, ok := snapshot.List(dashboard.Subject, "hosting")
 	if !ok {
-		return nil, nil, errDenied
+		return nil, nil
 	}
 	var quota *server.Quota
-	if q := view.dashboard.Quota; status == "available" && q != nil {
+	if q := dashboard.Quota; status == "available" && q != nil {
 		quota = &server.Quota{DiskUsedKiB: q.DiskUsedKiB, DiskLimitKiB: q.DiskLimitKiB, InodesUsed: q.InodesUsed, InodesLimit: q.InodesLimit}
 	}
 	var sites []server.Site
@@ -76,16 +74,25 @@ func (hostingBackend) Sites(subject string) ([]server.Site, *server.Quota, error
 		if grant.Kind != "site" || !slices.Contains(grant.Actions, "site.read") {
 			continue
 		}
-		details, ok := view.dashboard.Sites[grant.ID]
+		details, ok := dashboard.Sites[grant.ID]
 		if !ok || details.Generation != grant.Generation {
 			continue
 		}
 		list, download := slices.Contains(grant.Actions, "files.list"), slices.Contains(grant.Actions, "files.download")
-		sites = append(sites, server.Site{ID: grant.ID, Name: grant.Name, Runtime: details.Runtime,
+		site := server.Site{ID: grant.ID, Name: grant.Name, Runtime: details.Runtime,
 			Generation: grant.Generation, List: list, Download: download,
-			Write: list && download && slices.Contains(grant.Actions, "files.write")})
+			Write: list && download && slices.Contains(grant.Actions, "files.write")}
+		if slices.Contains(grant.Actions, "site.database.read") {
+			site.ReadDatabase = true
+			site.Database = details.Database
+		}
+		if slices.Contains(grant.Actions, "site.backup.read") {
+			site.ReadBackup = true
+			site.Backup = details.Backup
+		}
+		sites = append(sites, site)
 	}
-	return sites, quota, nil
+	return sites, quota
 }
 
 func workerResponse(ctx context.Context, method, subject, site string, generation int32, change fileops.Change, body io.Reader) (*http.Response, error) {
@@ -107,21 +114,23 @@ func workerResponse(ctx context.Context, method, subject, site string, generatio
 	if expectedStatus == http.StatusOK && method != http.MethodHead && method != http.MethodGet {
 		return nil, fileops.ErrInvalid
 	}
-	view, err := currentHosting(subject)
+	var socket string
+	err := withCurrentHosting(subject, func(snapshot *inventory.Snapshot, dashboard *inventory.Dashboard) error {
+		grant, ok := snapshot.Resolve(subject, "hosting", site, action, generation)
+		if !ok || grant.Kind != "site" || dashboard.Sites[site].Generation != generation {
+			return errDenied
+		}
+		if action == "files.write" && (!slices.Contains(grant.Actions, "site.read") ||
+			!slices.Contains(grant.Actions, "files.list") || !slices.Contains(grant.Actions, "files.download")) {
+			return errDenied
+		}
+		// Only the protected publisher supplies the worker login.
+		socket = "/run/lemper-panel-workers/" + dashboard.Login + ".sock"
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	grant, ok := view.snapshot.Resolve(subject, "hosting", site, action, generation)
-	if !ok || grant.Kind != "site" || view.dashboard.Sites[site].Generation != generation {
-		return nil, errDenied
-	}
-	if action == "files.write" && (!slices.Contains(grant.Actions, "site.read") ||
-		!slices.Contains(grant.Actions, "files.list") || !slices.Contains(grant.Actions, "files.download")) {
-		return nil, errDenied
-	}
-	// The login is supplied by the protected publisher. Never dial a path or
-	// forward cookies, Host or other headers supplied by the browser.
-	socket := "/run/lemper-panel-workers/" + view.dashboard.Login + ".sock"
 	query := url.Values{"subject": {subject}, "site": {site}, "generation": {strconv.FormatInt(int64(generation), 10)}, "path": {change.Path}}
 	req, err := http.NewRequestWithContext(ctx, method, "http://worker/"+change.Operation+"?"+query.Encode(), body)
 	if err != nil {

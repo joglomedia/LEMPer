@@ -17,7 +17,8 @@ and rotate a mailbox password with a separate grant. Task 12 shows suggested rec
 and authoritative checks for verified external domains, and committed and pending
 revisions for enrolled Knot zones. Task 13 lets an authorized hosting user preview and
 publish a record-set change in a verified Knot zone and check primary and secondary status.
-**Task 14 is next** and covers the assigned database and last verified backup.
+Task 14 shows the assigned database and last verified site-files backup under separate
+grants. **Task 15 is next** and starts with an administrator validating and reloading Nginx.
 [Manage DNS zones](DNS_ACCESS.md) · [Manage mailboxes](MAILBOXES.md) · [Manage web apps](WEB_APPS.md) ·
 [Manage hosting accounts](HOSTING_ACCOUNTS.md) · [Tenant and administrator TLS renewal](TLS_RENEWAL.md) ·
 [Inventory v1](INVENTORY_V1.md) · [Install the package](PACKAGING.md) · [Account access and recovery](ACCOUNT_ACCESS.md)

@@ -186,6 +186,33 @@ func TestRuntimeSwitchGrantRequiresAppRead(t *testing.T) {
 	}
 }
 
+func TestSiteMetadataGrantsRequireSiteRead(t *testing.T) {
+	for _, action := range []string{"site.database.read", "site.backup.read"} {
+		for _, tc := range []struct {
+			kind, actions string
+			valid         bool
+		}{
+			{"site", `"site.read","` + action + `"`, true},
+			{"site", `"` + action + `"`, false},
+			{"site", `"files.list","` + action + `"`, false},
+			{"app", `"app.read","` + action + `"`, false},
+			{"directory", `"files.list","` + action + `"`, false},
+		} {
+			wire := `{"version":1,"subject":"tenant","role":"hosting","quota":"unavailable","grants":[{"id":"resource","name":"tenant.test","generation":1,"kind":"` +
+				tc.kind + `","actions":[` + tc.actions + `]}]}`
+			snapshot, err := Parse([]byte(wire))
+			if (err == nil) != tc.valid {
+				t.Fatalf("%s with %s: %v", tc.kind, tc.actions, err)
+			}
+			if tc.valid {
+				if _, ok := snapshot.Resolve("tenant", "hosting", "resource", action, 1); !ok {
+					t.Errorf("lost granted metadata action %s", action)
+				}
+			}
+		}
+	}
+}
+
 func TestZoneEditGrantRequiresReadAndIncarnation(t *testing.T) {
 	wire := string(golden(t)["person-03"])
 	const old = `"actions":["zone.read"]`

@@ -17,6 +17,7 @@ import (
 	"github.com/joglomedia/LEMPer/panel/internal/appjobs"
 	"github.com/joglomedia/LEMPer/panel/internal/auth"
 	"github.com/joglomedia/LEMPer/panel/internal/dnsjobs"
+	"github.com/joglomedia/LEMPer/panel/internal/inventory"
 	"github.com/joglomedia/LEMPer/panel/internal/mailjobs"
 	"github.com/joglomedia/LEMPer/panel/internal/tlsjobs"
 )
@@ -42,6 +43,10 @@ type Site struct {
 	Generation        int32
 	List, Download    bool
 	Write             bool
+	ReadDatabase      bool
+	Database          string
+	ReadBackup        bool
+	Backup            *inventory.SiteBackup
 }
 
 type Quota struct {
