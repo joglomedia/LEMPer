@@ -43,19 +43,55 @@ function lemper_dns_plan() (
     fi
 )
 
+function lemper_dns_root_file() {
+    local owner mode links
+    [[ -f "$1" && ! -L "$1" ]] || return 1
+    read -r owner mode links < <(stat -c '%u %a %h' -- "$1") || return 1
+    [[ "$owner:$links" == 0:1 ]] && (( (8#$mode & 0022) == 0 ))
+}
+
+# A missing enrollment is meaningful only after checking the path to it.
+function lemper_dns_zone_paths() {
+    local root="$1/etc/knot/lemper" dir="$1/etc/knot/lemper/zones/$2" file
+    [[ "$EUID" == 0 && "$2" == "${2,,}" ]] && core_is_valid_fqdn "$2" &&
+        lemper_directory_trusted "$dir" || return 1
+    for file in "$root/enabled" "$dir/owner" "$dir/retired" "$dir/incarnation"; do
+        if [[ -e "$file" || -L "$file" ]]; then lemper_dns_root_file "$file" || return 1; fi
+    done
+}
+
+# A ref is one bounded ASCII value, optionally terminated by a single newline.
+function lemper_dns_zone_ref() {
+    local value LC_ALL=C
+    lemper_dns_root_file "$1" && [[ "$(stat -c %s -- "$1")" -le 65 ]] || return 1
+    if IFS= read -r -d '' value < "$1"; then return 1; fi
+    value="${value%$'\n'}"
+    [[ "$value" =~ $2 ]] || return 1
+    printf '%s\n' "$value"
+}
+
 function lemper_dns_enroll() {
-    local dir="/etc/knot/lemper/zones/$1" owner="$2" tmp
+    local tree="${3:-}" dir owner="$2" pin
     core_is_valid_username "$owner" || { error "Use a short lowercase hosting account ID."; return 1; }
-    [[ -f /etc/knot/lemper/enabled ]] || { error "Install the DNS component before enrollment."; return 1; }
+    lemper_dns_zone_paths "$tree" "$1" || return 1
+    dir="$tree/etc/knot/lemper/zones/$1"
+    [[ -f "$tree/etc/knot/lemper/enabled" ]] || { error "Install the DNS component before enrollment."; return 1; }
     if [[ -f "$dir/owner" ]]; then
-        [[ "$(<"$dir/owner")" == "$owner" ]] || { error "Zone already enrolled to a different account."; return 1; }
-        if [[ -f "$dir/retired" && "${DRYRUN:-false}" != true ]]; then rm -f "$dir/retired" || return 1; fi
-        return 0
+        [[ "$(lemper_dns_zone_ref "$dir/owner" '^[a-z_][a-z0-9_-]{0,31}$')" == "$owner" ]] ||
+            { error "Zone already enrolled to a different account."; return 1; }
+        if [[ ! -e "$dir/retired" && -e "$dir/incarnation" ]]; then
+            lemper_dns_zone_ref "$dir/incarnation" '^[0-9a-f]{32}$' >/dev/null
+            return $?
+        fi
     fi
     [[ "${DRYRUN:-false}" != true ]] || { info "Would enroll $1 for $owner."; return 0; }
-    install -d -m0750 -o root -g knot "$dir" || return 1
-    tmp=$(mktemp "$dir/.owner.XXXXXXXX") || return 1
-    printf '%s\n' "$owner" > "$tmp" && mv -fT "$tmp" "$dir/owner"
+    [[ -f "$dir/owner" ]] || lemper_exec install -d -m0750 -o root -g knot -- "$dir" || return 1
+    # Stage a fresh pin before activating. On failure, the owner is still absent
+    # or retired is still present. A retry stages another fresh pin.
+    pin=$(openssl rand -hex 16) && [[ "$pin" =~ ^[0-9a-f]{32}$ ]] &&
+        lemper_dns_write_ref "$dir/incarnation" "$pin" || return 1
+    [[ -f "$dir/owner" ]] || lemper_dns_write_ref "$dir/owner" "$owner" || return 1
+    if [[ -e "$dir/retired" ]]; then lemper_exec rm -- "$dir/retired" && lemper_exec sync -- "$dir" || return 1; fi
 }
 
 function lemper_dns_newer() {
@@ -150,11 +186,14 @@ function lemper_dns_check() (
     return "$rc"
 )
 
-function lemper_dns_write_ref() {
+function lemper_dns_write_ref() (
     local target="$1" value="$2" tmp
-    tmp=$(mktemp "$target.XXXXXXXX") || return 1
-    printf '%s\n' "$value" >"$tmp" && mv -fT "$tmp" "$target"
-}
+    [[ "${DRYRUN:-false}" != true ]] || return 0
+    tmp=$(lemper_exec mktemp "$target.XXXXXXXX") || return 1
+    trap 'rm -f -- "$tmp"' EXIT
+    printf '%s\n' "$value" >"$tmp" && lemper_exec sync -- "$tmp" &&
+        lemper_exec mv -fT -- "$tmp" "$target" && lemper_exec sync -- "${target%/*}"
+)
 
 # A pending revision survives process interruption. Repeat the same apply to finish
 # activating it. committed and previous advance only after the primary answers.
@@ -242,9 +281,17 @@ function lemper_dns_resume() {
 
 # Keep customer ownership and revision history after the delegation has moved.
 function lemper_dns_retire() {
-    local root=/etc/knot/lemper dir="/etc/knot/lemper/zones/$1"
-    [[ -f "$dir/committed" && "$(<"$dir/committed")" == "$2" && ! -e "$dir/pending" ]] ||
+    local tree="${3:-}" root="${3:-}/etc/knot/lemper" dir="${3:-}/etc/knot/lemper/zones/$1" published
+    published="$root/published/$1.conf"
+    lemper_dns_zone_paths "$tree" "$1" && lemper_directory_trusted "$root/published" &&
+        lemper_dns_root_file "$root/knot.conf" || return 1
+    if [[ -e "$published" || -L "$published" ]]; then lemper_dns_root_file "$published" || return 1; fi
+    [[ ! -e "$dir/pending" && ! -L "$dir/pending" && "$2" =~ ^[a-f0-9]{64}$ &&
+        "$(lemper_dns_zone_ref "$dir/committed" '^[a-f0-9]{64}$')" == "$2" ]] ||
         { error "Expected the current revision and no pending publication."; return 1; }
     [[ "${DRYRUN:-false}" != true ]] || { info "Would stop publishing $1."; return 0; }
-    touch "$dir/retired" && rm -f -- "$root/published/$1.conf" && lemper_exec knotc -c "$root/knot.conf" -b reload
+    # External access must remain ineligible while Knot could still serve the zone.
+    lemper_exec rm -f -- "$published" && lemper_exec sync -- "$root/published" &&
+        lemper_exec knotc -c "$root/knot.conf" -b reload &&
+        lemper_exec touch -- "$dir/retired" && lemper_exec sync -- "$dir"
 }

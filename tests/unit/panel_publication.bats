@@ -78,7 +78,8 @@ install_panel_fixture() {
         etc/systemd/system/lemper-panel-accounts.socket etc/systemd/system/lemper-panel-accounts.service \
         etc/systemd/system/lemper-panel-apps.socket etc/systemd/system/lemper-panel-apps.service \
         etc/systemd/system/lemper-panel-tenant-tls.socket \
-        etc/systemd/system/lemper-panel-mail.socket etc/systemd/system/lemper-panel-mail.service; do
+        etc/systemd/system/lemper-panel-mail.socket etc/systemd/system/lemper-panel-mail.service \
+        etc/systemd/system/lemper-panel-dns.socket etc/systemd/system/lemper-panel-dns.service; do
         mkdir -p "$tree/${file%/*}"
         printf 'Fixture for %s\n' "$file" > "$tree/$file"
         chmod 0644 "$tree/$file"
@@ -845,4 +846,43 @@ systemctl() {
     : >"$gen/mailbox-ids"
     lemper_panel_publish_inventory "$tree"
     jq -e 'any(.grants[]; .kind == "site") and all(.grants[]; .kind != "mailbox")' "$snapshot"
+}
+
+@test "publisher joins a pinned zone subscription to independent CLI access and the current hosting identity" {
+    local who=person-zone dir="$tree/etc/lemper/dns-access" pin=0123456789abcdef0123456789abcdef
+    local snapshot="$current/tenant/$who.json"
+    # Use a synthetic ordinary hosting UID. The fixture Linux accounts above
+    # have reserved system UIDs, which the DNS enrollment rejects.
+    getent() {
+        case "$*" in
+            'passwd dnsalice'|'passwd 12001') printf 'dnsalice:x:12001:12001::/home/dnsalice:/bin/sh\n' ;;
+            *) command getent "$@" ;;
+        esac
+    }
+    lemper_panel_publication_gid() {
+        if [[ "$1" == tenant ]]; then echo 24001; else echo 24002; fi
+    }
+    edit_json "$enrollment" --arg who "$who" --arg pin "$pin" '
+        .subjects += [{id:$who,role:"hosting",login:"dnsalice",uid:12001}]
+        | .resources += [{id:"zone-a",kind:"zone",key:"alice.example",owner:$who,
+                          generation:2,actions:["zone.read"],incarnation:$pin}]'
+    edit_json "$bindings" --arg who "$who" '.identities += [{subject:$who,login:"dnsalice",uid:12001}]'
+    mkdir -m 0700 "$dir"
+    (umask 077; jq -n --arg who "$who" --arg pin "$pin" '
+        {version:1,domain:"alice.example",subject:$who,login:"dnsalice",uid:12001,resource:"zone-a",
+         incarnation:$pin,provider:"external",ipv4:"192.0.2.10",mail_host:"",servers:["192.0.2.11"],
+         knot_incarnation:""}' >"$dir/alice.example.json")
+    lemper_panel_publish_inventory "$tree"
+    jq -e --arg pin "$pin" '.grants == [{id:"zone-a",kind:"zone",name:"alice.example",generation:2,
+                                          actions:["zone.read"],incarnation:$pin}]' "$snapshot"
+    jq -e 'all(.grants[]; .kind != "zone")' "$current/tenant/person-alice.json"
+    edit_json "$dir/alice.example.json" '.incarnation = ("2" * 32)'
+    lemper_panel_publish_inventory "$tree"
+    jq -e '.grants == []' "$snapshot"
+    edit_json "$enrollment" '(.resources[] | select(.kind == "zone")).incarnation = ("2" * 32)'
+    lemper_panel_publish_inventory "$tree"
+    jq -e '.grants[0].incarnation == ("2" * 32)' "$snapshot"
+    edit_json "$enrollment" 'del(.resources[] | select(.kind == "zone") | .incarnation)'
+    lemper_panel_publish_inventory "$tree"
+    jq -e '.grants == []' "$snapshot"
 }

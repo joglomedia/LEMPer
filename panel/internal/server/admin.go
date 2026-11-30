@@ -35,7 +35,7 @@ func NewAdminAccountsHandler(store *auth.Store, enrolled func(string) bool, over
 	if overview == nil {
 		return nil, errors.New("stack overview requires a backend")
 	}
-	return newAccessHandler(Admin, store, enrolled, nil, nil, overview, tls, accounts, nil)
+	return newAccessHandler(Admin, store, enrolled, accessBackends{overview: overview, tls: tls, accounts: accounts})
 }
 
 type stackPage struct {

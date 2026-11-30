@@ -190,14 +190,17 @@ grant and generation, and record a verified outcome for the requesting actor. Te
 writes use the existing per-UID worker.
 [Lifecycle and locking](../MODULE_DECOMPOSITION.md#component-contract)
 
-The DNS core publishes a complete unsigned zone while a tenant edits individual record sets.
-Add a privileged record-set reader and editor bound to an
-operator-verified enrollment. It reads the committed revision, merges the permitted edit into a
-complete candidate and uses the existing validate, plan and apply operations with the reviewed
-base digest. Keep the candidate in private adapter storage. The browser supplies record values
-and the reviewed revision. The adapter owns paths, SOA serial advancement and configured check
-targets. An external-provider zone only offers planning and checks. Knot setup, transfer keys,
-zone enrollment and recovery belong to the provider. [Core DNS workflow](../DNS.md)
+The DNS status gateway serves the tenant over `/run/lemper-panel-dns/tenant.sock`.
+It reads the core enrollment and committed or pending revision under the operation
+lock. For external DNS, it releases the lock, checks the approved nameserver IPs
+as an unprivileged user, then rechecks authority before returning the result.
+The web process retains its private network namespace. [DNS enrollment and checks](DNS_ACCESS.md)
+
+The planned Knot record editor will require a separate edit grant. The browser will submit
+record values and the reviewed revision. The adapter will merge the edit into a private copy of
+the complete zone, advance the SOA serial and use the core validate, plan and apply operations
+with the reviewed base digest. The provider manages Knot setup, transfer keys, zone enrollment
+and recovery. [Core DNS workflow](../DNS.md)
 
 ## Release, upgrade and recovery
 

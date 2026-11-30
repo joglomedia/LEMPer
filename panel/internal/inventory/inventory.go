@@ -13,9 +13,9 @@ import (
 )
 
 var (
-	identifier = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,63}$`)
-	email      = regexp.MustCompile(`^[a-z0-9._+-]+@[a-z0-9.-]+$`)
-	mailboxID  = regexp.MustCompile(`^[0-9a-f]{32}$`)
+	identifier    = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,63}$`)
+	email         = regexp.MustCompile(`^[a-z0-9._+-]+@[a-z0-9.-]+$`)
+	incarnationID = regexp.MustCompile(`^[0-9a-f]{32}$`)
 )
 
 type Grant struct {
@@ -145,8 +145,8 @@ func (g *Grant) decode(data json.RawMessage) error {
 		return errors.New("invalid mailbox aliases")
 	}
 	if incarnation != nil {
-		if g.Kind != "mailbox" || !mailboxID.MatchString(*incarnation) {
-			return errors.New("invalid mailbox incarnation")
+		if (g.Kind != "mailbox" && g.Kind != "zone") || !incarnationID.MatchString(*incarnation) {
+			return errors.New("invalid resource incarnation")
 		}
 		g.Incarnation = *incarnation
 	}

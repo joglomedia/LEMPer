@@ -13,9 +13,10 @@ file browsing and opt-in writes, the administrator stack overview, TLS renewal a
 account management. Hosting users can review their applications and switch a granted Laravel
 mount to a permitted PHP-FPM pool. Task 10 adds delegated renewal for a site's dedicated
 certificate. Task 11 lets a hosting user view granted mailboxes and their live aliases
-and rotate a mailbox password with a separate grant. **Task 12 is next** and covers
-DNS ownership and provider mode.
-[Manage mailboxes](MAILBOXES.md) · [Manage web apps](WEB_APPS.md) ·
+and rotate a mailbox password with a separate grant. Task 12 shows suggested records
+and authoritative checks for verified external domains, and committed and pending
+revisions for enrolled Knot zones. **Task 13 is next** and covers editing Knot record sets.
+[View DNS zones](DNS_ACCESS.md) · [Manage mailboxes](MAILBOXES.md) · [Manage web apps](WEB_APPS.md) ·
 [Manage hosting accounts](HOSTING_ACCOUNTS.md) · [Tenant and administrator TLS renewal](TLS_RENEWAL.md) ·
 [Inventory v1](INVENTORY_V1.md) · [Install the package](PACKAGING.md) · [Account access and recovery](ACCOUNT_ACCESS.md)
 

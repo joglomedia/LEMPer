@@ -29,7 +29,7 @@ bindings. Copying IDs from the enrollment file into observations would defeat re
 | Site | Verify the marked site record, domain, configured document root, canonical directory and owner. A legacy vhost first needs reviewed adoption. Two sites for the same UID still require separate grants. [Site records](../../lib/runtime/site/state.sh) |
 | App or custom directory | Read the app's own domain/mount, owner and approved root. Independently attest a custom root outside site directories. Withhold file actions on a root that equals or contains another recorded root. At worker startup also validate actual mounts, links and filesystem confinement. [App records](../../lib/runtime/site/apps.sh) |
 | Mailbox and aliases | Bind the current mailbox incarnation to a hosting subject explicitly. Read mailbox addresses and alias-to-target pairs from one committed mail generation. Virtual mailboxes share the service UID. Only aliases currently targeting the granted mailbox appear, including cross-domain aliases. [Mail maps](../../lib/services/mail/store.sh) |
-| Zone | Require a verified domain-control enrollment and match the current Knot zone owner to the hosting subject. Omit retired, external and unenrolled zones from local zone grants. Owning a site or mailbox at that domain is insufficient. [DNS enrollment](../DNS.md#enroll-and-publish-a-customer-zone) |
+| Zone | Match the grant's incarnation and hosting identity to the operator's verified DNS access enrollment. For external DNS, use the enrolled check targets. For local Knot, also require the same active core zone incarnation and owner. [DNS enrollment](DNS_ACCESS.md) |
 
 Existing Unix records cannot distinguish deleting and recreating an account with **both** the same
 login and UID. The operator responsible for lifecycle attestations retires the binding on deletion
@@ -82,7 +82,13 @@ overview. For managed mail it intersects enabled accounts with the root-owned
 tenant mailbox view rereads alias targets from the selected core generation.
 [Mailbox enrollment and revocation](MAILBOXES.md)
 
-Directory and zone collection remain roadmap work. The root-only
+DNS access enrollment binds a verified zone to a named hosting subject and Unix
+identity. The publisher intersects its root-owned descriptor with the pinned
+`zone.read` grant. The DNS gateway rechecks that evidence on each request.
+For Knot, it also checks the current core owner, active enrollment and core
+incarnation. [DNS enrollment and verification](DNS_ACCESS.md)
+
+Directory collection remains roadmap work. The root-only
 `current/apps/<subject>.json` companion carries the approved app policy. The app gateway checks
 it against the published grant, current private inputs and live host state on each request.
 [App enrollment and runtime policy](WEB_APPS.md)
@@ -188,7 +194,7 @@ are labels. The consumer resolves by ID.
 | app | `app.read`, `app.runtime.switch`, `files.list`, `files.download` |
 | directory | `files.list`, `files.download` |
 | mailbox | `mailbox.read`, `mailbox.password.rotate` (requires read and a bound 32-hex-digit incarnation) |
-| zone | `zone.read` |
+| zone | `zone.read` (installed access requires a bound 32-hex-digit incarnation) |
 
 A request succeeds only when its authenticated subject, origin role, resource ID, requested action
 and expected generation match the current snapshot. Parentage, equal UIDs and matching domain names

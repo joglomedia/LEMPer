@@ -6,6 +6,10 @@ CLI bootstrap and install this single component. The site, mail and panel lifecy
 
 ## Keep an existing provider
 
+Operators can also enroll a verified domain for a customer's hosting-panel view.
+The customer can review suggested apex records and check the enrolled nameservers
+over UDP and TCP. [Enroll tenant DNS access](panel/DNS_ACCESS.md)
+
 Generate a proposed apex A record, optionally with the existing LEMPer mail service's suggestions.
 Review the customer's current MX, TXT and verification records before making provider changes.
 

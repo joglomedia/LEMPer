@@ -34,6 +34,8 @@ function lemper_panel_publication_installed() {
     templates+=(lemper-panel-tenant-tls.socket)
     names+=(lemper-panel-mail.socket lemper-panel-mail.service)
     templates+=(lemper-panel-mail.socket lemper-panel-mail.service)
+    names+=(lemper-panel-dns.socket lemper-panel-dns.service)
+    templates+=(lemper-panel-dns.socket lemper-panel-dns.service)
     local -A destination=(
         [lemper-panel]="$tree/usr/local/lib/lemper-panel/lemper-panel"
         [lemper-panel-tenant.conf]="$tree/etc/nginx/conf.d/lemper-panel-tenant.conf"
@@ -497,6 +499,9 @@ function lemper_panel_publication_observe() {
             '{id:$id, kind:"app", key:$key, owner:$owner, root:$root, root_uid:$uid}' >> "$stage/resources" ||
             return 1
     done < "$stage/apps"
+    lemper_load_module services/panel/dns-authority && lemper_load_module services/dns/access || return 1
+    lemper_panel_dns_observations "$tree" "$tree/etc/lemper/panel/enrollments.json" "$stage/identities" \
+        >> "$stage/resources" || return 1
     jq -c --slurpfile live "$stage/identities" '
         INDEX($live[]; .subject) as $current
         | .resources[] | select(.kind == "stack" and $current[.owner])
@@ -616,7 +621,7 @@ function lemper_panel_publication_build() {
                               if $checked[.id] then .
                               else .actions -= ["files.list", "files.download", "files.write"] end
                             elif .kind == "app" then .actions -= ["files.list", "files.download"]
-                            elif .kind == "mailbox" then .
+                            elif .kind == "mailbox" or .kind == "zone" then .
                             elif .kind == "stack" and .key == "localhost" then .
                             else empty end)
     ' "$enrollment" > "$stage/enrollments" &&

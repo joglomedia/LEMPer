@@ -19,6 +19,7 @@ import (
 	"github.com/joglomedia/LEMPer/panel/internal/accountjobs"
 	"github.com/joglomedia/LEMPer/panel/internal/appjobs"
 	"github.com/joglomedia/LEMPer/panel/internal/auth"
+	"github.com/joglomedia/LEMPer/panel/internal/dnsjobs"
 	"github.com/joglomedia/LEMPer/panel/internal/inventory"
 	"github.com/joglomedia/LEMPer/panel/internal/mailjobs"
 	"github.com/joglomedia/LEMPer/panel/internal/tlsjobs"
@@ -28,7 +29,7 @@ import (
 var indexHTML string
 
 var (
-	pages     = template.Must(template.New("index").Parse(indexHTML + hostingHTML + fileActionsHTML + stackHTML + tlsHTML + accountsHTML + appsHTML + mailHTML))
+	pages     = template.Must(template.New("index").Parse(indexHTML + hostingHTML + fileActionsHTML + stackHTML + tlsHTML + accountsHTML + appsHTML + mailHTML + dnsHTML))
 	subjectID = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,63}$`)
 )
 
@@ -37,18 +38,23 @@ const (
 	csrfBytes    = 32
 )
 
+type accessBackends struct {
+	hosting  Hosting
+	mail     mailjobs.Backend
+	dns      dnsjobs.Backend
+	apps     appjobs.Backend
+	overview func(string) (*inventory.AdminDashboard, error)
+	tls      tlsjobs.Backend
+	accounts accountjobs.Backend
+}
+
 type accessHandler struct {
+	accessBackends
 	role        Role
 	title       string
 	store       *auth.Store
 	enrolled    func(string) bool
 	static      http.Handler
-	hosting     Hosting
-	mail        mailjobs.Backend
-	apps        appjobs.Backend
-	overview    func(string) (*inventory.AdminDashboard, error)
-	tls         tlsjobs.Backend
-	accounts    accountjobs.Backend
 	sessionName string
 	csrfName    string
 	failures    submissionLimiter
@@ -57,10 +63,10 @@ type accessHandler struct {
 // NewAccessHandler serves account access for a web role. enrolled must check
 // the current subject snapshot for that role each time it is called.
 func NewAccessHandler(role Role, store *auth.Store, enrolled func(subject string) bool) (http.Handler, error) {
-	return newAccessHandler(role, store, enrolled, nil, nil, nil, nil, nil, nil)
+	return newAccessHandler(role, store, enrolled, accessBackends{})
 }
 
-func newAccessHandler(role Role, store *auth.Store, enrolled func(string) bool, hosting Hosting, apps appjobs.Backend, overview func(string) (*inventory.AdminDashboard, error), tls tlsjobs.Backend, accounts accountjobs.Backend, mail mailjobs.Backend) (http.Handler, error) {
+func newAccessHandler(role Role, store *auth.Store, enrolled func(string) bool, backends accessBackends) (http.Handler, error) {
 	var title string
 	switch role {
 	case Tenant:
@@ -79,8 +85,8 @@ func newAccessHandler(role Role, store *auth.Store, enrolled func(string) bool, 
 	}
 	prefix := "__Host-lemper-" + string(role)
 	return &accessHandler{
-		role: role, title: title, store: store, enrolled: enrolled, static: static, hosting: hosting, apps: apps, mail: mail,
-		overview: overview, tls: tls, accounts: accounts, sessionName: prefix + "-session", csrfName: prefix + "-csrf",
+		role: role, title: title, store: store, enrolled: enrolled, static: static, accessBackends: backends,
+		sessionName: prefix + "-session", csrfName: prefix + "-csrf",
 	}, nil
 }
 
@@ -98,6 +104,10 @@ func (h *accessHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/password", "/logout":
 		post = true
 	default:
+		if h.role == Tenant && h.dns != nil && (path == "/dns" || path == "/dns/check") {
+			h.serveDNS(w, r, path == "/dns/check")
+			return
+		}
 		if h.role == Tenant && h.mail != nil && (path == "/mail" || path == "/mail/password") {
 			h.serveMail(w, r, path == "/mail/password")
 			return
@@ -210,6 +220,7 @@ type page struct {
 	Dashboard     bool
 	AppCatalog    bool
 	MailCatalog   bool
+	DNSCatalog    bool
 	StackOverview bool
 	TLSRenewal    bool
 	AccountOps    bool
@@ -223,7 +234,7 @@ func (h *accessHandler) render(w http.ResponseWriter, r *http.Request, status in
 	renderPage(w, status, "index", page{
 		Title: h.title, View: view, Subject: subject, CSRF: token,
 		Admin: h.role == Admin, Failed: failed, Dashboard: h.hosting != nil, AppCatalog: h.apps != nil, MailCatalog: h.mail != nil,
-		StackOverview: h.overview != nil, TLSRenewal: h.tls != nil, AccountOps: h.accounts != nil,
+		StackOverview: h.overview != nil, TLSRenewal: h.tls != nil, AccountOps: h.accounts != nil, DNSCatalog: h.dns != nil,
 	})
 }
 

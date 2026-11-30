@@ -1,12 +1,13 @@
 # LEMPer hosting panel product requirements
 
 The optional, single-host panel serves the hosting provider and its customers. A named account
-manager can provision a customer, assign a plan and issue a tenant invitation. With the 0.10.0
+manager can provision a customer, assign a plan and issue a tenant invitation. With the 0.11.0
 pilot, customers can publish files on opted-in sites, switch the PHP runtime for a granted
 Laravel mount and request renewal of a dedicated certificate on an enrolled site they own.
 Customers can see a granted mailbox and its assigned aliases and rotate its password with
-an explicit grant. The next milestone covers DNS ownership and provider mode.
-[Mailbox access](MAILBOXES.md) · [Priority tasks](TASKS.md) · [Roadmap](ROADMAP.md) ·
+an explicit grant. Customers with a verified zone enrollment can check suggested external
+DNS records or inspect local Knot publication status. Editing Knot record sets is the next milestone.
+[DNS access](DNS_ACCESS.md) · [Mailbox access](MAILBOXES.md) · [Priority tasks](TASKS.md) · [Roadmap](ROADMAP.md) ·
 [Architecture](ARCHITECTURE.md)
 
 ## Why build it

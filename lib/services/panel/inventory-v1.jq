@@ -28,6 +28,9 @@ def canonical_root:
 def positive_generation:
   type == "number" and floor == . and . >= 1 and . <= 2147483647;
 
+def pin:
+  type == "string" and test("\\A[0-9a-f]{32}\\z");
+
 def app_runtime:
   type == "string" and test("\\Aphp@8\\.[2-5]\\z");
 
@@ -56,7 +59,7 @@ def validate_inputs($en; $obs):
                          .kind == "app" and (.actions | index("app.read")) != null else true end)))
      and ($obs.resources | distinct_by(.id) and distinct_by([.kind, .key])
           and all(.[]; (has("incarnation") | not) or
-              (.kind == "mailbox" and (.incarnation | type == "string" and test("\\A[0-9a-f]{32}\\z")))))
+              ((.kind == "mailbox" or .kind == "zone") and (.incarnation | pin))))
      and ($obs.aliases | distinct_by(.address) and all(.[]; (.address | address) and (.target | address)))
   then . else error("invalid or ambiguous inventory inputs") end;
 
@@ -91,6 +94,11 @@ def grants($en; $obs; $a):
   | [$en.resources[] | select(.owner == $a.id and (.actions | length > 0)) as $r
    | $current[$r.id] | select(.kind == $r.kind and .key == $r.key and .owner == $a.id)
    | select(if .kind == "stack" then $a.role == "operator" else $a.role == "hosting" end)
+   # Offline v1 projections can lack both pins. Live zone observations always
+   # carry the independent CLI incarnation and must match the panel enrollment.
+   | select(.kind != "zone" or
+            ((has("incarnation") or ($r | has("incarnation"))) | not) or
+            ((.incarnation | pin) and .incarnation == $r.incarnation))
    | select(if (.kind == "site" or .kind == "app" or .kind == "directory") then
               .root_uid == $a.uid and .root == $r.root and (.root | canonical_root)
             else true end)
@@ -111,6 +119,7 @@ def grants($en; $obs; $a):
      + (if $r.kind == "mailbox" then
           {aliases:[$obs.aliases[] | select(.target == $r.key) | .address] | sort}
           + (if $current[$r.id].incarnation != null then {incarnation:$current[$r.id].incarnation} else {} end)
+        elif $r.kind == "zone" and ($r.incarnation | pin) then {incarnation:$r.incarnation}
         else {} end)
      | if (.actions | index("mailbox.password.rotate")) != null and
           ((.actions | index("mailbox.read")) == null or (.incarnation | type != "string"))

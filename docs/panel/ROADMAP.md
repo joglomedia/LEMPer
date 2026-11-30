@@ -101,13 +101,17 @@ pool for their UID. The gateway verifies the served mount and can restore its pr
 [Web app enrollment and recovery](WEB_APPS.md)
 
 The tenant mail view follows current alias routing and supports password rotation for an
-explicitly bound mailbox. The next hosting task covers DNS ownership and provider mode.
+explicitly bound mailbox.
 [Mailbox enrollment](MAILBOXES.md)
 
-Other open work includes
-application deployment, database and backup status,
-and DNS planning for external providers. The planned Knot record editor must preserve the
-complete zone and reject stale edits.
+The 0.11.0 pilot shows DNS zones after the operator verifies domain control and binds the
+zone to a hosting account. Customers with an external provider can check suggested apex A
+and optional MX records on the approved authoritative servers. Local Knot customers can
+see their committed and pending revisions. [DNS enrollment and customer checks](DNS_ACCESS.md)
+
+Task 13 adds a preview for permitted Knot record-set changes. The editor must preserve the
+complete zone and reject stale edits. Application deployment, database status and backup
+status also remain open.
 [P1 dependencies](TASKS.md#p1--hosting-self-service-and-day-to-day-administration)
 
 **Exit criteria.** Fixtures cover an installed and absent service, a reassigned backup resource and

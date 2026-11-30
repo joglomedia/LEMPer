@@ -57,7 +57,7 @@ func (h *accessHandler) serveMail(w http.ResponseWriter, r *http.Request, post b
 		return
 	}
 	catalog, err := h.mail.Catalog(r.Context(), subject)
-	if !h.mailSessionCurrent(w, r, session, subject) {
+	if !h.tenantSessionCurrent(w, r, session, subject) {
 		return
 	}
 	if err == nil && !catalog.Valid() {
@@ -86,19 +86,6 @@ func (h *accessHandler) serveMail(w http.ResponseWriter, r *http.Request, post b
 	renderPage(w, http.StatusOK, "mail", view)
 }
 
-func (h *accessHandler) mailSessionCurrent(w http.ResponseWriter, r *http.Request, session, subject string) bool {
-	current, err := h.store.Session(session)
-	if err != nil || current != subject {
-		tenantActionSignIn(w, r, r.Method == http.MethodPost)
-		return false
-	}
-	if !h.enrolled(subject) {
-		requestError(w, http.StatusForbidden)
-		return false
-	}
-	return true
-}
-
 func (h *accessHandler) rotateMailPassword(w http.ResponseWriter, r *http.Request, session, subject string) {
 	fields := []string{"csrf", "mailbox", "generation", "revision", "request_id", "password"}
 	form, status := parseBoundedForm(w, r, fields, false, true, maxFormBytes)
@@ -121,11 +108,11 @@ func (h *accessHandler) rotateMailPassword(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	// Reading a slow POST can outlast the current session or enrollment.
-	if !h.mailSessionCurrent(w, r, session, subject) {
+	if !h.tenantSessionCurrent(w, r, session, subject) {
 		return
 	}
 	result, err := h.mail.Rotate(r.Context(), input)
-	if !h.mailSessionCurrent(w, r, session, subject) {
+	if !h.tenantSessionCurrent(w, r, session, subject) {
 		return
 	}
 	if err == nil && !result.ValidFor(input) {

@@ -49,3 +49,16 @@ func tenantActionSignIn(w http.ResponseWriter, r *http.Request, post bool) {
 	}
 	http.Redirect(w, r, "/login", http.StatusSeeOther)
 }
+
+func (h *accessHandler) tenantSessionCurrent(w http.ResponseWriter, r *http.Request, session, subject string) bool {
+	current, err := h.store.Session(session)
+	if err != nil || current != subject {
+		tenantActionSignIn(w, r, r.Method == http.MethodPost)
+		return false
+	}
+	if !h.enrolled(subject) {
+		requestError(w, http.StatusForbidden)
+		return false
+	}
+	return true
+}

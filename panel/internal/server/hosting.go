@@ -16,6 +16,7 @@ import (
 
 	"github.com/joglomedia/LEMPer/panel/internal/appjobs"
 	"github.com/joglomedia/LEMPer/panel/internal/auth"
+	"github.com/joglomedia/LEMPer/panel/internal/dnsjobs"
 	"github.com/joglomedia/LEMPer/panel/internal/mailjobs"
 	"github.com/joglomedia/LEMPer/panel/internal/tlsjobs"
 )
@@ -75,10 +76,15 @@ func NewHostingTLSHandler(store *auth.Store, enrolled func(string) bool, hosting
 
 // NewHostingMailHandler adds the mailbox catalog and password rotation.
 func NewHostingMailHandler(store *auth.Store, enrolled func(string) bool, hosting Hosting, apps appjobs.Backend, tls tlsjobs.Backend, mail mailjobs.Backend) (http.Handler, error) {
+	return NewHostingDNSHandler(store, enrolled, hosting, apps, tls, mail, nil)
+}
+
+// NewHostingDNSHandler adds enrolled zones and read-only authoritative checks.
+func NewHostingDNSHandler(store *auth.Store, enrolled func(string) bool, hosting Hosting, apps appjobs.Backend, tls tlsjobs.Backend, mail mailjobs.Backend, dns dnsjobs.Backend) (http.Handler, error) {
 	if hosting == nil {
 		return nil, errors.New("hosting dashboard requires a backend")
 	}
-	return newAccessHandler(Tenant, store, enrolled, hosting, apps, nil, tls, nil, mail)
+	return newAccessHandler(Tenant, store, enrolled, accessBackends{hosting: hosting, apps: apps, tls: tls, mail: mail, dns: dns})
 }
 
 const (

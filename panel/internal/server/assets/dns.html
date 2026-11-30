@@ -1,0 +1,58 @@
+{{define "dns"}}
+<!DOCTYPE html>
+<html lang="en">
+<head>{{template "head" "DNS zones"}}</head>
+<body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <div class="container">
+        {{template "brand"}}
+        <main id="main" class="hosting" tabindex="-1">
+            <nav class="hosting-nav" aria-label="Hosting">
+                <a href="/">Account</a>
+                <a href="/dns"{{if .List}} aria-current="page"{{end}}>DNS zones</a>
+            </nav>
+            <h1>DNS zones</h1>
+            {{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
+            {{with .Result}}
+                <h2>Authoritative check</h2>
+                {{if .Match}}
+                    <p role="status"><strong>Verified.</strong> All configured authoritative servers answered over UDP and TCP with the same SOA serial and the suggested apex records.</p>
+                {{else}}
+                    <p role="status"><strong>Not verified.</strong> A configured server was unreachable, or its authoritative answers did not confirm the same SOA serial and the suggested apex records over both UDP and TCP.</p>
+                {{end}}
+            {{end}}
+            {{with .Retry}}{{template "dns-check" .}}{{end}}
+            {{range .Rows}}
+                <section class="card">
+                    <h2><bdi>{{.Domain}}</bdi></h2>
+                    {{if .Check}}
+                        <p>External DNS · Enrolled to your account</p>
+                        <h3>Suggested apex records</h3>
+                        <dl>
+                            <dt>Web address</dt><dd><code>{{.Domain}}. A {{.IPv4}}</code></dd>
+                            {{if .MailHost}}<dt>Mail exchange</dt><dd><code>{{.Domain}}. MX 10 {{.MailHost}}.</code></dd>{{end}}
+                        </dl>
+                        {{template "dns-check" .Check}}
+                    {{else}}
+                        <p>Local Knot DNS · Enrolled to your account</p>
+                        <dl>
+                            <dt>Last committed revision</dt><dd>{{if .Committed}}<code>{{.Committed}}</code>{{else}}Not published{{end}}</dd>
+                            <dt>Pending publication</dt><dd>{{if .Pending}}<code>{{.Pending}}</code>{{else}}None{{end}}</dd>
+                        </dl>
+                    {{end}}
+                </section>
+            {{else}}{{if .List}}<p>No DNS zones are enrolled to your account.</p>{{end}}{{end}}
+        </main>
+    </div>
+</body>
+</html>
+{{end}}
+{{define "dns-check"}}
+<form method="post" action="/dns/check">
+    {{template "csrf" .}}
+    <input type="hidden" name="zone" value="{{.Zone}}">
+    <input type="hidden" name="generation" value="{{.Generation}}">
+    <input type="hidden" name="incarnation" value="{{.Incarnation}}">
+    <button type="submit">Check authoritative DNS</button>
+</form>
+{{end}}
