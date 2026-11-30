@@ -2,7 +2,8 @@
 
 **Pilot status.** Hosting users can browse their own sites and publish files on opted-in
 workspaces. An enrolled administrator can inspect stack health and request renewal of a
-dedicated TLS certificate. The next task adds hosting-account onboarding to the admin panel.
+dedicated TLS certificate. The 0.7.0 pilot adds customer onboarding, plan changes and
+panel-access revocation for named account managers. [Manage hosting accounts](HOSTING_ACCOUNTS.md)
 [Priority tasks and dependencies](TASKS.md) ·
 [Product requirements](PRD.md) · [Architecture](ARCHITECTURE.md) ·
 [Supported platforms](../../README.md#quick-start)
@@ -87,7 +88,7 @@ requests, CLI contention, a verified replacement and recovery after interruption
 Delegating renewal to a hosting user is planned for Task 10. Other open work includes app
 and runtime management, mailboxes and their assigned aliases, database and backup status,
 and DNS planning for external providers. The planned Knot record editor must preserve the
-complete zone and reject stale edits. Task 08 will extend the gateway for hosting-account onboarding.
+complete zone and reject stale edits.
 [P1 dependencies](TASKS.md#p1--hosting-self-service-and-day-to-day-administration)
 
 **Exit criteria.** Fixtures cover an installed and absent service, a reassigned backup resource and
@@ -99,8 +100,11 @@ refused and unrelated records survive the reviewed retry.
 
 ## 5. Operator actions and migration
 
-Extend the pilot admin dashboard so the provider can provision an account, assign a plan, enroll
-its resources, issue an invitation and revoke panel access. Add impact preview and one verified
+The account gateway lets a provider provision a hosting account and site, assign a plan, issue
+an invitation and revoke panel access. Each request records the submitting administrator,
+its target and the stages completed under the shared core lock. [Operator guide](HOSTING_ACCOUNTS.md)
+
+Add impact preview and one verified
 service reload before widening the component catalog. Test each operation alongside its CLI
 equivalent and audit the actor, target and outcome. Migrate legacy accounts in batches using the
 verified mappings from phase 1. Retire the old file-manager route after operators verify migrated

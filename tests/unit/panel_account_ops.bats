@@ -1,0 +1,378 @@
+#!/usr/bin/env bats
+
+setup() {
+    [[ "$EUID" == 0 && "$(uname -s)" == Linux ]] || skip 'needs root in disposable Linux'
+    local base="${BATS_TEST_DIRNAME}/../.." module
+    . "$base/lib/core/security.sh"
+    . "$base/lib/core/validation.sh"
+    . "$base/lib/core/config.sh"
+    . "$base/lib/core/execution.sh"
+    . "$base/lib/services/nginx/site.sh"
+    . "$base/lib/services/panel/publication.sh"
+    . "$base/lib/services/panel/stack-dashboard.sh"
+    for module in account-ops-authority account-ops-ledger account-ops-stages account-ops; do
+        . "$base/lib/services/panel/$module.sh"
+    done
+    lemper_load_module services/panel/inventory
+    lemper_load_module runtime/site/state
+    lemper_load_module services/panel/lifecycle
+    lemper_load_module services/hosting/plans
+    lemper_load_module services/hosting/quota
+    umask 077
+    tree="$BATS_TEST_TMPDIR/tree"
+    inputs="$tree/etc/lemper/panel"
+    enrollment="$inputs/enrollments.json"
+    bindings="$inputs/current-bindings.json"
+    lock="$tree/run/lemper/operation.lock"
+    current="$tree/run/lemper-panel-inventory/current"
+    installation_file="$tree/var/lib/lemper-panel-installation"
+    ledger_file="$tree/var/lib/lemper-panel-accounts/ledger.json"
+    events="$tree/events"
+    root="$tree/webroots/customer"
+    fixture_uid=$(id -u daemon)
+    first_actor=operator-01
+    onboard_id=11111111111111111111111111111111
+    plan_id=22222222222222222222222222222222
+    offboard_id=33333333333333333333333333333333
+    synthetic_token=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+    export LEMPER_PANEL_ACCOUNTS_INSTALLATION=abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789
+    mkdir -p "$inputs" "${lock%/*}" "${installation_file%/*}" "$tree/etc/nginx/sites-available" "$tree/webroots"
+    printf '%s\n' "$LEMPER_PANEL_ACCOUNTS_INSTALLATION" > "$installation_file"
+    chmod 0644 "$installation_file"
+    printf '%s\n' '{"version":1,"operators":["operator-01","operator-02"]}' > "$inputs/account-managers.json"
+    jq -cn --argjson ops "$(id -u nobody)" --argjson alternate "$(id -u games)" --argjson sibling "$(id -u bin)" '
+        {version:1, subjects:[{id:"operator-01",role:"operator",login:"nobody",uid:$ops},
+                              {id:"operator-02",role:"operator",login:"games",uid:$alternate},
+                              {id:"independent",role:"hosting",login:"bin",uid:$sibling}],resources:[]}
+    ' > "$enrollment"
+    jq -c '{version,identities:[.subjects[] | {subject:.id,login,uid}],resources}' "$enrollment" > "$bindings"
+    stub_account_operations
+    lemper_panel_publish_inventory "$tree"
+}
+
+error() { printf '%s\n' "$1" >&2; }
+
+stub_account_operations() {
+    lemper_panel_publication_installed() { [[ "$1" == "$tree" ]]; }
+
+    lemper_panel_publication_gid() {
+        case "$1" in
+            admin) printf '24002\n' ;;
+            tenant) printf '24001\n' ;;
+        esac
+    }
+
+    lemper_exec() {
+        if [[ "$1" == mv && "${*: -1}" == "$enrollment" && -e "$tree/fail-enrollment" ]]; then
+            return 1
+        fi
+        if [[ "$1" == mv && "${*: -1}" == "$bindings" && -e "$tree/fail-bindings" ]]; then
+            return 1
+        fi
+        "$@"
+    }
+
+    lemper_panel_account_plans() {
+        printf '%s\n' '[{"name":"normal","disk_hard_kib":32768,"inode_hard":1024},
+                        {"name":"tiny","disk_hard_kib":1,"inode_hard":1}]'
+    }
+
+    lemper_panel_account_preflight() {
+        [[ ! -e "$tree/site-conflict" ]] || return 4
+    }
+
+    lemper_panel_account_user() {
+        [[ "$1:$2:$3" == "daemon:normal:$onboard_id" ]] || return 4
+        printf '%s\n' user >> "$events"
+        printf '%s\n' "$3" > "$tree/user-receipt"
+        printf '%s\n' "$fixture_uid"
+    }
+
+    lemper_panel_account_verify_user() {
+        [[ "$1:$2" == "daemon:$fixture_uid" && -f "$tree/user-receipt" && "$3" == "$(< "$tree/user-receipt")" ]] || return 4
+    }
+
+    lemper_panel_account_plan() {
+        [[ "$1:$2" == "daemon:$fixture_uid" ]] || return 4
+        printf 'quota %s\n' "$3" >> "$events"
+        [[ "$3" != tiny || ! -e "$tree/fail-quota" ]] || return 4
+        printf '%s\n' "$3" > "$tree/plan"
+    }
+
+    lemper_panel_accounts_assignment() {
+        [[ "$1:$2" == "daemon:$fixture_uid" && -f "$tree/plan" ]] || return 4
+        printf '%s:active\n' "$(< "$tree/plan")"
+    }
+
+    lemper_panel_publication_quota() {
+        [[ "$1:$2:$3" == "$tree:daemon:$fixture_uid" && -f "$tree/plan" ]] || return 1
+        printf '{"disk_used_kib":0,"disk_limit_kib":32768,"inodes_used":0,"inodes_limit":1024}\n'
+    }
+
+    lemper_panel_account_site() {
+        [[ "$1:$2:$3:$4" == "daemon:$fixture_uid:customer.test:$onboard_id" ]] || return 4
+        printf '%s\n' site >> "$events"
+        [[ ! -e "$tree/fail-site" ]] || return 1
+        mkdir -m 0755 -p -- "$root"
+        chown -- daemon "$root"
+        LEMPER_SITE_STATE_DIR="$tree/etc/lemper/sites" lemper_site_record "$3" "$1" "$root" static false || return 1
+        printf 'server {\n    root "%s";\n}\n' "$root" > "$tree/etc/nginx/sites-available/$3.conf"
+        printf '%s\n' "$root"
+    }
+
+    lemper_panel_accounts_site_identity() {
+        [[ "$1" == "$root" ]] && lemper_panel_publication_site "$4" "$2" "$3" "$1" "$tree" >/dev/null || return 4
+        stat -c '%d:%i' -- "$1"
+    }
+
+    lemper_panel_access_command() {
+        [[ "$2" == tenant ]] || return 1
+        case "$1" in
+            check-unused) [[ ! -e "$tree/auth-$3" ]] || return 4 ;;
+            issue)
+                [[ ! -e "$tree/auth-$3" ]] || return 1
+                printf '%s\n' issue >> "$events"
+                printf '%s\n' pending > "$tree/auth-$3"
+                printf 'subject=%s\ntoken=%s\n' "$3" "$synthetic_token" > "$4"
+                [[ ! -e "$tree/fail-issue" ]]
+                ;;
+            disable)
+                printf '%s\n' disable >> "$events"
+                printf '%s\n' disabled > "$tree/auth-$3"
+                ;;
+            *) return 1 ;;
+        esac
+    }
+}
+
+catalog() {
+    lemper_panel_accounts_entry "$tree" "$lock" catalog <<< "{\"actor\":\"${1:-$first_actor}\"}"
+}
+
+submission() {
+    jq -cn --arg actor "$first_actor" --arg request_id "$1" --arg operation "$2" --arg subject "${7:-customer}" \
+        --arg login "$3" --arg domain "$4" --arg plan "$5" --arg revision "$6" \
+        '{$actor,$request_id,$operation,$subject,$login,$domain,$plan,$revision}'
+}
+
+apply() {
+    local body
+    body=$(submission "$@")
+    lemper_panel_accounts_entry "$tree" "$lock" apply <<< "$body"
+}
+
+onboard() { apply "$onboard_id" onboard daemon customer.test normal ''; }
+
+@test "only a currently published and allowed operator can open the catalog without health grants" {
+    run catalog
+    [ "$status" -eq 0 ]
+    jq -e '.plans[0].name == "normal" and .accounts == []' <<< "$output"
+    run catalog independent
+    [ "$status" -eq 3 ]
+    printf '%s\n' '{"version":1,"operators":["operator-02"]}' > "$inputs/account-managers.json"
+    run catalog
+    [ "$status" -eq 3 ]
+    run catalog operator-02
+    [ "$status" -eq 0 ]
+    chmod 0640 "$inputs/account-managers.json"
+    run catalog operator-02
+    [ "$status" -eq 3 ]
+}
+
+@test "the original manager can resume a failed site using the exact submission" {
+    touch "$tree/fail-site"
+    run onboard
+    [ "$status" -eq 0 ]
+    jq -e '.state == "pending" and .stage == "site"' <<< "$output"
+    run catalog
+    [ "$status" -eq 0 ]
+    jq -e --argjson original "$(submission "$onboard_id" onboard daemon customer.test normal '')" \
+        '.accounts[0].resume == $original and .accounts[0].state == "pending"' <<< "$output"
+    run catalog operator-02
+    [ "$status" -eq 0 ]
+    jq -e '.accounts[0] | has("resume") | not' <<< "$output"
+    run apply "$onboard_id" onboard daemon other.test normal ''
+    [ "$status" -eq 4 ]
+    first_actor=operator-02
+    run onboard
+    [ "$status" -eq 4 ]
+    first_actor=operator-01
+    rm -- "$tree/fail-site"
+    run onboard
+    [ "$status" -eq 0 ]
+    jq -e --arg token "$synthetic_token" '.state == "complete" and .invitation == $token' <<< "$output"
+    [ "$(grep -c '^user$' "$events")" -eq 1 ]
+    [ "$(grep -c '^quota normal$' "$events")" -eq 1 ]
+    [ "$(grep -c '^issue$' "$events")" -eq 1 ]
+    [ -f "$current/tenant/independent.json" ]
+    jq -e '.grants | any(.actions == ["site.read"] and .name == "customer.test")' "$current/tenant/customer.json"
+    run onboard
+    [ "$status" -eq 0 ]
+    jq -e '.state == "complete" and (has("invitation") | not)' <<< "$output"
+    run grep -RFq -- "$synthetic_token" "${ledger_file%/*}" "$tree/run/lemper-panel-inventory"
+    [ "$status" -eq 1 ]
+    [ "$(stat -c '%u:%g:%a:%h' "$ledger_file")" = 0:0:600:1 ]
+    printf '%s\n' '{"version":1,"operators":["operator-02"]}' > "$inputs/account-managers.json"
+    run onboard
+    [ "$status" -eq 3 ]
+}
+
+@test "a half-written pair resumes while preserving independently added grants" {
+    touch "$tree/fail-enrollment"
+    run onboard
+    [ "$status" -eq 0 ]
+    jq -e '.stage == "enroll" and .state == "pending"' <<< "$output"
+    jq -e '.identities | any(.subject == "customer")' "$bindings"
+    jq -e '.subjects | all(.id != "customer")' "$enrollment"
+    [ ! -e "$current/tenant/customer.json" ]
+    rm -- "$tree/fail-enrollment"
+    local updated
+    updated=$(jq -c '.resources += [{id:"mail-untouched",kind:"mailbox",key:"info@other.test",
+                                    owner:"independent",generation:4,actions:["mailbox.read"]}]' "$enrollment")
+    printf '%s\n' "$updated" > "$enrollment"
+    run onboard
+    [ "$status" -eq 0 ]
+    jq -e '.stage == "complete"' <<< "$output"
+    jq -e '.resources | any(.id == "mail-untouched" and .generation == 4)' "$enrollment"
+}
+
+@test "an ambiguous invitation is never reissued or replayed" {
+    touch "$tree/fail-issue"
+    run onboard
+    [ "$status" -eq 0 ]
+    jq -e '.state == "complete" and .stage == "invitation_recovery" and (has("invitation") | not)' <<< "$output"
+    rm -- "$tree/fail-issue"
+    run onboard
+    [ "$status" -eq 0 ]
+    jq -e '.stage == "invitation_recovery" and (has("invitation") | not)' <<< "$output"
+    [ "$(grep -c '^issue$' "$events")" -eq 1 ]
+    [ -z "$(find "${current%/*}" -name '.account-invitation-*' -print -quit)" ]
+}
+
+@test "downgrade conflict keeps the current revision and offboard withdraws live access only" {
+    run onboard
+    [ "$status" -eq 0 ]
+    # Grant edits advance the site generation independently of the account revision.
+    jq '(.resources[] | select(.owner == "customer") | .generation) += 1' "$enrollment" > "$tree/updated-grants"
+    cat "$tree/updated-grants" > "$enrollment"
+    touch "$tree/fail-quota"
+    run apply "$plan_id" plan '' '' tiny "$onboard_id"
+    [ "$status" -eq 4 ]
+    run catalog
+    jq -e --arg revision "$onboard_id" '.accounts[0] | .state == "active" and .revision == $revision' <<< "$output"
+    touch "$tree/fail-bindings"
+    run apply "$offboard_id" offboard '' '' '' "$onboard_id"
+    [ "$status" -eq 0 ]
+    jq -e '.state == "pending" and .stage == "withdraw"' <<< "$output"
+    [ ! -e "$current/workers/$fixture_uid.json" ]
+    [ ! -e "$current/tenant/customer.json" ]
+    [ "$(< "$tree/auth-customer")" = disabled ]
+    jq -e '.identities | any(.subject == "customer")' "$bindings"
+    lemper_panel_publish_inventory "$tree"
+    [ ! -e "$current/workers/$fixture_uid.json" ]
+    [ ! -e "$current/tenant/customer.json" ]
+    rm -- "$tree/fail-bindings"
+    run apply "$offboard_id" offboard '' '' '' "$onboard_id"
+    [ "$status" -eq 0 ]
+    jq -e '.state == "complete" and (has("invitation") | not)' <<< "$output"
+    [ "$(< "$tree/auth-customer")" = disabled ]
+    [ "$(grep -c '^disable$' "$events")" -eq 1 ]
+    [ "$(< "$tree/plan")" = normal ]
+    [ -d "$root" ]
+    [ -f "$tree/etc/nginx/sites-available/customer.test.conf" ]
+    [ ! -e "$current/tenant/customer.json" ]
+    [ ! -e "$current/workers/$fixture_uid.json" ]
+    [ -f "$current/tenant/independent.json" ]
+    jq -e '.subjects | all(.id != "customer")' "$enrollment"
+    jq -e '.identities | all(.subject != "customer")' "$bindings"
+    run onboard
+    [ "$status" -eq 4 ]
+    run apply aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa plan '' '' normal "$onboard_id"
+    [ "$status" -eq 4 ]
+    run catalog
+    jq -e --arg revision "$offboard_id" '.accounts[0] | .state == "offboarded" and .revision == $revision' <<< "$output"
+}
+
+@test "plan changes require an intact host incarnation and compare-and-swap revision" {
+    run onboard
+    [ "$status" -eq 0 ]
+    jq '(.resources[] | select(.owner == "customer") | .generation) += 1' "$enrollment" > "$tree/updated-grants"
+    cat "$tree/updated-grants" > "$enrollment"
+    printf '%s\n' stale > "$tree/user-receipt"
+    run apply "$plan_id" plan '' '' tiny "$onboard_id"
+    [ "$status" -eq 4 ]
+    printf '%s\n' "$onboard_id" > "$tree/user-receipt"
+    run apply "$plan_id" plan '' '' tiny "$onboard_id"
+    [ "$status" -eq 0 ]
+    jq -e '.state == "complete"' <<< "$output"
+    [ "$(< "$tree/plan")" = tiny ]
+    run apply "$offboard_id" offboard '' '' '' "$onboard_id"
+    [ "$status" -eq 4 ]
+    run catalog
+    jq -e --arg revision "$plan_id" '.accounts[0] | .state == "active" and .revision == $revision' <<< "$output"
+}
+
+@test "collisions and an existing tenant credential deny new provisioning" {
+    touch "$tree/auth-customer"
+    run onboard
+    [ "$status" -eq 4 ]
+    [ ! -e "$events" ]
+    rm -- "$tree/auth-customer"
+    touch "$tree/site-conflict"
+    run onboard
+    [ "$status" -eq 4 ]
+    [ ! -e "$events" ]
+    rm -- "$tree/site-conflict"
+    run apply "$onboard_id" onboard daemon customer.test normal independent
+    [ "$status" -eq 4 ]
+    touch "$tree/fail-site"
+    run onboard
+    [ "$status" -eq 0 ]
+    run apply "$plan_id" onboard daemon other.test normal other
+    [ "$status" -eq 4 ]
+    run apply "$plan_id" onboard other customer.test normal other
+    [ "$status" -eq 4 ]
+    [ "$(grep -c '^user$' "$events")" -eq 1 ]
+}
+
+@test "the fence rejects old installations, scopes the catalog and leaves old work untouched" {
+    touch "$tree/fail-site"
+    run onboard
+    [ "$status" -eq 0 ]
+    local next_install previous
+    previous="$LEMPER_PANEL_ACCOUNTS_INSTALLATION"
+    printf -v next_install '%064d' 7
+    printf '%s\n' "$next_install" > "$installation_file"
+    run catalog
+    [ "$status" -eq 3 ]
+    export LEMPER_PANEL_ACCOUNTS_INSTALLATION="$next_install"
+    run catalog
+    [ "$status" -eq 0 ]
+    jq -e '.accounts == []' <<< "$output"
+    run onboard
+    [ "$status" -eq 4 ]
+    jq -e --arg install "$previous" '.requests | any(.installation == $install and .stage == "site")' "$ledger_file"
+}
+
+@test "duplicate keys, concatenated JSON and oversized input fail before mutations" {
+    run lemper_panel_accounts_entry "$tree" "$lock" catalog <<< '{"actor":"operator-02","actor":"operator-01"}'
+    [ "$status" -eq 4 ]
+    run lemper_panel_accounts_entry "$tree" "$lock" catalog <<< '{"actor":"operator-01"} {"actor":"operator-01"}'
+    [ "$status" -eq 4 ]
+    local padding
+    printf -v padding '%2049s' ''
+    run lemper_panel_accounts_entry "$tree" "$lock" catalog <<< "{\"actor\":\"operator-01\"}$padding"
+    [ "$status" -eq 4 ]
+    [ ! -e "$ledger_file" ]
+}
+
+@test "another core operation returns busy with no host effects" {
+    local locked
+    exec {locked}>> "$lock"
+    flock "$locked"
+    run onboard
+    [ "$status" -eq 5 ]
+    [ ! -e "$events" ]
+    flock -u "$locked"
+    exec {locked}>&-
+}

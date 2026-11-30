@@ -8,6 +8,8 @@ import (
 	"os"
 	"time"
 
+	"github.com/joglomedia/LEMPer/panel/internal/accountgateway"
+	"github.com/joglomedia/LEMPer/panel/internal/accountjobs"
 	"github.com/joglomedia/LEMPer/panel/internal/activation"
 	"github.com/joglomedia/LEMPer/panel/internal/fileworker"
 	"github.com/joglomedia/LEMPer/panel/internal/server"
@@ -15,11 +17,14 @@ import (
 	"github.com/joglomedia/LEMPer/panel/internal/tlsjobs"
 )
 
-const version = "lemper-panel 0.6.0 inventory-v1"
+const version = "lemper-panel 0.7.0 inventory-v1"
 
 func main() {
 	if err := run(os.Args[1:], os.Stdout); err != nil {
 		fmt.Fprintln(os.Stderr, err)
+		if errors.Is(err, errSubjectReserved) {
+			os.Exit(4)
+		}
 		os.Exit(1)
 	}
 }
@@ -37,6 +42,13 @@ func run(args []string, stdout io.Writer) error {
 		}
 		defer listener.Close()
 		return tlsgateway.Serve(listener)
+	case len(args) == 1 && args[0] == "accounts-gateway":
+		listener, err := activation.Listener()
+		if err != nil {
+			return err
+		}
+		defer listener.Close()
+		return accountgateway.Serve(listener)
 	case len(args) == 1 && args[0] == "worker":
 		role = server.Worker
 	case len(args) == 2 && args[0] == "serve" && args[1] == "tenant":
@@ -44,10 +56,10 @@ func run(args []string, stdout io.Writer) error {
 	case len(args) == 2 && args[0] == "serve" && args[1] == "admin":
 		role = server.Admin
 	case len(args) == 4 && args[0] == "access" && validRoleSubject(server.Role(args[2]), args[3]) &&
-		(args[1] == "issue" || args[1] == "recover" || args[1] == "disable"):
+		(args[1] == "issue" || args[1] == "recover" || args[1] == "disable" || (args[1] == "check-unused" && args[2] == "tenant")):
 		return manageAccess(args[1], server.Role(args[2]), args[3])
 	default:
-		return errors.New("usage: lemper-panel {serve tenant|serve admin|worker|gateway|version|access {issue|recover|disable} {admin|tenant} SUBJECT}")
+		return errors.New("usage: lemper-panel {serve tenant|serve admin|worker|gateway|accounts-gateway|version|access {issue|recover|disable} {admin|tenant} SUBJECT}")
 	}
 
 	listener, err := activation.Listener()
@@ -69,7 +81,7 @@ func run(args []string, stdout io.Writer) error {
 		if role == server.Tenant {
 			handler, err = server.NewHostingHandler(store, check, hostingBackend{})
 		} else {
-			handler, err = server.NewAdminTLSHandler(store, check, currentAdmin, tlsjobs.NewClient())
+			handler, err = server.NewAdminAccountsHandler(store, check, currentAdmin, tlsjobs.NewClient(), accountjobs.NewClient())
 		}
 	}
 	if err != nil {

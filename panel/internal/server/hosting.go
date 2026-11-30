@@ -60,7 +60,7 @@ func NewHostingHandler(store *auth.Store, enrolled func(string) bool, hosting Ho
 	if hosting == nil {
 		return nil, errors.New("hosting dashboard requires a backend")
 	}
-	return newAccessHandler(Tenant, store, enrolled, hosting, nil, nil)
+	return newAccessHandler(Tenant, store, enrolled, hosting, nil, nil, nil)
 }
 
 const (

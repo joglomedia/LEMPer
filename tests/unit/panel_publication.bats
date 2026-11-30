@@ -72,7 +72,8 @@ install_panel_fixture() {
         etc/systemd/system/lemper-panel@.socket etc/systemd/system/lemper-panel@.service \
         etc/systemd/system/lemper-panel-worker@.socket etc/systemd/system/lemper-panel-worker@.service \
         etc/nginx/conf.d/lemper-panel-tenant.conf etc/nginx/conf.d/lemper-panel-admin.conf \
-        etc/systemd/system/lemper-panel-gateway.socket etc/systemd/system/lemper-panel-gateway.service; do
+        etc/systemd/system/lemper-panel-gateway.socket etc/systemd/system/lemper-panel-gateway.service \
+        etc/systemd/system/lemper-panel-accounts.socket etc/systemd/system/lemper-panel-accounts.service; do
         mkdir -p "$tree/${file%/*}"
         printf 'Fixture for %s\n' "$file" > "$tree/$file"
         chmod 0644 "$tree/$file"

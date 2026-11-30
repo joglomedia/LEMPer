@@ -174,6 +174,19 @@ func revokeSessions(tx *sql.Tx, subject string) error {
 	return nil
 }
 
+// HasAccount includes unredeemed and disabled accounts. Their subject IDs
+// remain reserved even while their hosting enrollment is unpublished.
+func (s *Store) HasAccount(subject string) (bool, error) {
+	if !subjectPattern.MatchString(subject) {
+		return false, errors.New("invalid authentication subject")
+	}
+	var exists bool
+	if err := s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM accounts WHERE subject = ?)", subject).Scan(&exists); err != nil {
+		return false, errStore
+	}
+	return exists, nil
+}
+
 // Issue creates a pending account. Recovery replaces all credentials for an
 // existing account and revokes its sessions, including for a disabled account.
 func (s *Store) Issue(subject string, recovery bool) (token, totpSecret string, err error) {

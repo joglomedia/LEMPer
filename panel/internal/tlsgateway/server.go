@@ -11,18 +11,12 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"os/user"
-	"path/filepath"
-	"strconv"
 	"syscall"
 	"time"
 
+	transport "github.com/joglomedia/LEMPer/panel/internal/gateway"
 	"github.com/joglomedia/LEMPer/panel/internal/tlsjobs"
-	"golang.org/x/sys/unix"
 )
-
-const adminAccount = "lemper-panel-admin"
-const installationPath = "/var/lib/lemper-panel-installation"
 
 // Serve owns the accepted Unix listener and drains requests on SIGTERM or SIGINT.
 func Serve(listener net.Listener) error {
@@ -30,24 +24,14 @@ func Serve(listener net.Listener) error {
 	if os.Getuid() != 0 || os.Geteuid() != 0 || os.Getgid() != 0 || os.Getegid() != 0 {
 		return errors.New("TLS gateway requires root")
 	}
-	account, err := user.Lookup(adminAccount)
-	if err != nil {
-		return errors.New("TLS gateway admin account is unavailable")
-	}
-	group, err := user.LookupGroup(adminAccount)
-	if err != nil || account.Gid != group.Gid {
-		return errors.New("TLS gateway admin group is unavailable")
-	}
-	uid, uidErr := strconv.ParseUint(account.Uid, 10, 32)
-	gid, gidErr := strconv.ParseUint(group.Gid, 10, 32)
-	if uidErr != nil || gidErr != nil || uid == 0 || gid == 0 ||
-		!trustedListener(listener, tlsjobs.GatewaySocket, uint32(gid)) {
+	uid, ok := transport.AdminUID(listener, tlsjobs.GatewaySocket)
+	if !ok {
 		return errors.New("TLS gateway socket is unsafe")
 	}
-	if !trustedDirectories(stateDir) {
+	if !transport.TrustedDirectories(stateDir) {
 		return errors.New("TLS gateway state directory is unsafe")
 	}
-	installation := readInstallation(installationPath)
+	installation := transport.ReadInstallation(transport.InstallationPath)
 	if installation == "" {
 		return errors.New("TLS gateway installation identifier is unavailable")
 	}
@@ -58,103 +42,21 @@ func Serve(listener net.Listener) error {
 		return errors.New("TLS gateway audit journal is unavailable")
 	}
 	defer journal.close()
-	return newGateway(journal, commandAdapter{installation: installation}).serve(ctx, listener, uint32(uid))
-}
-
-func readInstallation(path string) string {
-	file, err := os.OpenFile(path, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
-	if err != nil {
-		return ""
-	}
-	defer file.Close()
-	info, err := file.Stat()
-	if err != nil || info.Mode() != 0o644 || stat(info).Uid != 0 || stat(info).Gid != 0 ||
-		stat(info).Nlink != 1 || info.Size() != 65 {
-		return ""
-	}
-	data, err := io.ReadAll(io.LimitReader(file, 66))
-	if err != nil || len(data) != 65 || data[64] != '\n' || !fingerprint.Match(data[:64]) {
-		return ""
-	}
-	return string(data[:64])
+	return newGateway(journal, commandAdapter{installation: installation}).serve(ctx, listener, uid)
 }
 
 func stat(info os.FileInfo) *syscall.Stat_t { return info.Sys().(*syscall.Stat_t) }
 
-func trustedDirectories(path string) bool {
-	for {
-		info, err := os.Lstat(path)
-		if err != nil || !info.IsDir() || info.Mode().Perm()&0o022 != 0 || stat(info).Uid != 0 {
-			return false
-		}
-		if path == "/" {
-			return true
-		}
-		path = filepath.Dir(path)
-	}
-}
-
-func trustedListener(listener net.Listener, path string, gid uint32) bool {
-	conn, ok := listener.(*net.UnixListener)
-	if !ok || conn.Addr().Network() != "unix" || conn.Addr().String() != path || !trustedDirectories(filepath.Dir(path)) {
-		return false
-	}
-	info, err := os.Lstat(path)
-	if err != nil || info.Mode() != os.ModeSocket|0o660 || stat(info).Uid != 0 || stat(info).Gid != gid || stat(info).Nlink != 1 {
-		return false
-	}
-	raw, err := conn.SyscallConn()
-	if err != nil {
-		return false
-	}
-	var ready bool
-	err = raw.Control(func(fd uintptr) {
-		accepting, err := unix.GetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_ACCEPTCONN)
-		ready = err == nil && accepting == 1
-	})
-	return err == nil && ready
-}
-
-type restrictedListener struct {
-	net.Listener
-	uid   uint32
-	slots chan struct{}
-}
-
-func (l restrictedListener) Accept() (net.Conn, error) {
-	for {
-		conn, err := l.Listener.Accept()
-		if err != nil {
-			return nil, err
-		}
-		uid, ok := tlsjobs.UnixPeerUID(conn)
-		if !ok || uid != l.uid {
-			conn.Close()
-			continue
-		}
-		select {
-		case l.slots <- struct{}{}:
-			return conn, nil
-		default:
-			conn.Close()
-		}
-	}
-}
-
 func (g *gateway) serve(ctx context.Context, listener net.Listener, uid uint32) error {
 	life, cancel := context.WithCancel(ctx)
 	defer cancel()
-	restricted := restrictedListener{Listener: listener, uid: uid, slots: make(chan struct{}, 16)}
+	restricted := transport.NewPeerListener(listener, uid)
 	serv := &http.Server{
 		Handler: g, ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 4 * time.Second,
 		WriteTimeout: 22 * time.Second, MaxHeaderBytes: 4 << 10,
 		ErrorLog:    log.New(io.Discard, "", 0),
 		BaseContext: func(net.Listener) context.Context { return life },
-		ConnState: func(_ net.Conn, state http.ConnState) {
-			if state == http.StateClosed {
-				<-restricted.slots
-			}
-		},
+		ConnState:   restricted.ConnState,
 	}
 	serv.SetKeepAlivesEnabled(false)
 	worked, stopped := make(chan error, 1), make(chan struct{})

@@ -50,7 +50,7 @@ worker_socket="/run/lemper-panel-workers/$fixture_user.sock"
 tenant_socket=/run/lemper-panel/tenant.sock
 admin_socket=/run/lemper-panel/admin.sock
 arch=$(dpkg --print-architecture)
-panel_version=0.6.0
+panel_version=0.7.0
 artifact="lemper-panel-v$panel_version-linux-$arch"
 curl_args=(--noproxy '*' --silent --show-error --max-time 10)
 
@@ -153,21 +153,24 @@ site_survives() {
 panel_absent() {
     local active units leftover state
     [[ ! -e "$binary" && ! -L "$binary" && ! -e /etc/lemper/installed/panel ]]
-    for state in "$tenant_socket" "$admin_socket" "$worker_socket" "$second_worker_socket" "$tls_gateway_socket"; do
+    for state in "$tenant_socket" "$admin_socket" "$worker_socket" "$second_worker_socket" \
+        "$tls_gateway_socket" "$accounts_gateway_socket"; do
         [[ ! -e "$state" && ! -L "$state" ]]
     done
     units=$(systemctl list-unit-files --no-legend --no-pager \
-        'lemper-panel@*' 'lemper-panel-worker@*' 'lemper-panel-gateway.*' 2>&1) ||
+        'lemper-panel@*' 'lemper-panel-worker@*' 'lemper-panel-gateway.*' 'lemper-panel-accounts.*' 2>&1) ||
         [[ $? == 1 && -z "$units" ]]
     [[ -z "$units" ]]
     leftover=$(find /etc/systemd/system /run/systemd/system \
-        \( -name 'lemper-panel@*' -o -name 'lemper-panel-worker@*' -o -name 'lemper-panel-gateway.*' \) -print -quit)
+        \( -name 'lemper-panel@*' -o -name 'lemper-panel-worker@*' -o -name 'lemper-panel-gateway.*' \
+        -o -name 'lemper-panel-accounts.*' \) -print -quit)
     [[ -z "$leftover" ]]
     active=$(systemctl list-units --no-legend --no-pager --plain --state=active,activating \
-        'lemper-panel@*' 'lemper-panel-worker@*' 'lemper-panel-gateway.*')
+        'lemper-panel@*' 'lemper-panel-worker@*' 'lemper-panel-gateway.*' 'lemper-panel-accounts.*')
     [[ -z "$active" ]]
     nginx -T >"$work/nginx.conf" 2>&1
-    if grep -F -e "$tenant_host" -e "$admin_host" -e "$tenant_socket" -e "$admin_socket" -e "$tls_gateway_socket" \
+    if grep -F -e "$tenant_host" -e "$admin_host" -e "$tenant_socket" -e "$admin_socket" \
+        -e "$tls_gateway_socket" -e "$accounts_gateway_socket" \
         "$work/nginx.conf"; then
         return 1
     fi
@@ -279,6 +282,8 @@ runtime_tools_absent() {
 . /source/tests/uat/panel_package_admin.bash
 # shellcheck source=tests/uat/panel_package_tls.bash
 . /source/tests/uat/panel_package_tls.bash
+# shellcheck source=tests/uat/panel_package_onboarding.bash
+. /source/tests/uat/panel_package_onboarding.bash
 
 check runtime-without-go-or-bun runtime_tools_absent
 check apt-update apt-get update -qq
@@ -325,6 +330,19 @@ fi
 check remove-writable-workspace-fixture panel_write_cleanup
 check file-access-reassignment-revokes-live-session-grants panel_file_reassign
 check stack-health-revocation-keeps-account-sessions panel_admin_revoke
+check hosting-account-manager-opt-in-and-role-boundaries panel_onboarding_boundaries
+if [[ -b "$panel_write_quota_device" ]]; then
+    check hosting-account-quota-filesystem-and-plans panel_onboarding_quota_fixture
+    check hosting-account-authority-origin-csrf-and-mfa panel_onboarding_authorization
+    check hosting-account-onboard-interrupt-and-resume panel_onboarding_resume
+    check hosting-tenant-redemption-and-plan-limits panel_onboarding_tenant_and_plan
+    check hosting-account-prepare-independent-mailbox panel_onboarding_mail_fixture
+    check hosting-account-offboard-revokes-active-and-pending-access panel_onboarding_offboard
+    check hosting-account-independent-site-and-mail-controls panel_onboarding_service_controls
+    check hosting-account-invitation-secrecy-and-manager-revocation panel_onboarding_audit
+else
+    printf 'SKIP hosting account lifecycle needs LEMPER_PANEL_UAT_QUOTA=1.\n'
+fi
 check accounts-survive-role-service-restarts panel_account_restart
 check tenant-password-change-and-logout panel_tenant_password_and_logout
 check recovery-invalidates-sessions-and-rotates-credentials panel_account_recovery
@@ -333,6 +351,12 @@ check disable-invalidates-session-and-invitation panel_account_disable
 check remove-panel lemperctl stack remove panel --yes
 check routes-units-removed-and-site-preserved removed_origins
 check root-audit-preserved-after-removal sha256sum --strict --check "$work/tls-audit.sha256"
+if [[ -b "$panel_write_quota_device" ]]; then
+    check offboarded-hosting-account-survives-panel-removal panel_onboarding_preserved
+fi
 check remove-test-export-mounts panel_file_cleanup
+if [[ -b "$panel_write_quota_device" ]]; then
+    check remove-hosting-account-quota-fixture panel_onboarding_cleanup
+fi
 check runtime-still-without-go-or-bun runtime_tools_absent
 printf 'Panel package acceptance passed on %s %s (%s).\n' "$ID" "$VERSION_ID" "$arch"

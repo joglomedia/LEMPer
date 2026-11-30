@@ -1,9 +1,9 @@
 # LEMPer hosting panel product requirements
 
-**Status — proposal.** The optional, single-host panel serves the hosting provider and its customers.
-In the first pilot a named root administrator can inspect stack health, and a hosting user can find
-their site and download a file. The next milestone lets the provider onboard a customer and the
-customer publish and operate that site. [Priority tasks](TASKS.md) · [Roadmap](ROADMAP.md) ·
+The optional, single-host panel serves the hosting provider and its customers. The 0.7.0 pilot
+lets a named account manager provision a customer, assign a plan and issue a tenant invitation.
+Customers can publish files on explicitly enabled sites. Managing an owned app's runtime is the
+next milestone. [Priority tasks](TASKS.md) · [Roadmap](ROADMAP.md) ·
 [Architecture](ARCHITECTURE.md)
 
 ## Why build it

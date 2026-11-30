@@ -57,7 +57,7 @@ a { color: var(--green); text-underline-offset: 0.18em; }
 }
 .card form { display: grid; margin-top: 20px; }
 label { font-weight: 600; }
-input:not([type="hidden"]) {
+input:not([type="hidden"]):not([type="checkbox"]), .accounts select {
     width: 100%;
     min-height: 44px;
     margin: 4px 0 16px;
@@ -193,6 +193,14 @@ strong { overflow-wrap: anywhere; }
 .tls .card > p:first-child { margin-top: 0; }
 .tls-targets { margin: 0; padding-left: 1.5rem; }
 .tls-targets a { display: inline-block; padding-block: 8px; }
+
+.accounts .card { overflow-wrap: anywhere; }
+.accounts .card > h3 { margin-top: 0; }
+.accounts-managed-heading { margin-top: 32px; }
+.accounts details { margin-top: 24px; }
+.accounts summary { cursor: pointer; font-weight: 600; }
+.accounts-confirm { margin-block: 16px; }
+.accounts-confirm input { accent-color: var(--green); }
 
 @media (max-width: 900px) {
     .container { width: calc(100% - 48px); }

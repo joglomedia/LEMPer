@@ -59,13 +59,13 @@ function lemper_panel_version() (
 
 function lemper_panel_verify_release() {
     local candidate="$1" release="$2" public_key="$3"
-    local arch machine asset file digest header modulus
+    local version=0.7.0 arch machine asset file digest header modulus
     case "$(uname -m)" in
         x86_64) arch=amd64; machine='3e 00' ;;
         aarch64) arch=arm64; machine='b7 00' ;;
         *) return 1 ;;
     esac
-    asset="lemper-panel-v0.6.0-linux-$arch"
+    asset="lemper-panel-v$version-linux-$arch"
     lemper_panel_root_file "$public_key" &&
         lemper_exec install -m 0600 -- "$public_key" "$stage/panel-release.pub" || return 1
     for file in "$release/SHA256SUMS" "$release/SHA256SUMS.sig" "$release/$asset"; do
@@ -78,10 +78,10 @@ function lemper_panel_verify_release() {
         return 1
     openssl dgst -sha256 -verify "$stage/panel-release.pub" -signature "$stage/SHA256SUMS.sig" \
         "$stage/SHA256SUMS" >/dev/null 2>&1 || return 1
-    digest=$(LC_ALL=C awk -v asset="$asset" '
+    digest=$(LC_ALL=C awk -v asset="$asset" -v prefix="lemper-panel-v$version-linux-" '
         NF != 2 || length($1) != 64 || $1 ~ /[^[:xdigit:]]/ {bad=1; next}
         {name=$2; sub(/^\*/, "", name)}
-        name !~ /^lemper-panel-v0\.6\.0-linux-(amd64|arm64)$/ || seen[name]++ {bad=1}
+        (name != prefix "amd64" && name != prefix "arm64") || seen[name]++ {bad=1}
         name == asset {digest=tolower($1)}
         END {if (bad || NR != 2 || !digest) exit 1; print digest}
     ' "$stage/SHA256SUMS") || return 1
@@ -90,7 +90,7 @@ function lemper_panel_verify_release() {
     [[ "$header" == "7f 45 4c 46 02 01 01 "* && "$header" =~ \ 0[23]\ 00\ $machine$ ]] || return 1
     lemper_exec install -m 0755 -- "$stage/$asset" "$candidate" || return 1
     lemper_panel_version "$candidate" > "$stage/version" &&
-        cmp -s "$stage/version" <(printf 'lemper-panel 0.6.0 inventory-v1\n')
+        cmp -s "$stage/version" <(printf 'lemper-panel %s inventory-v1\n' "$version")
 }
 
 function lemper_panel_account() {
@@ -119,7 +119,7 @@ function lemper_panel_check_state_directories() {
 
 function lemper_panel_units() {
     local unit fragment drop paths data state
-    local patterns=('lemper-panel@*' 'lemper-panel-worker@*' 'lemper-panel-gateway.*')
+    local patterns=('lemper-panel@*' 'lemper-panel-worker@*' 'lemper-panel-gateway.*' 'lemper-panel-accounts.*')
     # A successful search with no matching unit files returns status 1.
     data=$(systemctl list-unit-files --no-legend --no-pager "${patterns[@]}" 2>&1) ||
         [[ $? == 1 && -z "$data" ]] || return 1
@@ -134,7 +134,8 @@ function lemper_panel_units() {
             lemper-panel-worker@.socket | lemper-panel-worker@.service) continue ;;
             lemper-panel@tenant.socket | lemper-panel@admin.socket | \
             lemper-panel@tenant.service | lemper-panel@admin.service) ;;
-            lemper-panel-gateway.socket | lemper-panel-gateway.service) [[ -v "unit_set[$unit]" ]] || return 1 ;;
+            lemper-panel-gateway.socket | lemper-panel-gateway.service | \
+            lemper-panel-accounts.socket | lemper-panel-accounts.service) [[ -v "unit_set[$unit]" ]] || return 1 ;;
             lemper-panel-worker@?*.socket | lemper-panel-worker@?*.service)
                 unit_set["${unit%.*}.socket"]=1
                 unit_set["${unit%.*}.service"]=1
@@ -174,15 +175,15 @@ function lemper_panel_check_new_units() {
 }
 
 # Extend the staged package only after verifying and backing up the previous
-# receipt. Older pilots contain the same web and worker files without a gateway.
+# receipt. Each gateway first appeared in a different pilot.
 function lemper_panel_add_gateway_units() {
-    local unit
-    for unit in "${gateway_units[@]}"; do
+    local gateway="$1" unit
+    for unit in "$gateway.socket" "$gateway.service"; do
         names+=("$unit")
         templates+=("$unit")
         unit_set[$unit]=1
     done
-    web_sockets+=(lemper-panel-gateway.socket)
+    web_sockets+=("$gateway.socket")
 }
 
 function lemper_panel_replace() {
@@ -291,7 +292,7 @@ function lemper_panel_lifecycle() (
     local installation=/var/lib/lemper-panel-installation installation_present=false
     local committed=false units_changed=false units_reloaded=false reload_attempted=false accounts_changed=false
     local web_sockets=(lemper-panel@tenant.socket lemper-panel@admin.socket)
-    local gateway_units=(lemper-panel-gateway.socket lemper-panel-gateway.service) previous_units=()
+    local gateways=(lemper-panel-gateway lemper-panel-accounts) gateway previous_units=() unit_files=()
     local -a template_options=()
     local templates=(
         lemper-panel@.socket lemper-panel@.service lemper-panel-worker@.socket lemper-panel-worker@.service
@@ -337,7 +338,9 @@ function lemper_panel_lifecycle() (
     if [[ -e "$marker" || -L "$marker" ]]; then
         lemper_panel_root_file "$marker" 07177 || { error "Unsafe panel installation receipt."; return 1; }
         managed=true
-        if grep -Fq '  lemper-panel-gateway.socket' "$marker"; then lemper_panel_add_gateway_units; fi
+        for gateway in "${gateways[@]}"; do
+            if grep -Fq "  $gateway.socket" "$marker"; then lemper_panel_add_gateway_units "$gateway"; fi
+        done
     elif [[ "$action" == remove ]]; then
         lemper_panel_invalidate_inventory || { error "Could not invalidate the published panel inventory."; return 1; }
         if [[ "$installation_present" == true ]]; then lemper_exec rm -- "$installation" || return 1; fi
@@ -349,26 +352,27 @@ function lemper_panel_lifecycle() (
     for file in "${destination[@]}" "$identities"; do
         lemper_directory_trusted "${file%/*}" || { error "Unsafe panel directory: ${file%/*}."; return 1; }
     done
-    if ! lemper_directory_trusted /run/lemper-panel || ! lemper_directory_trusted /run/lemper-panel-workers ||
-        ! lemper_directory_trusted /run/lemper-panel-gateway; then
+    if ! lemper_directory_trusted /run/lemper-panel || ! lemper_directory_trusted /run/lemper-panel-workers; then
         error "Unsafe panel socket directory."
         return 1
     fi
-    file=/run/lemper-panel-gateway/admin.sock
-    if [[ -e "$file" || -L "$file" ]]; then
-        if [[ ! -v 'unit_set[lemper-panel-gateway.socket]' || ! -S "$file" || -L "$file" ]] ||
-            ! systemctl is-active --quiet lemper-panel-gateway.socket; then
+    for gateway in "${gateways[@]}"; do
+        file="/run/$gateway/admin.sock"
+        lemper_directory_trusted "${file%/*}" || { error "Unsafe gateway socket directory."; return 1; }
+        [[ -e "$file" || -L "$file" ]] || continue
+        if [[ ! -v "unit_set[$gateway.socket]" || ! -S "$file" || -L "$file" ]] ||
+            ! systemctl is-active --quiet "$gateway.socket"; then
             error "Unmanaged gateway socket."
             return 1
         fi
-    fi
-    file=/var/lib/lemper-panel-jobs
-    if [[ -e "$file" || -L "$file" ]]; then
+    done
+    for file in /var/lib/lemper-panel-jobs /var/lib/lemper-panel-accounts; do
+        [[ -e "$file" || -L "$file" ]] || continue
         if ! lemper_directory_trusted "$file" || [[ "$(stat -c '%u:%g:%a' -- "$file")" != 0:0:700 ]]; then
             error "Unsafe panel audit directory."
             return 1
         fi
-    fi
+    done
     for name in "${names[@]}"; do
         file="${destination[$name]}"
         if [[ "$managed" == true ]]; then
@@ -431,15 +435,16 @@ function lemper_panel_lifecycle() (
     fi
     if [[ "$action" == install ]]; then
         previous_units=("${!unit_set[@]}")
-        if [[ ! -v 'unit_set[lemper-panel-gateway.socket]' ]]; then
-            for name in "${gateway_units[@]}"; do
+        for gateway in "${gateways[@]}"; do
+            [[ ! -v "unit_set[$gateway.socket]" ]] || continue
+            for name in "$gateway.socket" "$gateway.service"; do
                 file="/etc/systemd/system/$name"
                 [[ ! -e "$file" && ! -L "$file" ]] || { error "Unmanaged gateway unit: $name."; return 1; }
                 destination[$name]="$file"
                 modes[$name]=0644
             done
-            lemper_panel_add_gateway_units
-        fi
+            lemper_panel_add_gateway_units "$gateway"
+        done
         source=$(realpath -e -- "${BASH_SOURCE[0]}") || return 1
         source="${source%/lib/services/panel/lifecycle.sh}"
         if ! lemper_panel_verify_release "$stage/next/lemper-panel" /var/cache/lemper/panel-release \
@@ -505,11 +510,11 @@ function lemper_panel_lifecycle() (
             lemper_panel_replace "$stage/next/installation" "$installation" 0644 || return 1
         fi
         lemper_panel_nginx || { error "Nginx rejected the panel virtual hosts or an origin already exists."; return 1; }
-        affected_units=("${web_sockets[@]}" lemper-panel@tenant.service lemper-panel@admin.service lemper-panel-gateway.service)
+        affected_units=("${web_sockets[@]}" lemper-panel@tenant.service lemper-panel@admin.service)
+        for gateway in "${gateways[@]}"; do affected_units+=("$gateway.service"); done
         if ((${#changed[@]})); then
-            systemd-analyze verify "${destination[lemper-panel@.socket]}" "${destination[lemper-panel@.service]}" \
-                "${destination[lemper-panel-worker@.socket]}" "${destination[lemper-panel-worker@.service]}" \
-                "${destination[lemper-panel-gateway.socket]}" "${destination[lemper-panel-gateway.service]}" || return 1
+            for name in "${templates[@]}"; do unit_files+=("${destination[$name]}"); done
+            systemd-analyze verify "${unit_files[@]}" || return 1
             affected_units=("${!unit_set[@]}")
         fi
         if ((${#changed[@]})); then

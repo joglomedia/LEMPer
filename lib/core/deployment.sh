@@ -51,6 +51,11 @@ function lemper_cli_activate() {
     find "$release/lib" -type f -name '*.sh' -exec chmod 0644 {} + || return 1
     # Source code is public; secrets are never copied into this tree.
     chmod 0755 "$release/bin/lemper-cli.sh" || return 1
+    # These entry points are executed directly by the operator or a systemd gateway.
+    for module in panel_publish_inventory panel_tls_job panel_account_job; do
+        [[ -f "$release/scripts/$module.sh" ]] || continue
+        chmod 0755 "$release/scripts/$module.sh" || return 1
+    done
     lemper_release_tree_trusted "$release" || return 1
     for module in "$release"/lib/core/*.sh; do
         ln -sfnT "$current/lib/core/${module##*/}" "$prefix/etc/lemper/core/${module##*/}" || return 1

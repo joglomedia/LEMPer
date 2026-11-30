@@ -5,7 +5,8 @@ monorepo. Serve HTML through Nginx and run the web service and file workers unde
 retains ownership of installation, account provisioning and stack operations. See the
 [product requirements](PRD.md), [delivery roadmap](ROADMAP.md) and [priority tasks](TASKS.md).
 The opt-in package implements the two web origins, worker socket activation and role-specific
-account stores. The operator provisions access locally. The web services check the current
+account stores. The CLI bootstraps administrators. An enrolled account manager can provision
+hosting users from the administrator origin. The web services check the current
 published subject inventory when authenticating a request. The tenant service renders sites,
 quota and file listings in Go. A socket-activated worker opens each file under its hosting UID.
 The admin service renders published stack health and ownership for an explicitly granted operator.
@@ -71,8 +72,11 @@ flowchart LR
     worker -->|Bound directory| files[Tenant files]
     operator[Named root administrator] -->|Separate HTTPS origin and MFA| admin[Unprivileged admin service]
     admin -->|Checks current health grant and reads overview| inventory
-    admin -->|Administrator Unix socket| gateway[Local operation gateway]
-    web -.->|Future delegated actions| gateway
+    admin -->|TLS socket| gateway[TLS renewal gateway]
+    admin -->|Accounts socket| accounts[Hosting account gateway]
+    accounts -->|Check manager enrollment| inventory
+    accounts -->|Record stages| receipts[(Root-owned account journal)]
+    accounts -->|Provision and revoke under core lock| cli
     gateway -->|Resolve current owner and operation grant| inventory
     gateway -->|Fixed adapter under core lock| cli
 ```
@@ -155,6 +159,14 @@ bindings under the CLI operation lock before invoking Certbot. A renewal worker 
 priority over status checks while it verifies the leaf on disk and at the Nginx listener.
 After interruption the gateway compares those observations with the recorded baseline.
 [Authorization, audit and recovery](TLS_RENEWAL.md)
+
+Hosting-account management uses a second socket-activated gateway at
+`/run/lemper-panel-accounts/admin.sock`. The admin service supplies the signed-in actor.
+The adapter verifies the installation, local manager list, live Unix identity and published
+operator binding under the shared lock. It records each request and stage in a root-owned
+ledger outside the web service's write access. Linux account creation, quota assignment,
+site verification, inventory publication and tenant access have separate recovery steps.
+An interrupted invitation handoff uses CLI recovery. [Account management](HOSTING_ACCOUNTS.md)
 
 Future tenant service actions require a separate gateway socket restricted to the tenant
 service and an explicit delegated grant per operation. Each adapter will recheck ownership,

@@ -41,6 +41,22 @@ func requireDenied(t *testing.T, err error) {
 	}
 }
 
+func TestPreviouslyIssuedSubjectStaysReserved(t *testing.T) {
+	s := openStore(t, filepath.Join(t.TempDir(), "tenant.db"), "tenant", time.Now)
+	check := func(want bool) {
+		t.Helper()
+		exists, err := s.HasAccount(testSubject)
+		if err != nil || exists != want {
+			t.Fatalf("subject exists = %v, want %v; error %v", exists, want, err)
+		}
+	}
+	check(false)
+	issue(t, s, false)
+	check(true)
+	requireOK(t, s.Disable(testSubject))
+	check(true)
+}
+
 func issue(t *testing.T, s *Store, recover bool) (string, []byte) {
 	t.Helper()
 	token, secret, err := s.Issue(testSubject, recover)

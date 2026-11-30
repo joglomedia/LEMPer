@@ -6,13 +6,13 @@ import (
 	"errors"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
+	transport "github.com/joglomedia/LEMPer/panel/internal/gateway"
 	"github.com/joglomedia/LEMPer/panel/internal/tlsjobs"
 )
 
@@ -60,10 +60,10 @@ func (a commandAdapter) renew(ctx context.Context, input tlsjobs.Submission) (tl
 }
 
 func (a commandAdapter) run(ctx context.Context, timeout time.Duration, output any, args ...string) error {
-	if a.installation == "" || readInstallation(installationPath) != a.installation {
+	if a.installation == "" || transport.ReadInstallation(transport.InstallationPath) != a.installation {
 		return tlsjobs.ErrDenied
 	}
-	if !trustedAdapter() {
+	if transport.TrustedAdapter("panel_tls_job.sh") == "" {
 		return errStart
 	}
 	return runCommand(ctx, timeout, adapterPath, output, args...)
@@ -125,29 +125,6 @@ func (b *boundedOutput) Write(p []byte) (int, error) {
 		b.data = append(b.data, p...)
 	}
 	return len(p), nil
-}
-
-func trustedAdapter() bool {
-	const releaseRoot = "/opt/lemper"
-	if !trustedDirectories(releaseRoot) {
-		return false
-	}
-	current := filepath.Join(releaseRoot, "current")
-	link, err := os.Lstat(current)
-	if err != nil || link.Mode()&os.ModeSymlink == 0 || stat(link).Uid != 0 {
-		return false
-	}
-	release, err := os.Readlink(current)
-	if err != nil || filepath.Clean(release) != release || filepath.Dir(release) != releaseRoot {
-		return false
-	}
-	scripts := filepath.Join(release, "scripts")
-	if !trustedDirectories(scripts) {
-		return false
-	}
-	info, err := os.Lstat(filepath.Join(scripts, filepath.Base(adapterPath)))
-	return err == nil && info.Mode().IsRegular() && info.Mode()&(os.ModeSetuid|os.ModeSetgid|0o122) == 0o100 &&
-		stat(info).Uid == 0 && stat(info).Nlink == 1
 }
 
 func validDomain(domain string) bool {

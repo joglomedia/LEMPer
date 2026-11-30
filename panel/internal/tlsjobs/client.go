@@ -5,11 +5,10 @@ import (
 	"context"
 	"encoding/json/v2"
 	"io"
-	"net"
 	"net/http"
 	"time"
 
-	"golang.org/x/sys/unix"
+	"github.com/joglomedia/LEMPer/panel/internal/gateway"
 )
 
 // GatewaySocket is the systemd-owned socket for the admin service.
@@ -23,46 +22,7 @@ type client struct{ http *http.Client }
 func NewClient() Backend { return newClient(GatewaySocket) }
 
 func newClient(path string) *client {
-	dialer := net.Dialer{Timeout: 2 * time.Second}
-	transport := &http.Transport{
-		DisableKeepAlives: true, DisableCompression: true, MaxResponseHeaderBytes: 4096,
-		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			conn, err := dialer.DialContext(ctx, "unix", path)
-			if err != nil {
-				return nil, ErrUnavailable
-			}
-			uid, ok := UnixPeerUID(conn)
-			if !ok || uid != 0 {
-				conn.Close()
-				return nil, ErrUnavailable
-			}
-			return conn, nil
-		},
-	}
-	return &client{http: &http.Client{
-		Transport: transport, Timeout: ClientTimeout,
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}}
-}
-
-// UnixPeerUID reads the kernel-supplied identity of a connected Unix peer.
-func UnixPeerUID(conn net.Conn) (uint32, bool) {
-	peer, ok := conn.(*net.UnixConn)
-	if !ok {
-		return 0, false
-	}
-	raw, err := peer.SyscallConn()
-	if err != nil {
-		return 0, false
-	}
-	var cred *unix.Ucred
-	err = raw.Control(func(fd uintptr) {
-		cred, _ = unix.GetsockoptUcred(int(fd), unix.SOL_SOCKET, unix.SO_PEERCRED)
-	})
-	if err != nil || cred == nil {
-		return 0, false
-	}
-	return cred.Uid, true
+	return &client{http: gateway.RootClient(path, ClientTimeout, ErrUnavailable)}
 }
 
 func (c *client) List(ctx context.Context, actor string) ([]Target, error) {

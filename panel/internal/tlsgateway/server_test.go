@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	transport "github.com/joglomedia/LEMPer/panel/internal/gateway"
 	"github.com/joglomedia/LEMPer/panel/internal/tlsjobs"
 )
 
@@ -142,20 +143,20 @@ func TestInstallationMarkerMustBeRootOwnedRegularFile(t *testing.T) {
 	if err := os.Chmod(path, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if got := readInstallation(path); got != id {
+	if got := transport.ReadInstallation(path); got != id {
 		t.Fatalf("valid marker rejected: %q", got)
 	}
 	link := filepath.Join(dir, "alias")
 	if err := os.Symlink(path, link); err != nil {
 		t.Fatal(err)
 	}
-	if readInstallation(link) != "" {
+	if transport.ReadInstallation(link) != "" {
 		t.Fatal("symbolic link accepted as installation marker")
 	}
 	if err := os.Chmod(path, 0o664); err != nil {
 		t.Fatal(err)
 	}
-	if readInstallation(path) != "" {
+	if transport.ReadInstallation(path) != "" {
 		t.Fatal("group-writable marker accepted")
 	}
 }

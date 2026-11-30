@@ -26,6 +26,8 @@ function lemper_panel_publication_installed() {
     local names=(lemper-panel "${templates[@]}" lemper-panel-tenant.conf lemper-panel-admin.conf)
     names+=(lemper-panel-gateway.socket lemper-panel-gateway.service)
     templates+=(lemper-panel-gateway.socket lemper-panel-gateway.service)
+    names+=(lemper-panel-accounts.socket lemper-panel-accounts.service)
+    templates+=(lemper-panel-accounts.socket lemper-panel-accounts.service)
     local -A destination=(
         [lemper-panel]="$tree/usr/local/lib/lemper-panel/lemper-panel"
         [lemper-panel-tenant.conf]="$tree/etc/nginx/conf.d/lemper-panel-tenant.conf"
@@ -540,7 +542,7 @@ function lemper_panel_publication_tls_targets() {
 }
 
 function lemper_panel_publication_build() {
-    local tree="$1" stage="$2" current="$3" file role subject gid tenant_gid admin_gid
+    local tree="$1" stage="$2" current="$3" tenant_only="${4:-}" file role subject gid tenant_gid admin_gid
     local inputs="$tree/etc/lemper/panel" enrollment="$tree/etc/lemper/panel/enrollments.json"
     local bindings="$tree/etc/lemper/panel/current-bindings.json"
     lemper_panel_publication_installed "$tree" || return 1
@@ -570,9 +572,10 @@ function lemper_panel_publication_build() {
                             elif .kind == "stack" and .key == "localhost" then .
                             else empty end)
     ' "$enrollment" > "$stage/enrollments" &&
-        jq -r --slurpfile live "$stage/observations" '
+        jq -r --arg tenant "$tenant_only" --slurpfile live "$stage/observations" '
             INDEX($live[0].identities[]; .subject) as $current
             | .subjects[] | select(($current[.id] | {subject, login, uid}) == {subject:.id, login, uid})
+            | select($tenant == "" or (.role == "hosting" and .id == $tenant))
             | [(.role | if . == "hosting" then "tenant" else "admin" end), .id] | @tsv
         ' "$stage/enrollments" > "$stage/subjects" || return 1
     [[ -s "$stage/subjects" ]] || return 0
@@ -580,6 +583,7 @@ function lemper_panel_publication_build() {
         [[ "$tenant_gid" != "$admin_gid" ]] || return 1
     lemper_exec mkdir -m 0711 -- "$stage/current" &&
         lemper_exec install -d -o 0 -g 0 -m 0700 -- "$stage/current/tls" &&
+        lemper_exec install -d -o 0 -g 0 -m 0700 -- "$stage/current/account-operators" &&
         lemper_exec install -d -o 0 -g "$tenant_gid" -m 0710 -- "$stage/current/tenant" &&
         lemper_exec install -d -o 0 -g "$admin_gid" -m 0710 -- "$stage/current/admin" &&
         lemper_exec install -d -o 0 -g 0 -m 0711 -- "$stage/current/workers" || return 1
@@ -593,11 +597,60 @@ function lemper_panel_publication_build() {
             lemper_panel_publication_companions "$stage" "$subject" "$tenant_gid" || return 1
         else
             lemper_panel_publication_tls_targets "$stage" "$subject" || return 1
+            jq --arg subject "$subject" '
+                .identities[] | select(.subject == $subject) | {subject, login, uid}
+            ' "$stage/observations" > "$stage/operator" &&
+                lemper_exec install -o 0 -g 0 -m 0600 -- "$stage/operator" \
+                    "$stage/current/account-operators/$subject.json" || return 1
             lemper_panel_publication_stack_dashboard "$tree" "$stage" "$enrollment" "$subject" "$admin_gid" ||
                 return 1
         fi
     done < "$stage/subjects"
     lemper_exec mv -T -- "$stage/current" "$current"
+}
+
+# The account adapter already holds the core and inventory store locks.
+# Publish the primary snapshot last so a browser can only open a complete set.
+function lemper_panel_publication_tenant_locked() (
+    local tree="$1" subject="$2" uid="$3" site="${4:-}" store="$1/run/lemper-panel-inventory" stage current
+    current="$store/current"
+    lemper_directory_trusted "$current/tenant" && lemper_directory_trusted "$current/workers" &&
+        [[ -d "$current/tenant" && -d "$current/workers" ]] || return 1
+    lemper_panel_publication_worker_owner "$current/workers/$uid.json" "$subject" "$uid" || return 4
+    stage=$(lemper_exec mktemp -d "$store/.account-stage.XXXXXXXX") || return 1
+    trap 'lemper_exec rm -rf --one-file-system -- "$stage"' EXIT
+    lemper_panel_publication_build "$tree" "$stage" "$stage/next" "$subject" || return 1
+    [[ -f "$stage/next/tenant/$subject.json" ]] || return 1
+    if [[ -n "$site" ]]; then
+        jq -e --arg site "$site" 'any(.grants[]; .id == $site and (.actions | index("site.read")) != null)' \
+            "$stage/next/tenant/$subject.json" >/dev/null || return 1
+    fi
+    if [[ -f "$stage/next/workers/$uid.json" ]]; then
+        lemper_exec mv -Tf -- "$stage/next/workers/$uid.json" "$current/workers/$uid.json" || return 1
+    else
+        lemper_exec rm -f -- "$current/workers/$uid.json" || return 1
+    fi
+    lemper_exec mv -Tf -- "$stage/next/tenant/$subject.dashboard.json" "$current/tenant/$subject.dashboard.json" &&
+        lemper_exec mv -Tf -- "$stage/next/tenant/$subject.json" "$current/tenant/$subject.json"
+)
+
+# Do not overwrite or remove an existing manifest for a different subject.
+function lemper_panel_publication_worker_owner() {
+    local manifest="$1" subject="$2" uid="$3"
+    [[ -e "$manifest" || -L "$manifest" ]] || return 0
+    lemper_panel_publication_root_file "$manifest" && [[ "$(stat -c %s -- "$manifest")" -le 2097152 ]] &&
+        jq -es --arg subject "$subject" --argjson uid "$uid" '
+            length == 1 and (.[0] | .subject == $subject and .uid == $uid)
+        ' "$manifest" >/dev/null
+}
+
+# The worker checks its manifest before committing a file operation.
+function lemper_panel_publication_withdraw_locked() {
+    local tree="$1" subject="$2" uid="$3" current="$1/run/lemper-panel-inventory/current"
+    lemper_directory_trusted "$current/workers" && lemper_directory_trusted "$current/tenant" || return 1
+    local manifest="$current/workers/$uid.json"
+    lemper_panel_publication_worker_owner "$manifest" "$subject" "$uid" || return 4
+    lemper_exec rm -f -- "$manifest" "$current/tenant/$subject.json" "$current/tenant/$subject.dashboard.json"
 }
 
 function lemper_panel_publish_inventory() (

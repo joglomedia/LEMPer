@@ -8,11 +8,11 @@ and managing its services. Each numbered item has a result to demonstrate on a d
 
 ## P0 — First installed pilot
 
-Tasks 01–07 are implemented. The pilot includes signed packaging, account access, tenant
-file browsing and opt-in writes, the administrator stack overview, and audited administrator
-TLS renewal for an explicitly enrolled site. **Task 08** is next. It covers hosting account
-onboarding, plan changes and offboarding. Tasks 08–17 remain open.
-[Administrator TLS renewal](TLS_RENEWAL.md) ·
+Tasks 01–08 are implemented. The pilot includes signed packaging, account access, tenant
+file browsing and opt-in writes, the administrator stack overview, TLS renewal and hosting
+account management. **Task 09 is next.** A hosting user will be able to review an owned
+application and switch a granted Laravel mount to a permitted PHP-FPM pool. Tasks 09–17 remain open.
+[Manage hosting accounts](HOSTING_ACCOUNTS.md) · [Administrator TLS renewal](TLS_RENEWAL.md) ·
 [Inventory v1](INVENTORY_V1.md) · [Install the package](PACKAGING.md) · [Account access and recovery](ACCOUNT_ACCESS.md)
 
 | Task | Depends on | Done when |

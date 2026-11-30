@@ -1,10 +1,12 @@
 # Install the optional hosting panel
 
-The 0.6.0 pilot provides an administrator dashboard for stack health and hosting ownership,
-and audited TLS renewal for explicitly granted sites. [Configure administrator TLS renewal](TLS_RENEWAL.md)
+The 0.7.0 pilot adds opt-in hosting-account provisioning and plan changes to the administrator
+dashboard. Operators can also inspect stack health and renew certificates for granted sites.
+[Enable account management](HOSTING_ACCOUNTS.md) · [Configure administrator TLS renewal](TLS_RENEWAL.md)
 The tenant dashboard provides site selection, runtime, account quota, directory listings
 and downloads. Operators can also enable file changes per site. Nginx serves the tenant and administrator HTTPS origins
-through separate non-root Go services. The operator provisions panel access through the installed CLI.
+through separate non-root Go services. The installed CLI bootstraps administrators and supports
+tenant invitations and recovery.
 [Account access and recovery](ACCOUNT_ACCESS.md) · [Panel backlog](TASKS.md)
 
 ## Prepare a signed bundle
@@ -22,7 +24,7 @@ openssl pkey -in /secure/panel-signing.pem -pubout -out /tmp/panel-release.pub
 For project releases, the `panel-vX.Y.Z` tag workflow checks the tag against `panel/VERSION`,
 runs the Go tests and signs both builds with the repository's `PANEL_RELEASE_SIGNING_KEY`.
 Distribute the trusted public key or its verified fingerprint independently of the download.
-The current core adapter accepts panel version 0.6.0 and inventory contract v1.
+The current core adapter accepts panel version 0.7.0 and inventory contract v1.
 [Release workflow](../../.github/workflows/panel-release.yml) · [Compiler version](../../panel/go.mod)
 
 ## Install on a hosting server
@@ -38,7 +40,7 @@ The current core adapter accepts panel version 0.6.0 and inventory contract v1.
    sudo install -o root -g root -m 0644 /trusted/panel-release.pub /etc/lemper/panel-release.pub
    sudo install -d -o root -g root -m 0755 /var/cache/lemper/panel-release
    sudo install -o root -g root -m 0644 /incoming/{SHA256SUMS,SHA256SUMS.sig} \
-       /incoming/lemper-panel-v0.6.0-linux-{amd64,arm64} /var/cache/lemper/panel-release/
+       /incoming/lemper-panel-v0.7.0-linux-{amd64,arm64} /var/cache/lemper/panel-release/
    ```
 
 3. Set the two origins in the protected LEMPer profile. Use the existing profile update procedure
@@ -224,3 +226,9 @@ exercise contention with the installed CLI. The suite kills the gateway before a
 certificate change, verifies its recorded outcome after restart, and checks that the root-only
 journal survives removal. CI uses the committed core archive.
 [Acceptance checks](../../tests/uat/panel_package.sh) · [CI matrix](../../.github/workflows/main.yml)
+
+Quota mode also exercises the account manager's authorization, provisioning through HTTPS,
+resuming a pending site after a gateway restart, changing plans and refusing a downgrade
+below usage. The customer redeems an invitation at the tenant origin. The offboarding checks
+exercise session and invitation revocation and verify that the site and mailbox retain their
+independent service controls. [Hosting-account checks](../../tests/uat/panel_package_onboarding.bash)

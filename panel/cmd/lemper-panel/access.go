@@ -17,6 +17,7 @@ import (
 )
 
 var (
+	errSubjectReserved  = errors.New("panel subject already has an authentication account")
 	subjectPattern      = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,63}$`)
 	installationPattern = regexp.MustCompile(`^[a-f0-9]{64}\n$`)
 )
@@ -106,7 +107,7 @@ func manageAccess(operation string, role server.Role, subject string) error {
 	}
 	const credentialFD = 3
 	var credentials *os.File
-	if operation != "disable" {
+	if operation == "issue" || operation == "recover" {
 		var info syscall.Stat_t
 		flags, _, errno := syscall.Syscall(syscall.SYS_FCNTL, credentialFD, syscall.F_GETFL, 0)
 		if errno != 0 || flags&syscall.O_ACCMODE != syscall.O_WRONLY ||
@@ -126,6 +127,16 @@ func manageAccess(operation string, role server.Role, subject string) error {
 		return err
 	}
 	defer store.Close()
+	if operation == "check-unused" {
+		exists, err := store.HasAccount(subject)
+		if err != nil {
+			return err
+		}
+		if exists {
+			return errSubjectReserved
+		}
+		return nil
+	}
 	if operation == "disable" {
 		return store.Disable(subject)
 	}

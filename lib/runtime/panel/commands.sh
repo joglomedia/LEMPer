@@ -88,7 +88,7 @@ function lemper_panel_access_command() (
 
     umask 077
     ulimit -c 0 || return 1
-    if [[ "$operation" != disable ]]; then
+    if [[ "$operation" != disable && "$operation" != check-unused ]]; then
         parent="${output%/*}"
         if [[ "$output" != /* || "$output" =~ [[:cntrl:]] || "$output" != "$(realpath -ms -- "$output")" ||
             "${output##*/}" == "" || ! -d "$parent" ||
@@ -110,16 +110,27 @@ function lemper_panel_access_command() (
     else
         exec 3>&-
     fi
-    if ! (
+    local status=0
+    (
+        local timeout=(/usr/bin/timeout)
         # Keep the core lock in the root shell.
         # shellcheck disable=SC2154 # The core lock helper dynamically scopes its descriptor.
         exec {fd}>&-
+        if [[ -n "${panel_accounts_store_fd:-}" ]]; then
+            exec {panel_accounts_store_fd}>&-
+            # Keep the child in the gateway's process group on interruption.
+            timeout+=(--foreground)
+        fi
         cd / || return 1
-        lemper_exec /usr/bin/timeout --kill-after=2s 30s /usr/bin/env -i PATH=/usr/bin:/bin \
+        lemper_exec "${timeout[@]}" --kill-after=2s 30s /usr/bin/env -i PATH=/usr/bin:/bin \
             /usr/bin/setpriv --reuid "$uid" --regid "$gid" --clear-groups --no-new-privs \
             --bounding-set=-all --inh-caps=-all --ambient-caps=-all \
             "$binary" access "$operation" "$role" "$subject"
-    ) </dev/null >/dev/null 2>&1; then
+    ) </dev/null >/dev/null 2>&1 || status=$?
+    if [[ "$operation" == check-unused ]]; then
+        return "$status"
+    fi
+    if ((status != 0)); then
         error "Panel account $operation failed. Check the installed state and enrollment."
         return 1
     fi

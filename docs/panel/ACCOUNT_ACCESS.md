@@ -15,6 +15,10 @@ An administrator with a site-specific renewal grant can open **Manage TLS certif
 the account page. The renewal form requires an MFA sign-in within the last ten minutes.
 [Review a certificate and follow its job](TLS_RENEWAL.md#review-and-submit)
 
+An enrolled account manager can provision a hosting user, change their disk and inode plan,
+and revoke tenant panel access from **Hosting accounts** on the admin origin.
+[Manage hosting accounts](HOSTING_ACCOUNTS.md)
+
 ## Issue access
 
 1. Install the signed panel package, configure its two HTTPS origins, then enroll and publish

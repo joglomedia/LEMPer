@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/joglomedia/LEMPer/panel/internal/accountjobs"
 	"github.com/joglomedia/LEMPer/panel/internal/auth"
 	"github.com/joglomedia/LEMPer/panel/internal/inventory"
 	"github.com/joglomedia/LEMPer/panel/internal/tlsjobs"
@@ -26,10 +27,15 @@ func NewAdminHandler(store *auth.Store, enrolled func(string) bool, overview fun
 
 // NewAdminTLSHandler adds the TLS renewal routes when backend is configured.
 func NewAdminTLSHandler(store *auth.Store, enrolled func(string) bool, overview func(string) (*inventory.AdminDashboard, error), backend tlsjobs.Backend) (http.Handler, error) {
+	return NewAdminAccountsHandler(store, enrolled, overview, backend, nil)
+}
+
+// NewAdminAccountsHandler adds hosting account management to the admin panel.
+func NewAdminAccountsHandler(store *auth.Store, enrolled func(string) bool, overview func(string) (*inventory.AdminDashboard, error), tls tlsjobs.Backend, accounts accountjobs.Backend) (http.Handler, error) {
 	if overview == nil {
 		return nil, errors.New("stack overview requires a backend")
 	}
-	return newAccessHandler(Admin, store, enrolled, nil, overview, backend)
+	return newAccessHandler(Admin, store, enrolled, nil, overview, tls, accounts)
 }
 
 type stackPage struct {
