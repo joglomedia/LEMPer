@@ -8,13 +8,13 @@ and managing its services. Each numbered item has a result to demonstrate on a d
 
 ## P0 — First installed pilot
 
-Tasks 01–09 are implemented. The pilot includes signed packaging, account access, tenant
+The pilot includes signed packaging, account access, tenant
 file browsing and opt-in writes, the administrator stack overview, TLS renewal and hosting
 account management. Hosting users can review their applications and switch a granted Laravel
-mount to a permitted PHP-FPM pool. **Task 10 is next** and delegates renewal of a site's
-dedicated certificate to its authorized customer. Tasks 10–17 remain open.
+mount to a permitted PHP-FPM pool. Task 10 adds delegated renewal for a site's dedicated
+certificate. **Task 11 is next** and covers a granted mailbox and its assigned aliases.
 [Manage web apps](WEB_APPS.md) ·
-[Manage hosting accounts](HOSTING_ACCOUNTS.md) · [Administrator TLS renewal](TLS_RENEWAL.md) ·
+[Manage hosting accounts](HOSTING_ACCOUNTS.md) · [Tenant and administrator TLS renewal](TLS_RENEWAL.md) ·
 [Inventory v1](INVENTORY_V1.md) · [Install the package](PACKAGING.md) · [Account access and recovery](ACCOUNT_ACCESS.md)
 
 | Task | Depends on | Done when |
@@ -49,6 +49,9 @@ only once its own acceptance case passes.
 | 14. Show database and backup status | 04 | A user can identify their site's assigned database and last verified backup or see that status is unavailable. Test a shared snapshot and an account reassignment. The view exposes only authorized metadata. Download and restore require their own grants and adapters. [Database backups](../DATABASE.md) · [Application backups](../DATA_BACKUP.md) |
 | 15. Add scoped admin service controls | 05, 07 | The administrator can validate and reload one managed service, starting with Nginx, and see affected sites and resulting health. Invalid configuration blocks reload. An unmanaged service, unauthorized operator or stale request is refused. Exercise CLI recovery when the panel is offline. [Core lifecycle](../CLI.md#service-lifecycle) |
 
+Task 09 follow-ups include preserving the original request in the recovery form, probing the
+served mount again on completed replay, and defining transaction and audit retention.
+
 ## P2 — Provider rollout and expansion
 
 | Task | Depends on | Done when |
@@ -60,3 +63,12 @@ For a hosting-provider pilot, demonstrate the full handoff using tasks 08, 06, 0
 with a mail-enabled customer and a Knot-hosted zone using tasks 11–13. Providers using external
 DNS can complete the same handoff with task 12. Schedule legacy cutover per cohort so migration
 can proceed independently of optional service adoption.
+
+### Parallel cache work
+
+1. Record the binding and job contract in Bash, Go and PHP and warm two paths on each of two isolated sites. The fixture and recorded observations are available. [Contract and evidence](FASTCGI_CACHE_V1.md)
+2. Generate per-vhost cache zones from the site record. Exercise core CLI enable, rollback and scoped purge while the neighboring site stays warm.
+3. Package the durable worker and CLI job commands. Verify freshness, concurrent fills, retries, reassignment and restart.
+4. Integrate the single-site WordPress hooks and asset retention. Verify dashboard and WP-CLI purges with the panel stopped.
+5. Add hosting panel purge and status controls for an authorized site.
+6. Exercise cache-only and combined package lifecycles, stage migration and rollback, then schedule a provider pilot. [Implementation handoff and acceptance matrix](FASTCGI_CACHE_HANDOFF.md)

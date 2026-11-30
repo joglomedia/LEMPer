@@ -16,6 +16,7 @@ import (
 
 	"github.com/joglomedia/LEMPer/panel/internal/appjobs"
 	"github.com/joglomedia/LEMPer/panel/internal/auth"
+	"github.com/joglomedia/LEMPer/panel/internal/tlsjobs"
 )
 
 //go:embed assets/hosting.html
@@ -63,10 +64,15 @@ func NewHostingHandler(store *auth.Store, enrolled func(string) bool, hosting Ho
 
 // NewHostingAppsHandler adds the app catalog and runtime changes to hosting.
 func NewHostingAppsHandler(store *auth.Store, enrolled func(string) bool, hosting Hosting, apps appjobs.Backend) (http.Handler, error) {
+	return NewHostingTLSHandler(store, enrolled, hosting, apps, nil)
+}
+
+// NewHostingTLSHandler enables certificate renewal through the tenant-only socket.
+func NewHostingTLSHandler(store *auth.Store, enrolled func(string) bool, hosting Hosting, apps appjobs.Backend, tls tlsjobs.Backend) (http.Handler, error) {
 	if hosting == nil {
 		return nil, errors.New("hosting dashboard requires a backend")
 	}
-	return newAccessHandler(Tenant, store, enrolled, hosting, apps, nil, nil, nil)
+	return newAccessHandler(Tenant, store, enrolled, hosting, apps, nil, tls, nil)
 }
 
 const (

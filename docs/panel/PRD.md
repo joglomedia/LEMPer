@@ -1,9 +1,10 @@
 # LEMPer hosting panel product requirements
 
 The optional, single-host panel serves the hosting provider and its customers. A named account
-manager can provision a customer, assign a plan and issue a tenant invitation. With the 0.8.0
-pilot, customers can publish files on opted-in sites and switch the PHP runtime for a granted
-Laravel mount. Delegated certificate renewal is the next milestone. [Priority tasks](TASKS.md) · [Roadmap](ROADMAP.md) ·
+manager can provision a customer, assign a plan and issue a tenant invitation. With the 0.9.0
+pilot, customers can publish files on opted-in sites, switch the PHP runtime for a granted
+Laravel mount and request renewal of a dedicated certificate on an enrolled site they own.
+The next milestone covers a granted mailbox and its assigned aliases. [Priority tasks](TASKS.md) · [Roadmap](ROADMAP.md) ·
 [Architecture](ARCHITECTURE.md)
 
 ## Why build it
@@ -27,7 +28,10 @@ know which sites, directories and service accounts a signed-in person may use.
 | Mailbox access within a hosting account | See a granted mailbox and its assigned aliases, including an alias in another hosted domain. Change that mailbox's password with a management grant. | The current target mailbox determines alias visibility. Changing a route requires separate authority over the source and permission for the destination. |
 
 The tenant panel gets its own HTTPS hostname. Existing administrator credentials, SQL consoles, PHP
-diagnostics and cache administration stay on the administrator surface. Hosting quotas cover files
+diagnostics and host-wide cache administration stay on the administrator surface. A planned
+tenant cache action is limited to its explicitly enrolled site. [Per-site cache handoff](FASTCGI_CACHE_HANDOFF.md)
+
+Hosting quotas cover files
 owned by the account UID on the configured filesystem. Database size and virtual mailbox storage
 need their own reporting. [Hosting quotas](../HOSTING.md) ·
 [Application mounts](../PHP_RUNTIME_LARAVEL.md#laravel-under-an-existing-domain) ·

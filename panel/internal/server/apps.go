@@ -101,9 +101,9 @@ func (h *accessHandler) appSessionCurrent(w http.ResponseWriter, r *http.Request
 	return true
 }
 
-func appCSRF(session, nonce string) string {
+func sessionActionCSRF(session, action, nonce string) string {
 	mac := hmac.New(sha256.New, []byte(session))
-	mac.Write([]byte("lemper:apps-runtime:" + nonce))
+	mac.Write([]byte("lemper:" + action + ":" + nonce))
 	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }
 
@@ -125,7 +125,7 @@ func (h *accessHandler) listApps(w http.ResponseWriter, r *http.Request, session
 		row := appRow{Resource: resource}
 		if len(resource.Choices) != 0 {
 			if view.CSRF == "" {
-				view.CSRF = appCSRF(session, h.actionCSRF(w, r))
+				view.CSRF = sessionActionCSRF(session, "apps-runtime", h.actionCSRF(w, r))
 			}
 			var raw [16]byte
 			rand.Read(raw[:])
@@ -144,7 +144,7 @@ func (h *accessHandler) submitAppSwitch(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	nonce := h.csrfToken(r)
-	if nonce == "" || !hmac.Equal([]byte(appCSRF(session, nonce)), []byte(form.Get("csrf"))) {
+	if nonce == "" || !hmac.Equal([]byte(sessionActionCSRF(session, "apps-runtime", nonce)), []byte(form.Get("csrf"))) {
 		requestError(w, http.StatusForbidden)
 		return
 	}
@@ -168,7 +168,7 @@ func (h *accessHandler) submitAppSwitch(w http.ResponseWriter, r *http.Request, 
 		view := appsPage{Message: message}
 		if status == http.StatusServiceUnavailable {
 			view.State, view.RequestID, view.Retry = "pending", input.RequestID, &input
-			view.CSRF = appCSRF(session, nonce)
+			view.CSRF = sessionActionCSRF(session, "apps-runtime", nonce)
 			if !errors.Is(err, appjobs.ErrBusy) {
 				view.Message = "The panel could not verify the result. Retry this same request to check its outcome."
 			}

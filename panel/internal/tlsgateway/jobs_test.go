@@ -52,7 +52,7 @@ func (a *fixtureAdapter) inspect(ctx context.Context, actor, site string, genera
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if (actor != "alice" && actor != "bob") || site != a.target.Site || generation != a.target.Generation {
+	if (actor != "alice" && actor != "bob" && actor != "tenant:alice") || site != a.target.Site || generation != a.target.Generation {
 		return tlsjobs.Target{}, tlsjobs.ErrDenied
 	}
 	return a.target, a.err

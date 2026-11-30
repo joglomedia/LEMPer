@@ -30,6 +30,8 @@ function lemper_panel_publication_installed() {
     templates+=(lemper-panel-accounts.socket lemper-panel-accounts.service)
     names+=(lemper-panel-apps.socket lemper-panel-apps.service)
     templates+=(lemper-panel-apps.socket lemper-panel-apps.service)
+    names+=(lemper-panel-tenant-tls.socket)
+    templates+=(lemper-panel-tenant-tls.socket)
     local -A destination=(
         [lemper-panel]="$tree/usr/local/lib/lemper-panel/lemper-panel"
         [lemper-panel-tenant.conf]="$tree/etc/nginx/conf.d/lemper-panel-tenant.conf"
@@ -550,8 +552,9 @@ function lemper_panel_publication_apps() {
 }
 
 function lemper_panel_publication_tls_targets() {
-    local stage="$1" subject="$2"
-    jq --arg actor "$subject" --slurpfile live "$stage/observations" '
+    local stage="$1" subject="$2" role="$3" name="$2"
+    if [[ "$role" == tenant ]]; then name="tenant.$subject"; fi
+    jq --arg actor "$subject" --arg role "$role" --slurpfile live "$stage/observations" --slurpfile snapshot "$stage/snapshot" '
         INDEX($live[0].resources[]; .id) as $current
         | INDEX($live[0].identities[]; .subject) as $identities
         | INDEX(.subjects[] | select(.role == "hosting"); .id) as $accounts
@@ -565,11 +568,14 @@ function lemper_panel_publication_tls_targets() {
                      and $site.key == $observed.key and $site.root == $observed.root
                      and $owner.uid == $observed.root_uid and $owner.uid == $identities[$owner.id].uid
                      and $owner.login == $identities[$owner.id].login)
+            | select($role == "admin" or ($owner.id == $actor and
+                any($snapshot[0].grants[]; .id == $site.id and .generation == $site.generation
+                    and .kind == "site" and .name == $site.key and (.actions | index("site.read") != null))))
             | {site:.site, generation, domain:$site.key, owner:$owner.id, login:$owner.login,
                uid:$owner.uid, root:$observed.root}
           ]}
     ' "$stage/enrollments" > "$stage/tls-targets" &&
-        lemper_exec install -o 0 -g 0 -m 0600 -- "$stage/tls-targets" "$stage/current/tls/$subject.json"
+        lemper_exec install -o 0 -g 0 -m 0600 -- "$stage/tls-targets" "$stage/current/tls/$name.json"
 }
 
 function lemper_panel_publication_build() {
@@ -626,11 +632,11 @@ function lemper_panel_publication_build() {
         [[ "$role" != admin ]] || gid="$admin_gid"
         lemper_panel_inventory "$stage/enrollments" "$stage/verified-observations" "$subject" > "$stage/snapshot" &&
             lemper_exec install -o 0 -g "$gid" -m 0640 -- "$stage/snapshot" "$file" || return 1
+        lemper_panel_publication_tls_targets "$stage" "$subject" "$role" || return 1
         if [[ "$role" == tenant ]]; then
             lemper_panel_publication_companions "$stage" "$subject" "$tenant_gid" &&
                 lemper_panel_publication_apps "$stage" "$subject" || return 1
         else
-            lemper_panel_publication_tls_targets "$stage" "$subject" || return 1
             jq --arg subject "$subject" '
                 .identities[] | select(.subject == $subject) | {subject, login, uid}
             ' "$stage/observations" > "$stage/operator" &&
@@ -646,10 +652,10 @@ function lemper_panel_publication_build() {
 # The account adapter already holds the core and inventory store locks.
 # Publish the primary snapshot last so a browser can only open a complete set.
 function lemper_panel_publication_tenant_locked() (
-    local tree="$1" subject="$2" uid="$3" site="${4:-}" store="$1/run/lemper-panel-inventory" stage current
+    local tree="$1" subject="$2" uid="$3" site="${4:-}" store="$1/run/lemper-panel-inventory" stage current dir
     current="$store/current"
     lemper_directory_trusted "$current/tenant" && lemper_directory_trusted "$current/apps" &&
-        lemper_directory_trusted "$current/workers" &&
+        lemper_directory_trusted "$current/workers" && lemper_directory_trusted "$current/tls" &&
         [[ -d "$current/tenant" && -d "$current/workers" ]] || return 1
     lemper_panel_publication_worker_owner "$current/workers/$uid.json" "$subject" "$uid" || return 4
     stage=$(lemper_exec mktemp -d "$store/.account-stage.XXXXXXXX") || return 1
@@ -665,10 +671,13 @@ function lemper_panel_publication_tenant_locked() (
     else
         lemper_exec rm -f -- "$current/workers/$uid.json" || return 1
     fi
-    if [[ ! -d "$current/apps" ]]; then
-        lemper_exec install -d -o 0 -g 0 -m 0700 -- "$current/apps" || return 1
-    fi
-    lemper_exec mv -Tf -- "$stage/next/apps/$subject.json" "$current/apps/$subject.json" &&
+    for dir in "$current/apps" "$current/tls"; do
+        if [[ ! -d "$dir" ]]; then
+            lemper_exec install -d -o 0 -g 0 -m 0700 -- "$dir" || return 1
+        fi
+    done
+    lemper_exec mv -Tf -- "$stage/next/tls/tenant.$subject.json" "$current/tls/tenant.$subject.json" &&
+        lemper_exec mv -Tf -- "$stage/next/apps/$subject.json" "$current/apps/$subject.json" &&
         lemper_exec mv -Tf -- "$stage/next/tenant/$subject.dashboard.json" "$current/tenant/$subject.dashboard.json" &&
         lemper_exec mv -Tf -- "$stage/next/tenant/$subject.json" "$current/tenant/$subject.json"
 )
@@ -687,11 +696,11 @@ function lemper_panel_publication_worker_owner() {
 function lemper_panel_publication_withdraw_locked() {
     local tree="$1" subject="$2" uid="$3" current="$1/run/lemper-panel-inventory/current"
     lemper_directory_trusted "$current/workers" && lemper_directory_trusted "$current/tenant" &&
-        lemper_directory_trusted "$current/apps" || return 1
+        lemper_directory_trusted "$current/apps" && lemper_directory_trusted "$current/tls" || return 1
     local manifest="$current/workers/$uid.json"
     lemper_panel_publication_worker_owner "$manifest" "$subject" "$uid" || return 4
     lemper_exec rm -f -- "$manifest" "$current/tenant/$subject.json" "$current/tenant/$subject.dashboard.json" \
-        "$current/apps/$subject.json"
+        "$current/apps/$subject.json" "$current/tls/tenant.$subject.json"
 }
 
 function lemper_panel_publish_inventory() (

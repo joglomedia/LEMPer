@@ -20,7 +20,14 @@
 function lemper_panel_tls_targets() {
     local actor="$1" inventory=/run/lemper-panel-inventory/current/tls
     local enrollment=/etc/lemper/panel/enrollments.json bindings=/etc/lemper/panel/current-bindings.json
-    local companion="$inventory/$actor.json" file
+    local role="${2:-operator}" companion="$inventory/$actor.json" file snapshot=/dev/null
+    if [[ "$role" == hosting ]]; then
+        companion="$inventory/tenant.$actor.json"
+        snapshot="${inventory%/*}/tenant/$actor.json"
+        [[ -e "$snapshot" ]] || { printf '[]\n'; return; }
+        lemper_directory_trusted "${snapshot%/*}" && lemper_panel_publication_root_file "$snapshot" &&
+            [[ "$(stat -c %s -- "$snapshot")" -le 2097152 ]] || return 1
+    fi
     [[ -e "$companion" || -L "$companion" ]] || { printf '[]\n'; return; }
     lemper_directory_trusted "$inventory" &&
         [[ "$(stat -c '%u:%g:%a' -- "$inventory")" == 0:0:700 ]] || return 1
@@ -30,11 +37,12 @@ function lemper_panel_tls_targets() {
             [[ "$(stat -c '%g' -- "$file")" == 0 && "$(stat -c '%s' -- "$file")" -le 1048576 ]] || return 1
     done
     lemper_panel_publication_bindings "$bindings" |
-        lemper_panel_tls_authority "$actor" "$companion" "$enrollment"
+        lemper_panel_tls_authority "$actor" "$companion" "$enrollment" "$role" "$snapshot"
 }
 
 function lemper_panel_tls_authority() {
-    jq -cen --arg actor "$1" --slurpfile private "$2" --slurpfile source "$3" --slurpfile bound_input /dev/stdin '
+    jq -cen --arg actor "$1" --arg role "${4:-operator}" --slurpfile snapshot "${5:-/dev/null}" \
+        --slurpfile private "$2" --slurpfile source "$3" --slurpfile bound_input /dev/stdin '
         def id: type == "string" and test("\\A[a-z][a-z0-9_-]{0,63}\\z");
         def login: type == "string" and test("\\A[a-z_][a-z0-9_-]{0,31}\\z");
         def positive($max): type == "number" and floor == . and . >= 1 and . <= $max;
@@ -63,7 +71,8 @@ function lemper_panel_tls_authority() {
         | INDEX($bindings.resources[]; .id) as $bound
         | INDEX($grants[] | select(.actor == $actor); .site) as $approved
         | $subjects[$actor] as $operator
-        | if $operator.role == "operator" and ($operator.login | login) and ($operator.uid | positive(4294967294))
+        | if ($role == "operator" or $role == "hosting") and $operator.role == $role
+             and ($operator.login | login) and ($operator.uid | positive(4294967294))
              and $identities[$actor] == {subject:$actor, login:$operator.login, uid:$operator.uid}
           then [$p.targets[] as $t | $subjects[$t.owner] as $owner | $resources[$t.site] as $site
                 | select($approved[$t.site].generation == $t.generation and $owner.role == "hosting"
@@ -72,6 +81,10 @@ function lemper_panel_tls_authority() {
                      and $site.kind == "site" and $site.key == $t.domain and $site.owner == $t.owner
                      and $site.root == $t.root and $site.generation == $t.generation
                      and $bound[$t.site] == {id:$t.site, kind:"site", key:$t.domain, owner:$t.owner, root:$t.root})
+                | select($role == "operator" or ($owner.id == $actor and ($site.actions | index("site.read") != null)
+                    and ($snapshot | length == 1) and ($snapshot[0] | .version == 1 and .role == "hosting" and .subject == $actor
+                        and any(.grants[]; .kind == "site" and .id == $t.site and .generation == $t.generation
+                            and .name == $t.domain and (.actions | index("site.read") != null)))))
                 | $t + {actor_login:$operator.login, actor_uid:$operator.uid}]
           else [] end'
 }

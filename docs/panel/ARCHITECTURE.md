@@ -77,7 +77,8 @@ flowchart LR
     worker -->|Bound directory| files[Tenant files]
     operator[Named root administrator] -->|Separate HTTPS origin and MFA| admin[Unprivileged admin service]
     admin -->|Checks current health grant and reads overview| inventory
-    admin -->|TLS socket| gateway[TLS renewal gateway]
+    admin -->|Admin TLS socket| gateway[TLS renewal gateway]
+    web -->|Tenant TLS socket| gateway
     admin -->|Accounts socket| accounts[Hosting account gateway]
     accounts -->|Check manager enrollment| inventory
     accounts -->|Record stages| receipts[(Root-owned account journal)]
@@ -156,9 +157,11 @@ alongside the component states and ownership gaps.
 
 Single-site certificate renewal is the first privileged action. An administrator reviews a
 certificate at the admin origin and submits a CSRF-protected form within ten minutes of MFA.
-The admin service binds the request to its signed-in actor and sends the opaque site ID,
-generation and reviewed fingerprint to the socket-activated root gateway. Both services
-check the Unix peer identity. The gateway records the request ID and job transitions in a
+A hosting owner with an explicit grant can perform the same review on the tenant origin.
+Each web service sends its signed-in subject, site ID, generation and reviewed fingerprint
+over its own Unix socket. One root scheduler checks the kernel peer, derives the actor role
+from the listener, and keeps that role when resuming a job. Hosting access additionally
+requires a matching owner and current `site.read` snapshot. The gateway records job transitions in a
 root-owned SQLite journal. Its fixed Bash adapter rechecks the site's grant and lifecycle
 bindings under the CLI operation lock before invoking Certbot. A renewal worker takes
 priority over status checks while it verifies the leaf on disk and at the Nginx listener.

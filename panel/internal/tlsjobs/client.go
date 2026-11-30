@@ -13,13 +13,15 @@ import (
 
 // GatewaySocket is the systemd-owned socket for the admin service.
 const GatewaySocket = "/run/lemper-panel-gateway/admin.sock"
+const TenantSocket = "/run/lemper-panel-gateway/tenant.sock"
 
 // ClientTimeout bounds a single synchronous gateway request.
 const ClientTimeout = 25 * time.Second
 
 type client struct{ http *http.Client }
 
-func NewClient() Backend { return newClient(GatewaySocket) }
+func NewClient() Backend       { return newClient(GatewaySocket) }
+func NewTenantClient() Backend { return newClient(TenantSocket) }
 
 func newClient(path string) *client {
 	return &client{http: gateway.RootClient(path, ClientTimeout, ErrUnavailable)}

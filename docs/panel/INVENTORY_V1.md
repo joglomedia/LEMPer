@@ -128,14 +128,17 @@ worker verifies all three identities on the same device and checks the current m
 before committing. Changing generation also retires access to that generation's trash.
 [Provision and revoke write access](PACKAGING.md#give-a-customer-writable-file-access)
 
-### Administrator observations
+### TLS renewal grants
 
-The optional top-level `tls_renewals` enrollment list grants individual operators an
-action on an independently enrolled hosting site. Publication writes a separate
-`current/tls/<actor>.json` companion under a root-only directory. It binds the site ID,
-generation, domain, hosting subject, login, UID and root. The gateway compares this evidence
-with the protected enrollment, current bindings and live host when servicing a request.
+The optional top-level `tls_renewals` list binds an actor to a site ID and generation.
+Publication writes root-only targets to `current/tls/tenant.<subject>.json` for a hosting
+owner and `current/tls/<subject>.json` for an operator. Each row identifies the site,
+domain, generation, owner, login, UID and root. Hosting grants require the same subject
+in the current site ownership binding and a published `site.read` action. The gateway
+rechecks the enrollment, bindings, host, and hosting snapshot on use.
 [Configure TLS renewal](TLS_RENEWAL.md#grant-access)
+
+### Administrator observations
 
 For a granted operator, `current/admin/<subject>.dashboard.json` contains companion version 1,
 the subject, the local stack ID, the grant generation, `observed_at` in UTC, and three lists.

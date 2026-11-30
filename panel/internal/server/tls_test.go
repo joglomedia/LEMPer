@@ -121,7 +121,7 @@ func TestTLSRouteAuthorizationAndAvailability(t *testing.T) {
 	requireResponse(t, getAccess(admin, "/stack", adminCookie), http.StatusOK, "Stack overview")
 	requireResponse(t, getAccess(admin, "/", adminCookie), http.StatusOK, "Your account")
 	enrolled = false
-	requireResponse(t, getAccess(admin, "/tls", adminCookie), http.StatusForbidden, "Administrator access is unavailable")
+	requireResponse(t, getAccess(admin, "/tls", adminCookie), http.StatusForbidden, "Certificate access is unavailable")
 	if reads != 4 {
 		t.Errorf("backend list called %d times, want 4", reads)
 	}
@@ -129,6 +129,59 @@ func TestTLSRouteAuthorizationAndAvailability(t *testing.T) {
 		t.Fatal(err)
 	}
 	requireRedirect(t, getAccess(admin, tlsJobPath, adminCookie), "/login")
+}
+
+func TestHostingTLSBindsReviewToSession(t *testing.T) {
+	store := openStore(t, filepath.Join(t.TempDir(), "tenant.db"), Tenant)
+	session := appTenantSession(t, store)
+	target := tlsTarget()
+	calls := 0
+	var revoke bool
+	backend := testTLSBackend{
+		list: func(subject string) ([]tlsjobs.Target, error) {
+			if subject != customerID {
+				t.Fatalf("unexpected subject %q", subject)
+			}
+			if revoke {
+				if err := store.Logout(session.Value); err != nil {
+					t.Fatal(err)
+				}
+			}
+			return []tlsjobs.Target{target}, nil
+		},
+		submit: func(in tlsjobs.Submission) (tlsjobs.Job, error) {
+			calls++
+			if in.Actor != customerID {
+				t.Fatalf("unexpected actor %q", in.Actor)
+			}
+			return tlsjobs.Job{ID: tlsJobID, Domain: target.Domain, Site: in.Site, Generation: in.Generation, State: "queued"}, nil
+		},
+	}
+	h, err := NewHostingTLSHandler(store, func(string) bool { return true }, &testHosting{}, nil, backend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := getAccess(h, tlsReviewPath, session)
+	requireResponse(t, page, http.StatusOK, "Covered hostname", target.Domain)
+	nonce := responseCookie(t, page, Tenant, "csrf")
+	token := regexp.MustCompile(`name="csrf" value="([^"]+)"`).FindStringSubmatch(page.Body.String())
+	if len(token) != 2 || token[1] == nonce.Value {
+		t.Fatal("missing bound token")
+	}
+	form := tlsForm(t, page, target)
+	form.Set("csrf", token[1])
+	other := *session
+	other.Value, err = store.Login(customerID, firstPassword, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireResponse(t, sendAccess(h, formRequest("/tls/renew", form.Encode()), &other, nonce), http.StatusForbidden)
+	requireRedirect(t, sendAccess(h, formRequest("/tls/renew", form.Encode()), session, nonce), tlsJobPath)
+	if calls != 1 {
+		t.Fatalf("submitted %d jobs", calls)
+	}
+	revoke = true
+	requireRedirect(t, getAccess(h, tlsReviewPath, session), "/login")
 }
 
 func TestTLSReviewSubmissionAndStatus(t *testing.T) {

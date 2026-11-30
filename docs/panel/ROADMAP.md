@@ -3,7 +3,8 @@
 **Pilot status.** Hosting users can browse their own sites and publish files on opted-in
 workspaces. An enrolled administrator can inspect stack health and request renewal of a
 dedicated TLS certificate. Account managers can onboard customers, change plans and revoke panel
-access. The 0.8.0 pilot adds runtime switching for independently owned Laravel mounts.
+access. Hosting users can switch an enrolled Laravel mount's runtime and request renewal
+of a dedicated certificate on their own explicitly granted site.
 [Manage web apps](WEB_APPS.md) · [Manage hosting accounts](HOSTING_ACCOUNTS.md)
 [Priority tasks and dependencies](TASKS.md) ·
 [Product requirements](PRD.md) · [Architecture](ARCHITECTURE.md) ·
@@ -65,6 +66,15 @@ peak memory during concurrent transfers on the `micro` profile to set documented
 [Brand guide](../BRAND.md) · [Welcome page](../../share/nginx/html/index.html) ·
 [Resource profiles](../../.env.dist)
 
+## Parallel track for per-site FastCGI caching
+
+The v1 contract and disposable two-site fixture establish how Bash, Go and PHP identify a
+cache, submit a job and read its result. Next, generate the per-site Nginx zone and test
+scoped invalidation through the core CLI. Then package the durable worker and connect
+single-site WordPress. Verify HTML and retained assets with the panel stopped before adding
+panel controls. The operator pilot follows package acceptance and a rollback rehearsal.
+[Cache handoff](FASTCGI_CACHE_HANDOFF.md) · [Contract and fixture evidence](FASTCGI_CACHE_V1.md)
+
 ## 3. Writable file manager
 
 Implemented in the 0.5.0 pilot on explicitly enrolled sites. Customers can create folders,
@@ -90,8 +100,8 @@ Hosting users can review granted sites and switch an approved Laravel mount to a
 pool for their UID. The gateway verifies the served mount and can restore its previous runtime.
 [Web app enrollment and recovery](WEB_APPS.md)
 
-Delegating renewal to a hosting user is planned for Task 10. Other open work includes deploying
-applications, managing mailboxes and their assigned aliases, database and backup status,
+The next hosting task covers a mailbox and its assigned aliases. Other open work includes
+application deployment, database and backup status,
 and DNS planning for external providers. The planned Knot record editor must preserve the
 complete zone and reject stale edits.
 [P1 dependencies](TASKS.md#p1--hosting-self-service-and-day-to-day-administration)

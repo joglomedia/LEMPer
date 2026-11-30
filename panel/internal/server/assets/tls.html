@@ -9,9 +9,9 @@
     <div class="container">
         {{template "brand"}}
         <main id="main" class="tls" tabindex="-1">
-            <nav class="stack-nav" aria-label="Administration">
+            <nav class="stack-nav" aria-label="{{if .Tenant}}Hosting{{else}}Administration{{end}}">
                 <a href="/">Account</a>
-                <a href="/stack">Stack overview</a>
+                {{if .Tenant}}<a href="/sites">All sites</a>{{else}}<a href="/stack">Stack overview</a>{{end}}
                 <a href="/tls"{{if .List}} aria-current="page"{{end}}>TLS certificates</a>
             </nav>
             <h1>{{.Title}}</h1>
@@ -35,6 +35,8 @@
                     <dl class="facts">
                         <dt>Current certificate SHA-256 fingerprint</dt>
                         <dd><code>{{.Fingerprint}}</code></dd>
+                        <dt>Covered hostname</dt>
+                        <dd><bdi>{{.Domain}}</bdi></dd>
                         <dt>Current certificate expiry</dt>
                         <dd><time datetime="{{.Expires}}">{{$.Expires}}</time></dd>
                     </dl>

@@ -108,7 +108,7 @@ func (h *accessHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			h.serveStack(w, r)
 			return
 		}
-		if h.role == Admin && h.tls != nil && tlsRoute(path) {
+		if h.tls != nil && tlsRoute(path) {
 			h.serveTLS(w, r, path)
 			return
 		}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/joglomedia/LEMPer/panel/internal/tlsjobs"
@@ -29,8 +30,12 @@ func publicError(err error) error {
 	}
 }
 
+func validActor(actor string) bool {
+	return identifier.MatchString(strings.TrimPrefix(actor, "tenant:"))
+}
+
 func (g *gateway) list(ctx context.Context, actor string) ([]tlsjobs.Target, error) {
-	if !identifier.MatchString(actor) {
+	if !validActor(actor) {
 		return nil, tlsjobs.ErrDenied
 	}
 	if err := g.gate.acquire(ctx, false); err != nil {
@@ -93,7 +98,7 @@ func (g *gateway) current(ctx context.Context, r record, input *tlsjobs.Submissi
 }
 
 func (g *gateway) status(ctx context.Context, actor, id string) (tlsjobs.Job, error) {
-	if !identifier.MatchString(actor) || !idPattern.MatchString(id) {
+	if !validActor(actor) || !idPattern.MatchString(id) {
 		return tlsjobs.Job{}, tlsjobs.ErrDenied
 	}
 	if err := g.gate.acquire(ctx, false); err != nil {
@@ -111,7 +116,7 @@ func (g *gateway) status(ctx context.Context, actor, id string) (tlsjobs.Job, er
 }
 
 func (g *gateway) submit(ctx context.Context, input tlsjobs.Submission) (tlsjobs.Job, error) {
-	if !identifier.MatchString(input.Actor) || !identifier.MatchString(input.Site) || input.Generation < 1 ||
+	if !validActor(input.Actor) || !identifier.MatchString(input.Site) || input.Generation < 1 ||
 		!fingerprint.MatchString(input.Baseline) || !idPattern.MatchString(input.RequestID) {
 		return tlsjobs.Job{}, tlsjobs.ErrDenied
 	}

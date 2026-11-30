@@ -4,6 +4,7 @@
 
 tls_gateway_unit=lemper-panel-gateway
 tls_gateway_socket=/run/lemper-panel-gateway/admin.sock
+tls_tenant_socket=/run/lemper-panel-gateway/tenant.sock
 tls_jobs_dir=/var/lib/lemper-panel-jobs
 tls_adapter=/opt/lemper/current/scripts/panel_tls_job.sh
 tls_enrollments="$panel_inputs/enrollments.json"
@@ -63,14 +64,23 @@ panel_tls_readonly() {
         fi
     done
     runuser -u lemper-panel-admin -- test -w "$tls_gateway_socket"
+    systemctl is-active --quiet lemper-panel-tenant-tls.socket
+    systemctl is-enabled --quiet lemper-panel-tenant-tls.socket
+    [[ -S "$tls_tenant_socket" && ! -L "$tls_tenant_socket" ]]
+    [[ $(stat -c '%u:%g:%a' -- "$tls_tenant_socket") == "0:$(id -g lemper-panel-tenant):660" ]]
+    runuser -u lemper-panel-tenant -- test -w "$tls_tenant_socket"
+    for role in lemper-panel-admin "$fixture_user"; do
+        if runuser -u "$role" -- test -w "$tls_tenant_socket"; then return 1; fi
+    done
     panel_tls_no_grant
     panel_admin_expect_status 200 "$admin_host" admin-session /stack
     panel_tls_expect_http 200 "$admin_host" admin-session /tls
     if grep -Fq '/tls/review?' "$work/tls.html"; then return 1; fi
     panel_tls_expect_http 403 "$admin_host" admin-session "/tls/review?site=first-site&generation=3"
     panel_tls_expect_http 303 "$admin_host" anonymous-tls /tls
-    panel_tls_expect_http 404 "$tenant_host" tenant-session /tls
-    panel_tls_expect_http 404 "$tenant_host" admin-on-tenant "/tls/review?site=first-site&generation=3"
+    panel_tls_expect_http 200 "$tenant_host" tenant-session /tls
+    [[ $(panel_tls_xpath 'count(//main//a[starts-with(@href,"/tls/review?")])') == 0 ]]
+    panel_tls_expect_http 303 "$tenant_host" admin-on-tenant "/tls/review?site=first-site&generation=3"
     panel_tls_expect_http 303 "$admin_host" tenant-on-admin /tls
 }
 
@@ -156,6 +166,7 @@ advance() {
 
 case "$action" in
     not_due) exit 0 ;;
+    tenant_replace) advance 4 ;;
     replace)
         : >"$control/waiting-to-replace"
         for ((attempt=0; attempt<200; attempt++)); do
@@ -200,7 +211,7 @@ panel_tls_seed_lineage() {
     update-ca-certificates
     printf 'basicConstraints=critical,CA:FALSE\nkeyUsage=digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:%s\n' \
         "$tls_host" >"$work/tls-ext"
-    for revision in 1 2 3; do panel_tls_leaf "$revision"; done
+    for revision in 1 2 3 4; do panel_tls_leaf "$revision"; done
     for part in cert chain fullchain privkey; do
         ln -s "../../archive/$tls_host/${part}1.pem" "$tls_live/$part.pem"
     done
@@ -286,11 +297,12 @@ panel_tls_xpath() {
 
 panel_tls_review() {
     local label="$1" revision="$2" field expected expiry
-    panel_tls_expect_http 200 "$admin_host" admin-session "/tls/review?site=$tls_site&generation=$tls_generation"
+    panel_tls_expect_http 200 "${tls_origin:-$admin_host}" "${tls_browser:-admin-session}" \
+        "/tls/review?site=$tls_site&generation=$tls_generation"
     expected=$(panel_tls_fingerprint <"$tls_archive/cert$revision.pem")
     expiry=$(openssl x509 -noout -enddate -in "$tls_archive/cert$revision.pem")
     expiry=$(date -u -d "${expiry#*=}" +%FT%TZ)
-    [[ $(panel_tls_xpath 'string(//main/p/strong/bdi)') == "$admin_subject" ]]
+    [[ $(panel_tls_xpath 'string(//main/p/strong/bdi)') == "${tls_actor:-$admin_subject}" ]]
     [[ $(panel_tls_xpath 'string(//main//h2/bdi)') == "$tls_host" ]]
     [[ $(panel_tls_xpath 'string(//main//time/@datetime)') == "$expiry" ]]
     [[ $(panel_tls_xpath 'string(//main//dd/code)') == "$expected" ]]
@@ -306,12 +318,12 @@ panel_tls_review() {
 
 panel_tls_submit() {
     local expected="$1" label="$2" field location
-    local -a form=(--header "Origin: https://$admin_host")
+    local -a form=(--header "Origin: https://${tls_origin:-$admin_host}")
     shift 2
     for field in csrf site generation baseline request_id; do
         form+=(--data-urlencode "$field@$work/tls-$label.$field")
     done
-    panel_tls_expect_http "$expected" "$admin_host" admin-session /tls/renew "${form[@]}" "$@"
+    panel_tls_expect_http "$expected" "${tls_origin:-$admin_host}" "${tls_browser:-admin-session}" /tls/renew "${form[@]}" "$@"
     if [[ "$expected" == 303 ]]; then
         location=$(awk 'tolower($1) == "location:" {sub(/\r$/, ""); print $2}' "$work/tls.headers")
         [[ "$location" =~ ^/tls/job\?id=[a-f0-9]{32}$ ]]
@@ -324,7 +336,7 @@ panel_tls_submit() {
 panel_tls_wait_job() {
     local job="$1" expected="$2" result='' _attempt
     for _attempt in {1..24}; do
-        panel_tls_request "$admin_host" admin-session "/tls/job?id=$job"
+        panel_tls_request "${tls_origin:-$admin_host}" "${tls_browser:-admin-session}" "/tls/job?id=$job"
         if [[ "$tls_http" == 503 ]]; then
             sleep 0.5
             continue
@@ -438,13 +450,13 @@ panel_tls_interrupt_gateway() {
     # Kill the journal owner at the fixture marker. Stopping the unit then
     # reaps the adapter's remaining processes through systemd's control group.
     systemctl kill --kill-whom=main --signal=SIGKILL "$tls_gateway_unit.service"
-    systemctl stop "$tls_gateway_unit.socket" "$tls_gateway_unit.service"
+    systemctl stop "$tls_gateway_unit.socket" lemper-panel-tenant-tls.socket "$tls_gateway_unit.service"
     [[ ! -S "$tls_gateway_socket" ]]
 }
 
 panel_tls_restart_and_check_recovery() {
     local job="$1" expected="$2" state _attempt
-    systemctl start "$tls_gateway_unit.socket"
+    systemctl start "$tls_gateway_unit.socket" lemper-panel-tenant-tls.socket
     systemctl start "$tls_gateway_unit.service"
     # Wait for the startup worker's persisted reconciliation before making a
     # status request, which independently takes the core lock to check authority.
@@ -543,10 +555,44 @@ panel_tls_revoke() {
     panel_tls_expect_http 403 "$admin_host" admin-session "/tls/review?site=$tls_site&generation=$tls_generation"
     panel_tls_submit 403 revoked
     panel_tls_expect_http 403 "$admin_host" admin-session "/tls/job?id=$tls_renewed_id"
-    panel_tls_expect_http 404 "$tenant_host" tenant-session "/tls/job?id=$tls_renewed_id"
+    panel_tls_expect_http 403 "$tenant_host" tenant-session "/tls/job?id=$tls_renewed_id"
     panel_tls_expect_count 4
     panel_tls_wait_served 3
     panel_tls_audit
+}
+
+panel_tls_tenant_renewal() {
+    local tls_origin="$tenant_host" tls_browser=tenant-session tls_actor="$tenant_subject"
+    local tls_generation=$((tls_generation + 1)) delegated_id
+    jq --arg actor "$tenant_subject" --arg site "$tls_site" --argjson gen "$tls_generation" \
+        '.tls_renewals = [{actor:$actor, site:$site, generation:$gen}]' "$tls_enrollments" >"$tls_enrollments.next"
+    mv -T -- "$tls_enrollments.next" "$tls_enrollments"
+    "$panel_publisher"
+    panel_tls_review delegated 3
+    panel_tls_expect_http 403 "$tenant_host" second-session "/tls/review?site=$tls_site&generation=$tls_generation"
+    panel_tls_expect_http 403 "$admin_host" admin-session "/tls/review?site=$tls_site&generation=$tls_generation"
+    panel_tls_expect_http 403 "$tenant_host" tenant-session "/tls/review?site=$tls_site&generation=1"
+    tls_browser=second-session panel_tls_submit 403 delegated
+    printf 'tenant_replace\n' >"$tls_control/action"
+    panel_tls_submit 303 delegated
+    delegated_id="$tls_job_id"
+    panel_tls_wait_job "$delegated_id" Renewed
+    panel_tls_wait_served 4
+    panel_tls_submit 303 delegated
+    [[ "$tls_job_id" == "$delegated_id" ]]
+    panel_tls_expect_count 5
+    panel_tls_expect_http 403 "$tenant_host" second-session "/tls/job?id=$delegated_id"
+    panel_tls_expect_http 403 "$admin_host" admin-session "/tls/job?id=$delegated_id"
+    panel_tls_review withdrawal 4
+    jq 'del(.tls_renewals)' "$tls_enrollments" >"$tls_enrollments.next"
+    mv -T -- "$tls_enrollments.next" "$tls_enrollments"
+    panel_tls_submit 403 withdrawal
+    panel_tls_submit 403 delegated
+    panel_tls_expect_http 403 "$tenant_host" tenant-session "/tls/job?id=$delegated_id"
+    panel_tls_expect_count 5
+    [[ $(sqlite3 -batch -bail -readonly "$tls_jobs_dir/jobs.db" \
+        "SELECT actor, state FROM jobs WHERE id = '$delegated_id';") == "tenant:$tenant_subject|renewed" ]]
+    sha256sum -- "$tls_jobs_dir/jobs.db" >"$work/tls-audit.sha256"
 }
 
 panel_tls_cleanup() {

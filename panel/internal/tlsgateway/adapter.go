@@ -66,6 +66,9 @@ func (a commandAdapter) run(ctx context.Context, timeout time.Duration, output a
 	if transport.TrustedAdapter("panel_tls_job.sh") == "" {
 		return errStart
 	}
+	if actor, tenant := strings.CutPrefix(args[1], "tenant:"); tenant {
+		args[0], args[1] = "tenant-"+args[0], actor
+	}
 	return runCommand(ctx, timeout, adapterPath, output, args...)
 }
 

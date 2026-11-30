@@ -50,7 +50,7 @@ worker_socket="/run/lemper-panel-workers/$fixture_user.sock"
 tenant_socket=/run/lemper-panel/tenant.sock
 admin_socket=/run/lemper-panel/admin.sock
 arch=$(dpkg --print-architecture)
-panel_version=0.8.0
+panel_version=0.9.0
 artifact="lemper-panel-v$panel_version-linux-$arch"
 curl_args=(--noproxy '*' --silent --show-error --max-time 10)
 
@@ -154,25 +154,25 @@ panel_absent() {
     local active units leftover state
     [[ ! -e "$binary" && ! -L "$binary" && ! -e /etc/lemper/installed/panel ]]
     for state in "$tenant_socket" "$admin_socket" "$worker_socket" "$second_worker_socket" \
-        "$tls_gateway_socket" "$accounts_gateway_socket" "$apps_gateway_socket"; do
+        "$tls_gateway_socket" "$tls_tenant_socket" "$accounts_gateway_socket" "$apps_gateway_socket"; do
         [[ ! -e "$state" && ! -L "$state" ]]
     done
     units=$(systemctl list-unit-files --no-legend --no-pager \
         'lemper-panel@*' 'lemper-panel-worker@*' 'lemper-panel-gateway.*' 'lemper-panel-accounts.*' \
-        'lemper-panel-apps.*' 2>&1) ||
+        'lemper-panel-apps.*' 'lemper-panel-tenant-tls.*' 2>&1) ||
         [[ $? == 1 && -z "$units" ]]
     [[ -z "$units" ]]
     leftover=$(find /etc/systemd/system /run/systemd/system \
         \( -name 'lemper-panel@*' -o -name 'lemper-panel-worker@*' -o -name 'lemper-panel-gateway.*' \
-        -o -name 'lemper-panel-accounts.*' -o -name 'lemper-panel-apps.*' \) -print -quit)
+        -o -name 'lemper-panel-accounts.*' -o -name 'lemper-panel-apps.*' -o -name 'lemper-panel-tenant-tls.*' \) -print -quit)
     [[ -z "$leftover" ]]
     active=$(systemctl list-units --no-legend --no-pager --plain --state=active,activating \
         'lemper-panel@*' 'lemper-panel-worker@*' 'lemper-panel-gateway.*' 'lemper-panel-accounts.*' \
-        'lemper-panel-apps.*')
+        'lemper-panel-apps.*' 'lemper-panel-tenant-tls.*')
     [[ -z "$active" ]]
     nginx -T >"$work/nginx.conf" 2>&1
     if grep -F -e "$tenant_host" -e "$admin_host" -e "$tenant_socket" -e "$admin_socket" \
-        -e "$tls_gateway_socket" -e "$accounts_gateway_socket" -e "$apps_gateway_socket" \
+        -e "$tls_gateway_socket" -e "$tls_tenant_socket" -e "$accounts_gateway_socket" -e "$apps_gateway_socket" \
         "$work/nginx.conf"; then
         return 1
     fi
@@ -335,6 +335,7 @@ check tls-not-due-and-stale-review panel_tls_not_due
 check tls-operation-lock-deduplication-and-served-replacement panel_tls_replace
 check tls-gateway-outage-and-reconciliation panel_tls_reconcile
 check tls-revocation-and-durable-root-audit panel_tls_revoke
+check tenant-tls-renewal-served-certificate-replay-and-revocation panel_tls_tenant_renewal
 check remove-tls-renewal-fixture panel_tls_cleanup
 check operator-writable-workspace-opt-in panel_write_fixtures
 check writable-browser-files-and-read-only-siblings panel_write_routes

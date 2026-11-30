@@ -1,6 +1,7 @@
 package server
 
 import (
+	"crypto/hmac"
 	"crypto/rand"
 	_ "embed"
 	"encoding/hex"
@@ -67,6 +68,7 @@ func parseTLSGeneration(value string) (int32, bool) {
 }
 
 type tlsPage struct {
+	Tenant     bool
 	Title      string
 	Actor      string
 	CSRF       string
@@ -107,21 +109,30 @@ func (h *accessHandler) serveTLS(w http.ResponseWriter, r *http.Request, path st
 
 	cookies := r.CookiesNamed(h.sessionName)
 	if len(cookies) == 0 {
-		tlsSignIn(w, r, post)
+		h.tlsSignIn(w, r, post)
 		return
 	}
 	attempt, ok := h.reserve(w, r)
 	if !ok {
 		return
 	}
-	actor, fresh, err := h.store.AdminSession(cookieValue(cookies, 256))
+	session := cookieValue(cookies, 256)
+	var actor string
+	var err error
+	fresh := false
+	if h.role == Tenant {
+		actor, err = h.store.Session(session)
+		fresh = err == nil
+	} else {
+		actor, fresh, err = h.store.AdminSession(session)
+	}
 	if err != nil {
-		tlsSignIn(w, r, post)
+		h.tlsSignIn(w, r, post)
 		return
 	}
 	attempt.succeeded()
 	if !h.enrolled(actor) {
-		renderPage(w, http.StatusForbidden, "tls", tlsPage{Title: "TLS certificates", Message: "Administrator access is unavailable for this account."})
+		h.renderTLS(w, http.StatusForbidden, tlsPage{Title: "TLS certificates", Message: "Certificate access is unavailable for this account."})
 		return
 	}
 
@@ -143,12 +154,33 @@ func (h *accessHandler) serveTLS(w http.ResponseWriter, r *http.Request, path st
 	}
 }
 
-func tlsSignIn(w http.ResponseWriter, r *http.Request, post bool) {
+// Recheck a hosting session around gateway calls and after receiving a POST body.
+func (h *accessHandler) tlsSessionCurrent(w http.ResponseWriter, r *http.Request, actor string) bool {
+	if h.role == Tenant {
+		current, err := h.store.Session(cookieValue(r.CookiesNamed(h.sessionName), 256))
+		if err != nil || current != actor {
+			h.tlsSignIn(w, r, r.Method == http.MethodPost)
+			return false
+		}
+		if !h.enrolled(actor) {
+			requestError(w, http.StatusForbidden)
+			return false
+		}
+	}
+	return true
+}
+
+func (h *accessHandler) renderTLS(w http.ResponseWriter, status int, view tlsPage) {
+	view.Tenant = h.role == Tenant
+	renderPage(w, status, "tls", view)
+}
+
+func (h *accessHandler) tlsSignIn(w http.ResponseWriter, r *http.Request, post bool) {
 	if !post {
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
 		return
 	}
-	renderPage(w, http.StatusUnauthorized, "tls", tlsPage{Title: "Request TLS renewal", Message: "Sign in to the administration panel to request a renewal.", SignIn: true})
+	h.renderTLS(w, http.StatusUnauthorized, tlsPage{Title: "Request TLS renewal", Message: "Sign in to request a certificate renewal.", SignIn: true})
 }
 
 func (h *accessHandler) serveTLSTargets(w http.ResponseWriter, r *http.Request, path, actor string, fresh bool, request tlsRequest) {
@@ -157,10 +189,13 @@ func (h *accessHandler) serveTLSTargets(w http.ResponseWriter, r *http.Request, 
 		view.Title = "Review TLS renewal"
 	}
 	targets, err := h.tls.List(r.Context(), actor)
+	if !h.tlsSessionCurrent(w, r, actor) {
+		return
+	}
 	if err != nil {
 		status, message := tlsError(err)
 		view.Message = message
-		renderPage(w, status, "tls", view)
+		h.renderTLS(w, status, view)
 		return
 	}
 	for _, target := range targets {
@@ -173,7 +208,7 @@ func (h *accessHandler) serveTLSTargets(w http.ResponseWriter, r *http.Request, 
 			target.Domain == "" || !tlsFingerprint.MatchString(target.Fingerprint) {
 			status, message := tlsError(tlsjobs.ErrUnavailable)
 			view.Message = message
-			renderPage(w, status, "tls", view)
+			h.renderTLS(w, status, view)
 			return
 		}
 		if view.List {
@@ -195,11 +230,11 @@ func (h *accessHandler) serveTLSTargets(w http.ResponseWriter, r *http.Request, 
 	if !view.List {
 		status, message := tlsError(tlsjobs.ErrDenied)
 		view.Message = message
-		renderPage(w, status, "tls", view)
+		h.renderTLS(w, status, view)
 		return
 	}
 	view.Targets = targets
-	renderPage(w, http.StatusOK, "tls", view)
+	h.renderTLS(w, http.StatusOK, view)
 }
 
 func (h *accessHandler) renderTLSForm(w http.ResponseWriter, r *http.Request, status int, view tlsPage) {
@@ -207,7 +242,10 @@ func (h *accessHandler) renderTLSForm(w http.ResponseWriter, r *http.Request, st
 	if view.CSRF == "" {
 		view.CSRF = h.newCSRF(w)
 	}
-	renderPage(w, status, "tls", view)
+	if h.role == Tenant {
+		view.CSRF = sessionActionCSRF(cookieValue(r.CookiesNamed(h.sessionName), 256), "tls-renew", view.CSRF)
+	}
+	h.renderTLS(w, status, view)
 }
 
 func (h *accessHandler) submitTLS(w http.ResponseWriter, r *http.Request, actor string, fresh bool) {
@@ -217,7 +255,13 @@ func (h *accessHandler) submitTLS(w http.ResponseWriter, r *http.Request, actor 
 		requestError(w, status)
 		return
 	}
-	if !h.validCSRF(r, form.Get("csrf")) {
+	valid := h.validCSRF(r, form.Get("csrf"))
+	if h.role == Tenant {
+		nonce := h.csrfToken(r)
+		token := sessionActionCSRF(cookieValue(r.CookiesNamed(h.sessionName), 256), "tls-renew", nonce)
+		valid = nonce != "" && hmac.Equal([]byte(token), []byte(form.Get("csrf")))
+	}
+	if !valid {
 		requestError(w, http.StatusForbidden)
 		return
 	}
@@ -228,6 +272,9 @@ func (h *accessHandler) submitTLS(w http.ResponseWriter, r *http.Request, actor 
 		return
 	}
 	view := tlsPage{Title: "Request TLS renewal", Actor: actor}
+	if !h.tlsSessionCurrent(w, r, actor) {
+		return
+	}
 	if !fresh {
 		view.Reauth = true
 		h.renderTLSForm(w, r, http.StatusForbidden, view)
@@ -236,6 +283,9 @@ func (h *accessHandler) submitTLS(w http.ResponseWriter, r *http.Request, actor 
 
 	submission := tlsjobs.Submission{Actor: actor, Site: site, Generation: generation, Baseline: baseline, RequestID: requestID}
 	job, err := h.tls.Submit(r.Context(), submission)
+	if !h.tlsSessionCurrent(w, r, actor) {
+		return
+	}
 	if err == nil && (!validTLSJob(job) || job.Site != site || job.Generation != generation) {
 		err = tlsjobs.ErrUnavailable
 	}
@@ -255,7 +305,7 @@ func (h *accessHandler) submitTLS(w http.ResponseWriter, r *http.Request, actor 
 		h.renderTLSForm(w, r, status, view)
 		return
 	}
-	renderPage(w, status, "tls", view)
+	h.renderTLS(w, status, view)
 }
 
 type tlsStatus struct{ Label, Detail string }
@@ -279,6 +329,9 @@ func tlsStatusURL(id string) string { return "/tls/job?id=" + id }
 func (h *accessHandler) serveTLSJob(w http.ResponseWriter, r *http.Request, actor, id string) {
 	view := tlsPage{Title: "TLS renewal status", Actor: actor}
 	job, err := h.tls.Status(r.Context(), actor, id)
+	if !h.tlsSessionCurrent(w, r, actor) {
+		return
+	}
 	if err == nil && (!validTLSJob(job) || job.ID != id) {
 		err = tlsjobs.ErrUnavailable
 	}
@@ -288,14 +341,14 @@ func (h *accessHandler) serveTLSJob(w http.ResponseWriter, r *http.Request, acto
 		if status == http.StatusServiceUnavailable {
 			view.StatusURL = tlsStatusURL(id)
 		}
-		renderPage(w, status, "tls", view)
+		h.renderTLS(w, status, view)
 		return
 	}
 	view.Job, view.Status = &job, tlsStatuses[job.State]
 	if job.State == "queued" || job.State == "running" || job.State == "needs_review" {
 		view.StatusURL = tlsStatusURL(id)
 	}
-	renderPage(w, http.StatusOK, "tls", view)
+	h.renderTLS(w, http.StatusOK, view)
 }
 
 func tlsError(err error) (int, string) {

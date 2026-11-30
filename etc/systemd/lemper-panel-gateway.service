@@ -1,8 +1,10 @@
 [Unit]
-Description=LEMPer administrator TLS renewal gateway
-BindsTo=lemper-panel-gateway.socket
+Description=LEMPer TLS renewal gateway
+BindsTo=lemper-panel-gateway.socket lemper-panel-tenant-tls.socket
+After=lemper-panel-gateway.socket lemper-panel-tenant-tls.socket
 
 [Service]
+Sockets=lemper-panel-gateway.socket lemper-panel-tenant-tls.socket
 ExecStart=/usr/local/lib/lemper-panel/lemper-panel gateway
 StateDirectory=lemper-panel-jobs
 StateDirectoryMode=0700

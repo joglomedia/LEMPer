@@ -11,8 +11,10 @@ with only account access can change their password and sign out.
 [Grant and refresh stack access](PACKAGING.md#give-an-administrator-read-only-stack-access)
 [Read-only file setup](PACKAGING.md#give-a-customer-read-only-file-access) · [Panel backlog](TASKS.md)
 
-An administrator with a site-specific renewal grant can open **Manage TLS certificates** from
-the account page. The renewal form requires an MFA sign-in within the last ten minutes.
+A hosting user with a renewal grant can open **Manage TLS certificates** on the account
+page to check the hostname and expiry, request renewal, and follow the result. The
+certificate must be dedicated to a site they own. An administrator with a separate grant
+can renew from the admin origin within ten minutes of MFA sign-in.
 [Review a certificate and follow its job](TLS_RENEWAL.md#review-and-submit)
 
 An enrolled account manager can provision a hosting user, change their disk and inode plan,

@@ -1,8 +1,8 @@
 # Renew a managed site's TLS certificate
 
-Panel 0.6.0 lets a named administrator request renewal of one enrolled site's existing
-Certbot certificate. Use the administrator HTTPS origin. The hosting dashboard and a stack
-health grant confer no renewal permission. [Panel installation](PACKAGING.md)
+Panel 0.9.0 lets a hosting user request renewal of an existing Certbot certificate for a
+site they own. A named administrator can independently receive a renewal grant on the
+administrator HTTPS origin. Each grant identifies one site generation. [Panel installation](PACKAGING.md)
 
 ## Prepare the site
 
@@ -41,19 +41,22 @@ authenticators can continue to renew through their existing certificate tooling.
 ## Grant access
 
 In `/etc/lemper/panel/enrollments.json`, add a top-level `tls_renewals` array to the
-existing document alongside `subjects` and `resources`. This excerpt authorizes administrator
-`operator-01` to renew the hosting site `site-main` at its current generation.
+existing document alongside `subjects` and `resources`. For example, the following entries
+authorize the hosting owner `customer-01` and administrator `operator-01` independently.
+Include only the accounts that should renew this site.
 
 ```json
 {
   "tls_renewals": [
+    {"actor":"customer-01","site":"site-main","generation":4},
     {"actor":"operator-01","site":"site-main","generation":4}
   ]
 }
 ```
 
-Keep the existing hosting subject as the site owner. Both subjects and the site need
-matching independent lifecycle bindings. Apply the change using the protected inventory
+For hosting access the actor must own the site and have a current, published `site.read`
+grant for the same generation. Each enrolled subject, login, UID, site and root needs a
+matching independent binding. Apply the change using the protected inventory
 update procedure and run `sudo /opt/lemper/current/scripts/panel_publish_inventory.sh`.
 To withdraw renewal authority, remove the entry and republish. The adapter rechecks the grant
 before executing queued work. Disabling the web account separately ends its sessions and
@@ -63,10 +66,11 @@ also retires generation-scoped file trash. [Inventory and lifecycle bindings](IN
 
 ## Review and submit
 
-Sign in with your administrator password and authenticator, open **Manage TLS certificates**,
-and select the hostname. Check the current SHA-256 fingerprint and expiry. Submit the
-form within ten minutes of MFA sign-in. The job page displays its ID and a refresh link.
-Resubmitting the same form returns the existing job if access is still current.
+Sign in to your hosting or administrator origin and open **Manage TLS certificates**.
+Select the site and check its covered hostname, SHA-256 fingerprint and UTC expiry.
+Hosting requests use a session-bound form. Administrators must submit within ten minutes
+of MFA sign-in. The job page displays its ID and a refresh link. Resubmitting the same
+form returns the existing job while the same account, role and grant remain current.
 
 | Result | What the operator can verify |
 |---|---|
@@ -79,8 +83,9 @@ Resubmitting the same form returns the existing job if access is still current.
 ## Audit and recover
 
 The root-owned SQLite journal is `/var/lib/lemper-panel-jobs/jobs.db`. Both web services
-lack write access. On a hosting server with SQLite installed, run this query to read the
-event history in order.
+lack write access. The journal records hosting users as `tenant:<subject>` and retains the
+existing administrator subject IDs. Both origins share one queue and the same per-site
+conflict checks. On a hosting server with SQLite installed, run this query to read the event history.
 
 ```bash
 sudo sqlite3 -readonly /var/lib/lemper-panel-jobs/jobs.db \

@@ -11,12 +11,37 @@ import (
 
 // Listener takes ownership of the single Unix stream listener passed by systemd.
 func Listener() (net.Listener, error) {
-	if os.Getenv("LISTEN_PID") != strconv.Itoa(os.Getpid()) || os.Getenv("LISTEN_FDS") != "1" {
+	if !passed(1) {
 		return nil, errors.New("expected one systemd socket for this process")
 	}
 
-	const fd = 3 // SD_LISTEN_FDS_START
-	file := os.NewFile(fd, "systemd listener")
+	return listenerFD(3)
+}
+
+// Pair takes the two listeners for the shared TLS job scheduler. Their Unix
+// addresses and owning groups are independently verified by the gateway.
+func Pair() (net.Listener, net.Listener, error) {
+	if !passed(2) {
+		return nil, nil, errors.New("expected both TLS gateway sockets")
+	}
+	first, err := listenerFD(3)
+	if err != nil {
+		return nil, nil, err
+	}
+	second, err := listenerFD(4)
+	if err != nil {
+		first.Close()
+		return nil, nil, err
+	}
+	return first, second, nil
+}
+
+func passed(n int) bool {
+	return os.Getenv("LISTEN_PID") == strconv.Itoa(os.Getpid()) && os.Getenv("LISTEN_FDS") == strconv.Itoa(n)
+}
+
+func listenerFD(fd int) (net.Listener, error) {
+	file := os.NewFile(uintptr(fd), "systemd listener")
 	defer file.Close()
 	listening, err := syscall.GetsockoptInt(fd, syscall.SOL_SOCKET, syscall.SO_ACCEPTCONN)
 	if err != nil {

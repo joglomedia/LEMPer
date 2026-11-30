@@ -19,7 +19,7 @@ import (
 	"github.com/joglomedia/LEMPer/panel/internal/tlsjobs"
 )
 
-const version = "lemper-panel 0.8.0 inventory-v1"
+const version = "lemper-panel 0.9.0 inventory-v1"
 
 func main() {
 	if err := run(os.Args[1:], os.Stdout); err != nil {
@@ -38,12 +38,11 @@ func run(args []string, stdout io.Writer) error {
 		_, err := fmt.Fprintln(stdout, version)
 		return err
 	case len(args) == 1 && args[0] == "gateway":
-		listener, err := activation.Listener()
+		first, second, err := activation.Pair()
 		if err != nil {
 			return err
 		}
-		defer listener.Close()
-		return tlsgateway.Serve(listener)
+		return tlsgateway.Serve(first, second)
 	case len(args) == 1 && args[0] == "accounts-gateway":
 		listener, err := activation.Listener()
 		if err != nil {
@@ -90,7 +89,7 @@ func run(args []string, stdout io.Writer) error {
 		defer store.Close()
 		check := func(subject string) bool { return enrolled(role, subject) }
 		if role == server.Tenant {
-			handler, err = server.NewHostingAppsHandler(store, check, hostingBackend{}, appsBackend{gateway: appjobs.NewClient()})
+			handler, err = server.NewHostingTLSHandler(store, check, hostingBackend{}, appsBackend{gateway: appjobs.NewClient()}, tlsjobs.NewTenantClient())
 		} else {
 			handler, err = server.NewAdminAccountsHandler(store, check, currentAdmin, tlsjobs.NewClient(), accountjobs.NewClient())
 		}

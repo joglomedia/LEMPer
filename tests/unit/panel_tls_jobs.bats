@@ -69,6 +69,40 @@ authority_fixture() {
     [[ "$status" != 0 ]]
 }
 
+@test "tenant renewal requires the current owner, site.read, generation and an explicit grant" {
+    authority_fixture
+    local snapshot="$BATS_TEST_TMPDIR/snapshot" expr
+    jq '.tls_renewals[0].actor = "customer-01" | .resources[0].actions = ["site.read"]' "$enrollment" >"$enrollment.tenant"
+    jq '.actor = "customer-01"' "$private" >"$private.tenant"
+    printf '%s\n' '{"version":1,"subject":"customer-01","role":"hosting","grants":[{"kind":"site","id":"site-main","generation":3,"name":"site.example","actions":["site.read"]}]}' >"$snapshot"
+    run lemper_panel_tls_authority customer-01 "$private.tenant" "$enrollment.tenant" hosting "$snapshot" <"$bindings"
+    [[ "$status" == 0 && $(jq -r '.[0].actor_login' <<<"$output") == tenant ]]
+    for expr in '.resources[0].owner = "other"' '.resources[0].actions = []' '.tls_renewals = []' '.resources[0].generation = 4'; do
+        jq "$expr" "$enrollment.tenant" >"$enrollment.next"
+        run lemper_panel_tls_authority customer-01 "$private.tenant" "$enrollment.next" hosting "$snapshot" <"$bindings"
+        [[ "$status:$output" == '0:[]' ]]
+    done
+    for expr in '.grants = []' '.grants[0].actions = []' '.subject = "other"' '.role = "operator"'; do
+        jq "$expr" "$snapshot" >"$snapshot.next"
+        run lemper_panel_tls_authority customer-01 "$private.tenant" "$enrollment.tenant" hosting "$snapshot.next" <"$bindings"
+        [[ "$status:$output" == '0:[]' ]]
+    done
+    # Even a matching grant, snapshot and private target for a different
+    # enrolled hosting subject cannot delegate a site owned by customer-01.
+    jq '.subjects += [{id:"other",role:"hosting",login:"other",uid:1003}] | .tls_renewals[0].actor = "other"' \
+        "$enrollment.tenant" >"$enrollment.other"
+    jq '.identities += [{subject:"other",login:"other",uid:1003}]' "$bindings" >"$bindings.other"
+    jq '.actor = "other"' "$private.tenant" >"$private.other"
+    jq '.subject = "other"' "$snapshot" >"$snapshot.other"
+    run lemper_panel_tls_authority other "$private.other" "$enrollment.other" hosting "$snapshot.other" <"$bindings.other"
+    [[ "$status:$output" == '0:[]' ]]
+
+    run lemper_panel_tls_authority customer-01 "$private.tenant" "$enrollment.tenant" operator <"$bindings"
+    [[ "$status:$output" == '0:[]' ]]
+    run lemper_panel_tls_authority operator-01 "$private" "$enrollment" hosting "$snapshot" <"$bindings"
+    [[ "$status:$output" == '0:[]' ]]
+}
+
 @test "TLS global Certbot settings allow package defaults and reject other renewal behavior" {
     [[ "$EUID" == 0 ]] || skip 'needs root-owned fixture files'
     local file="$BATS_TEST_TMPDIR/cli.ini"

@@ -1,4 +1,4 @@
-// Package tlsgateway serves the root TLS job scheduler over the admin Unix socket.
+// Package tlsgateway serves the shared TLS job scheduler over role-specific Unix sockets.
 package tlsgateway
 
 import (
@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -19,13 +20,18 @@ import (
 )
 
 // Serve owns the accepted Unix listener and drains requests on SIGTERM or SIGINT.
-func Serve(listener net.Listener) error {
-	defer listener.Close()
+func Serve(admin, tenant net.Listener) error {
+	defer admin.Close()
+	defer tenant.Close()
 	if os.Getuid() != 0 || os.Geteuid() != 0 || os.Getgid() != 0 || os.Getegid() != 0 {
 		return errors.New("TLS gateway requires root")
 	}
-	uid, ok := transport.AdminUID(listener, tlsjobs.GatewaySocket)
-	if !ok {
+	if admin.Addr().String() == tlsjobs.TenantSocket {
+		admin, tenant = tenant, admin
+	}
+	adminUID, adminOK := transport.AdminUID(admin, tlsjobs.GatewaySocket)
+	tenantUID, tenantOK := transport.TenantUID(tenant, tlsjobs.TenantSocket)
+	if !adminOK || !tenantOK || adminUID == tenantUID {
 		return errors.New("TLS gateway socket is unsafe")
 	}
 	if !transport.TrustedDirectories(stateDir) {
@@ -42,45 +48,55 @@ func Serve(listener net.Listener) error {
 		return errors.New("TLS gateway audit journal is unavailable")
 	}
 	defer journal.close()
-	return newGateway(journal, commandAdapter{installation: installation}).serve(ctx, listener, uid)
+	return newGateway(journal, commandAdapter{installation: installation}).serve(ctx,
+		endpoint{admin, adminUID, false}, endpoint{tenant, tenantUID, true})
 }
 
 func stat(info os.FileInfo) *syscall.Stat_t { return info.Sys().(*syscall.Stat_t) }
 
-func (g *gateway) serve(ctx context.Context, listener net.Listener, uid uint32) error {
+type endpoint struct {
+	listener net.Listener
+	uid      uint32
+	tenant   bool
+}
+
+func (g *gateway) serve(ctx context.Context, endpoints ...endpoint) error {
 	life, cancel := context.WithCancel(ctx)
 	defer cancel()
-	restricted := transport.NewPeerListener(listener, uid)
-	serv := &http.Server{
-		Handler: g, ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 4 * time.Second,
-		WriteTimeout: 22 * time.Second, MaxHeaderBytes: 4 << 10,
-		ErrorLog:    log.New(io.Discard, "", 0),
-		BaseContext: func(net.Listener) context.Context { return life },
-		ConnState:   restricted.ConnState,
+	var serving sync.WaitGroup
+	var servers []*http.Server
+	failures := make(chan error, len(endpoints))
+	for _, ep := range endpoints {
+		restricted := transport.NewPeerListener(ep.listener, ep.uid)
+		serv := &http.Server{
+			Handler:           http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { g.handle(w, r, ep.tenant) }),
+			ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 4 * time.Second, WriteTimeout: 22 * time.Second,
+			MaxHeaderBytes: 4 << 10, ErrorLog: log.New(io.Discard, "", 0),
+			BaseContext: func(net.Listener) context.Context { return life }, ConnState: restricted.ConnState,
+		}
+		serv.SetKeepAlivesEnabled(false)
+		servers = append(servers, serv)
+		serving.Go(func() {
+			if err := serv.Serve(restricted); !errors.Is(err, http.ErrServerClosed) {
+				failures <- err
+			}
+			cancel()
+		})
 	}
-	serv.SetKeepAlivesEnabled(false)
-	worked, stopped := make(chan error, 1), make(chan struct{})
-	go func() {
-		worked <- g.work(life)
-		cancel()
-	}()
-	go func() {
-		defer close(stopped)
-		<-life.Done()
-		drain, stop := context.WithTimeout(context.Background(), 3*time.Second)
-		defer stop()
+	workErr := g.work(life)
+	cancel()
+	drain, stop := context.WithTimeout(context.Background(), 3*time.Second)
+	defer stop()
+	for _, serv := range servers {
 		if serv.Shutdown(drain) != nil {
 			serv.Close()
 		}
-	}()
-	err := serv.Serve(restricted)
-	cancel()
-	workErr := <-worked
-	<-stopped
+	}
+	serving.Wait()
 	if workErr != nil && !errors.Is(workErr, context.Canceled) {
 		return errors.New("TLS gateway could not persist job state")
 	}
-	if !errors.Is(err, http.ErrServerClosed) {
+	if len(failures) > 0 {
 		return errors.New("TLS gateway listener stopped")
 	}
 	return nil
@@ -96,7 +112,19 @@ func decodeRequest(w http.ResponseWriter, r *http.Request, output any) bool {
 	return err == nil && json.Unmarshal(data, output, json.RejectUnknownMembers(true)) == nil
 }
 
-func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+// Use an actor namespace that cannot be supplied as a subject ID. Existing
+// operator rows retain their original identity across upgrades.
+func socketActor(subject string, tenant bool) string {
+	if !identifier.MatchString(subject) {
+		return ""
+	}
+	if tenant {
+		return "tenant:" + subject
+	}
+	return subject
+}
+
+func (g *gateway) handle(w http.ResponseWriter, r *http.Request, tenant bool) {
 	ctx := r.Context()
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -120,13 +148,14 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		result, err = g.list(ctx, input.Actor)
+		result, err = g.list(ctx, socketActor(input.Actor, tenant))
 	case "/v1/submit":
 		var input tlsjobs.Submission
 		if !decodeRequest(w, r, &input) {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
+		input.Actor = socketActor(input.Actor, tenant)
 		result, err = g.submit(ctx, input)
 	case "/v1/status":
 		var input struct {
@@ -137,7 +166,7 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		result, err = g.status(ctx, input.Actor, input.ID)
+		result, err = g.status(ctx, socketActor(input.Actor, tenant), input.ID)
 	default:
 		w.WriteHeader(http.StatusNotFound)
 		return

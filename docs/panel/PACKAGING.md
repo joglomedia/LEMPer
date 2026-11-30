@@ -1,9 +1,10 @@
 # Install the optional hosting panel
 
-The 0.8.0 pilot lets hosting users inspect their sites and switch an enrolled Laravel mount
-to an approved PHP-FPM runtime. Operators can provision accounts, change plans, inspect stack
-health and renew certificates for granted sites.
-[Enable web apps](WEB_APPS.md) · [Enable account management](HOSTING_ACCOUNTS.md) · [Configure administrator TLS renewal](TLS_RENEWAL.md)
+The 0.9.0 pilot lets hosting users inspect their sites, switch an enrolled Laravel mount
+to an approved PHP-FPM runtime and renew a dedicated certificate for an explicitly granted
+site. Operators can provision accounts, change plans, inspect stack health and renew
+certificates for granted sites.
+[Enable web apps](WEB_APPS.md) · [Enable account management](HOSTING_ACCOUNTS.md) · [Configure TLS renewal](TLS_RENEWAL.md)
 The tenant dashboard provides site selection, runtime, account quota, directory listings
 and downloads. Operators can also enable file changes per site. Nginx serves the tenant and administrator HTTPS origins
 through separate non-root Go services. The installed CLI bootstraps administrators and supports
@@ -25,7 +26,7 @@ openssl pkey -in /secure/panel-signing.pem -pubout -out /tmp/panel-release.pub
 For project releases, the `panel-vX.Y.Z` tag workflow checks the tag against `panel/VERSION`,
 runs the Go tests and signs both builds with the repository's `PANEL_RELEASE_SIGNING_KEY`.
 Distribute the trusted public key or its verified fingerprint independently of the download.
-The current core adapter accepts panel version 0.8.0 and inventory contract v1.
+The current core adapter accepts panel version 0.9.0 and inventory contract v1.
 [Release workflow](../../.github/workflows/panel-release.yml) · [Compiler version](../../panel/go.mod)
 
 ## Install on a hosting server
@@ -41,7 +42,7 @@ The current core adapter accepts panel version 0.8.0 and inventory contract v1.
    sudo install -o root -g root -m 0644 /trusted/panel-release.pub /etc/lemper/panel-release.pub
    sudo install -d -o root -g root -m 0755 /var/cache/lemper/panel-release
    sudo install -o root -g root -m 0644 /incoming/{SHA256SUMS,SHA256SUMS.sig} \
-       /incoming/lemper-panel-v0.8.0-linux-{amd64,arm64} /var/cache/lemper/panel-release/
+       /incoming/lemper-panel-v0.9.0-linux-{amd64,arm64} /var/cache/lemper/panel-release/
    ```
 
 3. Set the two origins in the protected LEMPer profile. Use the existing profile update procedure
@@ -229,8 +230,11 @@ a switch and after rollback, then verifies all three routes after panel removal.
 The TLS checks use a fixture CA, a local Certbot stand-in and an actual Nginx TLS listener.
 They verify both the unchanged leaf and a served replacement, replay the same form, and
 exercise contention with the installed CLI. The suite kills the gateway before and after a
-certificate change, verifies its recorded outcome after restart, and checks that the root-only
-journal survives removal. CI uses the committed core archive.
+certificate change and verifies its recorded outcome after restart. The hosting owner
+renews through the tenant origin and checks the served replacement. A second account and
+the admin origin cannot read that tenant job. Withdrawing the grant denies status and
+replay before republication. The root-only journal survives package removal. CI uses the
+committed core archive.
 [Acceptance checks](../../tests/uat/panel_package.sh) · [CI matrix](../../.github/workflows/main.yml)
 
 Quota mode also exercises the account manager's authorization, provisioning through HTTPS,

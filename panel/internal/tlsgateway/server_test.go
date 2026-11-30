@@ -2,6 +2,8 @@ package tlsgateway
 
 import (
 	"context"
+	"encoding/json/v2"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -38,7 +40,7 @@ func TestUnixProtocolChecksKernelPeer(t *testing.T) {
 		listener := unixListener(t)
 		ctx, cancel := context.WithCancel(t.Context())
 		ended := make(chan error, 1)
-		go func() { ended <- g.serve(ctx, listener, uid) }()
+		go func() { ended <- g.serve(ctx, endpoint{listener, uid, false}) }()
 		c := &http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{
 			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 				return (&net.Dialer{}).DialContext(ctx, "unix", listener.Addr().String())
@@ -97,13 +99,61 @@ func TestProtocolRejectsUnexpectedInput(t *testing.T) {
 	}
 }
 
+func TestSocketRoleFollowsQueuedJobAcrossRestart(t *testing.T) {
+	a := fixture()
+	dir := t.TempDir()
+	j := privateJournal(t, dir)
+	g := newGateway(j, a)
+	in := submission(a.target, 12)
+	data, err := json.Marshal(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := roleRequest(g, "/v1/submit", string(data), true)
+	var job tlsjobs.Job
+	if result.Code != http.StatusOK || json.Unmarshal(result.Body.Bytes(), &job) != nil || job.ID == "" {
+		t.Fatalf("tenant submission: %d %s", result.Code, result.Body.String())
+	}
+	status := fmt.Sprintf(`{"actor":"alice","id":"%s"}`, job.ID)
+	if roleRequest(g, "/v1/status", status, false).Code != http.StatusForbidden ||
+		roleRequest(g, "/v1/submit", string(data), false).Code != http.StatusTooManyRequests {
+		t.Fatal("admin socket crossed the tenant job boundary")
+	}
+	for _, tenant := range []bool{false, true} {
+		if roleRequest(g, "/v1/list", `{"actor":"tenant:alice"}`, tenant).Code != http.StatusForbidden {
+			t.Fatal("wire request selected an internal actor namespace")
+		}
+	}
+	j.close()
+	j = privateJournal(t, dir)
+	g = newGateway(j, a)
+	a.renewFn = func(ctx context.Context, queued tlsjobs.Submission) (tlsjobs.Target, error) {
+		if queued.Actor != "tenant:alice" {
+			return tlsjobs.Target{}, tlsjobs.ErrDenied
+		}
+		return a.inspect(ctx, queued.Actor, queued.Site, queued.Generation)
+	}
+	stop := startWork(t, g)
+	waitForState(t, j, job.ID, "not_due")
+	stop()
+	if roleRequest(g, "/v1/status", status, true).Code != http.StatusOK ||
+		roleRequest(g, "/v1/status", status, false).Code != http.StatusForbidden ||
+		a.calls.Load() != 1 {
+		t.Fatal("recovered tenant job lost its actor or executed twice")
+	}
+}
+
 func requestCode(g *gateway, endpoint, input string) int {
+	return roleRequest(g, endpoint, input, false).Code
+}
+
+func roleRequest(g *gateway, endpoint, input string, tenant bool) *httptest.ResponseRecorder {
 	r := httptest.NewRequest(http.MethodPost, endpoint, strings.NewReader(input))
 	r.Host = "gateway"
 	r.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
-	g.ServeHTTP(w, r)
-	return w.Code
+	g.handle(w, r, tenant)
+	return w
 }
 
 func TestAdapterTransportClassifiesFailuresAndTimeout(t *testing.T) {

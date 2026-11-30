@@ -124,7 +124,7 @@ function lemper_panel_tls_locked() {
     local action="$1" actor="$2" site="${3:-}" generation="${4:-0}" baseline="${5:-}"
     local candidates rows row result output=() status started="$SECONDS"
     lemper_panel_tls_installed || return 3
-    candidates=$(lemper_panel_tls_targets "$actor") || return 1
+    candidates=$(lemper_panel_tls_targets "$actor" "$tls_role") || return 1
     rows=$(jq -r --arg action "$action" --arg site "$site" --argjson generation "$generation" '
         .[] | select($action == "list" or (.site == $site and .generation == $generation))
         | [.site,.generation,.domain,.owner,.login,.uid,.root,.actor_login,.actor_uid] | join("\t")
@@ -148,11 +148,15 @@ function lemper_panel_tls_locked() {
 }
 
 function lemper_panel_tls_entry() (
-    local lock="$1" fd status
+    local lock="$1" fd status store_fd store=/run/lemper-panel-inventory tls_role=operator
     shift
     local action="${1:-}" actor="${2:-}"
     local id_regex='^[a-z][a-z0-9_-]{0,63}$'
     [[ "$actor" =~ $id_regex ]] || return 3
+    if [[ "$action" == tenant-* ]]; then
+        tls_role=hosting
+        action="${action#tenant-}"
+    fi
     case "$action:$#" in
         list:2) ;;
         inspect:4|renew:5)
@@ -170,5 +174,9 @@ function lemper_panel_tls_entry() (
         [[ "$status" != 5 ]] || return 5
         return 1
     }
-    lemper_panel_tls_locked "$@"
+    if [[ "$tls_role" == hosting ]]; then
+        lemper_directory_trusted "$store" && [[ -d "$store" ]] && exec {store_fd}<"$store" || return 3
+        flock -n -E 5 "$store_fd" || return "$?"
+    fi
+    lemper_panel_tls_locked "$action" "${@:2}"
 )
