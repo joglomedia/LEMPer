@@ -69,6 +69,10 @@ quiesced. Keep the old mail until the migrated accounts have been verified.
 
 ## Domains, accounts, and addresses
 
+With the optional hosting panel, an operator can delegate a specific mailbox to
+a hosting account. The customer can see aliases targeting it and, with a second
+grant, rotate the mailbox password. [Panel mailbox enrollment](panel/MAILBOXES.md)
+
 ```bash
 # Add the first mailbox; password entry is hidden and confirmed.
 sudo lemperctl mail account add admin@example.com

@@ -1,0 +1,29 @@
+[Unit]
+Description=LEMPer hosting mailbox gateway
+BindsTo=lemper-panel-mail.socket
+
+[Service]
+ExecStart=/usr/local/lib/lemper-panel/lemper-panel mail-gateway
+StateDirectory=lemper-panel-mail
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/etc/lemper-mail /run/lemper
+InaccessiblePaths=-/root -/var/vmail -/var/lib/lemper-panel-admin -/var/lib/lemper-panel-tenant -/var/lib/lemper-panel-accounts -/var/lib/lemper-panel-jobs
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+LimitCORE=0

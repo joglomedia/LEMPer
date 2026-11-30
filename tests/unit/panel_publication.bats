@@ -77,7 +77,8 @@ install_panel_fixture() {
         etc/systemd/system/lemper-panel-gateway.socket etc/systemd/system/lemper-panel-gateway.service \
         etc/systemd/system/lemper-panel-accounts.socket etc/systemd/system/lemper-panel-accounts.service \
         etc/systemd/system/lemper-panel-apps.socket etc/systemd/system/lemper-panel-apps.service \
-        etc/systemd/system/lemper-panel-tenant-tls.socket; do
+        etc/systemd/system/lemper-panel-tenant-tls.socket \
+        etc/systemd/system/lemper-panel-mail.socket etc/systemd/system/lemper-panel-mail.service; do
         mkdir -p "$tree/${file%/*}"
         printf 'Fixture for %s\n' "$file" > "$tree/$file"
         chmod 0644 "$tree/$file"
@@ -821,4 +822,27 @@ systemctl() {
     [ ! -e "$current" ]
     run find "${current%/*}" -mindepth 1
     [ -z "$output" ]
+}
+
+@test "publisher pins live mailbox assignments and excludes invalid mail metadata independently" {
+    local mail="$tree/etc/lemper-mail" address=hello@alice.example
+    local pin=0123456789abcdef0123456789abcdef alias=team@other.example
+    local gen="$mail/generations/.mail-v1.legacyID" snapshot="$current/tenant/person-alice.json"
+    mkdir -p "$gen"
+    touch "$mail/managed"
+    ln -s "$gen" "$mail/current"
+    printf '%s\t%s\tenabled\n' "$address" synthetic >"$gen/accounts"
+    printf '%s\t%s\n' "$address" "$pin" >"$gen/mailbox-ids"
+    chmod 0600 "$gen/accounts" "$gen/mailbox-ids"
+    printf '%s\t%s\n' "$alias" "$address" >"$gen/aliases"
+    edit_json "$bindings" --arg pin "$pin" '(.resources[] | select(.kind == "mailbox")).incarnation = $pin'
+    edit_json "$enrollment" '(.resources[] | select(.kind == "mailbox")).actions += ["mailbox.password.rotate"]'
+    lemper_panel_publish_inventory "$tree"
+    jq -e --arg pin "$pin" --arg alias "$alias" 'any(.grants[]; .kind == "mailbox" and
+        .incarnation == $pin and .aliases == [$alias] and (.actions | index("mailbox.password.rotate")) != null)' "$snapshot"
+    jq -e 'all(.grants[]; .kind != "mailbox")' "$current/tenant/person-bob.json"
+    # An invalid current sidecar withdraws this grant while leaving site access usable.
+    : >"$gen/mailbox-ids"
+    lemper_panel_publish_inventory "$tree"
+    jq -e 'any(.grants[]; .kind == "site") and all(.grants[]; .kind != "mailbox")' "$snapshot"
 }

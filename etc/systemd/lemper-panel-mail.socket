@@ -1,0 +1,13 @@
+[Unit]
+Description=LEMPer tenant mailbox management socket
+
+[Socket]
+ListenStream=/run/lemper-panel-mail/tenant.sock
+DirectoryMode=0711
+SocketUser=root
+SocketGroup=lemper-panel-tenant
+SocketMode=0660
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

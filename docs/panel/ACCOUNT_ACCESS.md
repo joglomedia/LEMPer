@@ -96,3 +96,7 @@ A service restart retains enrolled accounts and unexpired sessions. Removing and
 the package retains accounts, ends earlier sessions and invalidates outstanding invitations.
 After reinstalling, publish the current inventory and use `recover` for pending invitations.
 [Inventory lifetime](INVENTORY_V1.md#publish-on-an-installed-host)
+
+Mailbox users authenticate to IMAP and SMTP submission with a separate credential.
+Hosting users can rotate it from **Manage mailboxes** when their enrollment includes
+both mailbox actions. [Mailbox enrollment and recovery](MAILBOXES.md)

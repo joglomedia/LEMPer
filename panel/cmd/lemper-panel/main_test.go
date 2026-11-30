@@ -27,7 +27,7 @@ func TestMain(m *testing.M) {
 
 func TestVersion(t *testing.T) {
 	var stdout bytes.Buffer
-	if err := run([]string{"version"}, &stdout); err != nil || stdout.String() != "lemper-panel 0.9.0 inventory-v1\n" {
+	if err := run([]string{"version"}, &stdout); err != nil || stdout.String() != "lemper-panel 0.10.0 inventory-v1\n" {
 		t.Fatalf("version stdout = %q, err = %v", stdout.String(), err)
 	}
 }
@@ -54,8 +54,10 @@ func TestRejectsInvalidActivationEnvironment(t *testing.T) {
 	} {
 		t.Setenv("LISTEN_PID", tt.pid)
 		t.Setenv("LISTEN_FDS", tt.fds)
-		if err := run([]string{"serve", "tenant"}, io.Discard); err == nil || !strings.Contains(err.Error(), "expected one systemd socket") {
-			t.Errorf("LISTEN_PID=%q LISTEN_FDS=%q: %v, want activation error", tt.pid, tt.fds, err)
+		for _, args := range [][]string{{"serve", "tenant"}, {"mail-gateway"}} {
+			if err := run(args, io.Discard); err == nil || !strings.Contains(err.Error(), "expected one systemd socket") {
+				t.Errorf("%s LISTEN_PID=%q LISTEN_FDS=%q: %v, want activation error", args, tt.pid, tt.fds, err)
+			}
 		}
 	}
 }

@@ -15,15 +15,17 @@ import (
 var (
 	identifier = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,63}$`)
 	email      = regexp.MustCompile(`^[a-z0-9._+-]+@[a-z0-9.-]+$`)
+	mailboxID  = regexp.MustCompile(`^[0-9a-f]{32}$`)
 )
 
 type Grant struct {
-	ID         string
-	Kind       string
-	Name       string
-	Generation int32
-	Actions    []string
-	Aliases    []string
+	ID          string
+	Kind        string
+	Name        string
+	Generation  int32
+	Actions     []string
+	Aliases     []string
+	Incarnation string
 }
 
 // Snapshot is immutable after parsing. Callers obtain the current snapshot
@@ -100,7 +102,7 @@ var allowed = map[string][]string{
 	"site":      {"site.read", "files.list", "files.download", "files.write"},
 	"app":       {"app.read", "app.runtime.switch", "files.list", "files.download"},
 	"directory": {"files.list", "files.download"},
-	"mailbox":   {"mailbox.read"},
+	"mailbox":   {"mailbox.read", "mailbox.password.rotate"},
 	"zone":      {"zone.read"},
 }
 
@@ -116,9 +118,10 @@ func unique(items []string) bool {
 }
 
 func (g *Grant) decode(data json.RawMessage) error {
+	var incarnation *string
 	if err := object(data, map[string]any{
 		"id": &g.ID, "kind": &g.Kind, "name": &g.Name, "generation": &g.Generation,
-		"actions": &g.Actions, "aliases": &g.Aliases,
+		"actions": &g.Actions, "aliases": &g.Aliases, "incarnation": &incarnation,
 	}); err != nil {
 		return err
 	}
@@ -140,6 +143,15 @@ func (g *Grant) decode(data json.RawMessage) error {
 	}
 	if (g.Kind == "mailbox") != (g.Aliases != nil) || !unique(g.Aliases) {
 		return errors.New("invalid mailbox aliases")
+	}
+	if incarnation != nil {
+		if g.Kind != "mailbox" || !mailboxID.MatchString(*incarnation) {
+			return errors.New("invalid mailbox incarnation")
+		}
+		g.Incarnation = *incarnation
+	}
+	if slices.Contains(g.Actions, "mailbox.password.rotate") && (!slices.Contains(g.Actions, "mailbox.read") || g.Incarnation == "") {
+		return errors.New("incomplete mailbox management grant")
 	}
 	if g.Kind == "mailbox" && !email.MatchString(g.Name) {
 		return errors.New("invalid mailbox name")

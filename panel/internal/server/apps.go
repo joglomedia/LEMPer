@@ -34,41 +34,10 @@ type appsPage struct {
 }
 
 func (h *accessHandler) serveApps(w http.ResponseWriter, r *http.Request, post bool) {
-	setHeaders(w, "'self'")
-	w.Header().Set("Referrer-Policy", "no-referrer")
-	if post && r.Method != http.MethodPost {
-		methodNotAllowed(w, "POST")
-		return
-	}
-	if !post && r.Method != http.MethodGet && r.Method != http.MethodHead {
-		methodNotAllowed(w, "GET, HEAD")
-		return
-	}
-	if r.URL.RawQuery != "" || r.URL.ForceQuery {
-		requestError(w, http.StatusBadRequest)
-		return
-	}
-	if post && !sameOrigin(r) {
-		requestError(w, http.StatusForbidden)
-		return
-	}
-	cookies := r.CookiesNamed(h.sessionName)
-	if len(cookies) == 0 {
-		appsSignIn(w, r, post)
-		return
-	}
-	attempt, ok := h.reserve(w, r)
+	session, subject, ok := h.tenantActionSession(w, r, post)
 	if !ok {
 		return
 	}
-	session := cookieValue(cookies, 256)
-	subject, err := h.store.Session(session)
-	if err != nil {
-		setCookie(w, h.sessionName, "", -1)
-		appsSignIn(w, r, post)
-		return
-	}
-	attempt.succeeded()
 	if !h.enrolled(subject) {
 		renderPage(w, http.StatusForbidden, "apps", appsPage{Message: "Account access is unavailable."})
 		return
@@ -80,18 +49,10 @@ func (h *accessHandler) serveApps(w http.ResponseWriter, r *http.Request, post b
 	h.listApps(w, r, session, subject)
 }
 
-func appsSignIn(w http.ResponseWriter, r *http.Request, post bool) {
-	if post {
-		requestError(w, http.StatusUnauthorized)
-		return
-	}
-	http.Redirect(w, r, "/login", http.StatusSeeOther)
-}
-
 func (h *accessHandler) appSessionCurrent(w http.ResponseWriter, r *http.Request, session, subject string) bool {
 	current, err := h.store.Session(session)
 	if err != nil || current != subject {
-		appsSignIn(w, r, r.Method == http.MethodPost)
+		tenantActionSignIn(w, r, r.Method == http.MethodPost)
 		return false
 	}
 	if !h.enrolled(subject) {

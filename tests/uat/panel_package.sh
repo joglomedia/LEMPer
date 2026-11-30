@@ -50,7 +50,7 @@ worker_socket="/run/lemper-panel-workers/$fixture_user.sock"
 tenant_socket=/run/lemper-panel/tenant.sock
 admin_socket=/run/lemper-panel/admin.sock
 arch=$(dpkg --print-architecture)
-panel_version=0.9.0
+panel_version=0.10.0
 artifact="lemper-panel-v$panel_version-linux-$arch"
 curl_args=(--noproxy '*' --silent --show-error --max-time 10)
 
@@ -154,26 +154,28 @@ panel_absent() {
     local active units leftover state
     [[ ! -e "$binary" && ! -L "$binary" && ! -e /etc/lemper/installed/panel ]]
     for state in "$tenant_socket" "$admin_socket" "$worker_socket" "$second_worker_socket" \
-        "$tls_gateway_socket" "$tls_tenant_socket" "$accounts_gateway_socket" "$apps_gateway_socket"; do
+        "$tls_gateway_socket" "$tls_tenant_socket" "$accounts_gateway_socket" "$apps_gateway_socket" \
+        /run/lemper-panel-mail/tenant.sock; do
         [[ ! -e "$state" && ! -L "$state" ]]
     done
     units=$(systemctl list-unit-files --no-legend --no-pager \
         'lemper-panel@*' 'lemper-panel-worker@*' 'lemper-panel-gateway.*' 'lemper-panel-accounts.*' \
-        'lemper-panel-apps.*' 'lemper-panel-tenant-tls.*' 2>&1) ||
+        'lemper-panel-apps.*' 'lemper-panel-tenant-tls.*' 'lemper-panel-mail.*' 2>&1) ||
         [[ $? == 1 && -z "$units" ]]
     [[ -z "$units" ]]
     leftover=$(find /etc/systemd/system /run/systemd/system \
         \( -name 'lemper-panel@*' -o -name 'lemper-panel-worker@*' -o -name 'lemper-panel-gateway.*' \
-        -o -name 'lemper-panel-accounts.*' -o -name 'lemper-panel-apps.*' -o -name 'lemper-panel-tenant-tls.*' \) -print -quit)
+        -o -name 'lemper-panel-accounts.*' -o -name 'lemper-panel-apps.*' -o -name 'lemper-panel-tenant-tls.*' \
+        -o -name 'lemper-panel-mail.*' \) -print -quit)
     [[ -z "$leftover" ]]
     active=$(systemctl list-units --no-legend --no-pager --plain --state=active,activating \
         'lemper-panel@*' 'lemper-panel-worker@*' 'lemper-panel-gateway.*' 'lemper-panel-accounts.*' \
-        'lemper-panel-apps.*' 'lemper-panel-tenant-tls.*')
+        'lemper-panel-apps.*' 'lemper-panel-tenant-tls.*' 'lemper-panel-mail.*')
     [[ -z "$active" ]]
     nginx -T >"$work/nginx.conf" 2>&1
     if grep -F -e "$tenant_host" -e "$admin_host" -e "$tenant_socket" -e "$admin_socket" \
         -e "$tls_gateway_socket" -e "$tls_tenant_socket" -e "$accounts_gateway_socket" -e "$apps_gateway_socket" \
-        "$work/nginx.conf"; then
+        -e /run/lemper-panel-mail/tenant.sock "$work/nginx.conf"; then
         return 1
     fi
     site_survives
@@ -288,6 +290,8 @@ runtime_tools_absent() {
 . /source/tests/uat/panel_package_onboarding.bash
 # shellcheck source=tests/uat/panel_package_apps.bash
 . /source/tests/uat/panel_package_apps.bash
+# shellcheck source=tests/uat/panel_package_mail.bash
+. /source/tests/uat/panel_package_mail.bash
 
 check runtime-without-go-or-bun runtime_tools_absent
 check apt-update apt-get update -qq
@@ -317,6 +321,7 @@ check published-stack-health-and-ownership panel_admin_health
 check stale-stack-companion-denies-until-republish panel_admin_companion_recovery
 check operator-stack-origin-and-legacy-path-isolation panel_admin_isolation
 check second-hosting-account-and-file-grants panel_file_accounts
+check mail-tenant-route-with-managed-mail-absent panel_mail_absent
 check authenticated-site-dashboard-and-read-only-files panel_file_routes
 check worker-export-isolation panel_file_sandbox
 check apps-gateway-and-tenant-origin-boundaries panel_apps_boundaries
@@ -353,11 +358,18 @@ if [[ -b "$panel_write_quota_device" ]]; then
     check hosting-account-onboard-interrupt-and-resume panel_onboarding_resume
     check hosting-tenant-redemption-and-plan-limits panel_onboarding_tenant_and_plan
     check hosting-account-prepare-independent-mailbox panel_onboarding_mail_fixture
+    check mail-two-hosting-owners-and-independent-bindings panel_mail_fixtures
+    check mail-live-cross-domain-alias-reassignment panel_mail_alias_move
+    check mail-rotation-authority-csrf-and-origin panel_mail_authorization
+    check mail-password-rotation-and-real-imap-isolation panel_mail_rotate
+    check mail-disabled-revoked-and-recreated-mailbox panel_mail_withdrawal
+    check mail-job-history-responses-and-journal-secrecy panel_mail_audit
     check hosting-account-offboard-revokes-active-and-pending-access panel_onboarding_offboard
     check hosting-account-independent-site-and-mail-controls panel_onboarding_service_controls
     check hosting-account-invitation-secrecy-and-manager-revocation panel_onboarding_audit
 else
     printf 'SKIP hosting account lifecycle needs LEMPER_PANEL_UAT_QUOTA=1.\n'
+    printf 'SKIP managed mailbox acceptance needs the hosting mail fixture (LEMPER_PANEL_UAT_QUOTA=1).\n'
 fi
 check accounts-survive-role-service-restarts panel_account_restart
 check tenant-password-change-and-logout panel_tenant_password_and_logout

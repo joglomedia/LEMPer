@@ -217,6 +217,11 @@ and [native firewall recovery/UFW migration](FIREWALL.md).
 
 ## Web administration
 
+The optional hosting panel provides a separate tenant HTTPS origin. An enrolled
+customer can view their mailboxes and current aliases and rotate a mailbox password
+when the operator grants that action. [Install the panel](panel/PACKAGING.md) ·
+[Assign a mailbox](panel/MAILBOXES.md)
+
 `INSTALL_WEB_ADMIN` enables the optional `/lcp/` tools; minimal profiles skip
 them. The administration vhost uses HTTP Basic authentication with a dedicated
 administrator verifier at `/etc/nginx/lemper-admin.htpasswd`. Normal hosting

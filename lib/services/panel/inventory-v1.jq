@@ -54,14 +54,16 @@ def validate_inputs($en; $obs):
                        else true end)
                   and (if (.actions | index("app.runtime.switch")) != null then
                          .kind == "app" and (.actions | index("app.read")) != null else true end)))
-     and ($obs.resources | distinct_by(.id) and distinct_by([.kind, .key]))
+     and ($obs.resources | distinct_by(.id) and distinct_by([.kind, .key])
+          and all(.[]; (has("incarnation") | not) or
+              (.kind == "mailbox" and (.incarnation | type == "string" and test("\\A[0-9a-f]{32}\\z")))))
      and ($obs.aliases | distinct_by(.address) and all(.[]; (.address | address) and (.target | address)))
   then . else error("invalid or ambiguous inventory inputs") end;
 
 def permitted($kind):
   {stack:["health.read"], site:["site.read","files.list","files.download","files.write"],
    app:["app.read","app.runtime.switch","files.list","files.download"], directory:["files.list","files.download"],
-   mailbox:["mailbox.read"], zone:["zone.read"]}[$kind];
+   mailbox:["mailbox.read","mailbox.password.rotate"], zone:["zone.read"]}[$kind];
 
 def workspace_inode:
   type == "string" and test("\\A[1-9][0-9]{0,19}\\z")
@@ -106,7 +108,13 @@ def grants($en; $obs; $a):
    | (if ($r.runtimes // [] | length) == 0 then . - ["app.runtime.switch"] else . end) as $actions
    | select($actions | length > 0)
    | {id:$r.id, kind:$r.kind, name:$r.key, generation:$r.generation, actions:$actions}
-     + (if $r.kind == "mailbox" then {aliases:[$obs.aliases[] | select(.target == $r.key) | .address] | sort} else {} end)]
+     + (if $r.kind == "mailbox" then
+          {aliases:[$obs.aliases[] | select(.target == $r.key) | .address] | sort}
+          + (if $current[$r.id].incarnation != null then {incarnation:$current[$r.id].incarnation} else {} end)
+        else {} end)
+     | if (.actions | index("mailbox.password.rotate")) != null and
+          ((.actions | index("mailbox.read")) == null or (.incarnation | type != "string"))
+       then error("incomplete mailbox rotation grant") else . end]
   | sort_by(.id);
 
 def snapshot($en; $obs; $subject):

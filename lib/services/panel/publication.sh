@@ -32,6 +32,8 @@ function lemper_panel_publication_installed() {
     templates+=(lemper-panel-apps.socket lemper-panel-apps.service)
     names+=(lemper-panel-tenant-tls.socket)
     templates+=(lemper-panel-tenant-tls.socket)
+    names+=(lemper-panel-mail.socket lemper-panel-mail.service)
+    templates+=(lemper-panel-mail.socket lemper-panel-mail.service)
     local -A destination=(
         [lemper-panel]="$tree/usr/local/lib/lemper-panel/lemper-panel"
         [lemper-panel-tenant.conf]="$tree/etc/nginx/conf.d/lemper-panel-tenant.conf"
@@ -444,6 +446,8 @@ function lemper_panel_publication_bindings() {
                                else true end))))
         | {identities: [.identities[] | {subject, login, uid}],
            resources: [.resources[] | if .kind == "site" or .kind == "app" then {id, kind, key, owner, root}
+                                      elif .kind == "mailbox" and (.incarnation | type == "string" and test("\\A[0-9a-f]{32}\\z"))
+                                      then {id, kind, key, owner, incarnation}
                                       elif .kind == "stack" and .key == "localhost" then {id, kind, key, owner}
                                       else empty end]}
     ' "$1"
@@ -497,8 +501,13 @@ function lemper_panel_publication_observe() {
         INDEX($live[]; .subject) as $current
         | .resources[] | select(.kind == "stack" and $current[.owner])
     ' "$stage/bindings" >> "$stage/resources" || return 1
-    jq -n --slurpfile identities "$stage/identities" --slurpfile resources "$stage/resources" \
-        '{version:1, identities:$identities, resources:$resources, aliases:[]}' > "$stage/observations"
+    lemper_load_module services/panel/mail-authority || return 1
+    if ! lemper_panel_mail_observation "$tree" "$stage/bindings" > "$stage/mail"; then
+        printf '%s\n' '{"resources":[],"aliases":[]}' > "$stage/mail" || return 1
+    fi
+    jq -n --slurpfile identities "$stage/identities" --slurpfile resources "$stage/resources" --slurpfile mail "$stage/mail" \
+        '{version:1, identities:$identities, resources:($resources + $mail[0].resources), aliases:$mail[0].aliases}' \
+        > "$stage/observations"
 }
 
 function lemper_panel_publication_gid() {
@@ -607,6 +616,7 @@ function lemper_panel_publication_build() {
                               if $checked[.id] then .
                               else .actions -= ["files.list", "files.download", "files.write"] end
                             elif .kind == "app" then .actions -= ["files.list", "files.download"]
+                            elif .kind == "mailbox" then .
                             elif .kind == "stack" and .key == "localhost" then .
                             else empty end)
     ' "$enrollment" > "$stage/enrollments" &&

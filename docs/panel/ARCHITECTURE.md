@@ -15,6 +15,14 @@ runtime switch. The gateway authenticates the tenant service by Unix peer UID. I
 adapter joins published and live authority, serializes changes with the CLI and publisher, and
 journals the selected mount's route and metadata in root-only storage.
 [Web app authorization and recovery](WEB_APPS.md)
+
+For mail, the tenant service connects to `/run/lemper-panel-mail/tenant.sock`.
+Both peers check Unix credentials. The fixed root adapter serializes against the core
+mail CLI and the inventory publisher. It rechecks the subject, mailbox incarnation
+and permitted actions, then reads aliases or rotates the credential in the core mail
+generation. The account's IMAP password travels through the adapter's stdin.
+[Mailbox authority and recovery](MAILBOXES.md)
+
 [Pilot installation](PACKAGING.md) · [Account access and recovery](ACCOUNT_ACCESS.md)
 
 ## Repository and technology decisions

@@ -77,7 +77,12 @@ registered vhost agrees with the marked PHP runtime and pool owner. The publishe
 usage and hard limits only for a verified active quota assignment whose filesystem, UID and live
 limits still agree. Otherwise the UI shows “Unavailable”. Operator quota is `inapplicable`.
 The installed collector also publishes independently bound Laravel mounts and the local stack
-overview. Directory, mailbox and zone collection remain roadmap work. The root-only
+overview. For managed mail it intersects enabled accounts with the root-owned
+`mailbox-ids` table and the `incarnation` recorded in each mailbox binding. The
+tenant mailbox view rereads alias targets from the selected core generation.
+[Mailbox enrollment and revocation](MAILBOXES.md)
+
+Directory and zone collection remain roadmap work. The root-only
 `current/apps/<subject>.json` companion carries the approved app policy. The app gateway checks
 it against the published grant, current private inputs and live host state on each request.
 [App enrollment and runtime policy](WEB_APPS.md)
@@ -182,7 +187,7 @@ are labels. The consumer resolves by ID.
 | site | `site.read`, `files.list`, `files.download`, `files.write` |
 | app | `app.read`, `app.runtime.switch`, `files.list`, `files.download` |
 | directory | `files.list`, `files.download` |
-| mailbox | `mailbox.read` |
+| mailbox | `mailbox.read`, `mailbox.password.rotate` (requires read and a bound 32-hex-digit incarnation) |
 | zone | `zone.read` |
 
 A request succeeds only when its authenticated subject, origin role, resource ID, requested action

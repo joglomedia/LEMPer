@@ -1,10 +1,7 @@
 package appjobs
 
 import (
-	"bytes"
 	"context"
-	"encoding/json/v2"
-	"io"
 	"net/http"
 	"time"
 
@@ -54,22 +51,9 @@ func (c *client) Switch(ctx context.Context, input Submission) (Result, error) {
 }
 
 func (c *client) call(ctx context.Context, route string, input, output any) error {
-	body, err := json.Marshal(input)
-	if err != nil || len(body) > MaxRequest {
-		return ErrUnavailable
-	}
-	r, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://gateway"+route, bytes.NewReader(body))
-	if err != nil {
-		return ErrUnavailable
-	}
-	r.Header.Set("Content-Type", "application/json")
-	res, err := c.http.Do(r)
-	if err != nil {
-		return ErrUnavailable
-	}
-	defer res.Body.Close()
-	switch res.StatusCode {
+	switch gateway.PostJSON(ctx, c.http, route, input, output, MaxRequest, MaxResponse) {
 	case http.StatusOK:
+		return nil
 	case http.StatusForbidden:
 		return ErrDenied
 	case http.StatusConflict:
@@ -79,13 +63,4 @@ func (c *client) call(ctx context.Context, route string, input, output any) erro
 	default:
 		return ErrUnavailable
 	}
-	types := res.Header.Values("Content-Type")
-	if len(types) != 1 || types[0] != "application/json" || len(res.Header.Values("Content-Encoding")) != 0 {
-		return ErrUnavailable
-	}
-	data, err := io.ReadAll(io.LimitReader(res.Body, MaxResponse+1))
-	if err != nil || len(data) > MaxResponse || json.Unmarshal(data, output, json.RejectUnknownMembers(true)) != nil {
-		return ErrUnavailable
-	}
-	return nil
 }

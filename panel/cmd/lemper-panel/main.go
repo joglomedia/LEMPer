@@ -14,12 +14,14 @@ import (
 	"github.com/joglomedia/LEMPer/panel/internal/appgateway"
 	"github.com/joglomedia/LEMPer/panel/internal/appjobs"
 	"github.com/joglomedia/LEMPer/panel/internal/fileworker"
+	"github.com/joglomedia/LEMPer/panel/internal/mailgateway"
+	"github.com/joglomedia/LEMPer/panel/internal/mailjobs"
 	"github.com/joglomedia/LEMPer/panel/internal/server"
 	"github.com/joglomedia/LEMPer/panel/internal/tlsgateway"
 	"github.com/joglomedia/LEMPer/panel/internal/tlsjobs"
 )
 
-const version = "lemper-panel 0.9.0 inventory-v1"
+const version = "lemper-panel 0.10.0 inventory-v1"
 
 func main() {
 	if err := run(os.Args[1:], os.Stdout); err != nil {
@@ -57,6 +59,12 @@ func run(args []string, stdout io.Writer) error {
 		}
 		defer listener.Close()
 		return appgateway.Serve(listener)
+	case len(args) == 1 && args[0] == "mail-gateway":
+		listener, err := activation.Listener()
+		if err != nil {
+			return err
+		}
+		return mailgateway.Serve(listener)
 	case len(args) == 3 && args[0] == "probe-fpm-peer":
 		return runFPMProbe(args[1], args[2])
 	case len(args) == 1 && args[0] == "worker":
@@ -69,7 +77,7 @@ func run(args []string, stdout io.Writer) error {
 		(args[1] == "issue" || args[1] == "recover" || args[1] == "disable" || (args[1] == "check-unused" && args[2] == "tenant")):
 		return manageAccess(args[1], server.Role(args[2]), args[3])
 	default:
-		return errors.New("usage: lemper-panel {serve tenant|serve admin|worker|gateway|accounts-gateway|apps-gateway|version|access {issue|recover|disable} {admin|tenant} SUBJECT}")
+		return errors.New("usage: lemper-panel {serve tenant|serve admin|worker|gateway|accounts-gateway|apps-gateway|mail-gateway|version|access {issue|recover|disable} {admin|tenant} SUBJECT}")
 	}
 
 	listener, err := activation.Listener()
@@ -89,7 +97,7 @@ func run(args []string, stdout io.Writer) error {
 		defer store.Close()
 		check := func(subject string) bool { return enrolled(role, subject) }
 		if role == server.Tenant {
-			handler, err = server.NewHostingTLSHandler(store, check, hostingBackend{}, appsBackend{gateway: appjobs.NewClient()}, tlsjobs.NewTenantClient())
+			handler, err = server.NewHostingMailHandler(store, check, hostingBackend{}, appsBackend{gateway: appjobs.NewClient()}, tlsjobs.NewTenantClient(), mailjobs.NewClient())
 		} else {
 			handler, err = server.NewAdminAccountsHandler(store, check, currentAdmin, tlsjobs.NewClient(), accountjobs.NewClient())
 		}

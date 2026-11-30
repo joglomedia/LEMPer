@@ -45,7 +45,7 @@ function lemper_mail_ready() {
 function lemper_mail_stage() {
     local root stage file
     root=$(lemper_mail_root)
-    stage=$(mktemp -d "$root/generations/.stage.XXXXXXXX") || return 1
+    stage=$(mktemp -d "$root/generations/.mail-v1.XXXXXXXX") || return 1
     for file in domains accounts aliases; do
         if [[ -f "$root/current/$file" ]]; then
             cp -p "$root/current/$file" "$stage/$file" || return 1
@@ -69,9 +69,36 @@ function lemper_mail_key() {
     chmod 0600 "$directory/lemper.private" || return 1
     chmod 0644 "$directory/lemper.txt" || return 1
 }
+
+# Every account, including a disabled one, has one unique, credential-independent ID.
+function lemper_mail_ids_valid() {
+    local ids="$1" accounts="$2"
+    [[ -f "$ids" && ! -L "$ids" && "$(stat -c '%u:%a:%h' -- "$ids")" == 0:600:1 ]] &&
+        LC_ALL=C awk -F '\t' '
+            FILENAME == ARGV[1] {
+                if (NF != 2 || $1 !~ /^[a-z0-9._+-]+@[a-z0-9.-]+$/ || length($2) != 32 ||
+                    $2 !~ /^[0-9a-f]+$/ || ($1 in ids) || used[$2]++) exit 1
+                ids[$1] = $2
+                next
+            }
+            { if (!($1 in ids)) exit 1; delete ids[$1] }
+            END { if (length(ids)) exit 1 }
+        ' "$ids" "$accounts"
+}
+
 function lemper_mail_render() {
-    local stage="$1" root domain address hash enabled target owner
+    local stage="$1" root domain address hash enabled target owner incarnation previous
+    local -A ids=()
     root=$(lemper_mail_root)
+    previous=$(readlink -- "$root/current") || previous=""
+    if [[ -e "$root/current/mailbox-ids" || -L "$root/current/mailbox-ids" ]]; then
+        lemper_mail_ids_valid "$root/current/mailbox-ids" "$root/current/accounts" || return 1
+        while IFS=$'\t' read -r address incarnation; do ids[$address]="$incarnation"; done < "$root/current/mailbox-ids"
+    elif [[ "${previous##*/}" == .mail-v1.* ]]; then
+        # Only pre-ID generations can migrate. A damaged current sidecar needs recovery.
+        return 1
+    fi
+    install -m 0600 /dev/null "$stage/mailbox-ids" || return 1
     install -m 0600 /dev/null "$stage/passwd" || return 1
     : > "$stage/mailboxes"
     : > "$stage/sender_login"
@@ -83,12 +110,16 @@ function lemper_mail_render() {
         lemper_mail_address_valid "$address" && lemper_mail_exists "$stage/domains" "${address#*@}" || return 1
         [[ "$hash" == "{SHA512-CRYPT}\$6\$"* && "$hash" != *:* && "$hash" != *[[:space:]]* ]] || return 1
         [[ "$enabled" == enabled || "$enabled" == disabled ]] || return 1
+        incarnation="${ids[$address]:-}"
+        if [[ -z "$incarnation" ]]; then incarnation=$(openssl rand -hex 16) || return 1; fi
+        printf '%s\t%s\n' "$address" "$incarnation" >> "$stage/mailbox-ids" || return 1
         printf '%s\t%s/%s/Maildir/\n' "$address" "${address#*@}" "${address%@*}" >> "$stage/mailboxes"
         if [[ "$enabled" == enabled ]]; then
             printf '%s:%s\n' "$address" "$hash" >> "$stage/passwd"
             printf '%s\t%s\n' "$address" "$address" >> "$stage/sender_login"
         fi
     done < "$stage/accounts"
+    lemper_mail_ids_valid "$stage/mailbox-ids" "$stage/accounts" || return 1
     while IFS=$'\t' read -r address target; do
         [[ -n "$address" ]] || continue
         lemper_mail_address_valid "$address" && lemper_mail_address_valid "$target" || return 1

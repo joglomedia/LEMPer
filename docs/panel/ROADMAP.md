@@ -100,7 +100,11 @@ Hosting users can review granted sites and switch an approved Laravel mount to a
 pool for their UID. The gateway verifies the served mount and can restore its previous runtime.
 [Web app enrollment and recovery](WEB_APPS.md)
 
-The next hosting task covers a mailbox and its assigned aliases. Other open work includes
+The tenant mail view follows current alias routing and supports password rotation for an
+explicitly bound mailbox. The next hosting task covers DNS ownership and provider mode.
+[Mailbox enrollment](MAILBOXES.md)
+
+Other open work includes
 application deployment, database and backup status,
 and DNS planning for external providers. The planned Knot record editor must preserve the
 complete zone and reject stale edits.
