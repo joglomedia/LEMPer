@@ -23,7 +23,7 @@ import (
 	"github.com/joglomedia/LEMPer/panel/internal/tlsjobs"
 )
 
-const version = "lemper-panel 0.11.0 inventory-v1"
+const version = "lemper-panel 0.12.0 inventory-v1"
 
 func main() {
 	if err := run(os.Args[1:], os.Stdout); err != nil {
@@ -67,10 +67,13 @@ func run(args []string, stdout io.Writer) error {
 			return err
 		}
 		return mailgateway.Serve(listener)
-	case len(args) == 1 && args[0] == "dns-gateway":
+	case len(args) == 1 && (args[0] == "dns-gateway" || args[0] == "dns-edit-gateway"):
 		listener, err := activation.Listener()
 		if err != nil {
 			return err
+		}
+		if args[0] == "dns-edit-gateway" {
+			return dnsgateway.ServeEdit(listener)
 		}
 		return dnsgateway.Serve(listener)
 	case len(args) == 3 && args[0] == "probe-fpm-peer":
@@ -85,7 +88,7 @@ func run(args []string, stdout io.Writer) error {
 		(args[1] == "issue" || args[1] == "recover" || args[1] == "disable" || (args[1] == "check-unused" && args[2] == "tenant")):
 		return manageAccess(args[1], server.Role(args[2]), args[3])
 	default:
-		return errors.New("usage: lemper-panel {serve tenant|serve admin|worker|gateway|accounts-gateway|apps-gateway|mail-gateway|dns-gateway|version|access {issue|recover|disable} {admin|tenant} SUBJECT}")
+		return errors.New("usage: lemper-panel {serve tenant|serve admin|worker|gateway|accounts-gateway|apps-gateway|mail-gateway|dns-gateway|dns-edit-gateway|version|access {issue|recover|disable} {admin|tenant} SUBJECT}")
 	}
 
 	listener, err := activation.Listener()
@@ -105,7 +108,7 @@ func run(args []string, stdout io.Writer) error {
 		defer store.Close()
 		check := func(subject string) bool { return enrolled(role, subject) }
 		if role == server.Tenant {
-			handler, err = server.NewHostingDNSHandler(store, check, hostingBackend{}, appsBackend{gateway: appjobs.NewClient()}, tlsjobs.NewTenantClient(), mailjobs.NewClient(), dnsjobs.NewClient())
+			handler, err = server.NewHostingDNSEditHandler(store, check, hostingBackend{}, appsBackend{gateway: appjobs.NewClient()}, tlsjobs.NewTenantClient(), mailjobs.NewClient(), dnsjobs.NewClient(), dnsjobs.NewEditClient())
 		} else {
 			handler, err = server.NewAdminAccountsHandler(store, check, currentAdmin, tlsjobs.NewClient(), accountjobs.NewClient())
 		}

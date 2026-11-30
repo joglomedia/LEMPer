@@ -81,10 +81,18 @@ func NewHostingMailHandler(store *auth.Store, enrolled func(string) bool, hostin
 
 // NewHostingDNSHandler adds enrolled zones and read-only authoritative checks.
 func NewHostingDNSHandler(store *auth.Store, enrolled func(string) bool, hosting Hosting, apps appjobs.Backend, tls tlsjobs.Backend, mail mailjobs.Backend, dns dnsjobs.Backend) (http.Handler, error) {
+	return NewHostingDNSEditHandler(store, enrolled, hosting, apps, tls, mail, dns, nil)
+}
+
+// NewHostingDNSEditHandler admits reviewed edits through the dedicated tenant gateway.
+func NewHostingDNSEditHandler(store *auth.Store, enrolled func(string) bool, hosting Hosting, apps appjobs.Backend, tls tlsjobs.Backend, mail mailjobs.Backend, dns dnsjobs.Backend, editor dnsjobs.EditBackend) (http.Handler, error) {
 	if hosting == nil {
 		return nil, errors.New("hosting dashboard requires a backend")
 	}
-	return newAccessHandler(Tenant, store, enrolled, accessBackends{hosting: hosting, apps: apps, tls: tls, mail: mail, dns: dns})
+	if editor != nil && dns == nil {
+		return nil, errors.New("DNS editing requires a catalog")
+	}
+	return newAccessHandler(Tenant, store, enrolled, accessBackends{hosting: hosting, apps: apps, tls: tls, mail: mail, dns: dns, dnsEditor: editor})
 }
 
 const (

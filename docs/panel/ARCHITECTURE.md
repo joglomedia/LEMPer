@@ -196,11 +196,15 @@ lock. For external DNS, it releases the lock, checks the approved nameserver IPs
 as an unprivileged user, then rechecks authority before returning the result.
 The web process retains its private network namespace. [DNS enrollment and checks](DNS_ACCESS.md)
 
-The planned Knot record editor will require a separate edit grant. The browser will submit
-record values and the reviewed revision. The adapter will merge the edit into a private copy of
-the complete zone, advance the SOA serial and use the core validate, plan and apply operations
-with the reviewed base digest. The provider manages Knot setup, transfer keys, zone enrollment
-and recovery. [Core DNS workflow](../DNS.md)
+The tenant submits record changes through a separate socket at
+`/run/lemper-panel-dns-edit/tenant.sock`. Preview and apply each verify the live
+`zone.edit` grant, the zone incarnation and the committed base revision. The adapter
+merges the change into a private copy of the complete zone, advances the SOA serial
+and validates the result with BIND and Knot. Confirmation binds the reviewed
+candidate digest to the session. Under the core operation lock, the adapter rebuilds
+that candidate, records the attempt and calls the existing Knot publication routine.
+Secondary checks use the configured remote addresses. The provider manages Knot setup,
+transfer keys, zone enrollment and recovery. [Core DNS workflow](../DNS.md)
 
 ## Release, upgrade and recovery
 

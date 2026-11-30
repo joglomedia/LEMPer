@@ -57,7 +57,7 @@ a { color: var(--green); text-underline-offset: 0.18em; }
 }
 .card form { display: grid; margin-top: 20px; }
 label { font-weight: 600; }
-input:not([type="hidden"]):not([type="checkbox"]), .accounts select, .apps select {
+input:not([type="hidden"]):not([type="checkbox"]), .accounts select, .apps select, .dns select, .dns textarea {
     width: 100%;
     min-height: 44px;
     margin: 4px 0 16px;
@@ -84,6 +84,9 @@ button:hover { background: var(--ink); color: white; }
 button.secondary { background: white; color: var(--green); }
 button.secondary:hover { background: var(--paper); color: var(--ink); }
 .card .sign-out { border-top: 1px solid var(--line); padding-top: 16px; }
+.dns .dns-value { white-space: pre-wrap; }
+.dns form small { margin-bottom: 16px; }
+.dns textarea { resize: vertical; }
 .error { color: var(--error); }
 strong { overflow-wrap: anywhere; }
 

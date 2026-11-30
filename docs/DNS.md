@@ -132,6 +132,11 @@ TTLs over UDP and TCP. Reapplying identical
 content is safe. Secondary convergence is asynchronous. Complete the explicit secondary check
 before switching a customer's delegation.
 
+To let a hosting customer manage selected record types in this zone, publish
+the complete initial revision first, then enroll the domain for that customer
+and grant `zone.read` and `zone.edit` in the panel. Panel and CLI changes share
+the same revision history and publication lock. [Delegate Knot record editing](panel/DNS_ACCESS.md#grant-record-set-editing-for-local-knot)
+
 ## Recovery, retirement and scope
 
 - Run `lemperctl dns zone resume DOMAIN` after an interrupted publish to retry its retained

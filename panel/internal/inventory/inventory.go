@@ -103,7 +103,7 @@ var allowed = map[string][]string{
 	"app":       {"app.read", "app.runtime.switch", "files.list", "files.download"},
 	"directory": {"files.list", "files.download"},
 	"mailbox":   {"mailbox.read", "mailbox.password.rotate"},
-	"zone":      {"zone.read"},
+	"zone":      {"zone.read", "zone.edit"},
 }
 
 func unique(items []string) bool {
@@ -152,6 +152,9 @@ func (g *Grant) decode(data json.RawMessage) error {
 	}
 	if slices.Contains(g.Actions, "mailbox.password.rotate") && (!slices.Contains(g.Actions, "mailbox.read") || g.Incarnation == "") {
 		return errors.New("incomplete mailbox management grant")
+	}
+	if slices.Contains(g.Actions, "zone.edit") && (!slices.Contains(g.Actions, "zone.read") || g.Incarnation == "") {
+		return errors.New("incomplete zone edit grant")
 	}
 	if g.Kind == "mailbox" && !email.MatchString(g.Name) {
 		return errors.New("invalid mailbox name")

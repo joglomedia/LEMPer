@@ -59,7 +59,7 @@ function lemper_panel_version() (
 
 function lemper_panel_verify_release() {
     local candidate="$1" release="$2" public_key="$3"
-    local version=0.11.0 arch machine asset file digest header modulus
+    local version=0.12.0 arch machine asset file digest header modulus
     case "$(uname -m)" in
         x86_64) arch=amd64; machine='3e 00' ;;
         aarch64) arch=arm64; machine='b7 00' ;;
@@ -120,7 +120,7 @@ function lemper_panel_check_state_directories() {
 function lemper_panel_units() {
     local unit fragment drop paths data state
     local patterns=('lemper-panel@*' 'lemper-panel-worker@*' 'lemper-panel-gateway.*' 'lemper-panel-accounts.*'
-        'lemper-panel-apps.*' 'lemper-panel-tenant-tls.*' 'lemper-panel-mail.*' 'lemper-panel-dns.*')
+        'lemper-panel-apps.*' 'lemper-panel-tenant-tls.*' 'lemper-panel-mail.*' 'lemper-panel-dns.*' 'lemper-panel-dns-edit.*')
     # A successful search with no matching unit files returns status 1.
     data=$(systemctl list-unit-files --no-legend --no-pager "${patterns[@]}" 2>&1) ||
         [[ $? == 1 && -z "$data" ]] || return 1
@@ -138,7 +138,8 @@ function lemper_panel_units() {
             lemper-panel-gateway.socket | lemper-panel-gateway.service | \
             lemper-panel-accounts.socket | lemper-panel-accounts.service | \
             lemper-panel-apps.socket | lemper-panel-apps.service | lemper-panel-tenant-tls.socket | \
-            lemper-panel-mail.socket | lemper-panel-mail.service | lemper-panel-dns.socket | lemper-panel-dns.service)
+            lemper-panel-mail.socket | lemper-panel-mail.service | lemper-panel-dns.socket | lemper-panel-dns.service | \
+            lemper-panel-dns-edit.socket | lemper-panel-dns-edit.service)
                 [[ -v "unit_set[$unit]" ]] || return 1 ;;
             lemper-panel-worker@?*.socket | lemper-panel-worker@?*.service)
                 unit_set["${unit%.*}.socket"]=1
@@ -298,7 +299,8 @@ function lemper_panel_lifecycle() (
     local installation=/var/lib/lemper-panel-installation installation_present=false
     local committed=false units_changed=false units_reloaded=false reload_attempted=false accounts_changed=false
     local web_sockets=(lemper-panel@tenant.socket lemper-panel@admin.socket)
-    local gateways=(lemper-panel-gateway lemper-panel-accounts lemper-panel-apps lemper-panel-tenant-tls lemper-panel-mail lemper-panel-dns)
+    local gateways=(lemper-panel-gateway lemper-panel-accounts lemper-panel-apps lemper-panel-tenant-tls
+        lemper-panel-mail lemper-panel-dns lemper-panel-dns-edit)
     local gateway previous_units=() unit_files=()
     local -a template_options=()
     local templates=(
@@ -366,7 +368,7 @@ function lemper_panel_lifecycle() (
     for gateway in "${gateways[@]}"; do
         file="/run/$gateway/admin.sock"
         case "$gateway" in
-            lemper-panel-apps|lemper-panel-mail|lemper-panel-dns) file="/run/$gateway/tenant.sock" ;;
+            lemper-panel-apps|lemper-panel-mail|lemper-panel-dns|lemper-panel-dns-edit) file="/run/$gateway/tenant.sock" ;;
         esac
         if [[ "$gateway" == lemper-panel-tenant-tls ]]; then file=/run/lemper-panel-gateway/tenant.sock; fi
         lemper_directory_trusted "${file%/*}" || { error "Unsafe gateway socket directory."; return 1; }
@@ -377,7 +379,8 @@ function lemper_panel_lifecycle() (
             return 1
         fi
     done
-    for file in /var/lib/lemper-panel-jobs /var/lib/lemper-panel-accounts /var/lib/lemper-panel-apps /var/lib/lemper-panel-mail; do
+    for file in /var/lib/lemper-panel-jobs /var/lib/lemper-panel-accounts /var/lib/lemper-panel-apps \
+        /var/lib/lemper-panel-mail /var/lib/lemper-panel-dns-edit; do
         [[ -e "$file" || -L "$file" ]] || continue
         if ! lemper_directory_trusted "$file" || [[ "$(stat -c '%u:%g:%a' -- "$file")" != 0:0:700 ]]; then
             error "Unsafe panel audit directory."
@@ -483,7 +486,7 @@ function lemper_panel_lifecycle() (
             pattern="${host,,}"
             template_options=()
             if [[ "$role" == admin ]]; then
-                template_options=(-e '/# BEGIN tenant file forms/,/# END tenant file forms/d')
+                template_options=(-e '/# BEGIN tenant .*forms/,/# END tenant .*forms/d')
             fi
             sed "${template_options[@]}" -e "s|@HOST@|${host,,}|g" -e "s|@CERT_HOST@|$host|g" -e "s|@ROLE@|$role|g" \
                 -e "s|@HOST_PATTERN@|${pattern//./[.]}|g" "$source/etc/nginx/panel.conf.dist" \

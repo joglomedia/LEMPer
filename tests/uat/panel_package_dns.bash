@@ -82,15 +82,25 @@ panel_dns_descriptor() {
     if runuser -u lemper-panel-tenant -- test -r "$file"; then return 1; fi
 }
 
-panel_dns_grant() {
-    local domain="$1" id="$2" generation="$3"
+panel_dns_grant() (
+    local domain="$1" id="$2" generation="$3" actions fd inventory_fd
+    case "${4:-read}" in
+        read) actions='["zone.read"]' ;;
+        edit) actions='["zone.read","zone.edit"]' ;;
+        *) return 1 ;;
+    esac
+    exec {fd}>>/run/lemper/operation.lock
+    flock -w 10 "$fd"
+    exec {inventory_fd}<"${panel_publication%/current}"
+    flock -w 10 "$inventory_fd"
     jq --arg key "$domain" --arg id "$id" --arg owner "$tenant_subject" --argjson generation "$generation" \
+        --argjson actions "$actions" \
         --arg incarnation "$(jq -er .incarnation "$dns_descriptors/$domain.json")" '
         .resources |= (map(select(.id != $id)) +
-            [{$id,kind:"zone",$key,$owner,$generation,$incarnation,actions:["zone.read"]}])
+            [{$id,kind:"zone",$key,$owner,$generation,$incarnation,$actions}])
     ' "$dns_grants" >"$dns_grants.next"
     mv -T -- "$dns_grants.next" "$dns_grants"
-}
+)
 
 panel_dns_enrollment() {
     local field

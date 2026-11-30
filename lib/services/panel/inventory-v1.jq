@@ -66,7 +66,7 @@ def validate_inputs($en; $obs):
 def permitted($kind):
   {stack:["health.read"], site:["site.read","files.list","files.download","files.write"],
    app:["app.read","app.runtime.switch","files.list","files.download"], directory:["files.list","files.download"],
-   mailbox:["mailbox.read","mailbox.password.rotate"], zone:["zone.read"]}[$kind];
+   mailbox:["mailbox.read","mailbox.password.rotate"], zone:["zone.read","zone.edit"]}[$kind];
 
 def workspace_inode:
   type == "string" and test("\\A[1-9][0-9]{0,19}\\z")
@@ -113,7 +113,11 @@ def grants($en; $obs; $a):
       then $r.actions - ["files.list","files.download","files.write"]
       elif ($r.actions | index("files.write")) != null and (writable_site($r.actions; $obs; $r.id) | not)
       then $r.actions - ["files.write"] else $r.actions end)
-   | (if ($r.runtimes // [] | length) == 0 then . - ["app.runtime.switch"] else . end) as $actions
+   | (if ($r.runtimes // [] | length) == 0 then . - ["app.runtime.switch"] else . end)
+   | (if index("zone.edit") != null then
+        if index("zone.read") == null or ($r.incarnation | pin | not) then error("incomplete zone edit grant")
+        elif $current[$r.id].provider != "knot" then . - ["zone.edit"] else . end
+      else . end) as $actions
    | select($actions | length > 0)
    | {id:$r.id, kind:$r.kind, name:$r.key, generation:$r.generation, actions:$actions}
      + (if $r.kind == "mailbox" then

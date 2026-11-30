@@ -194,7 +194,7 @@ are labels. The consumer resolves by ID.
 | app | `app.read`, `app.runtime.switch`, `files.list`, `files.download` |
 | directory | `files.list`, `files.download` |
 | mailbox | `mailbox.read`, `mailbox.password.rotate` (requires read and a bound 32-hex-digit incarnation) |
-| zone | `zone.read` (installed access requires a bound 32-hex-digit incarnation) |
+| zone | `zone.read` requires a bound 32-hex-digit incarnation for installed access. `zone.edit` additionally requires `zone.read`, an active local Knot enrollment and matching published and current edit grants. |
 
 A request succeeds only when its authenticated subject, origin role, resource ID, requested action
 and expected generation match the current snapshot. Parentage, equal UIDs and matching domain names

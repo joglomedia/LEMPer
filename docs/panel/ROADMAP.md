@@ -109,9 +109,12 @@ zone to a hosting account. Customers with an external provider can check suggest
 and optional MX records on the approved authoritative servers. Local Knot customers can
 see their committed and pending revisions. [DNS enrollment and customer checks](DNS_ACCESS.md)
 
-Task 13 adds a preview for permitted Knot record-set changes. The editor must preserve the
-complete zone and reject stale edits. Application deployment, database status and backup
-status also remain open.
+The 0.12.0 pilot lets a customer with both `zone.read` and `zone.edit` preview and
+publish a change to one Knot record set. The preview shows the complete old and new
+sets and proposed SOA serial. A change to the base revision requires a fresh review.
+The result shows primary publication and secondary confirmation separately.
+Task 14 adds the assigned database and last verified backup to the tenant view.
+[Knot editing and recovery](DNS_ACCESS.md#grant-record-set-editing-for-local-knot) ·
 [P1 dependencies](TASKS.md#p1--hosting-self-service-and-day-to-day-administration)
 
 **Exit criteria.** Fixtures cover an installed and absent service, a reassigned backup resource and

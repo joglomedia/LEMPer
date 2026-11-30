@@ -79,7 +79,8 @@ install_panel_fixture() {
         etc/systemd/system/lemper-panel-apps.socket etc/systemd/system/lemper-panel-apps.service \
         etc/systemd/system/lemper-panel-tenant-tls.socket \
         etc/systemd/system/lemper-panel-mail.socket etc/systemd/system/lemper-panel-mail.service \
-        etc/systemd/system/lemper-panel-dns.socket etc/systemd/system/lemper-panel-dns.service; do
+        etc/systemd/system/lemper-panel-dns.socket etc/systemd/system/lemper-panel-dns.service \
+        etc/systemd/system/lemper-panel-dns-edit.socket etc/systemd/system/lemper-panel-dns-edit.service; do
         mkdir -p "$tree/${file%/*}"
         printf 'Fixture for %s\n' "$file" > "$tree/$file"
         chmod 0644 "$tree/$file"
@@ -876,6 +877,17 @@ systemctl() {
     jq -e --arg pin "$pin" '.grants == [{id:"zone-a",kind:"zone",name:"alice.example",generation:2,
                                           actions:["zone.read"],incarnation:$pin}]' "$snapshot"
     jq -e 'all(.grants[]; .kind != "zone")' "$current/tenant/person-alice.json"
+    edit_json "$enrollment" '(.resources[] | select(.kind == "zone")).actions += ["zone.edit"]'
+    lemper_panel_publish_inventory "$tree"
+    jq -e '.grants[0].actions == ["zone.read"]' "$snapshot"
+    local zone="$tree/etc/knot/lemper/zones/alice.example"
+    mkdir -p "$zone"
+    touch "$tree/etc/knot/lemper/enabled"
+    echo dnsalice >"$zone/owner"
+    printf '3%.0s' {1..32} >"$zone/incarnation"
+    edit_json "$dir/alice.example.json" '.provider="knot" | .ipv4="" | .servers=[] | .knot_incarnation=("3"*32)'
+    lemper_panel_publish_inventory "$tree"
+    jq -e --arg pin "$pin" '.grants[0] | .incarnation==$pin and .actions==["zone.read","zone.edit"]' "$snapshot"
     edit_json "$dir/alice.example.json" '.incarnation = ("2" * 32)'
     lemper_panel_publish_inventory "$tree"
     jq -e '.grants == []' "$snapshot"

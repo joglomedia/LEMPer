@@ -18,6 +18,9 @@ func TestDNSWireContract(t *testing.T) {
 		{strings.Replace(row, `"mail_host":"",`, "", 1), false},
 		{strings.Replace(row, `"pending":""`, `"pending":null`, 1), false},
 		{strings.Replace(row, `"external"`, `"knot"`, 1), false},
+		{strings.Replace(row, `"pending":""`, `"pending":"","editable":true`, 1), false},
+		{strings.Replace(row, `"pending":""`, `"pending":"","editable":null`, 1), false},
+		{strings.Replace(row, `"pending":""`, `"pending":"","editable":false`, 1), true},
 		{strings.Replace(row, `"mail_host":"",`, `"servers":["127.0.0.1"],"mail_host":"",`, 1), false},
 	} {
 		var c Catalog
@@ -27,6 +30,11 @@ func TestDNSWireContract(t *testing.T) {
 		}
 	}
 	result := `{"zone":"web","generation":2,"incarnation":"` + pin + `","match":false}`
+	knot := strings.NewReplacer(`"external"`, `"knot"`, `"192.0.2.1"`, `""`, `"pending":""`, `"pending":"","editable":true`).Replace(row)
+	var editable Zone
+	if err := json.Unmarshal([]byte(knot), &editable); err != nil || !editable.valid() || !editable.Editable {
+		t.Fatal("missing Knot edit grant on wire")
+	}
 	for _, tc := range []struct {
 		body string
 		ok   bool

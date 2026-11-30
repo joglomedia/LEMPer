@@ -20,7 +20,8 @@ can renew from the admin origin within ten minutes of MFA sign-in.
 Choose **View DNS zones** on the tenant account page to see domains enrolled to your
 account. For external DNS, copy the suggested records to your provider and choose
 **Check authoritative DNS**. For a local Knot zone, the page shows its last committed
-revision and any pending publication. [How to interpret DNS results](DNS_ACCESS.md#interpret-the-results)
+revision and any pending publication. With an edit grant, open the record sets,
+preview the values and TTL, then confirm the change. [How to interpret DNS results](DNS_ACCESS.md#interpret-the-results)
 
 An enrolled account manager can provision a hosting user, change their disk and inode plan,
 and revoke tenant panel access from **Hosting accounts** on the admin origin.

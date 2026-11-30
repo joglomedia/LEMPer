@@ -39,25 +39,27 @@ const (
 )
 
 type accessBackends struct {
-	hosting  Hosting
-	mail     mailjobs.Backend
-	dns      dnsjobs.Backend
-	apps     appjobs.Backend
-	overview func(string) (*inventory.AdminDashboard, error)
-	tls      tlsjobs.Backend
-	accounts accountjobs.Backend
+	hosting   Hosting
+	mail      mailjobs.Backend
+	dns       dnsjobs.Backend
+	dnsEditor dnsjobs.EditBackend
+	apps      appjobs.Backend
+	overview  func(string) (*inventory.AdminDashboard, error)
+	tls       tlsjobs.Backend
+	accounts  accountjobs.Backend
 }
 
 type accessHandler struct {
 	accessBackends
-	role        Role
-	title       string
-	store       *auth.Store
-	enrolled    func(string) bool
-	static      http.Handler
-	sessionName string
-	csrfName    string
-	failures    submissionLimiter
+	role         Role
+	title        string
+	store        *auth.Store
+	enrolled     func(string) bool
+	static       http.Handler
+	sessionName  string
+	csrfName     string
+	failures     submissionLimiter
+	dnsReviewKey [32]byte
 }
 
 // NewAccessHandler serves account access for a web role. enrolled must check
@@ -84,10 +86,14 @@ func newAccessHandler(role Role, store *auth.Store, enrolled func(string) bool, 
 		return nil, err
 	}
 	prefix := "__Host-lemper-" + string(role)
-	return &accessHandler{
+	h := &accessHandler{
 		role: role, title: title, store: store, enrolled: enrolled, static: static, accessBackends: backends,
 		sessionName: prefix + "-session", csrfName: prefix + "-csrf",
-	}, nil
+	}
+	if backends.dnsEditor != nil {
+		rand.Read(h.dnsReviewKey[:])
+	}
+	return h, nil
 }
 
 func (h *accessHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -106,6 +112,10 @@ func (h *accessHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		if h.role == Tenant && h.dns != nil && (path == "/dns" || path == "/dns/check") {
 			h.serveDNS(w, r, path == "/dns/check")
+			return
+		}
+		if h.role == Tenant && h.dnsEditor != nil && (path == "/dns/records" || path == "/dns/preview" || path == "/dns/apply") {
+			h.serveDNSEdit(w, r, path)
 			return
 		}
 		if h.role == Tenant && h.mail != nil && (path == "/mail" || path == "/mail/password") {

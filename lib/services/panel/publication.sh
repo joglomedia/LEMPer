@@ -36,6 +36,8 @@ function lemper_panel_publication_installed() {
     templates+=(lemper-panel-mail.socket lemper-panel-mail.service)
     names+=(lemper-panel-dns.socket lemper-panel-dns.service)
     templates+=(lemper-panel-dns.socket lemper-panel-dns.service)
+    names+=(lemper-panel-dns-edit.socket lemper-panel-dns-edit.service)
+    templates+=(lemper-panel-dns-edit.socket lemper-panel-dns-edit.service)
     local -A destination=(
         [lemper-panel]="$tree/usr/local/lib/lemper-panel/lemper-panel"
         [lemper-panel-tenant.conf]="$tree/etc/nginx/conf.d/lemper-panel-tenant.conf"

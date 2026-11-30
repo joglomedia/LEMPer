@@ -1,10 +1,11 @@
-# Show a customer's DNS zones in the hosting panel
+# Manage a customer's DNS zones in the hosting panel
 
 The tenant's **DNS zones** page shows domains for which the operator has verified
 control and granted `zone.read`. An external zone shows suggested apex records
 and an authoritative check. A local Knot zone shows its enrollment, last
-committed revision and any pending revision. The operator manages records in
-the external provider or through the existing Knot CLI.
+committed revision and any pending revision. Customers manage external records
+with their provider. For a local Knot zone, the operator can grant access to
+edit record sets after publishing the first complete zone through the CLI.
 
 ## Verify and enroll the domain
 
@@ -66,6 +67,61 @@ For Knot, **Not published** means the enrollment has no committed revision.
 A pending digest identifies a candidate whose publication has yet to finish.
 Inspect the core status with `sudo lemperctl dns zone status bakery.example`
 and follow the core recovery procedure. [Knot publication and recovery](../DNS.md#enroll-and-publish-a-customer-zone)
+
+## Grant record-set editing for local Knot
+
+Start with a verified Knot enrollment and a committed, unsigned zone that the
+primary is serving. Preserve the zone's ID, owner and incarnation. In the
+root-owned panel enrollment, advance the grant generation and grant both
+`zone.read` and `zone.edit`. When replacing grants on an installed host,
+take an exclusive flock on `/run/lemper/operation.lock`, then an exclusive
+flock on the `/run/lemper-panel-inventory` directory itself. Read the current
+enrollment, apply the change and replace it by atomic rename with ownership
+`root:root` and mode `0600`. Release both locks before running the inventory
+publisher, which takes its own locks. Use the same order when revoking a grant.
+
+```json
+{"id":"zone-bakery","kind":"zone","key":"bakery.example","owner":"customer-01","generation":2,"incarnation":"0123456789abcdef0123456789abcdef","actions":["zone.read","zone.edit"]}
+```
+
+To keep a name under operator control, add its relative owner to the zone's
+root-owned `/etc/knot/lemper/zones/bakery.example/panel-reserved` file, one name
+per line. For example, a line containing `billing` reserves both
+`billing.bakery.example` and names below it. Use a mode-`0600` file, replace it
+atomically under the core operation lock and keep it with the zone's backups.
+The editor also protects delegation and nameserver records, DNS authority and
+the ACME, DKIM and DMARC namespaces.
+
+On the tenant's DNS page, open the records for the zone. Use `@` for its apex
+or a relative owner such as `www`. Each edit replaces one complete record set
+at that owner and type. For example, to add an address to an existing A set,
+include both the existing address and the new one. Enter one value per line,
+use fully qualified targets for CNAME and MX, and supply the MX priority before
+its target. Review the old and new values, TTL and proposed SOA serial before
+confirming. To delete a set, preview an empty value list with TTL zero.
+
+The editor accepts canonical zones of up to 256 KiB and 1,024 records. It
+shows the complete existing set and accepts up to 16 values in a replacement.
+TTL is measured in seconds, from 0 through 2,147,483,647. Each editable TXT
+value is one printable ASCII string of up to 255 bytes. Use the operator CLI
+for multi-string or binary TXT records, larger zones and wildcard delegations.
+The reservation file supports up to 128 names and 16 KiB.
+
+If another operator or tenant publishes a revision first, reopen the records
+and review the edit against that revision. A verified primary has served the
+new revision. Secondaries show **Verified** when every configured peer returns
+the expected authoritative SOA serial over both UDP and TCP. A stale answer
+or a timeout shows **Unconfirmed**. A pending primary publication needs operator review
+through `lemperctl dns zone status DOMAIN`. The operator can resume the pending
+revision or roll back to the previous contents with a newer serial.
+[Operator recovery](../DNS.md#recovery-retirement-and-scope)
+
+Operators can match an attempted publication to its outcome by the subject,
+zone, generation, base and candidate digests in
+`/var/lib/lemper-panel-dns-edit/audit.jsonl`. The gateway retains the previous
+log as `audit.previous.jsonl`. Each root-only file is bounded to 1 MiB.
+An attempt without a recorded outcome calls for checking the core zone status
+and the served SOA serial before retrying. Record values stay out of the audit log.
 
 ## Withdraw or change access
 

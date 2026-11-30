@@ -17,7 +17,7 @@ server {
     proxy_set_header X-Forwarded-For $remote_addr;
     proxy_set_header Forwarded "";
 
-    # BEGIN tenant file forms
+    # BEGIN tenant forms
     location = /upload {
         # The handler enforces the 32 MiB file limit inside the multipart envelope.
         client_max_body_size 33m;
@@ -31,7 +31,12 @@ server {
         client_max_body_size 2m;
         proxy_pass http://unix:/run/lemper-panel/@ROLE@.sock;
     }
-    # END tenant file forms
+    location ~ ^/dns/(records|preview|apply)$ {
+        # The tenant checks the current catalog before calling the edit gateway.
+        proxy_read_timeout 150s;
+        proxy_pass http://unix:/run/lemper-panel/@ROLE@.sock;
+    }
+    # END tenant forms
 
     location / {
         proxy_pass http://unix:/run/lemper-panel/@ROLE@.sock;

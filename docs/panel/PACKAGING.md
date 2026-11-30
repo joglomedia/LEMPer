@@ -1,11 +1,12 @@
 # Install the optional hosting panel
 
-The 0.11.0 pilot lets hosting users inspect their sites, switch an enrolled Laravel mount
+The 0.12.0 pilot lets hosting users inspect their sites, switch an enrolled Laravel mount
 to an approved PHP-FPM runtime and renew a dedicated certificate for an explicitly granted
 site. Customers can also see assigned mailboxes and their live aliases and rotate a
 mailbox password when granted. Operators can provision accounts, change plans, inspect stack health and renew
-certificates for granted sites. The DNS page shows enrolled Knot zones and lets
-external-provider customers verify the suggested records. [Enroll tenant DNS access](DNS_ACCESS.md)
+certificates for granted sites. The DNS page lets external-provider customers check their
+records. Customers with an edit grant on an enrolled Knot zone can preview and publish
+record-set changes. [Enroll tenant DNS access](DNS_ACCESS.md)
 [Enable web apps](WEB_APPS.md) · [Enable account management](HOSTING_ACCOUNTS.md) · [Configure TLS renewal](TLS_RENEWAL.md) · [Enroll a mailbox](MAILBOXES.md)
 The tenant dashboard provides site selection, runtime, account quota, directory listings
 and downloads. Operators can also enable file changes per site. Nginx serves the tenant and administrator HTTPS origins
@@ -28,7 +29,7 @@ openssl pkey -in /secure/panel-signing.pem -pubout -out /tmp/panel-release.pub
 For project releases, the `panel-vX.Y.Z` tag workflow checks the tag against `panel/VERSION`,
 runs the Go tests and signs both builds with the repository's `PANEL_RELEASE_SIGNING_KEY`.
 Distribute the trusted public key or its verified fingerprint independently of the download.
-The current core adapter accepts panel version 0.11.0 and inventory contract v1.
+The current core adapter accepts panel version 0.12.0 and inventory contract v1.
 [Release workflow](../../.github/workflows/panel-release.yml) · [Compiler version](../../panel/go.mod)
 
 ## Install on a hosting server
@@ -44,7 +45,7 @@ The current core adapter accepts panel version 0.11.0 and inventory contract v1.
    sudo install -o root -g root -m 0644 /trusted/panel-release.pub /etc/lemper/panel-release.pub
    sudo install -d -o root -g root -m 0755 /var/cache/lemper/panel-release
    sudo install -o root -g root -m 0644 /incoming/{SHA256SUMS,SHA256SUMS.sig} \
-       /incoming/lemper-panel-v0.11.0-linux-{amd64,arm64} /var/cache/lemper/panel-release/
+       /incoming/lemper-panel-v0.12.0-linux-{amd64,arm64} /var/cache/lemper/panel-release/
    ```
 
 3. Set the two origins in the protected LEMPer profile. Use the existing profile update procedure
@@ -226,8 +227,11 @@ enrollment gaps, role isolation and stack-grant revocation.
 
 Both containers exercise the tenant DNS page over HTTPS. Local authoritative responders
 let the suite vary the TCP and UDP answers independently. A disposable Knot zone covers
-pending publication, resume, retirement and re-enrollment under a fresh grant.
-[Installed DNS checks](../../tests/uat/panel_package_dns.bash)
+pending publication, resume, retirement and re-enrollment under a fresh grant. With a
+separate edit grant the fixture previews and publishes all five supported record types,
+verifies served answers, races a reviewed edit with CLI publication and checks a
+secondary first serving the old serial and then the current serial.
+[DNS ownership checks](../../tests/uat/panel_package_dns.bash) · [Record editor checks](../../tests/uat/panel_package_dns_edit.bash)
 
 Both containers check tenant access to the app gateway. Ubuntu installs PHP 8.3 and 8.4 and
 serves a parent site and two Laravel mounts. It checks the PHP version and serving UID after

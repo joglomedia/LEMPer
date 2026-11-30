@@ -1,0 +1,35 @@
+[Unit]
+Description=LEMPer hosting Knot record editor
+BindsTo=lemper-panel-dns-edit.socket
+ConditionPathExists=/etc/knot/lemper/enabled
+
+[Service]
+ExecStart=/usr/local/lib/lemper-panel/lemper-panel dns-edit-gateway
+StateDirectory=lemper-panel-dns-edit
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+# The compiler uses chroot. Publication assigns revisions to the Knot group
+# and the adapter drops credentials for secondary checks.
+CapabilityBoundingSet=CAP_SYS_CHROOT CAP_CHOWN CAP_SETUID CAP_SETGID
+# The distribution's Knot control socket is group-writable by knot.
+SupplementaryGroups=knot
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/run/lemper /etc/knot/lemper/zones /etc/knot/lemper/published
+InaccessiblePaths=-/etc/lemper/dns-keys -/etc/lemper/lemper.conf -/etc/letsencrypt -/etc/lemper-mail -/var/vmail
+InaccessiblePaths=-/var/lib/lemper-panel-admin -/var/lib/lemper-panel-tenant -/var/lib/lemper-panel-accounts -/var/lib/lemper-panel-jobs -/var/lib/lemper-panel-mail
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+LimitCORE=0

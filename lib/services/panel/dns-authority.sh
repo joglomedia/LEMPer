@@ -32,7 +32,8 @@ function lemper_panel_dns_observations() {
         select(length == 1) | .[0] | . as $en
         | INDEX($identities[]; .subject) as $current
         | INDEX($en.subjects[]; .id) as $subjects
-        | .resources[] | select(.kind == "zone" and .actions == ["zone.read"] and ($zone == "" or .id == $zone))
+        | .resources[] | select(.kind == "zone" and ($zone == "" or .id == $zone)
+            and (.actions == ["zone.read"] or (.actions | sort) == ["zone.edit","zone.read"]))
         | .owner as $owner | $subjects[$owner] as $a | $current[$owner] as $i
         | select($a.role == "hosting" and $i != null and $a.uid == $i.uid and $a.login == $i.login)
         | select((.incarnation | type == "string" and test("\\A[0-9a-f]{32}\\z"))
@@ -77,19 +78,26 @@ function lemper_panel_dns_request() (
                     and (.incarnation | type == "string" and test("\\A[0-9a-f]{32}\\z")) end)' <<< "$raw" || return 3
 )
 
-# Obtain one coherent policy and release both descriptors when this subshell
-# exits. Check mode selects just the requested resource before reading DNS state.
-function lemper_panel_dns_locked() (
-    set -o pipefail
-    local tree="$1" lock="$2" request="$3" subject zone inputs="$1/etc/lemper/panel"
-    local store="$1/run/lemper-panel-inventory" fence="$1/var/lib/lemper-panel-installation"
-    local installation="${LEMPER_PANEL_DNS_INSTALLATION:-}" fd inventory_fd current file
-    local bound identity login uid observations live grants selected
-    subject=$(jq -er .subject <<< "$request") && zone=$(jq -r '.zone // ""' <<< "$request") || return 3
+# Acquire in lifecycle order. The callback may read both authorities and, with
+# an exclusive operation lock, publish through the same core CAS as the CLI.
+function lemper_panel_dns_with_locks() (
+    local tree="$1" lock="$2" mode="$3" callback="$4" fd inventory_fd store="$1/run/lemper-panel-inventory"
+    shift 4
+    [[ "$mode" == -s || "$mode" == -x ]] || return 1
     lemper_lock_path "$lock" && exec {fd}>>"$lock" || return 1
-    flock -sn -E 5 "$fd" || { [[ $? == 5 ]] && return 5; return 1; }
+    flock "$mode" -n -E 5 "$fd" || { [[ $? == 5 ]] && return 5; return 1; }
     lemper_directory_trusted "$store" && [[ -d "$store" ]] && exec {inventory_fd}<"$store" || return 3
     flock -sn -E 5 "$inventory_fd" || { [[ $? == 5 ]] && return 5; return 1; }
+    "$callback" "$tree" "$@"
+)
+
+function lemper_panel_dns_policy() (
+    set -o pipefail
+    local tree="$1" request="$2" scope="$3" subject zone inputs="$1/etc/lemper/panel"
+    local store="$1/run/lemper-panel-inventory" fence="$1/var/lib/lemper-panel-installation"
+    local installation="${LEMPER_PANEL_DNS_INSTALLATION:-}" current file
+    local bound identity login uid observations live grants selected
+    subject=$(jq -er .subject <<< "$request") && zone=$(jq -r '.zone // ""' <<< "$request") || return 3
     [[ "$installation" =~ ^[0-9a-f]{64}$ ]] && lemper_panel_root_file "$fence" &&
         [[ "$(stat -c '%g:%a:%s' -- "$fence")" == 0:644:65 ]] &&
         cmp -s -- "$fence" <(printf '%s\n' "$installation") && lemper_panel_publication_installed "$tree" || return 3
@@ -114,19 +122,30 @@ function lemper_panel_dns_locked() (
     selected=$(jq -ces --arg subject "$subject" --slurpfile live <(printf '%s' "$grants") \
         --slurpfile zones <(printf '%s' "$observations") '
         select(length == 1) | .[0] | select(.version == 1 and .subject == $subject and .role == "hosting")
+        | select(.grants | type == "array" and (length == (unique_by(.id) | length)))
         | INDEX(.grants[]; .id) as $published | INDEX($zones[]; .id) as $records
-        | $live[0] | select(.role == "hosting") | [.grants[] | select(.kind == "zone" and .actions == ["zone.read"])
-          | select(. == $published[.id]) | .generation as $generation | $records[.id]
-          | {id,domain:.key,$generation,incarnation,provider,ipv4,mail_host,committed,pending,servers,login,uid}]' "$current.json") || return 3
+        | $live[0] | select(.role == "hosting") | [.grants[] | select(.kind == "zone") as $grant
+          | $published[.id] | select(del(.actions) == ($grant | del(.actions)) and
+              (.actions == ["zone.read"] or (.actions | sort) == ["zone.edit","zone.read"]))
+          | (($grant.actions | index("zone.edit")) != null and (.actions | index("zone.edit")) != null) as $edit
+          | .generation as $generation | $records[.id]
+          | {id,domain:.key,$generation,incarnation,provider,ipv4,mail_host,committed,pending,servers,login,uid}
+            + (if $edit and .provider == "knot" then {editable:true} else {} end)]' "$current.json") || return 3
     if [[ -z "$zone" ]]; then
         jq -c '{zones:map(del(.servers,.login,.uid))}' <<< "$selected" || return 1
         return 0
     fi
-    selected=$(jq -ce --arg zone "$zone" '.[] | select(.id == $zone and .provider == "external")' <<< "$selected") || return 3
+    selected=$(jq -ce --arg zone "$zone" --arg scope "$scope" '.[] | select(.id == $zone and
+        (if $scope == "edit" then .provider == "knot" and .editable == true else .provider == "external" end))' \
+        <<< "$selected") || return 3
     jq -e --argjson request "$request" '.incarnation == $request.incarnation and .generation == $request.generation' \
         <<< "$selected" >/dev/null || return 4
     printf '%s\n' "$selected"
 )
+
+function lemper_panel_dns_locked() {
+    lemper_panel_dns_with_locks "$1" "$2" -s lemper_panel_dns_policy "$3" read
+}
 
 # The only network client runs without root, supplementary groups, startup
 # files or inherited environment. dig status 9 means no reply from the server.

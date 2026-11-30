@@ -185,3 +185,26 @@ func TestRuntimeSwitchGrantRequiresAppRead(t *testing.T) {
 		t.Fatal("accepted runtime switch without app.read")
 	}
 }
+
+func TestZoneEditGrantRequiresReadAndIncarnation(t *testing.T) {
+	wire := string(golden(t)["person-03"])
+	const old = `"actions":["zone.read"]`
+	pin := `"incarnation":"` + strings.Repeat("a", 32) + `",`
+	edit := `"actions":["zone.read","zone.edit"]`
+	for i, replacement := range []string{pin + edit, edit, pin + `"actions":["zone.edit"]`, old} {
+		s, err := Parse([]byte(strings.Replace(wire, old, replacement, 1)))
+		if i == 1 || i == 2 {
+			if err == nil {
+				t.Fatal("accepted incomplete edit grant")
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, ok := s.Resolve("person-03", "hosting", "res-08", "zone.edit", 4)
+		if ok != (i == 0) {
+			t.Fatal("unexpected edit resolution")
+		}
+	}
+}

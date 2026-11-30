@@ -1,8 +1,9 @@
-// Package dnsjobs defines the read-only tenant DNS catalog and authoritative check.
+// Package dnsjobs defines the tenant DNS catalog, checks and reviewed record edits.
 package dnsjobs
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"net/netip"
@@ -56,6 +57,7 @@ type Zone struct {
 	MailHost    string `json:"mail_host"`
 	Committed   string `json:"committed"`
 	Pending     string `json:"pending"`
+	Editable    bool   `json:"editable,omitzero"`
 }
 
 // An empty suggestion or revision is meaningful. Require an explicit string
@@ -64,10 +66,11 @@ func (z *Zone) UnmarshalJSON(data []byte) error {
 	type zone Zone
 	var wire struct {
 		zone      `json:",inline"`
-		IPv4      *string `json:"ipv4"`
-		MailHost  *string `json:"mail_host"`
-		Committed *string `json:"committed"`
-		Pending   *string `json:"pending"`
+		IPv4      *string        `json:"ipv4"`
+		MailHost  *string        `json:"mail_host"`
+		Committed *string        `json:"committed"`
+		Pending   *string        `json:"pending"`
+		Editable  jsontext.Value `json:"editable"`
 	}
 	if err := json.Unmarshal(data, &wire, json.RejectUnknownMembers(true)); err != nil ||
 		wire.IPv4 == nil || wire.MailHost == nil || wire.Committed == nil || wire.Pending == nil {
@@ -76,6 +79,13 @@ func (z *Zone) UnmarshalJSON(data []byte) error {
 	*z = Zone(wire.zone)
 	z.IPv4, z.MailHost = *wire.IPv4, *wire.MailHost
 	z.Committed, z.Pending = *wire.Committed, *wire.Pending
+	switch string(wire.Editable) {
+	case "", "false":
+	case "true":
+		z.Editable = true
+	default:
+		return ErrUnavailable
+	}
 	return nil
 }
 
@@ -88,7 +98,7 @@ func (z Zone) valid() bool {
 	switch z.Provider {
 	case "external":
 		addr, err := netip.ParseAddr(z.IPv4)
-		return err == nil && addr.Is4() && (z.MailHost == "" || validDomain(z.MailHost)) && z.Committed == "" && z.Pending == ""
+		return !z.Editable && err == nil && addr.Is4() && (z.MailHost == "" || validDomain(z.MailHost)) && z.Committed == "" && z.Pending == ""
 	case "knot":
 		return z.IPv4 == "" && z.MailHost == "" && (z.Committed == "" || revision.MatchString(z.Committed)) &&
 			(z.Pending == "" || revision.MatchString(z.Pending))

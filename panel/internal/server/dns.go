@@ -27,6 +27,7 @@ func (f dnsCheckForm) token(session, nonce string) string {
 type dnsRow struct {
 	dnsjobs.Zone
 	Check *dnsCheckForm
+	Edit  *dnsEditForm
 }
 
 type dnsPage struct {
@@ -35,6 +36,7 @@ type dnsPage struct {
 	Error  string
 	Result *dnsjobs.Result
 	Retry  *dnsCheckForm
+	Editor *dnsEditorPage
 }
 
 func (h *accessHandler) serveDNS(w http.ResponseWriter, r *http.Request, post bool) {
@@ -70,12 +72,16 @@ func (h *accessHandler) serveDNS(w http.ResponseWriter, r *http.Request, post bo
 	var nonce string
 	for _, z := range catalog.Zones {
 		row := dnsRow{Zone: z}
+		editable := h.dnsEditor != nil && z.Editable && z.Committed != "" && z.Pending == ""
+		if nonce == "" && (z.Provider == "external" || editable) {
+			nonce = h.actionCSRF(w, r)
+		}
 		if z.Provider == "external" {
-			if nonce == "" {
-				nonce = h.actionCSRF(w, r)
-			}
 			row.Check = &dnsCheckForm{Zone: z.ID, Generation: z.Generation, Incarnation: z.Incarnation}
 			row.Check.CSRF = row.Check.token(session, nonce)
+		} else if editable {
+			q := dnsjobs.RecordsRequest{Subject: subject, ZoneBase: dnsjobs.ZoneBase{Zone: z.ID, Generation: z.Generation, Incarnation: z.Incarnation, Base: z.Committed}}
+			row.Edit = &dnsEditForm{ZoneBase: q.ZoneBase, CSRF: h.dnsToken(session, nonce, "/dns/records", q, 0)}
 		}
 		view.Rows = append(view.Rows, row)
 	}

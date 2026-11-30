@@ -6,7 +6,7 @@
     <a class="skip-link" href="#main">Skip to content</a>
     <div class="container">
         {{template "brand"}}
-        <main id="main" class="hosting" tabindex="-1">
+        <main id="main" class="hosting dns" tabindex="-1">
             <nav class="hosting-nav" aria-label="Hosting">
                 <a href="/">Account</a>
                 <a href="/dns"{{if .List}} aria-current="page"{{end}}>DNS zones</a>
@@ -22,6 +22,7 @@
                 {{end}}
             {{end}}
             {{with .Retry}}{{template "dns-check" .}}{{end}}
+            {{with .Editor}}{{template "dns-editor" .}}{{end}}
             {{range .Rows}}
                 <section class="card">
                     <h2><bdi>{{.Domain}}</bdi></h2>
@@ -39,6 +40,12 @@
                             <dt>Last committed revision</dt><dd>{{if .Committed}}<code>{{.Committed}}</code>{{else}}Not published{{end}}</dd>
                             <dt>Pending publication</dt><dd>{{if .Pending}}<code>{{.Pending}}</code>{{else}}None{{end}}</dd>
                         </dl>
+                        {{with .Edit}}
+                            <form method="post" action="/dns/records">
+                                {{template "dns-target" .}}
+                                <button type="submit">Manage records</button>
+                            </form>
+                        {{end}}
                     {{end}}
                 </section>
             {{else}}{{if .List}}<p>No DNS zones are enrolled to your account.</p>{{end}}{{end}}
@@ -46,6 +53,88 @@
     </div>
 </body>
 </html>
+{{end}}
+{{define "dns-target"}}
+    {{template "csrf" .}}
+    <input type="hidden" name="zone" value="{{.Zone}}">
+    <input type="hidden" name="generation" value="{{.Generation}}">
+    <input type="hidden" name="incarnation" value="{{.Incarnation}}">
+    <input type="hidden" name="base" value="{{.Base}}">
+{{end}}
+{{define "dns-secondaries"}}
+    {{if eq . "none"}}No secondaries configured{{else if eq . "verified"}}Verified{{else}}Unconfirmed{{end}}
+{{end}}
+{{define "dns-data"}}
+    {{if .Values}}
+        <p>TTL {{.TTL}} seconds</p>
+        <ul>{{range .Values}}<li>{{if .}}<code class="dns-value">{{.}}</code>{{else}}<em>Empty string</em>{{end}}</li>{{end}}</ul>
+    {{else}}<p>No record set</p>{{end}}
+{{end}}
+{{define "dns-editor"}}
+    <h2><bdi>{{.Domain}}</bdi></h2>
+    {{with .Records}}
+        <section class="card">
+            <h3>Editable record sets</h3>
+            <p>Secondaries · {{template "dns-secondaries" .Secondaries}}</p>
+            {{if .Records}}<dl>
+                {{range .Records}}
+                    <dt><code>{{.Owner}} {{.Type}}</code></dt>
+                    <dd>{{template "dns-data" .RecordData}}</dd>
+                {{end}}
+            </dl>{{else}}<p>This zone has no editable record sets yet.</p>{{end}}
+        </section>
+        <section class="card">
+            <h3>Change a record set</h3>
+            <p>Choose the owner and type, then enter every value you want the set to contain. To delete the set, leave the values empty and set the TTL to zero.</p>
+            <form method="post" action="/dns/preview">
+                {{template "dns-target" $.Form}}
+                <label for="dns-owner">Record owner</label>
+                <input id="dns-owner" name="owner" required maxlength="253" autocomplete="off" spellcheck="false" aria-describedby="dns-owner-help">
+                <small id="dns-owner-help">Enter a relative name such as www, or @ for the zone itself.</small>
+                <label for="dns-type">Record type</label>
+                <select id="dns-type" name="type"><option>A</option><option>AAAA</option><option>CNAME</option><option>MX</option><option>TXT</option></select>
+                <label for="dns-ttl">TTL in seconds</label>
+                <input id="dns-ttl" name="ttl" type="number" min="0" max="2147483647" value="300" required>
+                <label for="dns-values">Values</label>
+                <textarea id="dns-values" name="values" rows="4" spellcheck="false" aria-describedby="dns-values-help"></textarea>
+                <small id="dns-values-help">Enter up to 16 values, one per line. End CNAME and MX targets with a dot. For MX, put the priority first, as in 10 mail.example.org. For TXT, enter the literal text without surrounding quotes.</small>
+                <button type="submit">Preview change</button>
+            </form>
+        </section>
+    {{end}}
+    {{with .Preview}}
+        <section class="card">
+            <h3>Review {{if not .After.Values}}deletion{{else if not .Before.Values}}addition{{else}}replacement{{end}}</h3>
+            <p>Record set <code>{{$.Form.Owner}} {{$.Form.Type}}</code> · Proposed SOA serial <strong>{{.Serial}}</strong></p>
+            <h4>Before</h4>{{template "dns-data" .Before}}
+            <h4>After</h4>{{template "dns-data" .After}}
+            <form method="post" action="/dns/apply">
+                {{with $.Form}}
+                    {{template "dns-target" .}}
+                    <input type="hidden" name="owner" value="{{.Owner}}">
+                    <input type="hidden" name="type" value="{{.Type}}">
+                    <input type="hidden" name="ttl" value="{{.TTL}}">
+                    <input type="hidden" name="values" value="{{.Text}}">
+                    <input type="hidden" name="candidate" value="{{.Candidate}}">
+                    <input type="hidden" name="serial" value="{{.Serial}}">
+                {{end}}
+                <button type="submit" name="confirm" value="apply">Confirm and publish {{if not .After.Values}}deletion{{else}}change{{end}}</button>
+            </form>
+            <p><a href="/dns">Cancel and return to DNS zones</a></p>
+        </section>
+    {{end}}
+    {{with .Applied}}
+        <section class="card" role="status">
+            <h3>Publication status</h3>
+            <dl>
+                <dt>SOA serial</dt><dd>{{.Serial}}</dd>
+                <dt>Primary</dt><dd>{{if eq .Primary "verified"}}Verified{{else}}Pending{{end}}</dd>
+                <dt>Secondaries</dt><dd>{{template "dns-secondaries" .Secondaries}}</dd>
+            </dl>
+            {{if eq .Primary "pending"}}<p>The primary publication is pending. Check the zone status before starting another change.</p>{{end}}
+            <p><a href="/dns">Return to DNS zones</a></p>
+        </section>
+    {{end}}
 {{end}}
 {{define "dns-check"}}
 <form method="post" action="/dns/check">
