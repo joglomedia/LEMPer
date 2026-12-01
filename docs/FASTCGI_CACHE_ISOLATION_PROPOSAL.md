@@ -1,8 +1,25 @@
 # Per-site FastCGI cache and WordPress invalidation
 
-**Design proposal, 30 November 2026.** The two-site experiment below ran in a disposable Debian container. Provisioning, the WordPress adapter and the production worker described here are proposed changes.
+**Design proposal, 30 November 2026.** The core CLI now provisions dedicated FastCGI and reverse-proxy cache zones and invalidates one URL or an entire site by changing cache keys. The WordPress adapter and durable worker described here remain planned.
 
 The hosting-panel implementation handoff contains the delivery sequence, job contract, acceptance matrix and pilot rollback procedure. [Counterpart roadmap](panel/FASTCGI_CACHE_HANDOFF.md)
+
+## Core provisioning and invalidation
+
+The source review found that vhost cache hooks selected shared zones and that a
+local source IP could not identify a legacy purge caller's site. The shared
+proxy policy also reused a FastCGI bypass variable and treated a request header
+as authorization to refresh a public cache entry. The dedicated vhost renders
+its own zone and uses operator-only invalidation. The proxy policy has its own
+request guard and separates cache keys by origin.
+
+For low-frequency operator changes, the CLI switches a site's lookup generation
+in a single file and reloads Nginx. The URL and site-wide generations survive
+restart. Requests already in flight complete against their previous keys and
+cannot refill the new ones. This approach works without the optional purge
+module and preserves the shared zones during migration. Durable WordPress jobs
+still need a backend suitable for frequent edits and automatic warming.
+[Operator commands and limits](FEATURES.md#dedicated-fastcgi-and-reverse-proxy-caches)
 
 ## Decision
 

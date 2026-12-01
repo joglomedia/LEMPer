@@ -186,11 +186,9 @@ function disable_compression() {
 
 # Cache locations declare their own headers, so they must carry CORS headers too.
 # Rebuild only this site's includes; preserve its user-edited origin policy file.
-function sync_site_cors_includes() {
-    local domain="$1" vhost="/etc/nginx/sites-available/$1.conf"
-    local include_line="include /etc/nginx/includes/cors-$1.conf;"
-    [[ -f "/etc/nginx/includes/cors-$domain.conf" ]] || return 0
-    awk -v target="$include_line" '
+function lemper_nginx_render_site_cors_includes() {
+    local domain="$1" vhost="$2" root="$3"
+    awk -v target="include $root/includes/cors-$domain.conf;" -v cached="$root/includes/fastcgi_cache.conf;" '
         { trimmed=$0; sub(/^[[:space:]]+/, "", trimmed); sub(/[[:space:]]+$/, "", trimmed) }
         trimmed == target { next }
         {
@@ -199,10 +197,17 @@ function sync_site_cors_includes() {
                 print "    " target
                 server_added=1
             }
-            if (/^[[:space:]]*include[[:space:]]+\/etc\/nginx\/includes\/fastcgi_cache[.]conf;/)
+            if (($1 == "include" && $2 == cached) ||
+                /^[[:space:]]*# LEMPer end cache fastcgi_cache$/)
                 print "        " target
         }
-    ' "$vhost" >"$vhost.tmp" || {
+    ' "$vhost"
+}
+
+function sync_site_cors_includes() {
+    local domain="$1" vhost="/etc/nginx/sites-available/$1.conf"
+    [[ -f "/etc/nginx/includes/cors-$domain.conf" ]] || return 0
+    lemper_nginx_render_site_cors_includes "$domain" "$vhost" /etc/nginx >"$vhost.tmp" || {
         rm -f "$vhost.tmp"
         return 1
     }

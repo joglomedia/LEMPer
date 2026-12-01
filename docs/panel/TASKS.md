@@ -84,7 +84,7 @@ can proceed independently of optional service adoption.
 ### Parallel cache work
 
 1. Record the binding and job contract in Bash, Go and PHP and warm two paths on each of two isolated sites. The fixture and recorded observations are available. [Contract and evidence](FASTCGI_CACHE_V1.md)
-2. Generate per-vhost cache zones from the site record. Exercise core CLI enable, rollback and scoped purge while the neighboring site stays warm.
+2. The core CLI manages dedicated FastCGI and reverse-proxy zones. Its fixture verifies enable, rollback, URL and site invalidation, and warm entries on the neighboring site. [Operator commands](../FEATURES.md#dedicated-fastcgi-and-reverse-proxy-caches)
 3. Package the durable worker and CLI job commands. Verify freshness, concurrent fills, retries, reassignment and restart.
 4. Integrate the single-site WordPress hooks and asset retention. Verify dashboard and WP-CLI purges with the panel stopped.
 5. Add hosting panel purge and status controls for an authorized site.

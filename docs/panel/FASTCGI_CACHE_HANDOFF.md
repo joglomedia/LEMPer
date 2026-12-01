@@ -1,6 +1,6 @@
 # Implementation handoff — per-site FastCGI cache for LEMPer
 
-**Owner:** LEMPer hosting-panel counterpart. **Status:** ready for implementation, 30 November 2026. **First release target:** a managed, single-site WordPress installation on a shared LEMPer host. The [design and two-vhost experiment](../FASTCGI_CACHE_ISOLATION_PROPOSAL.md) establish feasibility. The Go worker, MU plugin, installed lifecycle and live migration still need implementation and verification.
+**Owner:** LEMPer hosting-panel counterpart. **First release target:** a managed, single-site WordPress installation on a shared LEMPer host. The core CLI now provisions isolated FastCGI and proxy zones and changes their lookup generation for operator invalidations. The Go worker, MU plugin, installed lifecycle and live migration still need implementation and verification. [Design and two-vhost experiment](../FASTCGI_CACHE_ISOLATION_PROPOSAL.md) · [Core CLI commands](../FEATURES.md#dedicated-fastcgi-and-reverse-proxy-caches)
 
 ## Assignment
 

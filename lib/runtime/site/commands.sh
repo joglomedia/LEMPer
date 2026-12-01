@@ -26,7 +26,7 @@ function lemper_site_help() {
         . "$help_library/services/site/applications.sh" || return 1
     fi
     cat <<EOF
-Usage: ${CMD_PARENT:-lemperctl} site <create|list|show|update|enable|disable|remove|adopt|app> [OPTIONS] DOMAIN [DOMAIN...]
+Usage: ${CMD_PARENT:-lemperctl} site <create|list|show|update|enable|disable|remove|adopt|app|cache> [OPTIONS] DOMAIN [DOMAIN...]
 Create: --type TYPE --runtime php@VERSION --runtime-user USER [--install-skeleton] --webroot PATH
 Automatic skeletons: $(lemper_site_application_names automatic)
 Vhost only, deploy files manually: $(lemper_site_application_names manual)
@@ -37,6 +37,7 @@ Remove: --purge deletes recorded site-owned data; --yes bypasses confirmation.
 Adopt: DOMAIN --runtime-user USER --runtime php@VERSION [--webroot PATH] records existing ownership.
 All mutation commands accept --dry-run. Aliases: add, manage, mod, delete.
 App: add/update/remove/list DOMAIN --mount /NAME; existing Laravel projects only. See site app --help.
+Cache: enable DOMAIN fastcgi|proxy, purge-url DOMAIN PATH, or status/purge/disable DOMAIN. Optional --dry-run.
 EOF
 }
 function lemper_site_action_name() {
@@ -353,6 +354,9 @@ function init_lemper_site() {
         app)
             lemper_load_module runtime/site/apps || return 1
             init_lemper_site_app "$@" ;;
+        cache)
+            lemper_load_module services/nginx/cache || return 1
+            lemper_nginx_cache_command "$@" ;;
         create) lemper_site_create "$@" ;;
         adopt) lemper_site_adopt "$@" ;;
         update|remove) lemper_site_change "$operation" "$@" ;;

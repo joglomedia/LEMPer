@@ -659,6 +659,7 @@ jobs:
         run: |
           sudo podman exec lemper-priority-uat bash /source/tests/uat/nginx_cache_policy.sh
           sudo podman exec lemper-priority-uat bash /source/tests/uat/nginx_fastcgi_tracking.sh
+          sudo podman exec lemper-priority-uat bash /source/tests/uat/nginx_site_cache.sh
       - name: Verify service commands and compiled TLS integration
         run: |
           if [[ "${{ matrix.image }}" == ubuntu:24.04 ]]; then

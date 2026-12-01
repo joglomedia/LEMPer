@@ -68,6 +68,8 @@ that machine itself.
 ```bash
 sudo lemperctl site mod --enable-ssl example.com
 sudo lemperctl site mod --enable-fastcgi-cache example.com
+sudo lemperctl site cache enable example.com fastcgi
+sudo lemperctl site cache purge-url example.com /article/
 sudo lemperctl site mod --enable-cors example.com
 sudo lemperctl site mod --disable-cors example.com
 ```

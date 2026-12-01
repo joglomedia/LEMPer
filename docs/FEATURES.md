@@ -37,8 +37,9 @@ a query bypass for those requests.
 
 Search, preview, mixed or unknown queries, WordPress system routes and
 WordPress login or WooCommerce session cookies bypass the cache. PHP receives
-their original arguments. The nginx-helper purge endpoint for the clean
-permalink invalidates its tracking variants too.
+their original arguments. A clean permalink and its tracking variants are
+invalidated together. Legacy sites use the Nginx Helper purge endpoint.
+Dedicated sites use the CLI commands below.
 
 Generated vhosts append three timing fields to their `lp_cache` access logs.
 `request_time` measures the full request at Nginx in seconds.
@@ -127,6 +128,53 @@ for medium and large. Existing hosts can adjust `keys_zone` and `max_size` in
 `/etc/nginx/includes/fastcgi_cache_path.conf` for their active page count,
 page sizes and available disk. Installation also tunes PHP-FPM and MariaDB. See
 [resource sizing](ARCHITECTURE.md) and [site feature commands](CLI.md#site-features).
+
+### Dedicated FastCGI and reverse-proxy caches
+
+Use an enabled vhost with the stock FastCGI cache hooks, or a reverse-proxy
+vhost with a standalone `#include /etc/nginx/includes/proxy_cache.conf;`
+inside the location that contains `proxy_pass`. A vhost can enroll one
+backend. Use its registered lowercase filename domain. Aliases share that
+site's zone and retain separate cache keys.
+
+```bash
+sudo lemperctl site cache enable shop.example.com fastcgi --dry-run
+sudo lemperctl site cache enable shop.example.com fastcgi
+sudo lemperctl site cache enable app.example.com proxy
+sudo lemperctl site cache status shop.example.com
+sudo lemperctl site cache purge-url shop.example.com '/caf%C3%A9/'
+sudo lemperctl site cache purge app.example.com
+sudo lemperctl site cache disable shop.example.com
+```
+
+The command tests the full candidate configuration, atomically replaces the
+site file and confirms replacement Nginx workers. It restores the previous
+file on a failed reload. `purge-url` changes the key for the supplied escaped
+path, its query variants and its aliases. It accepts a local path of up to
+2,048 bytes with slashes, unreserved ASCII or well-formed percent escapes.
+Use the exact escape spelling sent by clients. Each site has room for 64
+distinct URL overrides. `purge` changes the default key for the whole site
+and clears those overrides. Existing requests can finish with their old key.
+These commands leave old cache files to Nginx's expiration while the zone is
+active.
+
+Each enrolled vhost reserves a 2 MiB key zone with a 64 MiB disk target.
+Micro, small and larger hosts admit up to 4, 8 and 32 vhosts respectively.
+Temporarily disabled sites retain their reservation. Disabling dedicated
+caching or removing the vhost unloads its zone and retains the dedicated
+cache directory under `/var/cache/nginx/lemper-sites/`. Clean up retired
+directories separately after old workers exit. Nginx enforces `max_size`
+asynchronously. Legacy zones use their existing budgets.
+
+Dedicated enrollment does not add an HTTP purge handler. Perform TLS enable, disable and
+removal with dedicated caching disabled, then enroll the active vhost again.
+Certificate renewal can run with caching enabled. Operators rolling back to
+legacy caching should refresh the site's legacy entries before reusing them.
+The shared proxy policy now bypasses and declines to store authenticated,
+cookie-bearing and client no-store or no-cache requests. It uses the origin
+identity in its key and ignores `X-Cache-Purge`. Merge the updated proxy
+include on existing shared-zone installations to opt into that behavior.
+[Cache implementation and rollout](FASTCGI_CACHE_ISOLATION_PROPOSAL.md)
 
 ## PHP
 
