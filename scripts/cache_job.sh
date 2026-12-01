@@ -1,0 +1,40 @@
+#!/bin/bash -p
+
+# +-------------------------------------------------------------------------+
+# | LEMPer Shared Security Helpers                                          |
+# +-------------------------------------------------------------------------+
+# | Copyright (c) 2014-2026 MasEDI.Net (https://masedi.net/lemper)          |
+# +-------------------------------------------------------------------------+
+# | This source file is subject to the GNU General Public License           |
+# | that is bundled with this package in the file LICENSE.md.               |
+# |                                                                         |
+# | If you did not receive a copy of the license and are unable to          |
+# | obtain it through the world-wide-web, please send an email              |
+# | to license@lemper.cloud so we can send you a copy immediately.          |
+# +-------------------------------------------------------------------------+
+# | Authors: Edi Septriyanto <me@masedi.net>                                |
+# +-------------------------------------------------------------------------+
+
+[[ "${BASH_SOURCE[0]}" == "$0" ]] || return 0
+[[ "$EUID" == 0 && "$#" == 1 && "$1" =~ ^(prepare|invalidate)$ ]] || exit 3
+set +x
+set -o pipefail
+umask 077
+ulimit -c 0 || exit 1
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C
+DRYRUN=false
+LEMPER_OPERATION_LOCK=/run/lemper/operation.lock
+adapter_root=$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P) || exit 1
+{
+    # shellcheck source=lib/core/loader.sh
+    . "$adapter_root/lib/core/loader.sh" || exit 1
+    lemper_load_module services/nginx/cache && lemper_load_module services/nginx/site || exit 1
+    request=$(head -c 4097 | jq -Rers 'select(utf8bytelength <= 4096 and index("\u0000") == null)') || exit 3
+    request=$(jq -ces --arg verb "$1" '
+        select(length == 1) | .[0] | select(type == "object" and all(.[]; type == "string"))
+        | select(if $verb == "prepare" then keys == ["backend","binding","domain","site"]
+            else (keys == ["backend","baseline","binding","domain","epoch","operation","site"]
+                  or keys == ["backend","baseline","binding","domain","epoch","operation","path","site"]) end)
+    ' <<< "$request") || exit 3
+    lemper_with_lock lemper_nginx_operator_cache_job "$1" "$request" /etc/lemper/cache-operator
+} 2>/dev/null

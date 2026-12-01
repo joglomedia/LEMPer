@@ -176,6 +176,10 @@ identity in its key and ignores `X-Cache-Purge`. Merge the updated proxy
 include on existing shared-zone installations to opt into that behavior.
 [Cache implementation and rollout](FASTCGI_CACHE_ISOLATION_PROPOSAL.md)
 
+The optional root-only worker can queue and verify these operations across a
+restart. Install and enroll it separately from the hosting panel.
+[Operator cache worker](panel/FASTCGI_CACHE_HANDOFF.md#operator-cache-worker)
+
 ## PHP
 
 LEMPer installs multiple PHP 8.2–8.5 runtimes, with 8.5 as the profile default.

@@ -55,7 +55,8 @@ var (
 	errRequest      = errors.New("invalid cache job submission")
 )
 
-func validPath(path string) bool {
+// ValidPath checks an escaped local path without rewriting its bytes.
+func ValidPath(path string) bool {
 	if len(path) > 2048 || !pathPattern.MatchString(path) || strings.Contains(path, "//") || ambiguousEscape.MatchString(path) {
 		return false
 	}
@@ -108,7 +109,7 @@ func ParseSubmission(data []byte) (Submission, error) {
 	path, hasPath := values["path"]
 	switch values["operation"] {
 	case "purge_url":
-		if !validPath(path) {
+		if !ValidPath(path) {
 			return zero, errRequest
 		}
 	case "purge_site":

@@ -50,7 +50,7 @@ func TestBindingAndKey(t *testing.T) {
 			t.Fatal("invalid site binding", site.SiteID)
 		}
 		for _, path := range site.WarmPaths {
-			if !validPath(path) {
+			if !ValidPath(path) {
 				t.Fatal("invalid warm path", path)
 			}
 		}
@@ -94,7 +94,7 @@ func TestSubmission(t *testing.T) {
 			t.Fatal("accepted invalid envelope")
 		}
 	}
-	if !validPath("/"+strings.Repeat("a", 2047)) || validPath("/"+strings.Repeat("a", 2048)) {
+	if !ValidPath("/"+strings.Repeat("a", 2047)) || ValidPath("/"+strings.Repeat("a", 2048)) {
 		t.Fatal("path length boundary")
 	}
 }

@@ -10,13 +10,22 @@ fi
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
 base="$1"
 artifacts=$(cd "$2" && pwd -P)
-test -s "$artifacts/core.sha256"
+cache_operator=${LEMPER_PANEL_UAT_CACHE_OPERATOR:-0}
+[[ "$cache_operator" == 0 || "$cache_operator" == 1 ]] || exit 2
+if [[ "$cache_operator" == 0 ]]; then test -s "$artifacts/core.sha256"; fi
 test -s "$artifacts/panel-release/SHA256SUMS.sig"
 image="lemper-panel-uat-${base/:/-}"
 base_image="docker.io/library/$base"
 platform="linux/$(podman info --format '{{.Host.Arch}}')"
 selinux_enabled=$(podman info --format '{{.Host.Security.SELinuxEnabled}}')
 run_options=(--cap-add SYS_ADMIN)
+if [[ "$cache_operator" == 1 ]]; then
+    [[ ${LEMPER_PANEL_UAT_QUOTA:-0} == 0 && ${LEMPER_PANEL_UAT_ROLLBACK:-0} == 0 ]] || exit 2
+    image+=":cache-operator"
+    # This disposable test starts a second mount namespace from systemd.
+    # Capabilities alone leave its proc and cgroup mounts masked on Podman.
+    run_options=(--network none --privileged)
+fi
 container='' quota_dir='' quota_device=''
 # shellcheck disable=SC2329 # Invoked by the EXIT trap.
 cleanup() {
@@ -49,6 +58,7 @@ if [[ $(podman image inspect --format '{{.Os}}/{{.Architecture}}' "$base_image" 
     pull=never
 fi
 podman build --platform "$platform" --pull="$pull" --layers --build-arg BASE_IMAGE="$base_image" \
+    --build-arg INSTALL_CACHE_FIXTURE="$cache_operator" \
     -f "$root/tests/uat/Containerfile" -t "$image" "$root/tests/uat"
 container=$(podman run -d "${run_options[@]}" --systemd=always --cgroupns=private \
     --cpus 2 --memory 2g --tmpfs /run --tmpfs /tmp \
@@ -58,15 +68,17 @@ if [[ -n "$quota_device" ]]; then
 fi
 uat_args=(--disposable)
 if [[ ${LEMPER_PANEL_UAT_ROLLBACK:-0} == 1 ]]; then uat_args+=(--rollback); fi
-if podman exec "$container" bash /source/tests/uat/panel_package.sh "${uat_args[@]}"; then
+test_script=panel_package.sh
+if [[ "$cache_operator" == 1 ]]; then test_script=nginx_cache_operator.sh; fi
+if podman exec "$container" bash "/source/tests/uat/$test_script" "${uat_args[@]}"; then
     exit 0
 fi
 if [[ -n ${3:-} ]]; then
     mkdir -p -- "$3"
-    podman cp "$container:/var/log/lemper-panel-uat/." "$3/" || true
+    if [[ "$cache_operator" == 0 ]]; then podman cp "$container:/var/log/lemper-panel-uat/." "$3/" || true; fi
     podman exec "$container" journalctl --no-pager -b -u 'lemper-panel@*' -u 'lemper-panel-worker@*' \
         -u 'lemper-panel-gateway.*' -u 'lemper-panel-tenant-tls.*' -u 'lemper-panel-accounts.*' -u 'lemper-panel-apps.*' \
         -u 'lemper-panel-mail.*' -u 'lemper-panel-dns.*' -u 'lemper-panel-dns-edit.*' \
-        -u 'lemper-panel-services.*' >"$3/panel-journal.log" || true
+        -u 'lemper-panel-services.*' -u 'lemper-cache-operator@*' >"$3/panel-journal.log" || true
 fi
 exit 1

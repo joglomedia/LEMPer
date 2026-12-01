@@ -1,6 +1,6 @@
 # Implementation handoff — per-site FastCGI cache for LEMPer
 
-**Owner:** LEMPer hosting-panel counterpart. **First release target:** a managed, single-site WordPress installation on a shared LEMPer host. The core CLI now provisions isolated FastCGI and proxy zones and changes their lookup generation for operator invalidations. The Go worker, MU plugin, installed lifecycle and live migration still need implementation and verification. [Design and two-vhost experiment](../FASTCGI_CACHE_ISOLATION_PROPOSAL.md) · [Core CLI commands](../FEATURES.md#dedicated-fastcgi-and-reverse-proxy-caches)
+**Owner:** LEMPer hosting-panel counterpart. **First release target:** a managed, single-site WordPress installation on a shared LEMPer host. The core CLI provisions isolated FastCGI and proxy zones. A root-only Go worker now journals and verifies operator jobs without a panel process. Tenant sockets, the WordPress bridge, asset retention, automatic package lifecycle and live migration remain open. [Design and two-vhost experiment](../FASTCGI_CACHE_ISOLATION_PROPOSAL.md) · [Core CLI commands](../FEATURES.md#dedicated-fastcgi-and-reverse-proxy-caches) · [Operator cache worker](#operator-cache-worker)
 
 ## Assignment
 
@@ -77,6 +77,71 @@ git diff --check
 ```
 
 Lint changed PHP with `php -l`. Run Bash syntax checks and ShellCheck on affected scripts. Exercise the signed installed package on Debian 12 and Ubuntu 24.04 and record actual build, module, PHP, WordPress and plugin versions. Label each platform as built or runtime-tested. [CI commands](../../.github/workflows/main.yml) · [Package fixture builder](../../tests/uat/panel_package_build.sh) · [Disposable package runner](../../tests/uat/panel_package_container.sh)
+
+## Operator cache worker
+
+This pilot uses the existing v1 job envelope on a root-only Unix socket. It uses
+the dedicated cache's lookup generation and the shared core operation lock.
+The worker changes only the enrolled vhost, then compares an anonymous
+cache-bypass response to a subsequent cached HIT at the fixed loopback origin.
+Jobs persist before the worker acknowledges them. An interrupted mutation
+reuses its recorded generation. A superseding vhost change fences an older
+request. A retry after invalidation resumes verification on the existing key.
+
+1. Enable the dedicated cache and confirm the site listens on loopback. Set a
+   canonical probe scheme and port that Nginx serves locally. HTTPS requires a
+   certificate trusted for the site's hostname. Choose one to four anonymous
+   warm paths. The probe requires HTTP 200, stable content no larger than 2 MiB,
+   and Nginx's `X-FastCGI-Cache` or `X-Cache-Status` response header. For a
+   reverse-proxy location, publish the latter from
+   `$upstream_cache_status` alongside its established response headers.
+   [Cache enrollment](../FEATURES.md#dedicated-fastcgi-and-reverse-proxy-caches)
+2. Install a verified Linux build that includes `cache-worker` at
+   `/usr/local/lib/lemper-cache/lemper-panel`, owned by root and mode `0755`.
+   Install the cache service and socket templates from the same core release
+   in `/etc/systemd/system/`. The worker uses the matching
+   `/opt/lemper/current/scripts/cache_job.sh` adapter. Its binary path, units
+   and state are independent of the panel UI.
+   [Binary signature and digest verification](PACKAGING.md)
+3. Create `/etc/lemper/cache-operator` and
+   `/var/lib/lemper/cache-operator/shop` as root, mode `0700`.
+   Save the following as `/etc/lemper/cache-operator/shop.json`, mode `0600`.
+   Use one binding per registered vhost. The site ID selects the unit and
+   journal. Neither the job request nor the warm path selects a host or port.
+
+   ```json
+   {"version":1,"site_id":"shop","generation":1,"domain":"shop.example.com","backend":"fastcgi","scheme":"https","port":443,"warm_paths":["/","/article/"]}
+   ```
+
+4. Reload systemd and enable the service as well as its socket so queued work
+   resumes at boot even before any client connects.
+
+   ```bash
+   sudo systemctl daemon-reload
+   sudo systemctl enable --now lemper-cache-operator@shop.socket lemper-cache-operator@shop.service
+   sudo lemperctl site cache job submit shop purge_url a26915e6-a179-4d23-8654-2f74ab5b4bc2 /article/
+   sudo lemperctl site cache job status shop JOB_ID_FROM_SUBMIT
+   ```
+
+   Use `purge_site` without a path for the whole site. Retry an interrupted
+   submission with the original request ID to recover its existing receipt.
+   Each site can hold 16 unfinished jobs and 4,096 total receipts. A failed
+   warm can retry up to four attempts, and a later job waits for the earlier
+   job to finish. A `verified` whole-site job proves freshness at the configured
+   warm paths. Automatic WordPress events need the later tenant integration.
+
+When changing authority, stop the service and socket, hold the core operation
+lock while replacing the binding, advance its generation, then start both units.
+Jobs from the preceding binding cannot run or be queried through the new binding.
+To archive a full journal, stop both units, advance the binding and move the old
+state directory to root-only archive storage before recreating its private
+directory. Keep the existing journal for an ordinary restart or binary update.
+The disposable fixture covers the independent units, queue restart, invalidation
+checkpoint, binding replacement and real FastCGI and proxy freshness. It passed
+with a fixture-signed arm64 binary on Debian 12 (Nginx 1.22.1, PHP-FPM 8.2.36)
+and Ubuntu 24.04 (Nginx 1.24.0, PHP-FPM 8.3.6). The builder also produced and
+checked the amd64 artifact. Both installed CI variants run the operator fixture.
+[Installed fixture](../../tests/uat/nginx_cache_operator.sh)
 
 ## Production pilot, rollback and operator handover
 

@@ -22,6 +22,12 @@ function lemper_nginx_cache_command() {
     if [[ "${1:-}" == --dry-run ]]; then DRYRUN=true; shift; fi
     if (( $# > 0 )) && [[ "${!#}" == --dry-run ]]; then DRYRUN=true; set -- "${@:1:$#-1}"; fi
     action="${1:-}" domain="${2:-}" operand="${3:-}"
+    if [[ "$action" == job ]]; then
+        (( $# > 0 )) && shift
+        [[ "$DRYRUN" != true ]] || { info "Would access the dedicated cache job service."; return 0; }
+        /usr/local/lib/lemper-cache/lemper-panel cache-job "$@"
+        return "$?"
+    fi
     case "$action" in
         enable) [[ $# == 3 && "$operand" =~ ^(fastcgi|proxy)$ ]] || return 1 ;;
         purge-url)
@@ -258,7 +264,7 @@ function lemper_nginx_cache_reload() {
 function lemper_nginx_cache_change() (
     local action="$1" domain="$2" requested="$3" root="${LEMPER_NGINX_DIR:-/etc/nginx}"
     local base="${LEMPER_NGINX_CACHE_ROOT:-/var/cache/nginx/lemper-sites}" vhost enabled target
-    local state kind epoch generation zone path work='' main_test='' published=false completed=false
+    local state kind epoch generation="${4:-}" zone path work='' main_test='' published=false completed=false
     vhost="$root/sites-available/$domain.conf" enabled="$root/sites-enabled/$domain.conf"
     set -o pipefail
     if ! { [[ "$root:$base" =~ ^/[A-Za-z0-9_./-]+:/[A-Za-z0-9_./-]+$ ]] &&
@@ -308,8 +314,8 @@ function lemper_nginx_cache_change() (
         { [[ ! -e "$path" ]] || { [[ -d "$path" ]] && ! mountpoint -q -- "$path"; }; } || return 1
     if [[ "${DRYRUN:-false}" == true ]]; then info "Would $action the dedicated $kind cache for $domain."; return 0; fi
     umask 077
-    generation=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n') &&
-        [[ "$generation" =~ ^[0-9a-f]{32}$ && "$generation" != "$epoch" ]] || return 1
+    if [[ -z "$generation" ]]; then generation=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n') || return 1; fi
+    [[ "$generation" =~ ^[0-9a-f]{32}$ && "$generation" != "$epoch" ]] || return 1
     zone=$(printf '%s' "$domain" | sha256sum | cut -c 1-24) || return 1
     zone="lemper_${kind}_$zone"
     work=$(lemper_exec mktemp -d -- "${vhost%/*}/.lemper-cache.XXXXXXXX") || return 1
@@ -357,3 +363,59 @@ function lemper_nginx_cache_change() (
     completed=true
     success "Applied $action for the dedicated $kind cache on $domain."
 )
+
+# A durable job carries the original vhost digest and a unique epoch. After
+# interruption replay can re-confirm an installed epoch without restoring a
+# superseded key. The caller holds the shared lock across this entire check.
+function lemper_nginx_operator_cache_job() {
+    local verb="$1" request="$2" bindings="$3"
+    local site proof domain kind op path epoch baseline file binding_hash vhost current expected pattern action
+    IFS=$'\t' read -r site proof domain kind op epoch baseline path < <(
+        jq -r '[.site,.binding,.domain,.backend,.operation,.epoch,.baseline,.path] | @tsv' <<< "$request"
+    ) || return 3
+    [[ "$site" =~ ^[a-z][a-z0-9_-]{0,47}$ && "$proof" =~ ^[a-f0-9]{64}$ && "$kind" =~ ^(fastcgi|proxy)$ ]] &&
+        core_is_valid_fqdn "$domain" && [[ "$domain" == "${domain,,}" ]] || return 3
+    file="$bindings/$site.json"
+    lemper_directory_trusted "$bindings" && lemper_nginx_cache_file_trusted "$file" &&
+        [[ "$(stat -c '%g:%a:%s' -- "$file")" =~ ^0:600:[0-9]{1,5}$ ]] || return 3
+    binding_hash=$(sha256sum < "$file") && [[ "${binding_hash%% *}" == "$proof" ]] || return 3
+    jq -e --arg site "$site" --arg domain "$domain" --arg backend "$kind" \
+        '.site_id == $site and .domain == $domain and .backend == $backend' "$file" >/dev/null || return 3
+    local root="${LEMPER_NGINX_DIR:-/etc/nginx}"
+    vhost="$root/sites-available/$domain.conf"
+    lemper_directory_trusted "$root/sites-available" && lemper_directory_trusted "$root/sites-enabled" &&
+        lemper_nginx_cache_file_trusted "$vhost" &&
+        [[ -L "$root/sites-enabled/$domain.conf" && "$(realpath -e -- "$root/sites-enabled/$domain.conf")" == "$vhost" &&
+        "$(stat -c %u -- "$root/sites-enabled/$domain.conf")" == 0 ]] || return 4
+    expected=$(awk '/^# LEMPer managed cache / {
+        if (++count > 1 || NF != 6 || $6 !~ /^[a-f0-9]+$/ || length($6) != 32) exit 1
+        print $5
+    }' "$vhost") && [[ "$expected" == "$kind" ]] || return 4
+    current=$(sha256sum < "$vhost") || return 1
+    current="${current%% *}"
+    if [[ "$verb" == prepare ]]; then
+        jq -nc --arg baseline "$current" '{$baseline}'
+        return "$?"
+    fi
+    [[ "$verb" == invalidate && "$epoch" =~ ^[a-f0-9]{32}$ && "$baseline" =~ ^[a-f0-9]{64}$ ]] || return 3
+    case "$op" in
+        purge_site) [[ -z "$path" ]] || return 3; action=purge; pattern=default ;;
+        purge_url)
+            lemper_nginx_cache_path_valid "$path" || return 3
+            action=purge-url; pattern="~^${path//./[.]}"'(?:[?]|$)' ;;
+        *) return 3 ;;
+    esac
+    if [[ "$current" == "$baseline" ]]; then
+        lemper_nginx_cache_change "$action" "$domain" "$path" "$epoch" >/dev/null || return 1
+    elif awk -v pattern="$pattern" -v epoch="$epoch;" '
+        /^# LEMPer begin cache keys$/ { inside=1 }
+        /^# LEMPer end cache keys$/ { inside=0 }
+        inside && NF == 2 && $1 == pattern && $2 == epoch { count++ }
+        END { exit count != 1 }
+    ' "$vhost"; then
+        lemper_nginx_cache_reload >/dev/null || return 1
+    else
+        return 4
+    fi
+    printf '{}\n'
+}

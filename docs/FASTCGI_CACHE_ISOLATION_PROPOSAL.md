@@ -1,6 +1,6 @@
 # Per-site FastCGI cache and WordPress invalidation
 
-**Design proposal, 30 November 2026.** The core CLI now provisions dedicated FastCGI and reverse-proxy cache zones and invalidates one URL or an entire site by changing cache keys. The WordPress adapter and durable worker described here remain planned.
+**Design proposal, 30 November 2026.** The core CLI provisions dedicated FastCGI and reverse-proxy cache zones. The root-only operator worker can queue invalidation and verify the served cache. The WordPress adapter and its tenant worker remain planned. [Operator setup](panel/FASTCGI_CACHE_HANDOFF.md#operator-cache-worker)
 
 The hosting-panel implementation handoff contains the delivery sequence, job contract, acceptance matrix and pilot rollback procedure. [Counterpart roadmap](panel/FASTCGI_CACHE_HANDOFF.md)
 

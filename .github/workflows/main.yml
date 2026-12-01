@@ -103,6 +103,18 @@ jobs:
             sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/panel-logs"
           fi
           exit "$rc"
+      - name: Test signed operator cache worker without the panel UI
+        if: ${{ matrix.rollback != 1 }}
+        env:
+          BASE_IMAGE: ${{ matrix.image }}
+        run: |
+          rc=0
+          sudo env LEMPER_PANEL_UAT_CACHE_OPERATOR=1 bash tests/uat/panel_package_container.sh \
+            "$BASE_IMAGE" "$RUNNER_TEMP/panel-artifacts" "$RUNNER_TEMP/panel-logs" || rc=$?
+          if [[ -d "$RUNNER_TEMP/panel-logs" ]]; then
+            sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/panel-logs"
+          fi
+          exit "$rc"
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

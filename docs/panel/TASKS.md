@@ -85,7 +85,7 @@ can proceed independently of optional service adoption.
 
 1. Record the binding and job contract in Bash, Go and PHP and warm two paths on each of two isolated sites. The fixture and recorded observations are available. [Contract and evidence](FASTCGI_CACHE_V1.md)
 2. The core CLI manages dedicated FastCGI and reverse-proxy zones. Its fixture verifies enable, rollback, URL and site invalidation, and warm entries on the neighboring site. [Operator commands](../FEATURES.md#dedicated-fastcgi-and-reverse-proxy-caches)
-3. Package the durable worker and CLI job commands. Verify freshness, concurrent fills, retries, reassignment and restart.
+3. The root-only durable worker and CLI job commands support FastCGI and proxy freshness checks and restart recovery. Tenant binding and automated signed package lifecycle are open. [Operator cache worker](FASTCGI_CACHE_HANDOFF.md#operator-cache-worker)
 4. Integrate the single-site WordPress hooks and asset retention. Verify dashboard and WP-CLI purges with the panel stopped.
 5. Add hosting panel purge and status controls for an authorized site.
 6. Exercise cache-only and combined package lifecycles, stage migration and rollback, then schedule a provider pilot. [Implementation handoff and acceptance matrix](FASTCGI_CACHE_HANDOFF.md)

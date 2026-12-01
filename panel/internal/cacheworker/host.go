@@ -1,0 +1,191 @@
+package cacheworker
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json/v2"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/joglomedia/LEMPer/panel/internal/cachecontract"
+	"github.com/joglomedia/LEMPer/panel/internal/gateway"
+	"golang.org/x/sys/unix"
+)
+
+const (
+	bindingDir = "/etc/lemper/cache-operator"
+	socketDir  = "/run/lemper/cache-operator"
+	stateDir   = "/var/lib/lemper/cache-operator"
+)
+
+var (
+	siteID = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,47}$`)
+	fqdn   = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$`)
+	digest = regexp.MustCompile(`^[a-f0-9]{64}$`)
+)
+
+type binding struct {
+	Version    int      `json:"version"`
+	Site       string   `json:"site_id"`
+	Generation int32    `json:"generation"`
+	Domain     string   `json:"domain"`
+	Backend    string   `json:"backend"`
+	Scheme     string   `json:"scheme"`
+	Port       uint16   `json:"port"`
+	WarmPaths  []string `json:"warm_paths"`
+}
+
+func (b binding) valid(site string) bool {
+	if b.Version != 1 || b.Site != site || b.Generation < 1 || len(b.Domain) > 253 || !fqdn.MatchString(b.Domain) ||
+		(b.Backend != "fastcgi" && b.Backend != "proxy") || (b.Scheme != "http" && b.Scheme != "https") ||
+		b.Port == 0 || len(b.WarmPaths) == 0 || len(b.WarmPaths) > 4 {
+		return false
+	}
+	seen := make(map[string]bool, len(b.WarmPaths))
+	for _, path := range b.WarmPaths {
+		if seen[path] || !operatorPath.MatchString(path) || !cachecontract.ValidPath(path) {
+			return false
+		}
+		seen[path] = true
+	}
+	return true
+}
+
+// Protected names are taken from the unit instance, never from an HTTP request.
+func socketPath(site string) string { return filepath.Join(socketDir, site+".sock") }
+
+func readBinding(path, site string) (binding, string) {
+	var b binding
+	if !gateway.TrustedDirectories(filepath.Dir(path)) || !privateMode(path, 0o600) {
+		return b, ""
+	}
+	f, err := os.OpenFile(path, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
+	if err != nil {
+		return b, ""
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !privateInfo(info, 0o600) || info.Size() < 1 || info.Size() > 16384 {
+		return b, ""
+	}
+	data, err := io.ReadAll(io.LimitReader(f, 16385))
+	if err != nil || int64(len(data)) != info.Size() ||
+		json.Unmarshal(data, &b, json.RejectUnknownMembers(true)) != nil || !b.valid(site) {
+		return b, ""
+	}
+	sum := sha256.Sum256(data)
+	return b, hex.EncodeToString(sum[:])
+}
+
+type hostBackend struct {
+	binding
+	file, fingerprint string
+	client            *http.Client
+}
+
+func (h hostBackend) current() bool {
+	_, hash := readBinding(h.file, h.Site)
+	return hash != "" && hash == h.fingerprint
+}
+
+type command struct {
+	Site      string `json:"site"`
+	Binding   string `json:"binding"`
+	Domain    string `json:"domain"`
+	Backend   string `json:"backend"`
+	Operation string `json:"operation,omitempty"`
+	Path      string `json:"path,omitempty"`
+	Epoch     string `json:"epoch,omitempty"`
+	Baseline  string `json:"baseline,omitempty"`
+}
+
+func (h hostBackend) run(ctx context.Context, action string, j job) (string, error) {
+	if !h.current() {
+		return "", errRevoked
+	}
+	script := gateway.TrustedAdapter("cache_job.sh")
+	if script == "" {
+		return "", errors.New("cache adapter unavailable")
+	}
+	input := command{Site: h.Site, Binding: h.fingerprint, Domain: h.Domain, Backend: h.Backend}
+	if action == "invalidate" {
+		input.Operation, input.Path, input.Baseline = j.input.Operation, j.input.Path, j.baseline
+		input.Epoch = strings.ReplaceAll(j.id, "-", "")
+	}
+	var result struct {
+		Baseline string `json:"baseline"`
+	}
+	code := gateway.RunAdapter(ctx, 35*time.Second, script, action, "LEMPER_CACHE_OPERATOR=1", input, &result, 4096, 256)
+	switch code {
+	case 0:
+		if action == "prepare" && !digest.MatchString(result.Baseline) {
+			return "", errors.New("invalid cache adapter reply")
+		}
+		return result.Baseline, nil
+	case 3:
+		return "", errRevoked
+	case 4:
+		return "", errConflict
+	default:
+		return "", errors.New("cache adapter failed")
+	}
+}
+
+func (h hostBackend) prepare(ctx context.Context) (string, error) {
+	return h.run(ctx, "prepare", job{})
+}
+
+func (h hostBackend) invalidate(ctx context.Context, j job) error {
+	_, err := h.run(ctx, "invalidate", j)
+	return err
+}
+
+// Serve starts work even if no new request reaches the socket after a restart.
+func Serve(listener net.Listener, site string) error {
+	if !siteID.MatchString(site) || os.Geteuid() != 0 || os.Getegid() != 0 {
+		return errors.New("cache worker requires root and a valid site ID")
+	}
+	socket := socketPath(site)
+	if listener.Addr().Network() != "unix" || listener.Addr().String() != socket ||
+		!gateway.TrustedDirectories(socketDir) || !privateMode(socket, os.ModeSocket|0o600) {
+		return errors.New("unsafe cache worker socket")
+	}
+	file := filepath.Join(bindingDir, site+".json")
+	b, fingerprint := readBinding(file, site)
+	if fingerprint == "" {
+		return errors.New("invalid cache worker binding")
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+	defer stop()
+	j, err := openJournal(ctx, filepath.Join(stateDir, site, "jobs.sqlite"))
+	if err != nil {
+		return errors.New("cache journal unavailable")
+	}
+	defer j.close()
+	target := hostBackend{binding: b, file: file, fingerprint: fingerprint, client: warmClient(b.Port)}
+	defer target.client.CloseIdleConnections()
+	w := &worker{journal: j, target: target, binding: fingerprint, site: site, gen: b.Generation, wake: make(chan struct{}, 1)}
+	workerDone := make(chan error, 1)
+	go func() {
+		workerDone <- w.run(ctx)
+		stop()
+	}()
+	httpErr := gateway.ServePeerHTTP(ctx, listener, 0, 5*time.Second, func(lifetime context.Context) http.Handler {
+		return handler{worker: w, lifetime: lifetime}
+	})
+	stop()
+	if <-workerDone != nil {
+		return errors.New("cache scheduler stopped")
+	}
+	return httpErr
+}

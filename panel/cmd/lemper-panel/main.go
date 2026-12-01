@@ -13,6 +13,7 @@ import (
 	"github.com/joglomedia/LEMPer/panel/internal/activation"
 	"github.com/joglomedia/LEMPer/panel/internal/appgateway"
 	"github.com/joglomedia/LEMPer/panel/internal/appjobs"
+	"github.com/joglomedia/LEMPer/panel/internal/cacheworker"
 	"github.com/joglomedia/LEMPer/panel/internal/dnsgateway"
 	"github.com/joglomedia/LEMPer/panel/internal/dnsjobs"
 	"github.com/joglomedia/LEMPer/panel/internal/fileworker"
@@ -40,6 +41,15 @@ func main() {
 func run(args []string, stdout io.Writer) error {
 	var role server.Role
 	switch {
+	case len(args) == 2 && args[0] == "cache-worker":
+		listener, err := activation.Listener()
+		if err != nil {
+			return err
+		}
+		defer listener.Close()
+		return cacheworker.Serve(listener, args[1])
+	case len(args) > 0 && args[0] == "cache-job":
+		return cacheworker.RunClient(args[1:], stdout)
 	case len(args) == 1 && args[0] == "version":
 		_, err := fmt.Fprintln(stdout, version)
 		return err
@@ -97,7 +107,7 @@ func run(args []string, stdout io.Writer) error {
 			((args[1] == "check-unused" || args[1] == "active-revision" || args[1] == "reissue-pending") && args[2] == "tenant")):
 		return manageAccess(args[1], server.Role(args[2]), args[3], stdout)
 	default:
-		return errors.New("usage: lemper-panel {serve tenant|serve admin|worker|gateway|accounts-gateway|apps-gateway|mail-gateway|services-gateway|dns-gateway|dns-edit-gateway|version|access {issue|recover|disable} {admin|tenant} SUBJECT}")
+		return errors.New("usage: lemper-panel {serve tenant|serve admin|worker|gateway|accounts-gateway|apps-gateway|mail-gateway|services-gateway|dns-gateway|dns-edit-gateway|cache-worker SITE|cache-job submit|cache-job status|version|access {issue|recover|disable} {admin|tenant} SUBJECT}")
 	}
 
 	listener, err := activation.Listener()

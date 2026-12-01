@@ -250,6 +250,28 @@ wait "$late_pid"
 check_cache a.cache.test /late-fill MISS a-v3
 check_cache a.cache.test /late-fill HIT a-v3
 
+# The worker's root adapter holds the operation lock for preparation and apply.
+# Replay after a dropped acknowledgement re-confirms an installed epoch.
+bindings="$work/operator-bindings"
+install -d -m 0700 "$bindings"
+printf '%s\n' '{"site_id":"site-a","domain":"a.cache.test","backend":"fastcgi"}' >"$bindings/site-a.json"
+chmod 0600 "$bindings/site-a.json"
+proof=$(sha256sum < "$bindings/site-a.json")
+prepare=$(jq -nc --arg binding "${proof%% *}" '{site:"site-a",domain:"a.cache.test",backend:"fastcgi",$binding}')
+baseline=$(lemper_with_lock lemper_nginx_operator_cache_job prepare "$prepare" "$bindings" | jq -er .baseline)
+job=$(jq -ce --arg baseline "$baseline" --arg epoch 'ab0123456789ab0123456789ab012345' \
+    '. + {operation:"purge_url",path:"/article",$baseline,$epoch}' <<< "$prepare")
+lemper_with_lock lemper_nginx_operator_cache_job invalidate "$job" "$bindings"
+before=$(sha256sum "$available/a.cache.test.conf")
+lemper_with_lock lemper_nginx_operator_cache_job invalidate "$job" "$bindings"
+[[ $(sha256sum "$available/a.cache.test.conf") == "$before" ]]
+check_cache a.cache.test /article MISS a-v3
+check_cache b.cache.test /article HIT b-v1
+init_lemper_site cache purge-url a.cache.test /article
+if lemper_with_lock lemper_nginx_operator_cache_job invalidate "$job" "$bindings"; then exit 1; else [[ $? == 4 ]]; fi
+printf '\n' >>"$bindings/site-a.json"
+if lemper_with_lock lemper_nginx_operator_cache_job prepare "$prepare" "$bindings"; then exit 1; else [[ $? == 3 ]]; fi
+
 init_lemper_site cache disable a.cache.test
 init_lemper_site cache disable a.proxy.test
 [[ $(init_lemper_site cache status a.cache.test) == 'a.cache.test: no dedicated cache' ]]

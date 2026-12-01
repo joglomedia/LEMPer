@@ -1,0 +1,13 @@
+[Unit]
+Description=LEMPer operator cache jobs for %i
+
+[Socket]
+ListenStream=/run/lemper/cache-operator/%i.sock
+SocketMode=0600
+SocketUser=root
+SocketGroup=root
+DirectoryMode=0755
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

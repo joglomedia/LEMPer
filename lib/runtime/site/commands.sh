@@ -38,6 +38,7 @@ Adopt: DOMAIN --runtime-user USER --runtime php@VERSION [--webroot PATH] records
 All mutation commands accept --dry-run. Aliases: add, manage, mod, delete.
 App: add/update/remove/list DOMAIN --mount /NAME; existing Laravel projects only. See site app --help.
 Cache: enable DOMAIN fastcgi|proxy, purge-url DOMAIN PATH, or status/purge/disable DOMAIN. Optional --dry-run.
+Cache jobs: cache job submit SITE purge_site|purge_url REQUEST_ID [PATH]; cache job status SITE JOB_ID.
 EOF
 }
 function lemper_site_action_name() {
