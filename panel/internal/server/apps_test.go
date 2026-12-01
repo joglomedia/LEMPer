@@ -177,12 +177,30 @@ func TestAppSwitchRequiresSessionBoundCSRFAndPreservesRetry(t *testing.T) {
 	switchErr = appjobs.ErrBusy
 	busy := sendAccess(h, formRequest(appSwitchRoute, body), session, nonce)
 	requireResponse(t, busy, http.StatusServiceUnavailable, `id="app-result" class="card" data-state="pending"`,
-		`name="request_id" value="`+form.Get("request_id")+`"`, `Retry this request`, `name="runtime" required><option value="php@8.4"`)
+		`Retry this request`, `Requested <strong>php@8.4</strong> for app <code>app-desk</code>`)
 	if len(calls) != 1 {
 		t.Fatal("busy request retried without a postback")
 	}
+	retry := appForm(t, busy, appSwitchRoute)
+	if retry.Get("csrf") == form.Get("csrf") {
+		t.Fatal("retry reused the initial form token")
+	}
+	for field, changed := range map[string]string{
+		"app": "app-other", "generation": "4", "revision": strings.Repeat("b", 64),
+		"request_id": strings.Repeat("c", 32), "runtime": "php@8.5",
+	} {
+		if retry.Get(field) != form.Get(field) {
+			t.Fatalf("retry changed %s", field)
+		}
+		retry.Set(field, changed)
+		requireResponse(t, sendAccess(h, formRequest(appSwitchRoute, retry.Encode()), session, nonce), http.StatusForbidden)
+		retry.Set(field, form.Get(field))
+	}
+	if len(calls) != 1 {
+		t.Fatal("a changed retry reached the switch backend")
+	}
 	switchErr = fmt.Errorf("diagnostic /srv/private: %w", appjobs.ErrConflict)
-	stale := sendAccess(h, formRequest(appSwitchRoute, body), session, nonce)
+	stale := sendAccess(h, formRequest(appSwitchRoute, retry.Encode()), session, nonce)
 	requireResponse(t, stale, http.StatusConflict, "Review its runtime")
 	if strings.Contains(stale.Body.String(), "Retry this request") || strings.Contains(stale.Body.String(), "/srv/private") {
 		t.Fatal("conflict echoed a retry or backend diagnostics")
@@ -195,8 +213,8 @@ func TestAppSwitchRequiresSessionBoundCSRFAndPreservesRetry(t *testing.T) {
 		if strings.Contains(w.Body.String(), "Retry this request") {
 			t.Fatal("confirmed result included an automatic retry path")
 		}
-		if result == "recovery_required" && !strings.Contains(w.Body.String(), "Give your server operator") {
-			t.Fatal("recovery status omitted operator instructions")
+		if result == "recovery_required" {
+			requireResponse(t, w, http.StatusOK, "Give your server operator", `Requested <strong>php@8.4</strong> for app <code>app-desk</code>`)
 		}
 	}
 	want := appjobs.Submission{Subject: customerID, App: "app-desk", Generation: 3, Revision: form.Get("revision"), Runtime: "php@8.4", RequestID: form.Get("request_id")}

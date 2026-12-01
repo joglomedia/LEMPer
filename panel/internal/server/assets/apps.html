@@ -29,6 +29,7 @@
                         {{else if eq .State "rolled_back"}}<h2 id="app-status">Previous runtime restored</h2>
                         <p>The switch failed verification. The app is responding again on <strong>{{.Result.Runtime}}</strong>.</p>
                         {{else if eq .State "recovery_required"}}<h2 id="app-status">Operator recovery required</h2>
+                        <p>Requested <strong>{{.Recovery.Runtime}}</strong> for app <code>{{.Recovery.App}}</code>.</p>
                         {{if eq .Result.Runtime "unknown"}}
                             <p>The panel could not confirm the effective runtime.</p>
                         {{else}}<p>Confirmed runtime <strong>{{.Result.Runtime}}</strong>.</p>{{end}}
@@ -43,8 +44,8 @@
                             <input type="hidden" name="generation" value="{{.Generation}}">
                             <input type="hidden" name="revision" value="{{.Revision}}">
                             <input type="hidden" name="request_id" value="{{.RequestID}}">
-                            <label for="retry-runtime">Requested PHP runtime</label>
-                            <select id="retry-runtime" name="runtime" required><option value="{{.Runtime}}">{{.Runtime}}</option></select>
+                            <input type="hidden" name="runtime" value="{{.Runtime}}">
+                            <p>Requested <strong>{{.Runtime}}</strong> for app <code>{{.App}}</code>.</p>
                             <button type="submit">Retry this request</button>
                         </form>
                     {{end}}
@@ -65,7 +66,7 @@
                     </dl>
                     {{if .RequestID}}
                         <form action="/apps/runtime" method="post" data-app-id="{{.ID}}">
-                            {{template "csrf" $}}
+                            {{template "csrf" .}}
                             <input type="hidden" name="app" value="{{.ID}}">
                             <input type="hidden" name="generation" value="{{.Generation}}">
                             <input type="hidden" name="revision" value="{{.Revision}}">

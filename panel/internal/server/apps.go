@@ -22,6 +22,7 @@ var appsHTML string
 type appRow struct {
 	appjobs.Resource
 	RequestID  string
+	CSRF       string
 	DeployForm *appDeployForm
 }
 
@@ -39,6 +40,7 @@ type appsPage struct {
 	Message      string
 	State        string
 	Result       *appjobs.Result
+	Recovery     *appjobs.Submission
 	Retry        *appjobs.Submission
 	DeployResult *appjobs.DeployResult
 	DeployRetry  *appDeployForm
@@ -83,6 +85,14 @@ func sessionActionCSRF(session, action, nonce string) string {
 	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }
 
+func appSwitchToken(session, nonce string, input appjobs.Submission, retry bool) string {
+	review := fmt.Sprintf("%s:%s:%s:%d:%s:%s", nonce, input.Subject, input.App, input.Generation, input.Revision, input.RequestID)
+	if retry {
+		return "retry." + sessionActionCSRF(session, "apps-runtime-retry", review+":"+input.Runtime)
+	}
+	return sessionActionCSRF(session, "apps-runtime", review)
+}
+
 // Bind the visible version to the request so its receipt can still be checked
 // after deployment consumes the staged release and its catalog offer.
 func (f appDeployForm) token(session, nonce string) string {
@@ -125,10 +135,11 @@ func (h *accessHandler) listApps(w http.ResponseWriter, r *http.Request, session
 			nonce = h.actionCSRF(w, r)
 		}
 		if len(resource.Choices) != 0 {
-			if view.CSRF == "" {
-				view.CSRF = sessionActionCSRF(session, "apps-runtime", nonce)
-			}
 			row.RequestID = appRequestID()
+			row.CSRF = appSwitchToken(session, nonce, appjobs.Submission{
+				Subject: subject, App: resource.ID, Generation: resource.Generation,
+				Revision: resource.Revision, RequestID: row.RequestID,
+			}, false)
 		}
 		if offer := resource.Deployment; offer != nil {
 			form := appDeployForm{Version: offer.Version, DeployRequest: appjobs.DeployRequest{
@@ -150,15 +161,15 @@ func (h *accessHandler) submitAppSwitch(w http.ResponseWriter, r *http.Request, 
 		requestError(w, status)
 		return
 	}
-	nonce := h.csrfToken(r)
-	if nonce == "" || !hmac.Equal([]byte(sessionActionCSRF(session, "apps-runtime", nonce)), []byte(form.Get("csrf"))) {
-		requestError(w, http.StatusForbidden)
-		return
-	}
 	input := appjobs.Submission{Subject: subject, App: form.Get("app"), Generation: appGeneration(form.Get("generation")),
 		Revision: form.Get("revision"), Runtime: form.Get("runtime"), RequestID: form.Get("request_id")}
 	if !input.Valid() {
 		requestError(w, http.StatusBadRequest)
+		return
+	}
+	nonce, token := h.csrfToken(r), form.Get("csrf")
+	if nonce == "" || !hmac.Equal([]byte(appSwitchToken(session, nonce, input, strings.HasPrefix(token, "retry."))), []byte(token)) {
+		requestError(w, http.StatusForbidden)
 		return
 	}
 	result, err := h.apps.Switch(r.Context(), input)
@@ -173,7 +184,7 @@ func (h *accessHandler) submitAppSwitch(w http.ResponseWriter, r *http.Request, 
 		view := appsPage{Message: message}
 		if status == http.StatusServiceUnavailable {
 			view.State, view.RequestID, view.Retry = "pending", input.RequestID, &input
-			view.CSRF = sessionActionCSRF(session, "apps-runtime", nonce)
+			view.CSRF = appSwitchToken(session, nonce, input, true)
 			if !errors.Is(err, appjobs.ErrBusy) {
 				view.Message = "The panel could not verify the result. Retry this same request to check its outcome."
 			}
@@ -181,7 +192,11 @@ func (h *accessHandler) submitAppSwitch(w http.ResponseWriter, r *http.Request, 
 		renderPage(w, status, "apps", view)
 		return
 	}
-	renderPage(w, http.StatusOK, "apps", appsPage{State: result.State, Result: &result, RequestID: input.RequestID})
+	view := appsPage{State: result.State, Result: &result, RequestID: input.RequestID}
+	if result.State == "recovery_required" {
+		view.Recovery = &input
+	}
+	renderPage(w, http.StatusOK, "apps", view)
 }
 
 func (h *accessHandler) submitAppDeploy(w http.ResponseWriter, r *http.Request, session, subject string) {

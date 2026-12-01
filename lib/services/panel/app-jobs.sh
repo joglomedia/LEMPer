@@ -211,6 +211,9 @@ function lemper_panel_app_switch() {
                 result="$runtime"
                 if [[ "$phase" == rolled_back ]]; then result="$previous"; fi
                 [[ "$(jq -er '.runtime' <<< "$verified")" == "$result" ]] || return 4
+                # A completed journal records the earlier outcome. Confirm that
+                # the current route still responds before reporting it again.
+                lemper_panel_app_probe "$domain" "$mount" || return 1
                 # A killed process may have finished the journal before removing the pending marker.
                 if [[ -f "$pending" ]]; then lemper_exec rm -- "$pending" || return 1; fi
                 lemper_panel_app_result "$phase" "$result"; return "$?" ;;

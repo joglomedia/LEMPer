@@ -153,12 +153,16 @@ customer uses HTTPS to access the panel.
 
 A stale form returns HTTP 409. Reopen **Web apps** to review the current choices. If the
 connection or gateway was interrupted, use **Retry this request** when offered. The request
-ID identifies the original operation. A failed candidate normally shows **Previous runtime
-restored** after the gateway reloads and verifies the previous route.
+ID, application, reviewed revision and requested runtime carry over to the retry. The gateway
+checks that the mount still responds before returning an earlier success or rollback. If the
+mount is temporarily unavailable, the same retry checks it again without rewriting its Nginx
+configuration. A failed candidate normally shows **Previous runtime restored** after the
+gateway reloads and verifies the previous route.
 
 ## Recover a switch as the operator
 
-If the panel reports **Operator recovery required**, get the request ID from the customer.
+If the panel reports **Operator recovery required**, get the request ID, app and requested
+runtime from the customer's result page.
 As root, inspect `/var/lib/lemper-panel-apps/REQUEST_ID/phase` and `request.json` for the
 actor, app, old runtime and selected runtime. That private directory also contains the
 original fragment and registration backups. Preserve it during recovery.
@@ -182,8 +186,21 @@ original fragment and registration backups. Preserve it during recovery.
    mount and check the parent and sibling routes. Keep the independent change when it
    is the intended configuration.
 
-3. After manual recovery, keep the switch grant withdrawn while archiving the matching
-   `/var/lib/lemper-panel-apps/APP_ID.pending` marker with the root-only job record.
+3. After manual recovery, keep the switch grant withdrawn while moving the matching
+   `/var/lib/lemper-panel-apps/APP_ID.pending` marker into its root-only job directory
+   under the core operation lock. Keep the job directory in place for audit.
    Check that the marker contains the request ID you reconciled. Re-enroll with a new
    generation after verifying the binding and republish. The tenant can then review the
    current runtime and submit a new request.
+
+### Retain switch records
+
+Keep the root-only job directories with the installation that created them. The gateway uses
+the stored request and phase to deduplicate submissions and uses the saved configuration to
+recover interrupted switches. Keep unresolved jobs and any matching pending markers together.
+The job record retains the actor, target, requested runtime, creation time and final outcome
+for operator audit. There is no automatic expiry while the installation can accept retries.
+
+After retiring the installation and completing any outstanding recovery, archive its job records
+in root-only storage for the provider's audit retention period. Treat the archive as private
+configuration and remove it when that period ends.

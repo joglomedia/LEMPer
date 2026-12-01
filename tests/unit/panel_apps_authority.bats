@@ -216,6 +216,53 @@ update_json() {
     [ "$status" -ne 0 ]
 }
 
+@test "completed runtime switch receipts require a responsive mount and never rewrite its route" {
+    # shellcheck source=/dev/null
+    . "$base/lib/services/panel/app-jobs.sh"
+    # shellcheck disable=SC2329 # Substitute only the service reload and HTTP probe.
+    lemper_panel_app_reload() { printf 'reload\n' >> "$tree/reloads"; }
+    # shellcheck disable=SC2329
+    lemper_panel_app_probe() {
+        [[ "$1" == "$domain" && "$2" == /shop && ! -f "$tree/offline" ]] &&
+            { [[ ! -f "$tree/reject-candidate" ]] || ! grep -qx 'RUNTIME=php@8.4' "$marked"; }
+    }
+    local installation request_id revision input before after phase expected request_index=0
+    installation=$(printf '%064d' 1)
+    install -d -m 0700 "$tree/var/lib/lemper-panel-apps"
+    printf '%s\n' "$installation" > "$tree/var/lib/lemper-panel-installation"
+    chmod 0644 "$tree/var/lib/lemper-panel-installation"
+    export LEMPER_PANEL_APPS_INSTALLATION="$installation"
+    lemper_panel_publish_inventory "$tree"
+
+    for phase in rolled_back applied; do
+        request_index=$((request_index + 1))
+        request_id=$(printf '%032d' "$request_index")
+        revision=$(under_lock lemper_panel_apps_target owner-app app-shop | jq -er '.revision')
+        input=$(jq -nc --arg request_id "$request_id" --arg revision "$revision" \
+            '{subject:"owner-app",app:"app-shop",generation:2,runtime:"php@8.4",$request_id,$revision}')
+        expected=php@8.4
+        if [[ "$phase" == rolled_back ]]; then
+            touch "$tree/reject-candidate"
+            expected=php@8.3
+        fi
+        run lemper_panel_app_job "$tree" "$lock" switch <<< "$input"
+        [ "$status" -eq 0 ]
+        jq -e --arg runtime "$expected" --arg state "$phase" '. == {app:"app-shop",$runtime,$state}' <<< "$output"
+        before=$(stat -c '%i:%y:%z' "$marked" "$fragment" "$tree/reloads")
+        touch "$tree/offline"
+        run lemper_panel_app_job "$tree" "$lock" switch <<< "$input"
+        [ "$status" -eq 1 ]
+        [ -z "$output" ]
+        [ "$(< "$tree/var/lib/lemper-panel-apps/$request_id/phase")" = "$phase" ]
+        rm -f -- "$tree/offline" "$tree/reject-candidate"
+        run lemper_panel_app_job "$tree" "$lock" switch <<< "$input"
+        [ "$status" -eq 0 ]
+        jq -e --arg runtime "$expected" --arg state "$phase" '. == {app:"app-shop",$runtime,$state}' <<< "$output"
+        after=$(stat -c '%i:%y:%z' "$marked" "$fragment" "$tree/reloads")
+        [ "$before" = "$after" ]
+    done
+}
+
 @test "publication refuses duplicate runtime policy, foreign runtimes, and a switch grant without read" {
     local resource="${enrollment%/*}/original.json"
     cp "$enrollment" "$resource"

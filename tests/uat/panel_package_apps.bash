@@ -94,9 +94,10 @@ panel_apps_front_controller() {
 <?php
 $php = PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION;
 $label = trim(file_get_contents(__DIR__ . '/.fixture-label'));
-if ($label === 'pilot' && $php === '8.3' && $_SERVER['REQUEST_METHOD'] === 'GET'
-    && $_SERVER['REQUEST_URI'] === '/pilot/' && is_file(dirname(__DIR__) . '/reject-php83')) {
-    file_put_contents(dirname(__DIR__) . '/health-events', "8.3 returned 503\n", FILE_APPEND | LOCK_EX);
+$failure = dirname(__DIR__) . '/reject-php' . str_replace('.', '', $php);
+if ($label === 'pilot' && $_SERVER['REQUEST_METHOD'] === 'GET'
+    && $_SERVER['REQUEST_URI'] === '/pilot/' && is_file($failure)) {
+    file_put_contents(dirname(__DIR__) . '/health-events', "$php returned 503\n", FILE_APPEND | LOCK_EX);
     http_response_code(503);
 }
 header('Content-Type: application/json');
@@ -269,7 +270,7 @@ panel_apps_gateway_deny_other_subject() {
 }
 
 panel_apps_switch() {
-    local origin="https://$tenant_host" installed
+    local origin="https://$tenant_host" installed field
     panel_apps_review switch tenant-session php@8.4
     panel_apps_review stale tenant-session php@8.4
     if cmp -s "$apps_work/switch/request_id" "$apps_work/stale/request_id"; then return 1; fi
@@ -292,6 +293,22 @@ panel_apps_switch() {
     installed=$(stat -c '%i:%y:%z' -- "$apps_state" "$apps_fragment")
     panel_apps_post 200 tenant-session switch php@8.4 "$origin" csrf
     panel_apps_result applied php@8.4 || panel_apps_result unchanged php@8.4
+
+    install -m 0644 /dev/null "$apps_project/reject-php84"
+    panel_apps_post 503 tenant-session switch php@8.4 "$origin" csrf
+    [[ $(panel_apps_xpath "string(//*[@id='app-result']/@data-state)") == pending ]]
+    grep -qx '8.4 returned 503' "$apps_project/health-events"
+    for field in app generation revision request_id; do
+        [[ $(panel_apps_xpath "string(//*[@id='app-result']//input[@name='$field']/@value)") == \
+            "$(<"$apps_work/switch/$field")" ]]
+    done
+    [[ $(panel_apps_xpath "string(//*[@id='app-result']//input[@name='runtime']/@value)") == php@8.4 ]]
+    panel_apps_xpath "string(//*[@id='app-result']//input[@name='csrf']/@value)" | tr -d '\n' >"$apps_work/switch/retry"
+    panel_apps_post 403 tenant-session switch php@8.3 "$origin" retry
+    rm -- "$apps_project/reject-php84" "$apps_project/health-events"
+    panel_apps_post 200 tenant-session switch php@8.4 "$origin" retry
+    panel_apps_result applied php@8.4
+
     panel_apps_post 409 tenant-session stale php@8.4 "$origin" csrf
     sha256sum --strict --check "$apps_work/switched.sha256"
     [[ $(stat -c '%i:%y:%z' -- "$apps_state" "$apps_fragment") == "$installed" ]]

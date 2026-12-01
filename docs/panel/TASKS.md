@@ -60,8 +60,9 @@ only once its own acceptance case passes.
 | 14. Show database and backup status | 04 | A user can identify their site's assigned database and last verified backup or see that status is unavailable. Test a shared snapshot and an account reassignment. The view exposes only authorized metadata. Download and restore require their own grants and adapters. [Database backups](../DATABASE.md) · [Application backups](../DATA_BACKUP.md) |
 | 15. Add scoped admin service controls | 05, 07 | The administrator can validate and reload one managed service, starting with Nginx, and see affected sites and resulting health. Invalid configuration blocks reload. An unmanaged service, unauthorized operator or stale request is refused. Exercise CLI recovery when the panel is offline. [Nginx enrollment and recovery](SERVICE_CONTROLS.md) |
 
-Task 09 follow-ups include preserving the original request in the recovery form, probing the
-served mount again on completed replay, and defining transaction and audit retention.
+Task 09 retries preserve the submitted request. A completed replay checks the served mount
+again. The operator runbook describes transaction and audit retention.
+[Runtime switch recovery](WEB_APPS.md#recover-a-switch-as-the-operator)
 
 ## P2 — Provider rollout and expansion
 
