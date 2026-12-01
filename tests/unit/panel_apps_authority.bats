@@ -231,3 +231,176 @@ update_json() {
     run lemper_panel_publish_inventory "$tree"
     [ "$status" -ne 0 ]
 }
+
+deploy_site_fixture() {
+    # shellcheck source=/dev/null
+    . "$base/lib/core/registry.sh"
+    lemper_load_module services/nginx/vhost
+    deploy_id='site-mail'
+    deploy_domain=mail.example
+    deploy_root="$tree/var/www/lemper-panel-projects/$deploy_id/public"
+    deploy_conf="$nginx/sites-available/$deploy_domain.conf"
+    deploy_pool="$tree/etc/php/8.3/fpm/pool.d/daemon.conf"
+    mkdir -p "$deploy_root" "$nginx/conf.d" "${deploy_pool%/*}"
+    printf '[daemon]\nphp_admin_value[open_basedir] = /home/daemon:/var/lib/php/lemper/daemon:%s\n' \
+        "$deploy_root" > "$deploy_pool"
+    chown daemon "$deploy_root"
+    cp -r "$base/etc/nginx/includes/." "$nginx/includes/"
+    cp "$base/etc/nginx/fastcgi_params" "$nginx/"
+    LEMPER_SITE_STATE_DIR="$tree/etc/lemper/sites" lemper_site_record "$deploy_domain" daemon "$deploy_root" php@8.3 false
+    LEMPER_NGINX_DIR="$nginx" lemper_nginx_render_site snappymail "$deploy_domain" "$deploy_root" daemon 8.3 > "$deploy_conf"
+    ln -s "../sites-available/$deploy_domain.conf" "$nginx/sites-enabled/$deploy_domain.conf"
+    sed -i '/sites-enabled/i\    include /etc/nginx/conf.d/*.conf;' "$nginx/nginx.conf"
+    # shellcheck disable=SC2016 # jq expands its named arguments.
+    update_json "$enrollment" --arg id "$deploy_id" --arg domain "$deploy_domain" --arg root "$deploy_root" \
+        '.resources += [{id:$id, key:$domain, root:$root, owner:"owner-app", kind:"site", generation:4,
+                         actions:["site.read","site.app.deploy"]}]'
+    # shellcheck disable=SC2016
+    update_json "$bindings" --slurpfile en "$enrollment" \
+        '.resources += [$en[0].resources[-1] | {id, kind, key, owner, root}]'
+    lemper_panel_publish_inventory "$tree"
+}
+
+@test "deployment authority survives public replacement and expires with pool, grant or vhost changes" {
+    deploy_site_fixture
+    local original revised
+    original=$(under_lock lemper_panel_apps_deploy_site owner-app "$deploy_id")
+    jq -e --arg root "$deploy_root" --argjson uid "$app_uid" '
+        . == {subject:"owner-app",site:"site-mail",generation:4,domain:"mail.example",login:"daemon",
+              $uid,$root,runtime:"php@8.3",fingerprint:.fingerprint} and (.fingerprint|test("^[0-9a-f]{64}$"))' <<< "$original"
+    mv -T -- "$deploy_root" "$deploy_root.old"
+    mkdir "$deploy_root"
+    touch "$deploy_root/index.php"
+    chown daemon "$deploy_root"
+    [[ "$(TZ=Asia/Jakarta under_lock lemper_panel_apps_deploy_site owner-app "$deploy_id")" == "$original" ]]
+    pool_fingerprint=restarted
+    revised=$(under_lock lemper_panel_apps_deploy_site owner-app "$deploy_id")
+    [[ "$revised" != "$original" ]]
+    unset pool_fingerprint
+    sed -i 's/^    listen 80;/    listen 127.0.0.1:80;/' "$deploy_conf"
+    sed -i '/^    server_name /a\    include /etc/nginx/includes/modsec.conf;' "$deploy_conf"
+    revised=$(under_lock lemper_panel_apps_deploy_site owner-app "$deploy_id")
+    [[ "$original" != "$revised" ]]
+    update_json "$enrollment" '.resources[-1].generation += 1'
+    run under_lock lemper_panel_apps_deploy_site owner-app "$deploy_id"
+    [[ "$status" == 3 ]]
+    lemper_panel_publish_inventory "$tree"
+    revised=$(under_lock lemper_panel_apps_deploy_site owner-app "$deploy_id")
+    jq -e '.generation == 5' <<< "$revised"
+    update_json "$bindings" '.resources[-1].owner = "owner-site"'
+    run under_lock lemper_panel_apps_deploy_site owner-app "$deploy_id"
+    [[ "$status" == 3 ]]
+}
+
+@test "SnappyMail deployment checks the private-data rules, exact PHP handler and included FastCGI policy" {
+    deploy_site_fixture
+    local original="$deploy_conf.original" edit
+    cp "$deploy_conf" "$original"
+    for edit in 's/^# LEMPer site type: snappymail$/# LEMPer site type: default/' \
+        '/location \^~ \/data\//d' '/location ~ \^\/snappymail/d' '/location ~ \\\.php/d' \
+        's|location = /index.php|location ~ \\.php$|' 's|php8.3-fpm.daemon|php8.3-fpm.bin|' \
+        '/server_name /s/;/ other.example;/'; do
+        sed "$edit" "$original" > "$deploy_conf"
+        run under_lock lemper_panel_apps_deploy_site owner-app "$deploy_id"
+        [[ "$status" == 4 ]]
+    done
+    cp "$original" "$deploy_conf"
+    sed -i "s|:$deploy_root||" "$deploy_pool"
+    run under_lock lemper_panel_apps_deploy_site owner-app "$deploy_id"
+    [[ "$status" == 4 ]]
+    sed -i "/open_basedir/s|$|:$deploy_root|" "$deploy_pool"
+    sed -i '/^fastcgi_param SCRIPT_FILENAME /d' "$nginx/fastcgi_params"
+    run under_lock lemper_panel_apps_deploy_site owner-app "$deploy_id"
+    [[ "$status" == 4 ]]
+}
+
+@test "deployment rejects overlapping active routes, bound apps and tenant-controlled ancestors or roots" {
+    deploy_site_fixture
+    local extra="$nginx/conf.d/peer.conf"
+    printf 'server { listen 80; server_name peer.example; location /files { alias "%s/"; } }\n' \
+        "$deploy_root" > "$extra"
+    run under_lock lemper_panel_apps_deploy_site owner-app "$deploy_id"
+    [[ "$status" == 4 ]]
+    printf 'server { listen 80; server_name MAIL.EXAMPLE; root "%s"; }\n' "$site" > "$extra"
+    run under_lock lemper_panel_apps_deploy_site owner-app "$deploy_id"
+    [[ "$status" == 4 ]]
+    rm "$extra"
+    mkdir "$deploy_root/second"
+    LEMPER_SITE_STATE_DIR="$tree/etc/lemper/sites" lemper_site_record peer.example daemon "$deploy_root/second" php@8.3 false
+    chown daemon "$deploy_root/second"
+    run under_lock lemper_panel_apps_deploy_site owner-app "$deploy_id"
+    [[ "$status" == 4 ]]
+    rm "$tree/etc/lemper/sites/peer.example.conf"
+    update_json "$bindings" '.resources[1].key = "mail.example/shop"'
+    run under_lock lemper_panel_apps_deploy_site owner-app "$deploy_id"
+    [[ "$status" == 4 ]]
+    update_json "$bindings" '.resources[1].key = "parent.example/shop"'
+    chmod 0777 "${deploy_root%/*}"
+    run under_lock lemper_panel_apps_deploy_site owner-app "$deploy_id"
+    [[ "$status" == 4 ]]
+    chmod 0755 "${deploy_root%/*}"
+    chown bin "$deploy_root"
+    run under_lock lemper_panel_apps_deploy_site owner-app "$deploy_id"
+    [[ "$status" == 4 ]]
+}
+
+@test "catalog previews only the granted site and preserves site listings when staging is unavailable" {
+    deploy_site_fixture
+    local preview_calls="$tree/preview-calls"
+    # shellcheck disable=SC2329 # Invoked by the catalog.
+    lemper_panel_deploy_preview() {
+        printf '%s\n' "$*" >> "$preview_calls"
+        [[ "$1:$2:$3" == "$tree:owner-app:$deploy_id" && -z "${missing_stage:-}" ]] || return 4
+        jq -nc --arg revision "$(printf '%064d' 42)" '{application:"snappymail",version:"1.2.3",$revision}'
+    }
+    run under_lock lemper_panel_apps_catalog owner-site
+    [[ "$status" == 0 && ! -e "$preview_calls" ]]
+    run under_lock lemper_panel_apps_catalog owner-app
+    [[ "$status" == 0 ]]
+    jq -e 'any(.resources[]; .kind=="site" and .deployment.version=="1.2.3")' <<< "$output"
+    missing_stage=true run under_lock lemper_panel_apps_catalog owner-app
+    [[ "$status" == 0 ]]
+    jq -e 'any(.resources[]; .id=="site-mail" and (has("deployment")|not))' <<< "$output"
+    update_json "$enrollment" '.resources[-1].actions = ["site.read"]'
+    lemper_panel_publish_inventory "$tree"
+    rm "$preview_calls"
+    run under_lock lemper_panel_apps_catalog owner-app
+    [[ "$status" == 0 && ! -e "$preview_calls" ]]
+    run under_lock lemper_panel_apps_deploy_site owner-app "$deploy_id"
+    [[ "$status" == 3 ]]
+}
+
+@test "a host-only bind into a peer or over a project ancestor withdraws deployment" {
+    deploy_site_fixture
+    local device source mount_target mount_root mount_mode=ro
+    device=$(stat -c '%Hd:%Ld' -- "$deploy_root")
+    source=$(lemper_panel_publication_fsroot "$deploy_root")
+    mount_target="$site/shared"
+    mount_root="$source"
+    # The already running gateway still sees its original mount table.
+    findmnt() {
+        if [[ "$1" == --task && "$2" == 1 ]]; then
+            command findmnt "${@:3}" | jq --arg target "$mount_target" --arg fsroot "$mount_root" --arg dev "$device" \
+                --arg mode "$mount_mode" '.filesystems += [{$target,$fsroot,"maj:min":$dev,"vfs-options":$mode,"fs-options":"rw"}]'
+        else
+            command findmnt "$@"
+        fi
+    }
+    run under_lock lemper_panel_apps_deploy_site owner-app "$deploy_id"
+    [[ "$status" == 4 ]]
+    mount_target="$tree/unregistered"
+    mount_root="${source%/*}/.stage/project"
+    run under_lock lemper_panel_apps_deploy_site owner-app "$deploy_id"
+    [[ "$status" == 4 ]]
+    mount_target="${deploy_root%/*}"
+    mount_root="/other-project"
+    run under_lock lemper_panel_apps_deploy_site owner-app "$deploy_id"
+    [[ "$status" == 4 ]]
+    # systemd may remount the same backing directory at its original path.
+    mount_root="${source%/*}"
+    run under_lock lemper_panel_apps_deploy_site owner-app "$deploy_id"
+    [[ "$status" == 4 ]]
+    mount_mode=rw
+    run under_lock lemper_panel_apps_deploy_site owner-app "$deploy_id"
+    [[ "$status" == 0 ]]
+}

@@ -118,3 +118,8 @@ After reinstalling, publish the current inventory and use `recover` for pending 
 Mailbox users authenticate to IMAP and SMTP submission with a separate credential.
 Hosting users can rotate it from **Manage mailboxes** when their enrollment includes
 both mailbox actions. [Mailbox enrollment and recovery](MAILBOXES.md)
+
+If your provider has prepared a webmail site, open **Web apps** on the tenant origin.
+Check the hostname and version beside **Deploy SnappyMail** before submitting. Keep the
+request ID if the panel asks your provider to recover the deployment. Use your mailbox
+credentials when signing in to webmail. [Webmail deployment](WEB_APPS.md#deploy-snappymail)

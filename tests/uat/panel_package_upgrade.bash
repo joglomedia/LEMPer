@@ -19,7 +19,7 @@ panel_upgrade_stage() {
         . "$source_tree/lib/core/deployment.sh"
         lemper_cli_snapshot "$source_tree"
     )
-    panel_version=0.15.0
+    panel_version=0.16.0
     bundle=/artifacts/panel-release
     artifact="lemper-panel-v$panel_version-linux-$arch"
     install -m 0755 "$bundle/$artifact" "$cache/$artifact"
@@ -37,7 +37,7 @@ panel_upgrade_fail() {
     rm -- "$duplicate"
     grep -Fq 'Nginx rejected the panel virtual hosts' "$work/update-attempt"
     sha256sum --strict --check "$work/prior.sha256"
-    [[ $("$binary" version) == 'lemper-panel 0.14.0 inventory-v1' ]]
+    [[ $("$binary" version) == 'lemper-panel 0.15.0 inventory-v1' ]]
     wait_https "$tenant_host" /healthz '0:200'
     wait_https "$admin_host" /healthz '0:200'
     site_survives

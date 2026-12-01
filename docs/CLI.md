@@ -118,6 +118,10 @@ Use `panel checkpoint NAME` before a panel package update and
 `panel restore-checkpoint NAME` to recover its account stores on the matching
 installation and binary. [Migration and rollback procedure](panel/MIGRATION.md)
 
+On a panel host, `sudo lemperctl panel stage-snappymail SUBJECT SITE` prepares a verified
+release for a customer's enrolled webmail site. The customer reviews and activates it from
+**Web apps**. [Prepare the site and grant deployment](panel/WEB_APPS.md#deploy-snappymail)
+
 PHP installation supports 8.2–8.5. Control/update without a version targets all
 installed versions; control acts on FPM instances. Multi-version removal requires
 `--php-version` or `--all-versions`, and site references block removal.

@@ -133,7 +133,10 @@ function lemper_panel_recovery_context() {
     [[ "${identities[tenant]%:*}" != "${identities[admin]%:*}" && "${identities[tenant]#*:}" != "${identities[admin]#*:}" ]] &&
         cmp -s -- "$receipt" <(printf '%s\n' "${records[@]}") || return 1
     release=$(exec {fd}>&-; lemper_panel_version "$binary") || return 1
-    [[ "$release" == 'lemper-panel 0.14.0 inventory-v1' || "$release" == 'lemper-panel 0.15.0 inventory-v1' ]] || return 1
+    case "$release" in
+        'lemper-panel 0.1'[456]'.0 inventory-v1') ;;
+        *) return 1 ;;
+    esac
     digest=$(sha256sum -- "$binary") || return 1
     digest="${digest%% *}"
 }

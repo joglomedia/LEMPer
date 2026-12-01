@@ -6,6 +6,103 @@ mount such as `/shop` has its own owner and grant, even when another customer ow
 parent domain. Either owner can sign in independently. File access has its own grants and
 export requirements. [File access](PACKAGING.md#give-a-customer-read-only-file-access)
 
+## Deploy SnappyMail
+
+Panel 0.16.0 supports one catalog deployment. A hosting user can publish the
+SnappyMail webmail client at a dedicated hostname. The provider prepares the
+site and stages a release. The customer chooses when to make that release live.
+The mail service, mailbox credentials and aliases have their own lifecycle.
+[Mailbox management](MAILBOXES.md) · [Core SnappyMail application](../APPLICATIONS.md)
+
+1. Choose a new site ID, hostname and existing hosting account. In this example
+   `webmail-main` is the site ID, `mail.example.com` is the webmail hostname,
+   `customer` is the Unix login and `customer-01` is its panel subject. Provision a
+   dedicated SnappyMail vhost and a PHP-FPM pool for that login. Install the
+   SnappyMail PHP extensions documented by the core release driver. The panel
+   installer creates the root-owned `/var/www/lemper-panel-projects` directory.
+   For a **new** site, create its root-owned parent before provisioning.
+
+   ```bash
+   sudo mkdir -m 0755 /var/www/lemper-panel-projects/webmail-main
+   sudo lemperctl site create mail.example.com --type=snappymail \
+       --runtime=php@8.3 --runtime-user=customer \
+       --webroot=/var/www/lemper-panel-projects/webmail-main/public
+   ```
+
+   The default tenant pool restricts PHP to its home and private state. In
+   `/etc/php/8.3/fpm/pool.d/customer.conf`, retain its existing
+   `php_admin_value[open_basedir]` entries and append
+   `:/var/www/lemper-panel-projects/webmail-main/public`. Validate with
+   `sudo php-fpm8.3 -t` and reload with `sudo systemctl reload php8.3-fpm`.
+   The pilot accepts LEMPer's dedicated HTTP or HTTP/2 TLS SnappyMail profile.
+   Sites with custom routing, wildcard hostnames or HTTP/3 need operator-managed
+   deployment. If the provider changed bind mounts since the apps gateway last
+   started, run `sudo systemctl try-restart lemper-panel-apps.service` so its
+   filesystem view reflects the change.
+
+   Verify the enabled vhost and pool. Inspect the document root, including hidden
+   entries. Core provisioning can create a welcome page and an ACME challenge
+   directory. For a new site, preserve these outside the document root after
+   confirming no challenge is in progress. Deployment requires a genuinely empty
+   directory. Use a fresh site ID and hostname for an existing customer's migration.
+
+2. Add the site to the protected `/etc/lemper/panel/enrollments.json` resources.
+   Use a current generation and advance it on any change in authority.
+
+   ```json
+   {"id":"webmail-main","kind":"site","key":"mail.example.com","owner":"customer-01","root":"/var/www/lemper-panel-projects/webmail-main/public","generation":1,"actions":["site.read","site.app.deploy"]}
+   ```
+
+   Independently verify the assignment and add its `id`, `kind`, `key`, `owner`
+   and `root` to the resources in `current-bindings.json`. Confirm its identity
+   entry matches the subject's current Unix login and UID. Publish, then prepare
+   the release as root.
+
+   ```bash
+   sudo /opt/lemper/current/scripts/panel_publish_inventory.sh
+   sudo lemperctl panel stage-snappymail customer-01 webmail-main
+   ```
+
+3. On the tenant HTTPS origin, open **Web apps**, review the hostname and the
+   staged SnappyMail version, then submit the deployment. The adapter verifies
+   the current grant, site, runtime and reviewed release before publishing.
+   A stale review or a file added to the target blocks activation. Reopen
+   **Web apps** to review the current state. When the result is uncertain, keep
+   the original request ID for retry or operator recovery.
+
+4. Visit the webmail hostname over HTTPS, complete SnappyMail's application
+   setup and verify that the intended mailbox can sign in. To withdraw deployment
+   authority, remove `site.app.deploy`, advance the generation and republish.
+   An installed webmail application's upgrades and its data stay under the
+   operator's existing application maintenance and backup procedures.
+
+### Recover a deployment request
+
+After a lost connection, select **Retry this request** if the panel offers it.
+The original request ID lets the gateway recognize a project it already published.
+If the panel reports **Operator recovery required**, give the provider that ID and
+leave the site and its staged files in place.
+
+The provider can inspect the root-only `deploy.json` and `phase` under
+`/var/lib/lemper-panel-apps/REQUEST_ID/`. The receipt records the approved
+subject, site, generation, version and candidate directory identity. Check them
+against the current site and its assignment. To replay the original request
+after an interruption, run the following in a root shell.
+
+```bash
+request_id=REPLACE_WITH_REQUEST_ID
+[[ $request_id =~ ^[a-f0-9]{32}$ ]] &&
+    jq -ce '.request' "/var/lib/lemper-panel-apps/$request_id/deploy.json" |
+    env LEMPER_PANEL_APPS_INSTALLATION="$(cat /var/lib/lemper-panel-installation)" \
+        /opt/lemper/current/scripts/panel_app_job.sh deploy
+```
+
+The adapter acquires the core and inventory locks, rechecks authorization and
+compares the current directory with the recorded candidate. An ambiguous result
+keeps `SITE.deploy.pending` in place. Preserve that marker, journal and staged
+evidence while reconciling ownership or recovering the site from backup. A new
+request cannot clear an unresolved deployment.
+
 ## Enroll an existing mount
 
 1. Verify the registered parent site and its enabled Nginx vhost. Use

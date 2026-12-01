@@ -27,7 +27,7 @@ func (c *client) Catalog(ctx context.Context, subject string) (Catalog, error) {
 	ctx, cancel := context.WithTimeout(ctx, CatalogTimeout)
 	defer cancel()
 	var result Catalog
-	if err := c.call(ctx, CatalogPath, input, &result); err != nil {
+	if err := c.call(ctx, CatalogPath, input, &result, MaxResponse); err != nil {
 		return Catalog{}, err
 	}
 	if !result.Valid() {
@@ -41,7 +41,7 @@ func (c *client) Switch(ctx context.Context, input Submission) (Result, error) {
 		return Result{}, ErrConflict
 	}
 	var result Result
-	if err := c.call(ctx, SwitchPath, input, &result); err != nil {
+	if err := c.call(ctx, SwitchPath, input, &result, MaxResponse); err != nil {
 		return Result{}, err
 	}
 	if !result.ValidFor(input) {
@@ -50,8 +50,22 @@ func (c *client) Switch(ctx context.Context, input Submission) (Result, error) {
 	return result, nil
 }
 
-func (c *client) call(ctx context.Context, route string, input, output any) error {
-	switch gateway.PostJSON(ctx, c.http, route, input, output, MaxRequest, MaxResponse) {
+func (c *client) Deploy(ctx context.Context, input DeployRequest) (DeployResult, error) {
+	if !input.Valid() {
+		return DeployResult{}, ErrConflict
+	}
+	var result DeployResult
+	if err := c.call(ctx, DeployPath, input, &result, MaxDeployResponse); err != nil {
+		return DeployResult{}, err
+	}
+	if !result.ValidFor(input) {
+		return DeployResult{}, ErrUnavailable
+	}
+	return result, nil
+}
+
+func (c *client) call(ctx context.Context, route string, input, output any, maxResponse int) error {
+	switch gateway.PostJSON(ctx, c.http, route, input, output, MaxRequest, maxResponse) {
 	case http.StatusOK:
 		return nil
 	case http.StatusForbidden:

@@ -1,5 +1,5 @@
 [Unit]
-Description=LEMPer hosting application runtime gateway
+Description=LEMPer hosting application gateway
 BindsTo=lemper-panel-apps.socket
 RequiresMountsFor=/home
 
@@ -15,6 +15,8 @@ PrivateTmp=yes
 ProtectSystem=strict
 ProtectHome=read-only
 ReadWritePaths=/etc/lemper/site-apps /etc/nginx/site-apps /run/lemper
+# Only dedicated deployment projects live here. The service keeps other sites read-only.
+ReadWritePaths=/var/www/lemper-panel-projects
 # Nginx opens these paths when checking its active configuration.
 ReadWritePaths=-/var/log/nginx -/var/lib/nginx -/var/cache/nginx -/run/nginx.pid
 InaccessiblePaths=-/root -/var/lib/lemper-panel-admin -/var/lib/lemper-panel-tenant -/var/lib/lemper-panel-accounts -/var/lib/lemper-panel-jobs

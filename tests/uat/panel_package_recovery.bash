@@ -4,7 +4,7 @@
 
 panel_recovery_before_update() {
     local base=/var/lib/lemper-panel-checkpoints name=before-panel-update role
-    [[ $("$binary" version) == 'lemper-panel 0.14.0 inventory-v1' ]]
+    [[ $("$binary" version) == 'lemper-panel 0.15.0 inventory-v1' ]]
     panel_account_home "$tenant_host" tenant-session "$tenant_subject"
     panel_account_home "$admin_host" admin-session "$admin_subject"
     panel_account_issue_credentials tenant "$second_subject" dr-pending invite
@@ -59,7 +59,7 @@ panel_recovery_partial_failure() (
 )
 
 panel_recovery_after_failed_update() {
-    [[ $("$binary" version) == 'lemper-panel 0.14.0 inventory-v1' ]]
+    [[ $("$binary" version) == 'lemper-panel 0.15.0 inventory-v1' ]]
     panel_recovery_partial_failure
     lemperctl panel restore-checkpoint before-panel-update
     panel_account_home "$tenant_host" tenant-before-checkpoint

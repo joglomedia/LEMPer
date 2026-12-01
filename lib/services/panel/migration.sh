@@ -114,7 +114,7 @@ function lemper_panel_migration_claim() {
         | ($worker | one | select(.version==1 and .subject==$subject and .uid==$uid)
            | .sites | map(select(.id==$id)) | one) as $manifest
         | ({id:$id,generation:$grant.generation,dev:$root.dev,ino:$root.ino,
-            actions:(($grant.actions-["site.database.read","site.backup.read"])|sort)}
+            actions:($grant.actions | map(select(. == "site.read" or startswith("files."))) | sort)}
            + (if $grant.kind=="directory" then {kind:"directory"} else {} end)
            + (if ($grant.actions|index("files.write"))!=null then {workspace:$root.workspace} else {} end)) as $expected_worker
         | select(($grant.kind=="site" or $grant.kind=="directory") and

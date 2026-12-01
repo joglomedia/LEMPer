@@ -27,10 +27,12 @@ function lemper_panel_app_request() {
         def id: type == "string" and test("\\A[a-z][a-z0-9_-]{0,63}\\z");
         select(length == 1) | .[0] | select(type == "object" and (.subject | id))
         | select(if $verb == "catalog" then keys == ["subject"]
-                 else keys == ["app","generation","request_id","revision","runtime","subject"]
-                   and (.app | id) and (.generation | type == "number" and floor == . and . > 0 and . <= 2147483647)
+                 else (.generation | type == "number" and floor == . and . > 0 and . <= 2147483647)
                    and (.request_id | test("\\A[0-9a-f]{32}\\z")) and (.revision | test("\\A[0-9a-f]{64}\\z"))
-                   and (.runtime | test("\\Aphp@8\\.[2-5]\\z")) end)
+                   and (if $verb == "deploy" then keys == ["application","generation","request_id","revision","site","subject"]
+                        and (.site | id) and .application == "snappymail"
+                        else keys == ["app","generation","request_id","revision","runtime","subject"]
+                        and (.app | id) and (.runtime | test("\\Aphp@8\\.[2-5]\\z")) end) end)
     ' <<< "$raw" || return 3
 }
 
@@ -251,7 +253,7 @@ function lemper_panel_app_job() (
     local tree="$1" lock="$2" verb="$3" subject request fd inventory_fd
     local store="$1/run/lemper-panel-inventory" state_dir="$1/var/lib/lemper-panel-apps"
     local installation="${LEMPER_PANEL_APPS_INSTALLATION:-}" fence="$1/var/lib/lemper-panel-installation"
-    [[ $# == 3 && "$EUID" == 0 && "${DRYRUN:-false}" != true && "$verb" =~ ^(catalog|switch)$ ]] || return 3
+    [[ $# == 3 && "$EUID" == 0 && "${DRYRUN:-false}" != true && "$verb" =~ ^(catalog|switch|deploy)$ ]] || return 3
     set -o pipefail
     umask 077
     request=$(lemper_panel_app_request "$verb") || return "$?"
@@ -265,5 +267,9 @@ function lemper_panel_app_job() (
         cmp -s -- "$fence" <(printf '%s\n' "$installation") || return 3
     if [[ "$verb" == catalog ]]; then lemper_panel_apps_catalog "$tree" "$subject"; return "$?"; fi
     lemper_directory_trusted "$state_dir" && [[ -d "$state_dir" && "$(stat -c '%u:%g:%a' -- "$state_dir")" == 0:0:700 ]] || return 1
-    lemper_panel_app_switch
+    if [[ "$verb" == deploy ]]; then
+        lemper_panel_deploy_job "$tree" "$subject" "$request" "$state_dir" "$installation"
+    else
+        lemper_panel_app_switch
+    fi
 )

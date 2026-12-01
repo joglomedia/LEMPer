@@ -19,6 +19,7 @@ function lemper_panel_command_help() {
     printf '%s\n' 'Usage: lemperctl panel {bootstrap-admin|invite} SUBJECT --output /protected/credentials' \
         '       lemperctl panel recover {admin|tenant} SUBJECT --output /protected/credentials' \
         '       lemperctl panel disable {admin|tenant} SUBJECT' \
+        '       lemperctl panel stage-snappymail SUBJECT SITE' \
         '       lemperctl panel migration review [--decommission LOGIN]' \
         '       lemperctl panel migration invite SUBJECT --output /protected/credentials' \
         '       lemperctl panel migration confirm SUBJECT RESOURCE' \
@@ -46,6 +47,20 @@ function lemper_panel_command() (
     export PATH
     shift
     case "$action" in
+        stage-snappymail)
+            [[ $# == 2 && "$1" =~ ^[a-z][a-z0-9_-]{0,63}$ && "$2" =~ ^[a-z][a-z0-9_-]{0,63}$ ]] ||
+                { lemper_panel_command_help >&2; return 2; }
+            [[ "$EUID" == 0 ]] || { error "Staging a SnappyMail release requires root."; return 1; }
+            if [[ "${DRYRUN:-false}" == true ]]; then info "Would stage SnappyMail for the reviewed site."; return 0; fi
+            for module in services/panel/lifecycle services/panel/publication services/panel/inventory services/nginx/site \
+                runtime/site/state services/panel/app-authority services/panel/app-deploy; do
+                lemper_load_module "$module" || return 1
+            done
+            lemper_with_lock lemper_panel_stage_snappymail '' "$@" || {
+                error "Staging failed. Verify the live grant, empty dedicated vhost, installation and upstream release."
+                return 1
+            }
+            return ;;
         checkpoint | restore-checkpoint)
             [[ $# == 1 && "$1" =~ ^[a-z][a-z0-9_-]{0,47}$ ]] || { lemper_panel_command_help >&2; return 2; }
             [[ "$EUID" == 0 ]] || { error "Panel database maintenance requires root."; return 1; }

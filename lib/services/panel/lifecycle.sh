@@ -59,7 +59,7 @@ function lemper_panel_version() (
 
 function lemper_panel_verify_release() {
     local candidate="$1" release="$2" public_key="$3"
-    local version=0.15.0 arch machine asset file digest header modulus
+    local version=0.16.0 arch machine asset file digest header modulus
     case "$(uname -m)" in
         x86_64) arch=amd64; machine='3e 00' ;;
         aarch64) arch=arm64; machine='b7 00' ;;
@@ -498,10 +498,12 @@ function lemper_panel_lifecycle() (
         # A gateway can be activated before the first app mount or managed mailbox.
         # systemd resolves its ReadWritePaths when the service starts.
         for file in "${destination[lemper-panel]%/*}" "${marker%/*}" "${identities%/*}" \
-            /etc/lemper/site-apps /etc/nginx/site-apps /etc/lemper-mail; do
+            /etc/lemper/site-apps /etc/nginx/site-apps /etc/lemper-mail /var/www/lemper-panel-projects; do
             lemper_directory_trusted "$file" || { error "Unsafe panel directory: $file."; return 1; }
             if [[ -d "$file" ]]; then continue; fi
-            if [[ "$file" == /usr/local/lib/* || "$file" == /etc/nginx/site-apps || "$file" == /etc/lemper-mail ]]; then
+            if [[ "$file" == /var/www/lemper-panel-projects ]]; then
+                lemper_exec install -d -o root -g root -m 0711 -- "$file" || return 1
+            elif [[ "$file" == /usr/local/lib/* || "$file" == /etc/nginx/site-apps || "$file" == /etc/lemper-mail ]]; then
                 lemper_exec install -d -o root -g root -m 0755 -- "$file" || return 1
             else
                 lemper_exec install -d -o root -g root -m 0700 -- "$file" || return 1

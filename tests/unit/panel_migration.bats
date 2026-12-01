@@ -68,6 +68,8 @@ migration_confirm_alice() {
 
 @test "every auth key and orphan mapping is visible, while verified owners migrate independently" {
     migration_fixture
+    edit_json "$enrollment" '.resources[0].actions += ["site.app.deploy"]'
+    lemper_panel_publish_inventory "$tree"
     sed -i "/^];/i\\    'waiting' => '/unmapped'," "$config/directories.php"
     sed -i "/^];/i\\    'unmapped' => 'second-private-hash'," "$config/auth.php"
     run migration review

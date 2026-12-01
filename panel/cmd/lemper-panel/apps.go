@@ -38,43 +38,58 @@ func visibleApps(snapshot *inventory.Snapshot, subject string, catalog appjobs.C
 			resource.Choices = []string{}
 			resource.Revision = ""
 		}
+		if !slices.Contains(grant.Actions, "site.app.deploy") {
+			resource.Deployment = nil
+		}
 		visible.Resources = append(visible.Resources, resource)
 	}
 	return visible
 }
 
 func (b appsBackend) Switch(ctx context.Context, input appjobs.Submission) (appjobs.Result, error) {
-	if err := authorizeAppSwitch(input); err != nil {
-		return appjobs.Result{}, err
+	return runAppAction(input.Subject, func(snapshot *inventory.Snapshot) error {
+		return checkAppGrant(snapshot, input.Subject, input.App, input.Generation, "app", "app.runtime.switch")
+	}, func() (appjobs.Result, error) { return b.gateway.Switch(ctx, input) })
+}
+
+func (b appsBackend) Deploy(ctx context.Context, input appjobs.DeployRequest) (appjobs.DeployResult, error) {
+	return runAppAction(input.Subject, func(snapshot *inventory.Snapshot) error {
+		return checkAppGrant(snapshot, input.Subject, input.Site, input.Generation, "site", "site.app.deploy")
+	}, func() (appjobs.DeployResult, error) {
+		return b.gateway.Deploy(ctx, input)
+	})
+}
+
+func runAppAction[T any](subject string, check func(*inventory.Snapshot) error, run func() (T, error)) (T, error) {
+	var zero T
+	authorize := func() error {
+		err := withCurrentSnapshot(server.Tenant, subject, check)
+		if err == errDenied {
+			return appjobs.ErrDenied
+		}
+		return err
 	}
-	result, err := b.gateway.Switch(ctx, input)
-	if check := authorizeAppSwitch(input); check != nil {
-		return appjobs.Result{}, check
+	if err := authorize(); err != nil {
+		return zero, err
+	}
+	result, err := run()
+	if current := authorize(); current != nil {
+		return zero, current
 	}
 	return result, err
 }
 
-func authorizeAppSwitch(input appjobs.Submission) error {
-	err := withCurrentSnapshot(server.Tenant, input.Subject, func(snapshot *inventory.Snapshot) error {
-		return checkAppSwitch(snapshot, input)
-	})
-	if err == errDenied {
-		return appjobs.ErrDenied
-	}
-	return err
-}
-
-func checkAppSwitch(snapshot *inventory.Snapshot, input appjobs.Submission) error {
-	_, grants, ok := snapshot.List(input.Subject, "hosting")
+func checkAppGrant(snapshot *inventory.Snapshot, subject, id string, generation int32, kind, action string) error {
+	_, grants, ok := snapshot.List(subject, "hosting")
 	if ok {
 		for _, grant := range grants {
-			if grant.ID != input.App {
+			if grant.ID != id {
 				continue
 			}
-			if grant.Kind != "app" || !slices.Contains(grant.Actions, "app.read") || !slices.Contains(grant.Actions, "app.runtime.switch") {
+			if grant.Kind != kind || !slices.Contains(grant.Actions, kind+".read") || !slices.Contains(grant.Actions, action) {
 				return appjobs.ErrDenied
 			}
-			if grant.Generation != input.Generation {
+			if grant.Generation != generation {
 				return appjobs.ErrConflict
 			}
 			return nil

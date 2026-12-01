@@ -59,7 +59,7 @@ function lemper_site_release_target() {
     [[ ! -e "$root" ]] || safe_webroot "$root" "$owner" >/dev/null || return 1
 }
 function lemper_site_release_preflight() {
-    local type="$1" root="$2" owner="$3" php="$4" extensions command
+    local type="$1" root="$2" owner="$3" php="$4" command
     lemper_site_release_repository "$type" >/dev/null || return 1
     if [[ ! "$php" =~ ^8\.[2-5]$ || "$owner" == root ]] || ! is_valid_username "$owner"; then
         error "Release applications require PHP 8.2-8.5 and a non-root runtime user."
@@ -114,6 +114,11 @@ function lemper_site_release_preflight() {
             return 1
         }
     fi
+    lemper_site_release_check_extensions "$type" "$php"
+}
+function lemper_site_release_check_extensions() {
+    local type="$1" php="$2" extensions
+    shift 2
     case "$type" in
         mautic) extensions=curl,dom,gd,iconv,imap,intl,mbstring,openssl,pdo_mysql,xml,zip,zlib ;;
         roundcube) extensions=ctype,dom,filter,intl,json,mbstring,openssl,pcre,session,sockets ;;
@@ -126,7 +131,7 @@ function lemper_site_release_preflight() {
         slim) extensions=json ;;
     esac
     # shellcheck disable=SC2016 # Fixed PHP program; variables belong to PHP.
-    "php$php" -r '
+    "$@" "php$php" -r '
         $missing = array_filter(explode(",", $argv[1]), fn($e) => !extension_loaded($e));
         if (!in_array($argv[2], ["snappymail", "slim", "mybb", "phplist"]) && (!class_exists("PDO") || !PDO::getAvailableDrivers())) $missing[] = "PDO database driver";
         if ($missing) { fwrite(STDERR, "Missing PHP extensions: ".implode(", ", $missing)."\n"); exit(1); }

@@ -367,7 +367,16 @@ function lemper_panel_publication_check_mounts() {
                          and ((.fsroot | under($fsroot)) or (.fsroot as $path | $fsroot | under($path)) | not)
                         else true end)
                  else true end))
-    ' "$stage/mount-table" >/dev/null
+    ' "${6:-$stage/mount-table}" >/dev/null
+}
+
+function lemper_panel_publication_mount_table() {
+    local output="$1"
+    shift
+    findmnt "$@" --json --list -o TARGET,FSROOT,MAJ:MIN,VFS-OPTIONS,FS-OPTIONS > "$output" && jq -e '
+        .filesystems | type == "array" and length > 0 and all(.[].target;
+            type == "string" and startswith("/") and (explode | all(.[]; . >= 32 and . != 127)))
+    ' "$output" >/dev/null
 }
 
 function lemper_panel_publication_workspace() {
@@ -468,10 +477,7 @@ function lemper_panel_publication_file_authority() {
     local tree="$1" stage="$2" enrollment="$3" id key login uid root write identity workspace kind pin
     : > "$stage/file-authority" || return 1
     lemper_panel_publication_root_index "$tree" "$stage" > "$stage/roots" || return 0
-    findmnt --json --list -o TARGET,FSROOT,MAJ:MIN,VFS-OPTIONS,FS-OPTIONS > "$stage/mount-table" && jq -e '
-        .filesystems | type == "array" and length > 0 and all(.[].target;
-            type == "string" and startswith("/") and (explode | all(.[]; . >= 32 and . != 127)))
-    ' "$stage/mount-table" >/dev/null || return 0
+    lemper_panel_publication_mount_table "$stage/mount-table" || return 0
     jq -r --slurpfile enrollments "$enrollment" '
         INDEX(.identities[]; .subject) as $current
         | INDEX($enrollments[0].resources[]; .id) as $approved
@@ -645,7 +651,7 @@ function lemper_panel_publication_companions() {
            sites:[.grants[] | select((.kind == "site" or .kind == "directory")
                                       and (.actions | any(. == "files.list" or . == "files.download")))
                   | $checked[.id] as $root | {id, generation, dev:$root.dev, ino:$root.ino,
-                      actions:(.actions - ["site.database.read","site.backup.read"])}
+                      actions:(.actions | map(select(. == "site.read" or startswith("files."))))}
                     + (if .kind == "directory" then {kind} else {} end)
                     + (if (.actions | index("files.write") != null) then {workspace:$root.workspace} else {} end)]}
     ' "$stage/snapshot" > "$stage/worker" &&

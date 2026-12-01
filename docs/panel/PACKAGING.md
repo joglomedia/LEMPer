@@ -1,8 +1,10 @@
 # Install the optional hosting panel
 
-The 0.15.0 pilot lets hosting users inspect their sites, switch an enrolled Laravel mount
+The 0.16.0 pilot lets hosting users inspect their sites, switch an enrolled Laravel mount
 to an approved PHP-FPM runtime and renew a dedicated certificate for an explicitly granted
-site. Customers can also see assigned mailboxes and their live aliases and rotate a
+site. Customers can deploy a staged SnappyMail release on a dedicated site with a deployment
+grant. [Prepare a webmail site](WEB_APPS.md#deploy-snappymail)
+Customers can also see assigned mailboxes and their live aliases and rotate a
 mailbox password when granted. Operators can provision accounts, change plans, inspect stack health and renew
 certificates for granted sites. A separate administrator grant enables Nginx validation and
 graceful reload. [Enable Nginx controls](SERVICE_CONTROLS.md)
@@ -33,7 +35,7 @@ openssl pkey -in /secure/panel-signing.pem -pubout -out /tmp/panel-release.pub
 For project releases, the `panel-vX.Y.Z` tag workflow checks the tag against `panel/VERSION`,
 runs the Go tests and signs both builds with the repository's `PANEL_RELEASE_SIGNING_KEY`.
 Distribute the trusted public key or its verified fingerprint independently of the download.
-The current core adapter accepts panel version 0.15.0 and inventory contract v1.
+The current core adapter accepts panel version 0.16.0 and inventory contract v1.
 [Release workflow](../../.github/workflows/panel-release.yml) · [Compiler version](../../panel/go.mod)
 
 ## Install on a hosting server
@@ -49,7 +51,7 @@ The current core adapter accepts panel version 0.15.0 and inventory contract v1.
    sudo install -o root -g root -m 0644 /trusted/panel-release.pub /etc/lemper/panel-release.pub
    sudo install -d -o root -g root -m 0755 /var/cache/lemper/panel-release
    sudo install -o root -g root -m 0644 /incoming/{SHA256SUMS,SHA256SUMS.sig} \
-       /incoming/lemper-panel-v0.15.0-linux-{amd64,arm64} /var/cache/lemper/panel-release/
+       /incoming/lemper-panel-v0.16.0-linux-{amd64,arm64} /var/cache/lemper/panel-release/
    ```
 
 3. Set the two origins in the protected LEMPer profile. Use the existing profile update procedure
@@ -252,7 +254,7 @@ sudo env LEMPER_PANEL_UAT_ROLLBACK=1 bash tests/uat/panel_package_container.sh d
 sudo env LEMPER_PANEL_UAT_ROLLBACK=1 bash tests/uat/panel_package_container.sh ubuntu:24.04 "$artifacts"
 ```
 
-Use a checkout with the pinned 0.14.0 commit in its Git history. The builder signs the
+Use a checkout with the pinned 0.15.0 commit in its Git history. The builder signs the
 prior and current pilot bundles with the same ephemeral key. Rollback mode tests a
 failed signed update after the candidate files are installed, restores the previous
 account database pair and retries the upgrade. Normal acceptance also migrates a site

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"html"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"path/filepath"
 	"regexp"
@@ -21,6 +22,7 @@ const appSwitchRoute = "/apps/runtime"
 type testApps struct {
 	catalog   func(string) (appjobs.Catalog, error)
 	switchApp func(appjobs.Submission) (appjobs.Result, error)
+	deploy    func(appjobs.DeployRequest) (appjobs.DeployResult, error)
 }
 
 func (b testApps) Catalog(_ context.Context, subject string) (appjobs.Catalog, error) {
@@ -29,6 +31,10 @@ func (b testApps) Catalog(_ context.Context, subject string) (appjobs.Catalog, e
 
 func (b testApps) Switch(_ context.Context, input appjobs.Submission) (appjobs.Result, error) {
 	return b.switchApp(input)
+}
+
+func (b testApps) Deploy(_ context.Context, input appjobs.DeployRequest) (appjobs.DeployResult, error) {
+	return b.deploy(input)
 }
 
 func appsCatalog() appjobs.Catalog {
@@ -196,5 +202,146 @@ func TestAppSwitchRequiresSessionBoundCSRFAndPreservesRetry(t *testing.T) {
 	want := appjobs.Submission{Subject: customerID, App: "app-desk", Generation: 3, Revision: form.Get("revision"), Runtime: "php@8.4", RequestID: form.Get("request_id")}
 	if !slices.Equal(calls, []appjobs.Submission{want, want, want, want, want, want}) {
 		t.Fatal("postbacks changed a request's identity or reviewed values")
+	}
+}
+
+func appForm(t *testing.T, page *httptest.ResponseRecorder, route string) url.Values {
+	t.Helper()
+	match := regexp.MustCompile(`(?s)<form action="` + regexp.QuoteMeta(route) + `"[^>]*>(.*?)</form>`).FindStringSubmatch(page.Body.String())
+	if match == nil {
+		t.Fatalf("missing form for %s", route)
+	}
+	fields := url.Values{}
+	for _, field := range regexp.MustCompile(`name="([^"]+)" value="([^"]*)"`).FindAllStringSubmatch(match[1], -1) {
+		fields.Add(field[1], html.UnescapeString(field[2]))
+	}
+	return fields
+}
+
+func TestTenantDeploymentReviewRetryAndReceipt(t *testing.T) {
+	const route = "/apps/deploy"
+	store := openStore(t, filepath.Join(t.TempDir(), "tenant.db"), Tenant)
+	session := appTenantSession(t, store)
+	catalog := appsCatalog()
+	site := &catalog.Resources[0]
+	site.AppType, site.Name, site.Runtime = "snappymail", "webmail.test", "php@8.3"
+	site.DocumentRoot = "/var/www/lemper-panel-projects/" + site.ID + "/public"
+	site.Deployment = &appjobs.Deployment{Application: "snappymail", Version: "2.38.2", Revision: strings.Repeat("e", 64)}
+	result := appjobs.DeployResult{Site: site.ID, Application: "snappymail", Version: "2.38.2", State: "deployed"}
+	var calls []appjobs.DeployRequest
+	var failure error
+	read, revoke := true, false
+	backend := testApps{
+		catalog: func(subject string) (appjobs.Catalog, error) {
+			if subject != customerID {
+				t.Fatal("catalog used a different subject")
+			}
+			return catalog, nil
+		},
+		deploy: func(input appjobs.DeployRequest) (appjobs.DeployResult, error) {
+			calls = append(calls, input)
+			if revoke {
+				store.Logout(session.Value)
+			}
+			return result, failure
+		},
+	}
+	h, err := NewHostingAppsHandler(store, func(string) bool { return read }, &testHosting{}, backend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := accessFor(t, Admin, openStore(t, filepath.Join(t.TempDir(), "admin.db"), Admin), func(string) bool { return true })
+	requireResponse(t, sendAccess(admin, formRequest(route, "")), http.StatusNotFound)
+	requireResponse(t, sendAccess(h, formRequest(route, "")), http.StatusUnauthorized)
+	requireResponse(t, getAccess(h, route, session), http.StatusMethodNotAllowed)
+	page := getAccess(h, "/apps", session)
+	requireResponse(t, page, http.StatusOK, "Deploy the staged SnappyMail <strong>2.38.2</strong> release to the empty site <bdi>webmail.test</bdi>")
+	nonce := responseCookie(t, page, Tenant, "csrf")
+	form := appForm(t, page, route)
+	want := appjobs.DeployRequest{Subject: customerID, Site: site.ID, Generation: 1, Application: "snappymail", Revision: site.Deployment.Revision, RequestID: form.Get("request_id")}
+	if len(form) != 6 || !want.Valid() {
+		t.Fatal("deployment review lacks the exact fields or a request receipt")
+	}
+	switchToken := appForm(t, page, appSwitchRoute).Get("csrf")
+	body := form.Encode()
+	post := func(data string) *httptest.ResponseRecorder {
+		return sendAccess(h, formRequest(route, data), session, nonce)
+	}
+	for _, tc := range []struct {
+		field, value string
+		status       int
+	}{
+		{"csrf", switchToken, 403}, {"csrf", nonce.Value, 403}, {"site", "other-site", 403}, {"request_id", strings.Repeat("1", 32), 403},
+		{"revision", strings.Repeat("9", 64), 409}, {"generation", "2", 403}, {"generation", "01", 400}, {"application", "wordpress", 400},
+	} {
+		data, err := url.ParseQuery(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data.Set(tc.field, tc.value)
+		requireResponse(t, post(data.Encode()), tc.status)
+	}
+	for _, extra := range []string{"subject=other", "url=other", "path=other", "application=snappymail"} {
+		requireResponse(t, post(body+"&"+extra), http.StatusBadRequest)
+	}
+	requireResponse(t, post(body+strings.Repeat("x", appjobs.MaxRequest)), http.StatusRequestEntityTooLarge)
+	foreign := formRequest(route, body)
+	foreign.Header.Set("Origin", "https://other.test")
+	requireResponse(t, sendAccess(h, foreign, session, nonce), http.StatusForbidden)
+	requireResponse(t, sendAccess(h, formRequest(route+"?", body), session, nonce), http.StatusBadRequest)
+	requireResponse(t, sendAccess(h, formRequest(route, body), session), http.StatusForbidden)
+	rebound := *session
+	rebound.Value, err = store.Login(customerID, firstPassword, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireResponse(t, sendAccess(h, formRequest(route, body), &rebound, nonce), http.StatusForbidden)
+	read = false
+	requireResponse(t, post(body), http.StatusForbidden)
+	read = true
+	if len(calls) != 0 {
+		t.Fatal("invalid request reached deployment backend")
+	}
+
+	failure = appjobs.ErrBusy
+	busy := post(body)
+	requireResponse(t, busy, http.StatusServiceUnavailable, `data-state="pending"`, "Retry this request", want.RequestID)
+	retry := appForm(t, busy, route).Encode()
+	if retry != body {
+		t.Fatal("retry changed the reviewed request")
+	}
+	site.Deployment = nil // Completed jobs may have already consumed the staged release.
+	failure = nil
+	result.Version = "2.39.0"
+	mismatch := post(retry)
+	requireResponse(t, mismatch, http.StatusServiceUnavailable, `data-state="pending"`)
+	if strings.Contains(mismatch.Body.String(), result.Version) {
+		t.Fatal("unreviewed version appeared in receipt")
+	}
+	result.Version = "2.38.2"
+	for _, state := range []string{"deployed", "recovery_required"} {
+		result.State = state
+		page := post(retry)
+		requireResponse(t, page, http.StatusOK, `data-state="`+state+`"`, site.ID, result.Version, want.RequestID)
+		if strings.Contains(page.Body.String(), "<form") || (state == "recovery_required" && !strings.Contains(page.Body.String(), "Operator recovery required")) {
+			t.Fatal("incorrect terminal receipt or retry action")
+		}
+	}
+	failure = fmt.Errorf("private details: %w", appjobs.ErrConflict)
+	stale := post(body)
+	requireResponse(t, stale, http.StatusConflict, "review the current deployment")
+	if strings.Contains(stale.Body.String(), "<form") || strings.Contains(stale.Body.String(), "private details") {
+		t.Fatal("stale request rendered a retry or exposed backend details")
+	}
+	failure, revoke = nil, true
+	gone := post(body)
+	requireResponse(t, gone, http.StatusUnauthorized)
+	if strings.Contains(gone.Body.String(), want.RequestID) || len(calls) != 6 {
+		t.Fatal("revoked session exposed the receipt or triggered another deployment")
+	}
+	for _, got := range calls {
+		if got != want {
+			t.Fatal("postback lost the session subject or reviewed request")
+		}
 	}
 }

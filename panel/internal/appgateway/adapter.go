@@ -9,9 +9,9 @@ import (
 )
 
 const (
-	adapterName    = "panel_app_job.sh"
-	catalogTimeout = 17 * time.Second
-	switchTimeout  = 50 * time.Second
+	adapterName     = "panel_app_job.sh"
+	catalogTimeout  = 17 * time.Second
+	mutationTimeout = 50 * time.Second
 )
 
 type commandAdapter struct{ installation string }
@@ -24,7 +24,13 @@ func (a commandAdapter) Catalog(ctx context.Context, subject string) (appjobs.Ca
 
 func (a commandAdapter) Switch(ctx context.Context, input appjobs.Submission) (appjobs.Result, error) {
 	var result appjobs.Result
-	err := a.run(ctx, switchTimeout, "switch", input, &result)
+	err := a.run(ctx, mutationTimeout, "switch", input, &result)
+	return result, err
+}
+
+func (a commandAdapter) Deploy(ctx context.Context, input appjobs.DeployRequest) (appjobs.DeployResult, error) {
+	var result appjobs.DeployResult
+	err := a.run(ctx, mutationTimeout, "deploy", input, &result)
 	return result, err
 }
 
@@ -40,7 +46,11 @@ func (a commandAdapter) run(ctx context.Context, timeout time.Duration, action s
 }
 
 func (a commandAdapter) runCommand(ctx context.Context, timeout time.Duration, path, action string, input, result any) error {
-	switch gateway.RunAdapter(ctx, timeout, path, action, "LEMPER_PANEL_APPS_INSTALLATION="+a.installation, input, result, appjobs.MaxRequest, appjobs.MaxResponse) {
+	maxResponse := appjobs.MaxResponse
+	if action == "deploy" {
+		maxResponse = appjobs.MaxDeployResponse
+	}
+	switch gateway.RunAdapter(ctx, timeout, path, action, "LEMPER_PANEL_APPS_INSTALLATION="+a.installation, input, result, appjobs.MaxRequest, maxResponse) {
 	case 0:
 		return nil
 	case 3:

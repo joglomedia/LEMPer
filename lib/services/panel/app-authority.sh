@@ -30,8 +30,8 @@ function lemper_panel_apps_claims() {
             | if .kind == "site" and (.actions | index("site.read") != null
                      and length == (unique | length)
                      and (. - ["site.read","files.list","files.download","files.write",
-                               "site.database.read","site.backup.read"] | length == 0))
-              then .actions = ["site.read"]
+                               "site.database.read","site.backup.read","site.app.deploy"] | length == 0))
+              then .actions |= map(select(. == "site.read" or . == "site.app.deploy"))
               elif .kind == "app" and (.actions | index("app.read")) != null
               then .runtimes as $runtimes
                  | .actions |= map(select(. == "app.read" or
@@ -436,13 +436,18 @@ function lemper_panel_apps_site_details() {
     jq -nc --arg app_type "${type:-website}" --arg runtime "$runtime" '{app_type:$app_type, runtime:$runtime}'
 }
 
+# shellcheck source=lib/services/panel/app-deploy-authority.sh
+. "${BASH_SOURCE[0]%/*}/app-deploy-authority.sh" || return 1
+
 function lemper_panel_apps_catalog() {
     local tree="$1" subject="$2" claims login uid entries id kind domain document_root generation grant details
+    local deploy preview
     local resources=()
     claims=$(lemper_panel_apps_authorized "$tree" "$subject") || return "$?"
     IFS=$'\t' read -r login uid < <(jq -r '[.login, .uid] | join("\t")' <<< "$claims") || return 1
-    entries=$(jq -r '.resources[] | [.id, .kind, .key, .root, .generation] | join("\t")' <<< "$claims") || return 1
-    while IFS=$'\t' read -r id kind domain document_root generation; do
+    entries=$(jq -r '.resources[] | [.id, .kind, .key, .root, .generation,
+        (.actions | index("site.app.deploy") != null)] | join("\t")' <<< "$claims") || return 1
+    while IFS=$'\t' read -r id kind domain document_root generation deploy; do
         case "$kind" in
             site)
                 details=$(lemper_panel_apps_site_details "$tree" "$domain" "$login" "$uid" "$document_root") ||
@@ -450,7 +455,11 @@ function lemper_panel_apps_catalog() {
                 details=$(jq -ec --arg id "$id" --arg name "$domain" --arg root "$document_root" \
                     --argjson generation "$generation" '. + {id:$id, kind:"site", name:$name, mount:"/",
                         document_root:$root, generation:$generation, revision:"", choices:[]}' <<< "$details") ||
-                    return 1 ;;
+                    return 1
+                if [[ "$deploy" == true && "$(jq -r '.app_type' <<< "$details")" == snappymail ]] &&
+                    preview=$(lemper_panel_deploy_preview "$tree" "$subject" "$id"); then
+                    details=$(jq -ec --argjson deployment "$preview" '. + {$deployment}' <<< "$details") || return 1
+                fi ;;
             app)
                 grant=$(lemper_panel_apps_grant_row "$claims" "$id") || continue
                 details=$(lemper_panel_apps_app_details "$tree" "$grant") || continue

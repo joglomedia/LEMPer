@@ -114,7 +114,7 @@ ownership. Keep them under the provider's backup and retention policy.
 Install the distribution's `sqlite3` package and retain the prior signed panel bundle,
 its trusted public key and the matching core release. Stage the core CLI that provides
 the checkpoint command while the previous panel binary is still installed. The pilot
-supports checkpoints of receipt-verified 0.14.0 and 0.15.0 panels with both initialized
+supports checkpoints of receipt-verified 0.14.0, 0.15.0 and 0.16.0 panels with both initialized
 role stores. Schedule a short maintenance window for sign-ins and hosting-account
 management. Hosted sites continue serving.
 

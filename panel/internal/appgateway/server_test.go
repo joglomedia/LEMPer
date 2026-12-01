@@ -2,7 +2,9 @@ package appgateway
 
 import (
 	"context"
+	"encoding/json/v2"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -23,6 +25,7 @@ var validSwitch = `{"subject":"tenant-one","app":"desk","generation":2,"runtime"
 type stubAdapter struct {
 	catalog   func(context.Context, string) (appjobs.Catalog, error)
 	switchApp func(context.Context, appjobs.Submission) (appjobs.Result, error)
+	deploy    func(context.Context, appjobs.DeployRequest) (appjobs.DeployResult, error)
 }
 
 func (a stubAdapter) Catalog(ctx context.Context, subject string) (appjobs.Catalog, error) {
@@ -31,6 +34,10 @@ func (a stubAdapter) Catalog(ctx context.Context, subject string) (appjobs.Catal
 
 func (a stubAdapter) Switch(ctx context.Context, input appjobs.Submission) (appjobs.Result, error) {
 	return a.switchApp(ctx, input)
+}
+
+func (a stubAdapter) Deploy(ctx context.Context, input appjobs.DeployRequest) (appjobs.DeployResult, error) {
+	return a.deploy(ctx, input)
 }
 
 func gatewayRequest(h http.Handler, ctx context.Context, path, body string) *httptest.ResponseRecorder {
@@ -116,6 +123,64 @@ func TestAppsGatewayDoesNotInterruptAdmittedSwitchOnDisconnect(t *testing.T) {
 	out := <-done
 	if out.Code != http.StatusOK || !strings.Contains(out.Body.String(), `"state":"rolled_back"`) {
 		t.Fatal("verification result was lost after disconnect")
+	}
+}
+
+func TestAppsGatewayDeployContract(t *testing.T) {
+	rev, id := strings.Repeat("a", 64), strings.Repeat("b", 32)
+	valid := `{"subject":"tenant-one","site":"mail","generation":2,"application":"snappymail","revision":"` + rev + `","request_id":"` + id + `"}`
+	want := appjobs.DeployRequest{Subject: "tenant-one", Site: "mail", Generation: 2, Application: "snappymail", Revision: rev, RequestID: id}
+	result := appjobs.DeployResult{Site: "mail", Application: "snappymail", Version: "2.38.2", State: "deployed"}
+	calls := 0
+	var failure error
+	lifetime, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	h := &handler{lifetime: lifetime, active: make(chan struct{}, 1), backend: stubAdapter{
+		deploy: func(ctx context.Context, input appjobs.DeployRequest) (appjobs.DeployResult, error) {
+			calls++
+			if input != want || ctx != lifetime {
+				t.Fatal("adapter lost the reviewed request or gateway lifetime")
+			}
+			return result, failure
+		},
+	}}
+	for _, invalid := range []string{
+		strings.Replace(valid, `"application":"snappymail"`, `"application":"wordpress"`, 1),
+		strings.Replace(valid, `"site":"mail"`, `"site":"../mail"`, 1),
+		strings.Replace(valid, `"subject":"tenant-one"`, `"Subject":"tenant-one"`, 1),
+		strings.Replace(valid, `"site":`, `"site":"other","site":`, 1),
+		strings.Replace(valid, `"site":`, `"path":"/srv/tenant","site":`, 1),
+		strings.Replace(valid, `"site":`, `"version":"2.38.1","site":`, 1),
+		strings.Replace(valid, `"generation":2`, `"generation":2.0`, 1),
+		strings.Replace(valid, rev, rev[1:], 1), strings.Replace(valid, id, id[1:], 1),
+		validSwitch, valid + strings.Repeat(" ", appjobs.MaxRequest),
+	} {
+		if w := gatewayRequest(h, t.Context(), appjobs.DeployPath, invalid); w.Code != http.StatusBadRequest {
+			t.Fatalf("invalid request returned %d", w.Code)
+		}
+	}
+	if calls != 0 {
+		t.Fatal("invalid request reached the adapter")
+	}
+	for _, state := range []string{"deployed", "recovery_required"} {
+		result.State = state
+		w := gatewayRequest(h, t.Context(), appjobs.DeployPath, valid)
+		var wire map[string]string
+		expected := map[string]string{"site": "mail", "application": "snappymail", "version": "2.38.2", "state": state}
+		if w.Code != http.StatusOK || w.Header().Get("Content-Type") != "application/json" ||
+			json.Unmarshal(w.Body.Bytes(), &wire) != nil || !maps.Equal(wire, expected) {
+			t.Fatalf("unexpected receipt: %d %s", w.Code, w.Body.String())
+		}
+	}
+	result.Site = "foreign"
+	if w := gatewayRequest(h, t.Context(), appjobs.DeployPath, valid); w.Code != http.StatusServiceUnavailable || w.Body.Len() != 0 {
+		t.Fatal("mismatched receipt reached client")
+	}
+	for err, want := range map[error]int{appjobs.ErrDenied: 403, appjobs.ErrConflict: 409, appjobs.ErrBusy: 429} {
+		failure = err
+		if w := gatewayRequest(h, t.Context(), appjobs.DeployPath, valid); w.Code != want || w.Body.Len() != 0 {
+			t.Fatalf("backend error returned %d, want %d", w.Code, want)
+		}
 	}
 }
 

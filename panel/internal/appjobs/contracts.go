@@ -1,8 +1,9 @@
-// Package appjobs defines the tenant app catalog and runtime switch contract.
+// Package appjobs defines the tenant app catalog, runtime switch and deployment contracts.
 package appjobs
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"path"
@@ -12,11 +13,13 @@ import (
 )
 
 const (
-	GatewaySocket = "/run/lemper-panel-apps/tenant.sock"
-	CatalogPath   = "/v1/catalog"
-	SwitchPath    = "/v1/switch"
-	MaxRequest    = 2048
-	MaxResponse   = 2 << 20
+	GatewaySocket     = "/run/lemper-panel-apps/tenant.sock"
+	CatalogPath       = "/v1/catalog"
+	SwitchPath        = "/v1/switch"
+	DeployPath        = "/v1/deploy"
+	MaxRequest        = 2048
+	MaxResponse       = 2 << 20
+	MaxDeployResponse = 2048
 )
 
 var (
@@ -32,6 +35,7 @@ var (
 	allowedRuntime  = regexp.MustCompile(`^php@8\.[2-5]$`)
 	revision        = regexp.MustCompile(`^[a-f0-9]{64}$`)
 	requestID       = regexp.MustCompile(`^[a-f0-9]{32}$`)
+	releaseVersion  = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
 )
 
 type CatalogRequest struct {
@@ -54,32 +58,80 @@ func (s Submission) Valid() bool {
 		revision.MatchString(s.Revision) && allowedRuntime.MatchString(s.Runtime) && requestID.MatchString(s.RequestID)
 }
 
-type Resource struct {
-	ID           string   `json:"id"`
-	Kind         string   `json:"kind"`
-	Name         string   `json:"name"`
-	AppType      string   `json:"app_type"`
-	DocumentRoot string   `json:"document_root"`
-	Mount        string   `json:"mount"`
-	Runtime      string   `json:"runtime"`
-	Generation   int32    `json:"generation"`
-	Revision     string   `json:"revision"`
-	Choices      []string `json:"choices"`
+type Deployment struct {
+	Application string `json:"application"`
+	Version     string `json:"version"`
+	Revision    string `json:"revision"`
 }
 
-// Every other field has a nonzero value in a valid response. A read-only
-// revision must be present as an empty string, so check its presence explicitly.
+// Each release version names one directory in the staged SnappyMail tree.
+func validReleaseVersion(s string) bool { return len(s) <= 255 && releaseVersion.MatchString(s) }
+
+func (d Deployment) Valid() bool {
+	return d.Application == "snappymail" && validReleaseVersion(d.Version) && revision.MatchString(d.Revision)
+}
+
+type DeployRequest struct {
+	Subject     string `json:"subject"`
+	Site        string `json:"site"`
+	Generation  int32  `json:"generation"`
+	Application string `json:"application"`
+	Revision    string `json:"revision"`
+	RequestID   string `json:"request_id"`
+}
+
+func (s DeployRequest) Valid() bool {
+	return identifier.MatchString(s.Subject) && identifier.MatchString(s.Site) && s.Generation > 0 &&
+		s.Application == "snappymail" && revision.MatchString(s.Revision) && requestID.MatchString(s.RequestID)
+}
+
+type DeployResult struct {
+	Site        string `json:"site"`
+	Application string `json:"application"`
+	Version     string `json:"version"`
+	State       string `json:"state"`
+}
+
+func (r DeployResult) ValidFor(s DeployRequest) bool {
+	return s.Valid() && r.Site == s.Site && r.Application == s.Application && validReleaseVersion(r.Version) &&
+		(r.State == "deployed" || r.State == "recovery_required")
+}
+
+type Resource struct {
+	ID           string      `json:"id"`
+	Kind         string      `json:"kind"`
+	Name         string      `json:"name"`
+	AppType      string      `json:"app_type"`
+	DocumentRoot string      `json:"document_root"`
+	Mount        string      `json:"mount"`
+	Runtime      string      `json:"runtime"`
+	Generation   int32       `json:"generation"`
+	Revision     string      `json:"revision"`
+	Choices      []string    `json:"choices"`
+	Deployment   *Deployment `json:"deployment,omitzero"`
+}
+
+// A read-only revision must be present as an empty string. A deployment offer
+// may be omitted, but must be a complete object when present.
 func (r *Resource) UnmarshalJSON(data []byte) error {
 	type resource Resource
 	var wire struct {
-		resource `json:",inline"`
-		Revision *string `json:"revision"`
+		resource   `json:",inline"`
+		Revision   *string        `json:"revision"`
+		Deployment jsontext.Value `json:"deployment"`
 	}
 	if err := json.Unmarshal(data, &wire, json.RejectUnknownMembers(true)); err != nil || wire.Revision == nil {
 		return ErrUnavailable
 	}
 	*r = Resource(wire.resource)
 	r.Revision = *wire.Revision
+	if wire.Deployment != nil {
+		var offer Deployment
+		if err := json.Unmarshal(wire.Deployment, &offer, json.RejectUnknownMembers(true)); err != nil || !offer.Valid() {
+			return ErrUnavailable
+		}
+		r.Deployment = &offer
+	}
 	return nil
 }
 
@@ -95,6 +147,10 @@ func (r Resource) valid() bool {
 		!validText(r.AppType, 128) || strings.TrimSpace(r.AppType) == "" ||
 		!validText(r.DocumentRoot, 4095) || r.DocumentRoot == "/" || !path.IsAbs(r.DocumentRoot) || path.Clean(r.DocumentRoot) != r.DocumentRoot ||
 		(r.Runtime != "unknown" && !validRuntime(r.Runtime)) || r.Choices == nil || len(r.Choices) > 4 {
+		return false
+	}
+	if r.Deployment != nil && (!r.Deployment.Valid() || r.Kind != "site" || r.AppType != r.Deployment.Application ||
+		r.DocumentRoot != "/var/www/lemper-panel-projects/"+r.ID+"/public") {
 		return false
 	}
 	switch r.Kind {
@@ -179,4 +235,5 @@ func (r Result) ValidFor(s Submission) bool {
 type Backend interface {
 	Catalog(context.Context, string) (Catalog, error)
 	Switch(context.Context, Submission) (Result, error)
+	Deploy(context.Context, DeployRequest) (DeployResult, error)
 }

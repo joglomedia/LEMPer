@@ -124,8 +124,8 @@ func (h *accessHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			h.serveMail(w, r, path == "/mail/password")
 			return
 		}
-		if h.role == Tenant && h.apps != nil && (path == "/apps" || path == "/apps/runtime") {
-			h.serveApps(w, r, path == "/apps/runtime")
+		if h.role == Tenant && h.apps != nil && (path == "/apps" || path == "/apps/runtime" || path == "/apps/deploy") {
+			h.serveApps(w, r, path)
 			return
 		}
 		if h.hosting != nil && (path == "/sites" || path == "/files" || path == "/download" || fileActionRoute(path)) {

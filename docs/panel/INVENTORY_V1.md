@@ -98,6 +98,11 @@ Directory collection remains roadmap work. The root-only
 it against the published grant, current private inputs and live host state on each request.
 [App enrollment and runtime policy](WEB_APPS.md)
 
+An enrolled site may carry `site.app.deploy` together with `site.read`. The application
+gateway checks the live site and private binding when previewing or applying a deployment.
+The file worker receives only file-related permissions and its existing site-read metadata.
+[Deploy SnappyMail](WEB_APPS.md#deploy-snappymail)
+
 An invocation revokes the previous tree before rechecking live state. Under the core lock it builds
 the entire replacement privately and renames it into `/run/lemper-panel-inventory/current` in one
 step. A failed refresh or a busy core lock leaves the previous tree unavailable. Removed subjects

@@ -28,7 +28,7 @@ bash "$root/scripts/build_panel_release.sh" "$output/panel-release" "$work/signi
 (
     cd "$output/panel-release"
     for arch in amd64 arm64; do
-        artifact="lemper-panel-v0.15.0-linux-$arch"
+        artifact="lemper-panel-v0.16.0-linux-$arch"
         test -s "$artifact"
         grep -Eq "^[[:xdigit:]]{64} [ *]$artifact$" SHA256SUMS
     done
@@ -56,8 +56,8 @@ else
 fi
 
 # Exercise the last compatible pilot using the same fixture signer as the candidate.
-previous=b3e5acad21011dd5be23725d6233abb7d263f0ba
-previous_version=0.14.0
+previous=7f6b07c9c7514fc2f98e22ead2c67c984418eded
+previous_version=0.15.0
 prior="$output/previous"
 checkout="$work/prior"
 mkdir -p -- "$checkout" "$prior"

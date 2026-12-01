@@ -17,7 +17,12 @@
             {{if .State}}
                 <section id="app-result" class="card" data-state="{{.State}}" aria-labelledby="app-status">
                     <div role="status">
-                        {{if eq .State "applied"}}<h2 id="app-status">Runtime switched</h2>
+                        {{if .DeployResult}}
+                            {{if eq .State "deployed"}}<h2 id="app-status">SnappyMail deployed</h2>
+                            <p>SnappyMail <strong>{{.DeployResult.Version}}</strong> is deployed on site <code>{{.DeployResult.Site}}</code>.</p>
+                            {{else}}<h2 id="app-status">Operator recovery required</h2>
+                            <p>The deployment of SnappyMail {{.DeployResult.Version}} on site <code>{{.DeployResult.Site}}</code> needs attention. Give your server operator the request ID below.</p>{{end}}
+                        {{else if eq .State "applied"}}<h2 id="app-status">Runtime switched</h2>
                         <p>The app is responding on <strong>{{.Result.Runtime}}</strong>.</p>
                         {{else if eq .State "unchanged"}}<h2 id="app-status">Runtime unchanged</h2>
                         <p>The app already uses <strong>{{.Result.Runtime}}</strong>.</p>
@@ -42,6 +47,10 @@
                             <select id="retry-runtime" name="runtime" required><option value="{{.Runtime}}">{{.Runtime}}</option></select>
                             <button type="submit">Retry this request</button>
                         </form>
+                    {{end}}
+                    {{with .DeployRetry}}
+                        <p>Requested SnappyMail {{.Version}} for site <code>{{.Site}}</code>.</p>
+                        {{template "app-deploy-form" .}}
                     {{end}}
                 </section>
             {{end}}
@@ -69,6 +78,10 @@
                             <button type="submit">Switch runtime</button>
                         </form>
                     {{end}}
+                    {{if .DeployForm}}
+                        <p>Deploy the staged SnappyMail <strong>{{.DeployForm.Version}}</strong> release to the empty site <bdi>{{.Name}}</bdi>.</p>
+                        {{template "app-deploy-form" .DeployForm}}
+                    {{end}}
                 </section>
             {{else}}
                 {{if .List}}<p>No sites or apps are available to your account.</p>{{end}}
@@ -77,4 +90,15 @@
     </div>
 </body>
 </html>
+{{end}}
+{{define "app-deploy-form"}}
+    <form action="/apps/deploy" method="post" data-site-id="{{.Site}}">
+        {{template "csrf" .}}
+        <input type="hidden" name="site" value="{{.Site}}">
+        <input type="hidden" name="generation" value="{{.Generation}}">
+        <input type="hidden" name="application" value="{{.Application}}">
+        <input type="hidden" name="revision" value="{{.Revision}}">
+        <input type="hidden" name="request_id" value="{{.RequestID}}">
+        <button type="submit">{{if .Retry}}Retry this request{{else}}Deploy SnappyMail {{.Version}}{{end}}</button>
+    </form>
 {{end}}

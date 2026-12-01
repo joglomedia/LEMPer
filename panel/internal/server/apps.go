@@ -8,8 +8,10 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/joglomedia/LEMPer/panel/internal/appjobs"
 )
@@ -19,22 +21,32 @@ var appsHTML string
 
 type appRow struct {
 	appjobs.Resource
-	RequestID string
+	RequestID  string
+	DeployForm *appDeployForm
+}
+
+type appDeployForm struct {
+	appjobs.DeployRequest
+	Version string
+	CSRF    string
+	Retry   bool
 }
 
 type appsPage struct {
-	CSRF      string
-	Rows      []appRow
-	List      bool
-	Message   string
-	State     string
-	Result    *appjobs.Result
-	Retry     *appjobs.Submission
-	RequestID string
+	CSRF         string
+	Rows         []appRow
+	List         bool
+	Message      string
+	State        string
+	Result       *appjobs.Result
+	Retry        *appjobs.Submission
+	DeployResult *appjobs.DeployResult
+	DeployRetry  *appDeployForm
+	RequestID    string
 }
 
-func (h *accessHandler) serveApps(w http.ResponseWriter, r *http.Request, post bool) {
-	session, subject, ok := h.tenantActionSession(w, r, post)
+func (h *accessHandler) serveApps(w http.ResponseWriter, r *http.Request, path string) {
+	session, subject, ok := h.tenantActionSession(w, r, path != "/apps")
 	if !ok {
 		return
 	}
@@ -42,11 +54,14 @@ func (h *accessHandler) serveApps(w http.ResponseWriter, r *http.Request, post b
 		renderPage(w, http.StatusForbidden, "apps", appsPage{Message: "Account access is unavailable."})
 		return
 	}
-	if post {
+	switch path {
+	case "/apps/runtime":
 		h.submitAppSwitch(w, r, session, subject)
-		return
+	case "/apps/deploy":
+		h.submitAppDeploy(w, r, session, subject)
+	default:
+		h.listApps(w, r, session, subject)
 	}
-	h.listApps(w, r, session, subject)
 }
 
 func (h *accessHandler) appSessionCurrent(w http.ResponseWriter, r *http.Request, session, subject string) bool {
@@ -68,6 +83,27 @@ func sessionActionCSRF(session, action, nonce string) string {
 	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }
 
+// Bind the visible version to the request so its receipt can still be checked
+// after deployment consumes the staged release and its catalog offer.
+func (f appDeployForm) token(session, nonce string) string {
+	review := fmt.Sprintf("%s:%s:%s:%d:%s:%s:%s:%s", nonce, f.Subject, f.Site, f.Generation, f.Application, f.Revision, f.RequestID, f.Version)
+	return f.Version + ":" + f.Revision + ":" + sessionActionCSRF(session, "apps-deploy", review)
+}
+
+func appRequestID() string {
+	var raw [16]byte
+	rand.Read(raw[:])
+	return hex.EncodeToString(raw[:])
+}
+
+func appGeneration(raw string) int32 {
+	n, err := strconv.ParseInt(raw, 10, 32)
+	if err != nil || raw != strconv.FormatInt(n, 10) {
+		return 0
+	}
+	return int32(n)
+}
+
 func (h *accessHandler) listApps(w http.ResponseWriter, r *http.Request, session, subject string) {
 	catalog, err := h.apps.Catalog(r.Context(), subject)
 	if !h.appSessionCurrent(w, r, session, subject) {
@@ -82,15 +118,25 @@ func (h *accessHandler) listApps(w http.ResponseWriter, r *http.Request, session
 		return
 	}
 	view := appsPage{List: true, Rows: make([]appRow, 0, len(catalog.Resources))}
+	var nonce string
 	for _, resource := range catalog.Resources {
 		row := appRow{Resource: resource}
+		if nonce == "" && (len(resource.Choices) != 0 || resource.Deployment != nil) {
+			nonce = h.actionCSRF(w, r)
+		}
 		if len(resource.Choices) != 0 {
 			if view.CSRF == "" {
-				view.CSRF = sessionActionCSRF(session, "apps-runtime", h.actionCSRF(w, r))
+				view.CSRF = sessionActionCSRF(session, "apps-runtime", nonce)
 			}
-			var raw [16]byte
-			rand.Read(raw[:])
-			row.RequestID = hex.EncodeToString(raw[:])
+			row.RequestID = appRequestID()
+		}
+		if offer := resource.Deployment; offer != nil {
+			form := appDeployForm{Version: offer.Version, DeployRequest: appjobs.DeployRequest{
+				Subject: subject, Site: resource.ID, Generation: resource.Generation,
+				Application: offer.Application, Revision: offer.Revision, RequestID: appRequestID(),
+			}}
+			form.CSRF = form.token(session, nonce)
+			row.DeployForm = &form
 		}
 		view.Rows = append(view.Rows, row)
 	}
@@ -109,11 +155,9 @@ func (h *accessHandler) submitAppSwitch(w http.ResponseWriter, r *http.Request, 
 		requestError(w, http.StatusForbidden)
 		return
 	}
-	raw := form.Get("generation")
-	generation, err := strconv.ParseInt(raw, 10, 32)
-	input := appjobs.Submission{Subject: subject, App: form.Get("app"), Generation: int32(generation),
+	input := appjobs.Submission{Subject: subject, App: form.Get("app"), Generation: appGeneration(form.Get("generation")),
 		Revision: form.Get("revision"), Runtime: form.Get("runtime"), RequestID: form.Get("request_id")}
-	if err != nil || raw != strconv.FormatInt(generation, 10) || !input.Valid() {
+	if !input.Valid() {
 		requestError(w, http.StatusBadRequest)
 		return
 	}
@@ -138,6 +182,64 @@ func (h *accessHandler) submitAppSwitch(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	renderPage(w, http.StatusOK, "apps", appsPage{State: result.State, Result: &result, RequestID: input.RequestID})
+}
+
+func (h *accessHandler) submitAppDeploy(w http.ResponseWriter, r *http.Request, session, subject string) {
+	fields := []string{"csrf", "site", "generation", "application", "revision", "request_id"}
+	form, status := parseBoundedForm(w, r, fields, false, true, appjobs.MaxRequest)
+	if status != 0 {
+		requestError(w, status)
+		return
+	}
+	input := appjobs.DeployRequest{Subject: subject, Site: form.Get("site"), Generation: appGeneration(form.Get("generation")),
+		Application: form.Get("application"), Revision: form.Get("revision"), RequestID: form.Get("request_id")}
+	if !input.Valid() {
+		requestError(w, http.StatusBadRequest)
+		return
+	}
+	csrf := form.Get("csrf")
+	version, proof, _ := strings.Cut(csrf, ":")
+	reviewedRevision, _, _ := strings.Cut(proof, ":")
+	review := appDeployForm{DeployRequest: input, Version: version, CSRF: csrf}
+	review.Revision = reviewedRevision
+	nonce := h.csrfToken(r)
+	offer := appjobs.Deployment{Application: input.Application, Revision: reviewedRevision, Version: version}
+	if nonce == "" || !offer.Valid() || !hmac.Equal([]byte(csrf), []byte(review.token(session, nonce))) {
+		requestError(w, http.StatusForbidden)
+		return
+	}
+	const conflict = "The site or staged release changed. Return to Web apps to review the current deployment."
+	if input.Revision != reviewedRevision {
+		renderPage(w, http.StatusConflict, "apps", appsPage{Message: conflict})
+		return
+	}
+	if !h.appSessionCurrent(w, r, session, subject) {
+		return
+	}
+	result, err := h.apps.Deploy(r.Context(), input)
+	if !h.appSessionCurrent(w, r, session, subject) {
+		return
+	}
+	if err == nil && (!result.ValidFor(input) || result.Version != version) {
+		err = appjobs.ErrUnavailable
+	}
+	if err != nil {
+		status, message := appError(err)
+		view := appsPage{Message: message}
+		switch status {
+		case http.StatusConflict:
+			view.Message = conflict
+		case http.StatusServiceUnavailable:
+			review.Retry = true
+			view.State, view.RequestID, view.DeployRetry = "pending", input.RequestID, &review
+			if !errors.Is(err, appjobs.ErrBusy) {
+				view.Message = "The panel could not verify the deployment. Retry this same request to check its outcome."
+			}
+		}
+		renderPage(w, status, "apps", view)
+		return
+	}
+	renderPage(w, http.StatusOK, "apps", appsPage{State: result.State, RequestID: input.RequestID, DeployResult: &result})
 }
 
 func appError(err error) (int, string) {

@@ -59,3 +59,40 @@ func TestResultRequiresConfirmedRuntimeAndMatchingApp(t *testing.T) {
 		}
 	}
 }
+
+func TestCatalogStagedDeploymentWireContract(t *testing.T) {
+	const site = `{"id":"mail","kind":"site","name":"mail.example","app_type":"snappymail","document_root":"/var/www/lemper-panel-projects/mail/public","mount":"/","runtime":"php@8.3","generation":2,"choices":[],"revision":""`
+	offer := `{"application":"snappymail","version":"2.38.2","revision":"` + strings.Repeat("f", 64) + `"}`
+	row := site + `,"deployment":` + offer + `}`
+	for _, tc := range []struct {
+		name, row string
+		ok        bool
+	}{
+		{"staged", row, true}, {"read only", site + "}", true},
+		{"null", strings.Replace(row, offer, "null", 1), false},
+		{"incomplete", strings.Replace(row, `"version":"2.38.2",`, "", 1), false},
+		{"nested extra", strings.Replace(row, `"version":`, `"url":"https://invalid.example","version":`, 1), false},
+		{"nested duplicate", strings.Replace(row, `"version":`, `"version":"2.3.1","version":`, 1), false},
+		{"unbounded version", strings.Replace(row, "2.38.2", strings.Repeat("2", 256)+".1.1", 1), false},
+		{"version suffix", strings.Replace(row, "2.38.2", "2.38.2-beta", 1), false},
+		{"short digest", strings.Replace(row, strings.Repeat("f", 64), "ffee", 1), false},
+		{"different application", strings.Replace(row, `"application":"snappymail"`, `"application":"laravel"`, 1), false},
+		{"different vhost", strings.Replace(row, `"app_type":"snappymail"`, `"app_type":"static"`, 1), false},
+		{"other site root", strings.Replace(row, "/mail/public", "/other/public", 1), false},
+		{"mount offer", strings.NewReplacer(`"kind":"site"`, `"kind":"app"`, `"mount":"/"`, `"mount":"/mail"`).Replace(row), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var catalog Catalog
+			err := json.Unmarshal([]byte(`{"resources":[`+tc.row+`]}`), &catalog, json.RejectUnknownMembers(true))
+			if valid := err == nil && catalog.Valid(); valid != tc.ok {
+				t.Fatalf("valid = %v, decode error %v", valid, err)
+			}
+			if tc.ok {
+				wire, err := json.Marshal(catalog.Resources[0])
+				if err != nil || strings.Contains(string(wire), `"deployment"`) != (tc.row == row) {
+					t.Fatalf("optional offer changed on marshal: %s, %v", wire, err)
+				}
+			}
+		})
+	}
+}

@@ -100,6 +100,11 @@ Hosting users can review granted sites and switch an approved Laravel mount to a
 pool for their UID. The gateway verifies the served mount and can restore its previous runtime.
 [Web app enrollment and recovery](WEB_APPS.md)
 
+The first catalog deployment in panel 0.16.0 lets an operator stage SnappyMail for a
+dedicated site. Its hosting user reviews the release and deploys it into the empty project
+with a separate grant. Mailbox and alias provisioning follow their existing workflows.
+[SnappyMail deployment](WEB_APPS.md#deploy-snappymail)
+
 The tenant mail view follows current alias routing and supports password rotation for an
 explicitly bound mailbox.
 [Mailbox enrollment](MAILBOXES.md)

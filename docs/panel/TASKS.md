@@ -21,7 +21,8 @@ Task 14 shows the assigned database and last verified site-files backup under se
 grants. Task 15 lets a named administrator validate and reload managed Nginx after reviewing the
 affected sites. Task 16 migrates verified TinyFileManager accounts in cohorts, including
 read-only custom storage, and rehearses panel database recovery after a failed signed update.
-**Task 17 is next**. Select its first tenant or operator action from pilot demand.
+The first Task 17 slice lets a customer deploy a provider-staged SnappyMail release to an
+empty, dedicated site. [Stage and deploy webmail](WEB_APPS.md#deploy-snappymail)
 [Migration and recovery runbook](MIGRATION.md)
 [Manage DNS zones](DNS_ACCESS.md) · [Manage mailboxes](MAILBOXES.md) · [Manage web apps](WEB_APPS.md) ·
 [Manage hosting accounts](HOSTING_ACCOUNTS.md) · [Tenant and administrator TLS renewal](TLS_RENEWAL.md) ·
@@ -68,6 +69,11 @@ served mount again on completed replay, and defining transaction and audit reten
 |---|---|---|
 | 16. Migrate TinyFileManager and rehearse recovery | 06 and verified legacy mappings | Migrate one cohort with fresh invitations. Each owner verifies their roots, including approved custom storage. Rehearse a failed panel update and rollback with sessions invalidated, then retire the old file route once all cohorts are accounted for. Confirm existing hosted sites and other admin tools still work. [Installed cutover checks](../../tests/uat/panel_package_migration.bash) · [Database recovery checks](../../tests/uat/panel_package_recovery.bash) |
 | 17. Expand the tenant and operator action catalogs | 09, 14 or 15, by action | Prioritize the next actions from pilot demand. Candidate slices are deploying one catalog web app into an empty owned project, creating a scoped database, and restoring a tenant-filtered backup to isolated staging. For the operator, add component install/update one service at a time with impact preview, health verification and a rehearsed recovery path. Each slice ships independently. |
+
+**Task 17 status.** SnappyMail is the first app deployment slice because it uses the existing
+webmail catalog entry and verified release asset, and serves customers already managing mail
+in the panel. No pilot demand ranking has been recorded. Scoped database creation, isolated
+backup restore and operator component installation or update are open for prioritization.
 
 For a hosting-provider pilot, demonstrate the full handoff using tasks 08, 06, 09 and 10. Repeat
 with a mail-enabled customer and a Knot-hosted zone using tasks 11–13. Providers using external

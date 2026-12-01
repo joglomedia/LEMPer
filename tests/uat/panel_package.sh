@@ -34,10 +34,10 @@ trap 'rm -rf -- "$work"' EXIT
 install -d -m 0700 "$logs"
 
 package_root=/artifacts
-panel_version=0.15.0
+panel_version=0.16.0
 if [[ ${2:-} == --rollback ]]; then
     package_root=/artifacts/previous
-    panel_version=0.14.0
+    panel_version=0.15.0
 fi
 bundle="$package_root/panel-release"
 cache=/var/cache/lemper/panel-release
@@ -304,6 +304,8 @@ runtime_tools_absent() {
 . /source/tests/uat/panel_package_onboarding.bash
 # shellcheck source=tests/uat/panel_package_apps.bash
 . /source/tests/uat/panel_package_apps.bash
+# shellcheck source=tests/uat/panel_package_deploy.bash
+. /source/tests/uat/panel_package_deploy.bash
 # shellcheck source=tests/uat/panel_package_mail.bash
 . /source/tests/uat/panel_package_mail.bash
 # shellcheck source=tests/uat/panel_package_dns.bash
@@ -389,6 +391,11 @@ check mail-tenant-route-with-managed-mail-absent panel_mail_absent
 check authenticated-site-dashboard-and-read-only-files panel_file_routes
 check worker-export-isolation panel_file_sandbox
 check apps-gateway-and-tenant-origin-boundaries panel_apps_boundaries
+check snappymail-dedicated-vhost-and-site-grant panel_deploy_fixtures
+check snappymail-operator-staging-and-checksum panel_deploy_staging
+check snappymail-host-bind-after-review panel_deploy_alias_denial
+check snappymail-tenant-review-authority-and-nonempty-targets panel_deploy_denials
+check snappymail-tenant-deployment-replay-and-served-release panel_deploy_publish
 if [[ "$ID" == ubuntu ]]; then
     check apps-php-runtime-packages panel_apps_runtime_packages
     check apps-installed-php-routing panel_apps_fixtures

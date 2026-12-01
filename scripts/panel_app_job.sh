@@ -25,18 +25,20 @@ ulimit -c 0 || exit 1
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C
 # shellcheck disable=SC2034 # Used by the core execution helpers.
 DRYRUN=false
-root=$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P) || exit 1
+adapter_root=$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P) || exit 1
 {
     # shellcheck source=lib/core/loader.sh
-    . "$root/lib/core/loader.sh" || exit 1
+    . "$adapter_root/lib/core/loader.sh" || exit 1
     # shellcheck source=lib/services/nginx/site.sh
-    . "$root/lib/services/nginx/site.sh" || exit 1
+    . "$adapter_root/lib/services/nginx/site.sh" || exit 1
     # shellcheck source=lib/services/panel/publication.sh
-    . "$root/lib/services/panel/publication.sh" || exit 1
+    . "$adapter_root/lib/services/panel/publication.sh" || exit 1
     # shellcheck source=lib/services/panel/app-authority.sh
-    . "$root/lib/services/panel/app-authority.sh" || exit 1
+    . "$adapter_root/lib/services/panel/app-authority.sh" || exit 1
+    # shellcheck source=lib/services/panel/app-deploy.sh
+    . "$adapter_root/lib/services/panel/app-deploy.sh" || exit 1
     # shellcheck source=lib/services/panel/app-jobs.sh
-    . "$root/lib/services/panel/app-jobs.sh" || exit 1
+    . "$adapter_root/lib/services/panel/app-jobs.sh" || exit 1
     lemper_load_module services/panel/lifecycle && lemper_load_module services/panel/inventory &&
         lemper_load_module runtime/site/state && lemper_load_module services/nginx/apps || exit 1
     lemper_panel_app_job '' /run/lemper/operation.lock "$1"

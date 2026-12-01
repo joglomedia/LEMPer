@@ -112,7 +112,7 @@ record_site_backup() {
     run locked_site_binding site-alice
     [ "$status" -ne 0 ]
 
-    edit_json "$enrollment" '.resources[0].actions += ["site.database.read"]'
+    edit_json "$enrollment" '.resources[0].actions += ["site.database.read","site.app.deploy"]'
     lemper_panel_publish_inventory "$tree"
     jq -e '.sites[0] | .database == "app_a1" and (has("backup") | not)' "$dashboard"
     run locked_site_binding site-alice

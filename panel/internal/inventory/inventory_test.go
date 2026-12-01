@@ -233,8 +233,8 @@ func TestRuntimeSwitchGrantRequiresAppRead(t *testing.T) {
 	}
 }
 
-func TestSiteMetadataGrantsRequireSiteRead(t *testing.T) {
-	for _, action := range []string{"site.database.read", "site.backup.read"} {
+func TestSiteActionsRequireSiteRead(t *testing.T) {
+	for _, action := range []string{"site.database.read", "site.backup.read", "site.app.deploy"} {
 		for _, tc := range []struct {
 			kind, actions string
 			valid         bool
@@ -253,7 +253,7 @@ func TestSiteMetadataGrantsRequireSiteRead(t *testing.T) {
 			}
 			if tc.valid {
 				if _, ok := snapshot.Resolve("tenant", "hosting", "resource", action, 1); !ok {
-					t.Errorf("lost granted metadata action %s", action)
+					t.Errorf("lost granted site action %s", action)
 				}
 			}
 		}

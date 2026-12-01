@@ -41,7 +41,7 @@ type handler struct {
 }
 
 func serve(ctx context.Context, listener net.Listener, uid uint32, backend appjobs.Backend) error {
-	err := gateway.ServePeerHTTP(ctx, listener, uid, switchTimeout+3*time.Second, func(lifetime context.Context) http.Handler {
+	err := gateway.ServePeerHTTP(ctx, listener, uid, mutationTimeout+3*time.Second, func(lifetime context.Context) http.Handler {
 		return &handler{lifetime: lifetime, backend: backend, active: make(chan struct{}, 1)}
 	})
 	if err != nil {
@@ -63,6 +63,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var execute func() (any, error)
+	maxResponse := appjobs.MaxResponse
 	switch r.URL.EscapedPath() {
 	case appjobs.CatalogPath:
 		var input appjobs.CatalogRequest
@@ -87,6 +88,20 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			// Once admitted, let the bounded adapter finish verification or
 			// rollback even if the browser disconnects.
 			result, err := h.backend.Switch(h.lifetime, input)
+			if err == nil && !result.ValidFor(input) {
+				err = appjobs.ErrUnavailable
+			}
+			return result, err
+		}
+	case appjobs.DeployPath:
+		var input appjobs.DeployRequest
+		if !gateway.ReadJSON(w, r, &input, appjobs.MaxRequest) || !input.Valid() {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		maxResponse = appjobs.MaxDeployResponse
+		execute = func() (any, error) {
+			result, err := h.backend.Deploy(h.lifetime, input)
 			if err == nil && !result.ValidFor(input) {
 				err = appjobs.ErrUnavailable
 			}
@@ -121,7 +136,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	body, err := json.Marshal(result)
-	if err != nil || len(body) > appjobs.MaxResponse {
+	if err != nil || len(body) > maxResponse {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}

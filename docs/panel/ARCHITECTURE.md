@@ -10,10 +10,13 @@ hosting users from the administrator origin. The web services check the current
 published subject inventory when authenticating a request. The tenant service renders sites,
 quota and file listings in Go. A socket-activated worker opens each file under its hosting UID.
 The admin service renders published stack health and ownership for an explicitly granted operator.
-The tenant web service calls a dedicated socket-activated root gateway for the app catalog and
-runtime switch. The gateway authenticates the tenant service by Unix peer UID. Its fixed Bash
+The tenant web service calls a dedicated socket-activated root gateway for the app catalog,
+runtime switch and SnappyMail deployment. The gateway authenticates the tenant service by Unix peer UID. Its fixed Bash
 adapter joins published and live authority, serializes changes with the CLI and publisher, and
 journals the selected mount's route and metadata in root-only storage.
+For deployments, the provider stages a verified release under a root-controlled parent.
+The gateway accepts a site ID and a reviewed revision. It rechecks authority and publishes
+the prepared project to that site's empty document root. [Deployment contract](WEB_APPS.md#deploy-snappymail)
 [Web app authorization and recovery](WEB_APPS.md)
 
 For mail, the tenant service connects to `/run/lemper-panel-mail/tenant.sock`.

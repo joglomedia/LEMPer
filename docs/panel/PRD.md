@@ -1,9 +1,12 @@
 # LEMPer hosting panel product requirements
 
 The optional, single-host panel serves the hosting provider and its customers. A named account
-manager can provision a customer, assign a plan and issue a tenant invitation. With the 0.15.0
+manager can provision a customer, assign a plan and issue a tenant invitation. With the 0.16.0
 pilot, customers can publish files on opted-in sites, switch the PHP runtime for a granted
 Laravel mount and request renewal of a dedicated certificate on an enrolled site they own.
+The provider can grant a customer permission to deploy a staged SnappyMail release to an
+empty webmail site. The customer reviews the site and version on the tenant origin.
+[Catalog deployment](WEB_APPS.md#deploy-snappymail)
 Customers can see a granted mailbox and its assigned aliases and rotate its password with
 an explicit grant. Customers with a verified zone enrollment can check suggested external
 DNS records or inspect local Knot publication status. A local customer with a separate edit
