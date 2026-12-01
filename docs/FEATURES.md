@@ -234,7 +234,7 @@ The fallback listener binds to loopback. Forward port 8082 over SSH and open `ht
 | Tool | Path |
 |---|---|
 | Adminer SQL manager | `/lcp/dbadmin/` |
-| TinyFileManager (experimental) | `/lcp/filemanager/` |
+| TinyFileManager (during migration) | `/lcp/filemanager/` |
 | OPcache status | `/lcp/opcache.php` |
 | phpMemcachedAdmin | `/lcp/memcadmin/` |
 | phpRedisAdmin | `/lcp/redisadmin/` |
@@ -242,3 +242,7 @@ The fallback listener binds to loopback. Forward port 8082 over SSH and open `ht
 Available tools also depend on installed services and PHP. The CLI and
 [TUI](CLI.md) provide administration without web panels. Credentials remain in
 protected local configuration; do not expose raw profiles or backup archives.
+
+Operators can migrate hosting customers to the tenant panel one cohort at a
+time. After every legacy login is accounted for, the cutover retires the file
+route and preserves the sibling administration tools. [File-manager migration](panel/MIGRATION.md)

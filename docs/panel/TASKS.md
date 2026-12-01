@@ -19,7 +19,10 @@ revisions for enrolled Knot zones. Task 13 lets an authorized hosting user previ
 publish a record-set change in a verified Knot zone and check primary and secondary status.
 Task 14 shows the assigned database and last verified site-files backup under separate
 grants. Task 15 lets a named administrator validate and reload managed Nginx after reviewing the
-affected sites. **Task 16 is next** and covers TinyFileManager migration and recovery rehearsal.
+affected sites. Task 16 migrates verified TinyFileManager accounts in cohorts, including
+read-only custom storage, and rehearses panel database recovery after a failed signed update.
+**Task 17 is next**. Select its first tenant or operator action from pilot demand.
+[Migration and recovery runbook](MIGRATION.md)
 [Manage DNS zones](DNS_ACCESS.md) · [Manage mailboxes](MAILBOXES.md) · [Manage web apps](WEB_APPS.md) ·
 [Manage hosting accounts](HOSTING_ACCOUNTS.md) · [Tenant and administrator TLS renewal](TLS_RENEWAL.md) ·
 [Inventory v1](INVENTORY_V1.md) · [Install the package](PACKAGING.md) · [Account access and recovery](ACCOUNT_ACCESS.md)
@@ -63,7 +66,7 @@ served mount again on completed replay, and defining transaction and audit reten
 
 | Task | Depends on | Done when |
 |---|---|---|
-| 16. Migrate TinyFileManager and rehearse recovery | 06 and verified legacy mappings | Migrate one cohort with fresh invitations. Each owner verifies their roots, including approved custom storage. Rehearse a failed panel update and rollback with sessions invalidated, then retire the old file route once all cohorts are accounted for. Confirm existing hosted sites and other admin tools still work. [Migration and release gates](ROADMAP.md#5-operator-actions-and-migration) |
+| 16. Migrate TinyFileManager and rehearse recovery | 06 and verified legacy mappings | Migrate one cohort with fresh invitations. Each owner verifies their roots, including approved custom storage. Rehearse a failed panel update and rollback with sessions invalidated, then retire the old file route once all cohorts are accounted for. Confirm existing hosted sites and other admin tools still work. [Installed cutover checks](../../tests/uat/panel_package_migration.bash) · [Database recovery checks](../../tests/uat/panel_package_recovery.bash) |
 | 17. Expand the tenant and operator action catalogs | 09, 14 or 15, by action | Prioritize the next actions from pilot demand. Candidate slices are deploying one catalog web app into an empty owned project, creating a scoped database, and restoring a tenant-filtered backup to isolated staging. For the operator, add component install/update one service at a time with impact preview, health verification and a rehearsed recovery path. Each slice ships independently. |
 
 For a hosting-provider pilot, demonstrate the full handoff using tasks 08, 06, 09 and 10. Repeat

@@ -59,7 +59,7 @@ function lemper_panel_version() (
 
 function lemper_panel_verify_release() {
     local candidate="$1" release="$2" public_key="$3"
-    local version=0.14.0 arch machine asset file digest header modulus
+    local version=0.15.0 arch machine asset file digest header modulus
     case "$(uname -m)" in
         x86_64) arch=amd64; machine='3e 00' ;;
         aarch64) arch=arm64; machine='b7 00' ;;

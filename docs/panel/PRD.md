@@ -1,7 +1,7 @@
 # LEMPer hosting panel product requirements
 
 The optional, single-host panel serves the hosting provider and its customers. A named account
-manager can provision a customer, assign a plan and issue a tenant invitation. With the 0.14.0
+manager can provision a customer, assign a plan and issue a tenant invitation. With the 0.15.0
 pilot, customers can publish files on opted-in sites, switch the PHP runtime for a granted
 Laravel mount and request renewal of a dedicated certificate on an enrolled site they own.
 Customers can see a granted mailbox and its assigned aliases and rotate its password with
@@ -12,20 +12,21 @@ On the site dashboard, separate grants show the assigned database name and the l
 verified backup of the site's files. A named administrator with a service grant can validate
 the managed Nginx configuration, see which registered sites share the instance, request a graceful
 reload and see its outcome. [Administrator service controls](SERVICE_CONTROLS.md)
+Providers can migrate legacy file logins in cohorts. Customers receive fresh invitations
+and verify their own registered sites or approved read-only storage before cutover.
+[File-manager migration](MIGRATION.md)
 [DNS access](DNS_ACCESS.md) · [Mailbox access](MAILBOXES.md) · [Priority tasks](TASKS.md) · [Roadmap](ROADMAP.md) ·
 [Architecture](ARCHITECTURE.md)
 
 ## Why build it
 
-Today an administrator can use TinyFileManager, Adminer and service diagnostics behind the protected
-`/lcp/` route. The tools installer clones the `lemperfm_1.3.0` branch on first install and can
-refresh just `index.php` on a subsequent run. The branch records an update to upstream 2.4.1 in May
-2020. Upstream 2.6 adds a possible upgrade path for the file tool. A hosting panel also needs to
-know which sites, directories and service accounts a signed-in person may use.
+An administrator can use TinyFileManager, Adminer and service diagnostics behind the protected
+`/lcp/` route. The tools installer uses a pinned artifact from the `lemperfm_1.3.0` fork
+during coexistence. Hosting customers use separate identities on the panel, where each
+site, directory or service action needs its own verified grant.
 [Current web tools](../FEATURES.md#web-administration) ·
 [Installer](../../lib/services/tools/install.sh) ·
 [Fork revision](https://github.com/joglomedia/tinyfilemanager/commit/3f0435dfe4463a7d025bf53726ef6096031ca807)
-· [Upstream release](https://github.com/prasathmani/tinyfilemanager/releases/tag/2.6)
 
 ## Users and access
 

@@ -50,6 +50,11 @@ operations and run the publisher after any change to enrollments, bindings, iden
 | `/etc/lemper/panel/enrollments.json` | The v1 enrollments contract used by the offline projector. |
 | `/etc/lemper/panel/current-bindings.json` | One object with `version: 1`, an `identities` array of `{subject, login, uid}` and a `resources` array of `{id, kind, key, owner}` with a canonical `root` for sites and apps. `subject`, `id` and `owner` refer to independently maintained lifecycle IDs. A site key is its recorded domain. An app key combines that domain and the registered mount, such as `example.com/shop`. |
 
+A read-only custom storage binding uses `kind: "directory"`, a display name as its key,
+the canonical root and decimal strings `dev` and `ino` from the operator's filesystem
+attestation. File access requires a matching, disjoint read-only export under the hosting
+UID. [Custom storage enrollment](MIGRATION.md#review-the-installed-accounts)
+
 The operator maintains the bindings independently from enrollment and retires them before deleting,
 recreating or reassigning resources. A site attestation still needs the explicit enrollment and
 current evidence. Copying enrollments into `current-bindings.json` produces no independent evidence
@@ -225,6 +230,11 @@ file listing to the verified subject. A match is evidence for a migration review
 grant or invitation. The example covers a site root, a custom directory with a space in its path,
 another tenant's app, an orphan login and shared storage. Use fresh invitations when migrating.
 [Sample directory map](../../panel/internal/inventory/testdata/legacy.json) · [Expected review report](../../panel/internal/inventory/testdata/legacy-expected.json)
+
+On installed hosts, `lemperctl panel migration review` builds that projection from the
+protected legacy configuration, then checks the current tenant and worker publications.
+The operator records each owner's confirmation against the current account revision
+and grant. [Cohort migration and cutover](MIGRATION.md)
 
 ## Exercise the contract
 

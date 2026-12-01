@@ -27,8 +27,8 @@ Use the same fixtures for the Bash producer and Go consumer.
 
 Record legacy TinyFileManager users and directory mappings as data. Include custom storage outside
 registered webroots. Review ambiguous mappings with the operator, retain a protected backup and use
-fresh panel invitations. Replace the legacy branch refresh with one verified, pinned artifact during
-coexistence. [Legacy installer](../../lib/services/tools/install.sh) ·
+fresh panel invitations. The tools installer uses a verified, pinned artifact during
+coexistence. [Migration procedure](MIGRATION.md) · [Legacy installer](../../lib/services/tools/install.sh) ·
 [Fork account helper](https://github.com/joglomedia/tinyfilemanager/blob/3f0435dfe4463a7d025bf53726ef6096031ca807/adduser-tfm.sh)
 
 **Exit criteria.** The inventory produced from each fixture matches the resources the panel expects
@@ -143,6 +143,7 @@ equivalent and audit the actor, target and outcome. Migrate legacy accounts in b
 verified mappings from phase 1. Retire the old file-manager route after operators verify migrated
 roots and recovery access.
 Other administrator tools in `/lcp/` retain their own lifecycle.
+[Cohort review, route retirement and database rollback](MIGRATION.md)
 
 **Exit criteria.** Test install, repeated install, compatible update, failed update, rollback and
 removal on the published target matrix. Reject an incompatible inventory version or invalid release

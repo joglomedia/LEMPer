@@ -19,6 +19,11 @@ function lemper_panel_command_help() {
     printf '%s\n' 'Usage: lemperctl panel {bootstrap-admin|invite} SUBJECT --output /protected/credentials' \
         '       lemperctl panel recover {admin|tenant} SUBJECT --output /protected/credentials' \
         '       lemperctl panel disable {admin|tenant} SUBJECT' \
+        '       lemperctl panel migration review [--decommission LOGIN]' \
+        '       lemperctl panel migration invite SUBJECT --output /protected/credentials' \
+        '       lemperctl panel migration confirm SUBJECT RESOURCE' \
+        '       lemperctl panel migration retire' \
+        '       lemperctl panel {checkpoint|restore-checkpoint} NAME' \
         '       lemperctl panel acknowledge-nginx REQUEST_ID' \
         '         After verifying the served configuration, release the pending reload and retain its audit record.'
 }
@@ -33,7 +38,7 @@ function lemper_panel_command() (
         return 0
     fi
     set +x
-    local action="$1" operation role subject output=""
+    local action="$1" operation role subject module output=""
     # The lifecycle CLI and fixed job adapters use the same operation lock.
     # shellcheck disable=SC2034 # Used by lemper_with_lock through dynamic scope.
     local LEMPER_OPERATION_LOCK=/run/lemper/operation.lock
@@ -41,6 +46,23 @@ function lemper_panel_command() (
     export PATH
     shift
     case "$action" in
+        checkpoint | restore-checkpoint)
+            [[ $# == 1 && "$1" =~ ^[a-z][a-z0-9_-]{0,47}$ ]] || { lemper_panel_command_help >&2; return 2; }
+            [[ "$EUID" == 0 ]] || { error "Panel database maintenance requires root."; return 1; }
+            if [[ "${DRYRUN:-false}" == true ]]; then info "Would run panel $action."; return 0; fi
+            lemper_load_module services/panel/lifecycle && lemper_load_module services/panel/publication &&
+                lemper_load_module services/panel/recovery || return 1
+            lemper_with_lock lemper_panel_recovery_command "$action" "$@"
+            return ;;
+        migration)
+            [[ "$EUID" == 0 ]] || { error "Legacy file migration requires root."; return 1; }
+            for module in services/panel/lifecycle services/panel/publication services/panel/inventory services/nginx/site \
+                runtime/site/state services/panel/site-status services/hosting/plans services/hosting/quota services/inventory \
+                services/panel/app-authority services/tools/legacy-filemanager services/panel/migration; do
+                lemper_load_module "$module" || return 1
+            done
+            lemper_with_lock lemper_panel_migration_command "$@"
+            return ;;
         acknowledge-nginx)
             [[ $# == 1 && "$1" =~ ^[0-9a-f]{64}$ ]] || { lemper_panel_command_help >&2; return 2; }
             [[ "$EUID" == 0 ]] || { error "Acknowledging an Nginx reload requires root."; return 1; }
@@ -79,6 +101,10 @@ function lemper_panel_command() (
 )
 
 function lemper_panel_access_command() (
+    [[ ! -e /var/lib/lemper-panel-checkpoints/.transaction/closed ]] || {
+        error "Panel account maintenance is in progress."
+        return 1
+    }
     local operation="$1" role="$2" subject="$3" output="$4"
     local binary=/usr/local/lib/lemper-panel/lemper-panel parent created=false
     local identity="/etc/lemper/panel/identities" tenant admin uid gid
@@ -105,7 +131,7 @@ function lemper_panel_access_command() (
 
     umask 077
     ulimit -c 0 || return 1
-    if [[ "$operation" != disable && "$operation" != check-unused ]]; then
+    if [[ "$operation" == issue || "$operation" == recover || "$operation" == reissue-pending ]]; then
         parent="${output%/*}"
         if [[ "$output" != /* || "$output" =~ [[:cntrl:]] || "$output" != "$(realpath -ms -- "$output")" ||
             "${output##*/}" == "" || ! -d "$parent" ||
@@ -130,6 +156,7 @@ function lemper_panel_access_command() (
     local status=0
     (
         local timeout=(/usr/bin/timeout)
+        if [[ "$operation" != active-revision ]]; then exec >/dev/null; fi
         # Keep the core lock in the root shell.
         # shellcheck disable=SC2154 # The core lock helper dynamically scopes its descriptor.
         exec {fd}>&-
@@ -143,8 +170,8 @@ function lemper_panel_access_command() (
             /usr/bin/setpriv --reuid "$uid" --regid "$gid" --clear-groups --no-new-privs \
             --bounding-set=-all --inh-caps=-all --ambient-caps=-all \
             "$binary" access "$operation" "$role" "$subject"
-    ) </dev/null >/dev/null 2>&1 || status=$?
-    if [[ "$operation" == check-unused ]]; then
+    ) </dev/null 2>/dev/null || status=$?
+    if [[ "$operation" == check-unused || "$operation" == active-revision ]]; then
         return "$status"
     fi
     if ((status != 0)); then

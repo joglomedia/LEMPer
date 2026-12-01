@@ -4,7 +4,7 @@ set +x
 set -Eeuo pipefail
 umask 077
 
-if [[ $# != 1 || $1 != --disposable || $EUID != 0 || ! -f /run/.containerenv ||
+if [[ ( $# != 1 && ( $# != 2 || ${2:-} != --rollback ) ) || $1 != --disposable || $EUID != 0 || ! -f /run/.containerenv ||
     $(cat /proc/1/comm) != systemd ]]; then
     printf 'Run with --disposable inside a disposable Podman/systemd container.\n' >&2
     exit 2
@@ -33,7 +33,13 @@ work=$(mktemp -d /run/lemper-panel-uat.XXXXXXXX)
 trap 'rm -rf -- "$work"' EXIT
 install -d -m 0700 "$logs"
 
-bundle=/artifacts/panel-release
+package_root=/artifacts
+panel_version=0.15.0
+if [[ ${2:-} == --rollback ]]; then
+    package_root=/artifacts/previous
+    panel_version=0.14.0
+fi
+bundle="$package_root/panel-release"
 cache=/var/cache/lemper/panel-release
 pin=/etc/lemper/panel-release.pub
 binary=/usr/local/lib/lemper-panel/lemper-panel
@@ -50,7 +56,6 @@ worker_socket="/run/lemper-panel-workers/$fixture_user.sock"
 tenant_socket=/run/lemper-panel/tenant.sock
 admin_socket=/run/lemper-panel/admin.sock
 arch=$(dpkg --print-architecture)
-panel_version=0.14.0
 artifact="lemper-panel-v$panel_version-linux-$arch"
 curl_args=(--noproxy '*' --silent --show-error --max-time 10)
 
@@ -64,12 +69,12 @@ check() {
 bootstrap_cli() {
     local version checksum archive
     [[ ! -e /opt/lemper/current && ! -e "$config" ]]
-    read -r version </artifacts/core-version
+    read -r version <"$package_root/core-version"
     [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
     archive="lemper-v$version.tar.gz"
-    (cd /artifacts && sha256sum --strict --check core.sha256)
-    checksum=$(sha256sum "/artifacts/$archive")
-    bash /artifacts/get-lemper --version "$version" --archive "/artifacts/$archive" --sha256 "${checksum%% *}"
+    (cd "$package_root" && sha256sum --strict --check core.sha256)
+    checksum=$(sha256sum "$package_root/$archive")
+    bash "$package_root/get-lemper" --version "$version" --archive "$package_root/$archive" --sha256 "${checksum%% *}"
     [[ $(lemperctl --version) == "lemperctl version $version" ]]
     grep -qx 'INSTALL_PANEL=false' "$config"
     uat_profile_set "$config" PANEL_TENANT_HOST "\"$tenant_host\""
@@ -305,12 +310,37 @@ runtime_tools_absent() {
 . /source/tests/uat/panel_package_dns.bash
 # shellcheck source=tests/uat/panel_package_dns_edit.bash
 . /source/tests/uat/panel_package_dns_edit.bash
+# shellcheck source=tests/uat/panel_package_migration.bash
+. /source/tests/uat/panel_package_migration.bash
+# shellcheck source=tests/uat/panel_package_recovery.bash
+. /source/tests/uat/panel_package_recovery.bash
+# shellcheck source=tests/uat/panel_package_upgrade.bash
+. /source/tests/uat/panel_package_upgrade.bash
 
 check runtime-without-go-or-bun runtime_tools_absent
 check apt-update apt-get update -qq
 check package-uat-prerequisites apt-get install -y -qq --no-install-recommends nginx openssl sqlite3
 check cli-bootstrap bootstrap_cli
 check fixture-setup seed_fixtures
+if [[ ${2:-} == --rollback ]]; then
+    check previous-signed-package-installed install_panel
+    check previous-https-origins web_origins
+    check previous-tenant-file-exports panel_file_fixtures
+    check previous-account-enrollment panel_account_fixtures
+    check previous-role-invitations panel_account_issue
+    check previous-admin-redemption panel_admin_redeem
+    check previous-tenant-redemption panel_tenant_redeem
+    check previous-role-sessions panel_account_isolation
+    check prepare-current-core-for-upgrade panel_upgrade_stage
+    check checkpoint-prior-release panel_recovery_before_update
+    check signed-update-failure-restores-installed-package panel_upgrade_fail
+    check previous-databases-and-fresh-sessions panel_recovery_after_failed_update
+    check retry-signed-update install_panel
+    check updated-https-origins web_origins
+    check hosted-site-after-recovery site_survives
+    printf 'Panel rollback acceptance passed on %s %s (%s).\n' "$ID" "$VERSION_ID" "$arch"
+    exit 0
+fi
 check optional-panel-disabled panel_unprovisioned
 check tampered-binary-rejected reject_tampered_binary
 check tampered-manifest-rejected reject_tampered_manifest
@@ -410,8 +440,12 @@ check tenant-password-change-and-logout panel_tenant_password_and_logout
 check recovery-invalidates-sessions-and-rotates-credentials panel_account_recovery
 check unpublished-subject-loses-access panel_account_unpublish
 check disable-invalidates-session-and-invitation panel_account_disable
+check review-two-legacy-file-accounts panel_migration_setup
+check migrate-registered-site-with-fresh-invitation panel_migration_site
+check migrate-custom-storage-and-retire-file-route panel_migration_directory
 check remove-panel lemperctl stack remove panel --yes
 check routes-units-removed-and-site-preserved removed_origins
+check legacy-file-route-stays-retired-after-removal panel_migration_preserved
 if [[ "$ID" == ubuntu ]]; then
     check apps-routes-preserved-after-panel-removal panel_apps_preserved
 fi
@@ -420,6 +454,7 @@ check nginx-services-audit-preserved-after-removal sha256sum --strict --check --
 if [[ -b "$panel_write_quota_device" ]]; then
     check offboarded-hosting-account-survives-panel-removal panel_onboarding_preserved
 fi
+check remove-migration-export-mounts panel_migration_cleanup
 check remove-test-export-mounts panel_file_cleanup
 if [[ -b "$panel_write_quota_device" ]]; then
     check remove-hosting-account-quota-fixture panel_onboarding_cleanup

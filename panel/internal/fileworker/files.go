@@ -109,6 +109,7 @@ func openSite(run int, site siteGrant, uid uint32) (int, error) {
 	}
 	var fs unix.Statfs_t
 	if stat.Uid != uid || uint64(stat.Dev) != site.Dev || stat.Ino != site.Ino ||
+		(site.Directory && !differentMount(parent, root)) ||
 		unix.Fstatfs(root, &fs) != nil || fs.Flags&unix.ST_RDONLY == 0 {
 		unix.Close(root)
 		return -1, errUnavailable

@@ -207,9 +207,9 @@ function lemper_panel_publication_fsroot() {
 }
 
 function lemper_panel_publication_root_row() {
-    local kind="$1" key="$2" path="$3" identity fsroot
+    local kind="$1" key="$2" path="$3" identity fsroot resolved
     [[ "$path" == /* && "$path" != *[[:cntrl:]]* && -d "$path" ]] || return 1
-    [[ "$(realpath -e -- "$path")" == "$path" ]] || return 1
+    IFS= read -r -d '' resolved < <(realpath -ez -- "$path") && [[ "$resolved" == "$path" ]] || return 1
     identity=$(stat -c '%d:%i' -- "$path") && fsroot=$(lemper_panel_publication_fsroot "$path") || return 1
     [[ "$identity" =~ ^[0-9]+:[0-9]+$ && "$fsroot" == /* && "$fsroot" != *[[:cntrl:]]* ]] || return 1
     printf '%s\t%s\t%s\t%s\t%s\n' "$kind" "$key" "$path" "$identity" "$fsroot"
@@ -292,31 +292,76 @@ function lemper_panel_publication_scan_apps() {
 function lemper_panel_publication_root_index() (
     # Propagate a failed vhost read through lemper_nginx_site_webroots' pipeline.
     set -o pipefail
-    lemper_panel_publication_scan_sites "$@" && lemper_panel_publication_scan_apps "$@"
+    local stage="$2" kind key path pin identity
+    lemper_panel_publication_scan_sites "$@" && lemper_panel_publication_scan_apps "$@" || return 1
+    # Bindings reserve their roots even when the owner or grant is absent.
+    jq -r '.resources[] | select(.kind == "site" or .kind == "app" or .kind == "directory")
+           | [.kind, .key, .root, (if .kind == "directory" and .ino != null
+                                   then (.dev + ":" + .ino) else "-" end)]
+           | join("\t")' "$stage/bindings" > "$stage/bound-roots" || return 1
+    while IFS=$'\t' read -r kind key path pin; do
+        lemper_panel_publication_root_row "$kind" "$key" "$path" || return 1
+        if [[ "$pin" =~ ^[0-9]+:[1-9][0-9]*$ ]]; then
+            identity=$(stat -c '%d:%i' -- "$path") || return 1
+            # A stale independent claim still reserves its original inode.
+            if [[ "$identity" != "$pin" ]]; then printf 'pin\t%s\t%s\t%s\t-\n' "$key" "$path" "$pin"; fi
+        fi
+    done < "$stage/bound-roots"
 )
 
 function lemper_panel_publication_overlap() {
     [[ "$1" == "$2" || "$1" == "${2%/}/"* || "$2" == "${1%/}/"* ]]
 }
 
-function lemper_panel_publication_workspace_mount() {
-    local stage="$1" source="$2" alias="$3" fsroot="$4"
-    # Check the whole mount table. A bind inside an otherwise disjoint webroot
-    # can expose the private directory even when the webroot's own inode differs.
-    jq -e --arg source "$source" --arg export "$alias" --arg fsroot "$fsroot" --rawfile roots "$stage/roots" '
+# A full login home can contain credentials readable by the hosting UID.
+# Check filesystem coordinates too: a separate bind path can name that home.
+function lemper_panel_publication_directory() {
+    local tree="$1" root="$2" login="$3" uid="$4" pin="$5" record home resolved device fsroot home_fsroot
+    local storage="$tree/usr/share/nginx/html/lcp/filemanager/storage"
+    IFS= read -r -d '' resolved < <(realpath -ez -- "$root") || return 1
+    [[ -d "$root" && "$resolved" == "$root" &&
+        "$(stat -c '%u:%d:%i' -- "$root")" == "$uid:$pin" ]] || return 1
+    if [[ "$root" == "$tree/usr" || "$root" == "$tree/usr/"* ]]; then
+        # The pinned TinyFileManager fork stores per-login data beside its
+        # application. Only its verified data subtree is eligible under /usr.
+        is_valid_username "$login" && [[ "$root/" == "$storage/$login/"* ]] &&
+            lemper_directory_trusted "$storage" && [[ "$(stat -c %u -- "$storage/$login")" == "$uid" ]] || return 1
+    else
+        lemper_webroot_path_allowed "$root" || return 1
+    fi
+    record=$(getent passwd "$login") || return 1
+    IFS=: read -r _ _ _ _ _ home _ <<< "$record"
+    [[ "$home" == /* && "$home" != "$root" && "$home" != "$root/"* ]] || return 1
+    [[ -d "$home" ]] || return 0
+    IFS= read -r -d '' resolved < <(realpath -ez -- "$home") || return 1
+    [[ "$resolved" != "$root" && "$resolved" != "$root/"* ]] || return 1
+    device=$(stat -c %d -- "$resolved") || return 1
+    [[ "$device" == "${pin%:*}" ]] || return 0
+    fsroot=$(lemper_panel_publication_fsroot "$root") && home_fsroot=$(lemper_panel_publication_fsroot "$resolved") ||
+        return 1
+    [[ "$home_fsroot" != "$fsroot" && "$home_fsroot" != "${fsroot%/}/"* ]]
+}
+
+# A bind mounted inside a different site's, app's or directory's tree can
+# expose our source even when the two roots have disjoint paths and inodes.
+function lemper_panel_publication_check_mounts() {
+    local stage="$1" source="$2" alias="$3" fsroot="$4" mode="$5" device
+    device=$(stat -c '%Hd:%Ld' -- "$source") && [[ "$device" =~ ^[0-9]+:[0-9]+$ ]] || return 1
+    jq -e --arg source "$source" --arg export "$alias" --arg fsroot "$fsroot" --arg device "$device" \
+        --arg mode "$mode" --rawfile roots "$stage/roots" '
         def under($parent): . == $parent or startswith(($parent | sub("/$"; "")) + "/");
-        def rw: type == "string" and (split(",") | index("rw") != null and index("ro") == null);
-        ($roots | split("\n") | map(select(length > 0) | split("\t")[2])) as $webroots
-        | .filesystems as $mounts
-        | [$mounts[] | select(.target == $export)] as $bindings
-        | ($bindings | length == 1) and ($bindings[0] |
-            .fsroot == $fsroot and (.["maj:min"] | type == "string" and test("^[0-9]+:[0-9]+$"))
-            and (."vfs-options" | rw) and (."fs-options" | rw))
-        and all($mounts[]; .target as $target
+        def mounted($access): type == "string" and
+            (split(",") | map(select(. == "ro" or . == "rw")) == [$access]);
+        ($roots | split("\n") | map(select(length > 0) | split("\t")[2] | select(. != $source)) | unique) as $others
+        | (if $mode == "" then true else
+              [.filesystems[] | select(.target == $export)] | length == 1 and (.[0] |
+                .fsroot == $fsroot and .["maj:min"] == $device and (."vfs-options" | mounted($mode))
+                and ($mode != "rw" or (."fs-options" | mounted("rw")))) end)
+          and all(.filesystems[]; .target as $target
             | ($target | startswith($source + "/") or startswith($export + "/") | not)
-            and (if any($webroots[]; . as $webroot | $target | under($webroot)) then
-                   (.["maj:min"] | type == "string")
-                   and (if .["maj:min"] == $bindings[0]["maj:min"] then
+            and (if any($others[]; . as $other | $target | under($other)) then
+                   (.["maj:min"] | type == "string" and test("^[0-9]+:[0-9]+$"))
+                   and (if .["maj:min"] == $device then
                          (.fsroot | type == "string" and startswith("/")
                              and (explode | all(.[]; . >= 32 and . != 127)))
                          and ((.fsroot | under($fsroot)) or (.fsroot as $path | $fsroot | under($path)) | not)
@@ -354,7 +399,7 @@ function lemper_panel_publication_workspace() {
         [[ -z "$extra" ]] || return 1
 
     fsroot=$(lemper_panel_publication_fsroot "$source") &&
-        lemper_panel_publication_workspace_mount "$stage" "$source" "$alias" "$fsroot" || return 1
+        lemper_panel_publication_check_mounts "$stage" "$source" "$alias" "$fsroot" rw || return 1
     while IFS=$'\t' read -r kind key path other other_fsroot; do
         if [[ "$kind" == site && "$key" == "$domain" && "$path" == "$root" && "$other" == "$public_identity" &&
             "$other_fsroot" == "${fsroot%/}/public" ]]; then
@@ -377,34 +422,40 @@ function lemper_panel_publication_workspace() {
 }
 
 function lemper_panel_publication_export() {
-    local tree="$1" stage="$2" id="$3" domain="$4" login="$5" uid="$6" root="$7"
+    local tree="$1" stage="$2" id="$3" resource_key="$4" login="$5" uid="$6" root="$7" resource_kind="$8" pin="$9"
     local parent="$tree/srv/lemper-panel-files/$login" alias identity fsroot device
-    local kind key path other other_fsroot options matched=false
+    local kind key path other other_fsroot options mode="" matched=false
     alias="$parent/$id"
     lemper_directory_trusted "$parent" && [[ -d "$alias" && ! -L "$alias" ]] || return 1
     # Only systemd may expose an alias. Otherwise the bind can bypass the
     # original webroot's private ancestors for local shell or FTP users.
     [[ "$(stat -c '%u:%g:%a' -- "${parent%/*}")" == 0:0:700 ]] || return 1
-    # A nonrecursive bind reveals any original files normally hidden by a child mount.
-    jq -e --arg source "$root/" --arg export "$alias/" '
-        all(.[]; (startswith($source) or startswith($export)) | not)
-    ' "$stage/mount-targets" >/dev/null || return 1
-    [[ "$(safe_webroot "$root" "$login")" == "$root" && "$(stat -c '%u' -- "$root")" == "$uid" ]] || return 1
+    if [[ "$resource_kind" == directory ]]; then
+        mode=ro
+        lemper_panel_publication_directory "$tree" "$root" "$login" "$uid" "$pin" || return 1
+        ! lemper_panel_publication_overlap "$root" "$tree/srv/lemper-panel-files" &&
+            ! lemper_panel_publication_overlap "$root" "$tree/srv/lemper-panel-write" || return 1
+    else
+        [[ "$(safe_webroot "$root" "$login")" == "$root" && "$(stat -c '%u' -- "$root")" == "$uid" ]] || return 1
+    fi
     identity=$(stat -c '%d:%i' -- "$root") && [[ "$identity" =~ ^[0-9]+:[0-9]+$ ]] || return 1
+    [[ "$resource_kind" != directory || "$identity" == "$pin" ]] || return 1
     [[ "$(stat -c '%d:%i' -- "$alias")" == "$identity" ]] || return 1
     if [[ "$alias" != "$root" ]]; then
         options=$(findmnt -rn -o VFS-OPTIONS --mountpoint "$alias") || return 1
-        [[ ",$options," == *,ro,* && "$options" != *$'\n'* ]] || return 1
+        [[ ",$options," == *,ro,* && ",$options," != *,rw,* && "$options" != *$'\n'* ]] || return 1
     fi
     fsroot=$(lemper_panel_publication_fsroot "$root") || return 1
+    lemper_panel_publication_check_mounts "$stage" "$root" "$alias" "$fsroot" "$mode" || return 1
     device="${identity%:*}"
     while IFS=$'\t' read -r kind key path other other_fsroot; do
-        if [[ "$kind" == site && "$key" == "$domain" && "$path" == "$root" && "$other" == "$identity" &&
+        if [[ "$kind" == "$resource_kind" && "$key" == "$resource_key" && "$path" == "$root" && "$other" == "$identity" &&
             "$other_fsroot" == "$fsroot" ]]; then
             matched=true
             continue
         fi
-        if lemper_panel_publication_overlap "$root" "$path" || [[ "$identity" == "$other" ]] ||
+        if lemper_panel_publication_overlap "$root" "$path" || lemper_panel_publication_overlap "$alias" "$path" ||
+            [[ "$identity" == "$other" ]] ||
             { [[ "$device" == "${other%:*}" ]] && lemper_panel_publication_overlap "$fsroot" "$other_fsroot"; }; then
             return 1
         fi
@@ -414,28 +465,30 @@ function lemper_panel_publication_export() {
 }
 
 function lemper_panel_publication_file_authority() {
-    local tree="$1" stage="$2" enrollment="$3" id domain login uid root write identity workspace
+    local tree="$1" stage="$2" enrollment="$3" id key login uid root write identity workspace kind pin
     : > "$stage/file-authority" || return 1
     lemper_panel_publication_root_index "$tree" "$stage" > "$stage/roots" || return 0
     findmnt --json --list -o TARGET,FSROOT,MAJ:MIN,VFS-OPTIONS,FS-OPTIONS > "$stage/mount-table" && jq -e '
-        .filesystems | select(type == "array" and length > 0) | map(.target)
-        | select(all(.[]; type == "string" and startswith("/") and (explode | all(.[]; . >= 32 and . != 127))))
-    ' "$stage/mount-table" > "$stage/mount-targets" || return 0
+        .filesystems | type == "array" and length > 0 and all(.[].target;
+            type == "string" and startswith("/") and (explode | all(.[]; . >= 32 and . != 127)))
+    ' "$stage/mount-table" >/dev/null || return 0
     jq -r --slurpfile enrollments "$enrollment" '
         INDEX(.identities[]; .subject) as $current
         | INDEX($enrollments[0].resources[]; .id) as $approved
-        | .resources[] | select(.kind == "site" and $current[.owner].gid != "")
+        | .resources[] | select((.kind == "site" or .kind == "directory") and $current[.owner].gid != "")
         | . as $site | $approved[.id] as $grant
-        | [$site.id, $site.key, $current[$site.owner].login, $site.root_uid, $site.root,
+        | [$site.id, $site.kind, $site.key, $current[$site.owner].login, $site.root_uid, $site.root,
+           (if $site.kind == "directory" then ($site.dev + ":" + $site.ino) else "-" end),
            ($grant != null and $grant.kind == $site.kind and $grant.key == $site.key
                and $grant.owner == $site.owner and $grant.root == $site.root
                and ($grant.actions | index("files.write") != null))] | join("\t")
     ' "$stage/observations" > "$stage/exports" || return 1
-    while IFS=$'\t' read -r id domain login uid root write; do
-        identity=$(lemper_panel_publication_export "$tree" "$stage" "$id" "$domain" "$login" "$uid" "$root") || continue
+    while IFS=$'\t' read -r id kind key login uid root pin write; do
+        identity=$(lemper_panel_publication_export "$tree" "$stage" "$id" "$key" "$login" "$uid" "$root" "$kind" "$pin") ||
+            continue
         workspace=null
-        if [[ "$write" == true ]]; then
-            workspace=$(lemper_panel_publication_workspace "$tree" "$stage" "$id" "$domain" "$login" "$uid" "$root" \
+        if [[ "$kind" == site && "$write" == true ]]; then
+            workspace=$(lemper_panel_publication_workspace "$tree" "$stage" "$id" "$key" "$login" "$uid" "$root" \
                 "$identity") || workspace=null
         fi
         jq -nc --arg id "$id" --arg dev "${identity%:*}" --arg ino "${identity#*:}" --argjson workspace "$workspace" '
@@ -449,6 +502,8 @@ function lemper_panel_publication_bindings() {
         def id: type == "string" and test("\\A[a-z][a-z0-9_-]{0,63}\\z");
         def login: type == "string" and test("\\A[a-z_][a-z0-9_-]{0,31}\\z");
         def uid: type == "number" and floor == . and . > 0 and . < 4294967295;
+        def uint64: type == "string" and test("\\A(0|[1-9][0-9]{0,19})\\z")
+            and (length < 20 or . <= "18446744073709551615");
         def distinct_by(f): length == (unique_by(f) | length);
         def text: type == "string" and length > 0 and (explode | all(.[]; . >= 32 and . != 127));
         def root: text and startswith("/")
@@ -459,11 +514,13 @@ function lemper_panel_publication_bindings() {
                  and all(.[]; (.subject | id) and (.login | login) and (.uid | uid)))
             and (.resources | type == "array" and distinct_by(.id) and distinct_by([.kind, .key])
                  and all(.[]; (.id | id) and (.owner | id) and (.kind | text) and (.key | text)
-                          and (if .kind == "site" or .kind == "app" then (.root | root) else true end)
+                          and (if .kind == "site" or .kind == "app" or .kind == "directory" then (.root | root) else true end)
                           and (if .kind == "app" then (.key | test("\\A[^/]+/[a-z][a-z0-9_-]{0,63}\\z"))
                                else true end))))
         | {identities: [.identities[] | {subject, login, uid}],
            resources: [.resources[] | if .kind == "site" or .kind == "app" then {id, kind, key, owner, root}
+                                      elif .kind == "directory" then {id, kind, key, owner, root}
+                                          + (if (.dev | uint64) and (.ino | uint64 and . != "0") then {dev, ino} else {} end)
                                       elif .kind == "mailbox" and (.incarnation | type == "string" and test("\\A[0-9a-f]{32}\\z"))
                                       then {id, kind, key, owner, incarnation}
                                       elif .kind == "stack" and .key == "localhost" then {id, kind, key, owner}
@@ -473,6 +530,7 @@ function lemper_panel_publication_bindings() {
 
 function lemper_panel_publication_observe() {
     local tree="$1" stage="$2" id login uid domain subject root gid quota conf runtime key mount
+    local dev ino
     local -A logins=() uids=()
     jq -r '.identities[] | [.subject, .login, .uid] | join("\t")' "$stage/bindings" > "$stage/accounts" &&
         jq -r '.resources[] | select(.kind == "site") | [.id, .key, .owner, .root] | join("\t")' \
@@ -502,6 +560,17 @@ function lemper_panel_publication_observe() {
             --arg runtime "$runtime" '{id:$id, kind:"site", key:$key, owner:$owner, root:$root,
                                        root_uid:$uid, runtime:$runtime}' >> "$stage/resources" || return 1
     done < "$stage/sites"
+    jq -r '.resources[] | select(.kind == "directory" and .ino != null)
+        | [.id, .key, .owner, .root, .dev, .ino] | join("\t")' \
+        "$stage/bindings" > "$stage/directories" || return 1
+    while IFS=$'\t' read -r id key subject root dev ino; do
+        uid="${uids[$subject]:-}"
+        [[ -n "$uid" ]] || continue
+        lemper_panel_publication_directory "$tree" "$root" "${logins[$subject]}" "$uid" "$dev:$ino" || continue
+        jq -nc --arg id "$id" --arg key "$key" --arg owner "$subject" --arg root "$root" --argjson uid "$uid" \
+            --arg dev "$dev" --arg ino "$ino" '{id:$id, kind:"directory", key:$key, owner:$owner,
+                root:$root, root_uid:$uid, dev:$dev, ino:$ino}' >> "$stage/resources" || return 1
+    done < "$stage/directories"
     jq -r '.resources[] | select(.kind == "app") | [.id, .key, .owner, .root] | join("\t")' \
         "$stage/bindings" > "$stage/apps" || return 1
     while IFS=$'\t' read -r id key subject root; do
@@ -573,9 +642,11 @@ function lemper_panel_publication_companions() {
     jq --argjson uid "$uid" --slurpfile files "$stage/file-authority" '
         INDEX($files[]; .id) as $checked
         | {version, subject, uid:$uid,
-           sites:[.grants[] | select(.kind == "site" and (.actions | any(. == "files.list" or . == "files.download")))
+           sites:[.grants[] | select((.kind == "site" or .kind == "directory")
+                                      and (.actions | any(. == "files.list" or . == "files.download")))
                   | $checked[.id] as $root | {id, generation, dev:$root.dev, ino:$root.ino,
                       actions:(.actions - ["site.database.read","site.backup.read"])}
+                    + (if .kind == "directory" then {kind} else {} end)
                     + (if (.actions | index("files.write") != null) then {workspace:$root.workspace} else {} end)]}
     ' "$stage/snapshot" > "$stage/worker" &&
         lemper_exec install -o 0 -g "$gid" -m 0640 -- "$stage/worker" "$stage/current/workers/$uid.json"
@@ -648,7 +719,7 @@ function lemper_panel_publication_build() {
     ' "$stage/observations" > "$stage/verified-observations" || return 1
     jq --slurpfile files "$stage/file-authority" '
         INDEX($files[]; .id) as $checked
-        | .resources |= map(if .kind == "site" then
+        | .resources |= map(if .kind == "site" or .kind == "directory" then
                               if $checked[.id] then .
                               else .actions -= ["files.list", "files.download", "files.write"] end
                             elif .kind == "app" then .actions -= ["files.list", "files.download"]

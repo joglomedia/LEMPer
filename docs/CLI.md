@@ -112,6 +112,12 @@ sudo lemperctl stack remove php --php-version 8.1 --yes
 The Nginx reload runs `nginx -t` under the core operation lock and works while the
 panel is offline. [Administrator Nginx controls and recovery](panel/SERVICE_CONTROLS.md)
 
+On a host migrating TinyFileManager, `sudo lemperctl panel migration review`
+lists the legacy logins, their reviewed roots and each owner's cutover status.
+Use `panel checkpoint NAME` before a panel package update and
+`panel restore-checkpoint NAME` to recover its account stores on the matching
+installation and binary. [Migration and rollback procedure](panel/MIGRATION.md)
+
 PHP installation supports 8.2–8.5. Control/update without a version targets all
 installed versions; control acts on FPM instances. Multi-version removal requires
 `--php-version` or `--all-versions`, and site references block removal.

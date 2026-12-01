@@ -68,6 +68,7 @@ server {
 
     auth_basic "LEMPer administration";
     auth_basic_user_file /etc/nginx/lemper-admin.htpasswd;
+    include /etc/nginx/lemper-admin.d/filemanager-*.conf;
 
     # Server-level authentication protects the PHP handlers and static files.
     # Keep the handlers after the restriction regexes so restricted files stay blocked.

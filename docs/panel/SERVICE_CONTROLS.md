@@ -7,7 +7,7 @@ on that instance, including panel origins and sites outside the LEMPer registry.
 
 ## Enable the control
 
-1. Install panel 0.14.0 and enroll the named administrator for local stack health.
+1. Install panel 0.14.0 or later and enroll the named administrator for local stack health.
    Verify the operator's Unix identity and the independent `localhost` binding.
    Use a running Nginx provisioned by LEMPer. The installer records ownership in
    `/etc/lemper/installed/nginx`. It deliberately leaves a pre-existing Nginx

@@ -101,13 +101,13 @@ func checkStateFile(path string) error {
 	return nil
 }
 
-func manageAccess(operation string, role server.Role, subject string) error {
+func manageAccess(operation string, role server.Role, subject string, stdout io.Writer) error {
 	if !roleIdentity(role) {
 		return errors.New("panel access requires its dedicated service account")
 	}
 	const credentialFD = 3
 	var credentials *os.File
-	if operation == "issue" || operation == "recover" {
+	if operation == "issue" || operation == "recover" || operation == "reissue-pending" {
 		var info syscall.Stat_t
 		flags, _, errno := syscall.Syscall(syscall.SYS_FCNTL, credentialFD, syscall.F_GETFL, 0)
 		if errno != 0 || flags&syscall.O_ACCMODE != syscall.O_WRONLY ||
@@ -127,6 +127,14 @@ func manageAccess(operation string, role server.Role, subject string) error {
 		return err
 	}
 	defer store.Close()
+	if operation == "active-revision" {
+		revision, err := store.ActiveRevision(subject)
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintln(stdout, revision)
+		return err
+	}
 	if operation == "check-unused" {
 		exists, err := store.HasAccount(subject)
 		if err != nil {
@@ -143,7 +151,12 @@ func manageAccess(operation string, role server.Role, subject string) error {
 	if !enrolled(role, subject) {
 		return errors.New("panel subject is not enrolled for this role")
 	}
-	token, secret, err := store.Issue(subject, operation == "recover")
+	var token, secret string
+	if operation == "reissue-pending" {
+		token, err = store.ReissuePendingTenant(subject)
+	} else {
+		token, secret, err = store.Issue(subject, operation == "recover")
+	}
 	if err != nil {
 		return err
 	}

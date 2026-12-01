@@ -30,7 +30,7 @@ var hostingHTML string
 var ErrHostingUnavailable = errors.New("hosting data unavailable")
 
 // Hosting reads the current inventory and authorizes each operation for subject.
-// Sites includes only sites that currently grant site.read to subject.
+// Sites lists readable sites and independently granted file directories.
 // A HEAD download returns the verified size without reading the file body.
 type Hosting interface {
 	Sites(subject string) ([]Site, *Quota, error)
@@ -40,6 +40,7 @@ type Hosting interface {
 
 type Site struct {
 	ID, Name, Runtime string
+	Directory         bool
 	Generation        int32
 	List, Download    bool
 	Write             bool
@@ -282,8 +283,8 @@ type hostingPage struct {
 }
 
 type siteLink struct {
-	Name, URL string
-	Current   bool
+	Name, URL          string
+	Current, Directory bool
 }
 
 type fileEntry struct {
@@ -329,13 +330,13 @@ func fileURL(route string, site Site, rel string) string {
 }
 
 func (h *accessHandler) serveSites(w http.ResponseWriter, sites []Site, quota *Quota, selected string) {
-	data := hostingPage{Title: "Sites", Route: "/sites", Quota: quota, AppCatalog: h.apps != nil}
+	data := hostingPage{Title: "Sites and directories", Route: "/sites", Quota: quota, AppCatalog: h.apps != nil}
 	if selected == "" && len(sites) > 0 {
 		selected = sites[0].ID
 	}
 	for _, site := range sites {
 		current := site.ID == selected
-		data.Sites = append(data.Sites, siteLink{site.Name, siteURL(site.ID), current})
+		data.Sites = append(data.Sites, siteLink{site.Name, siteURL(site.ID), current, site.Directory})
 		if current {
 			data.Site = &site
 			if site.List {
@@ -361,7 +362,7 @@ func (h *accessHandler) serveFiles(w http.ResponseWriter, r *http.Request, subje
 	}
 	listing, err := h.hosting.Files(r.Context(), subject, site.ID, site.Generation, rel)
 	if err != nil {
-		data.Error = "This folder is unavailable. Try another folder or return to your site."
+		data.Error = "This folder is unavailable. Select another folder."
 		renderPage(w, hostingStatus(err), "hosting", data)
 		return
 	}

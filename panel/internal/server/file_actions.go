@@ -59,8 +59,7 @@ func validActionPath(route string, post bool, rel string) bool {
 
 func (h *accessHandler) writableSite(site Site) (FileWriter, bool) {
 	writer, ok := h.hosting.(FileWriter)
-	// Hosting.Sites only returns sites with site.read.
-	return writer, ok && site.List && site.Download && site.Write
+	return writer, ok && !site.Directory && site.List && site.Download && site.Write
 }
 
 func (h *accessHandler) actionCSRF(w http.ResponseWriter, r *http.Request) string {

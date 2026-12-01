@@ -54,6 +54,10 @@ def validate_inputs($en; $obs):
                          .kind == "site" and (.actions | index("site.read") != null) else true end)
                   and ((has("runtimes") | not) or
                     (.kind == "app" and (.runtimes | type == "array" and distinct_by(.) and all(.[]; app_runtime))))
+                  and (if .kind == "directory" then
+                         (.root | canonical_root) and (.actions | distinct_by(.) and
+                             (. - ["files.list","files.download"] | length == 0))
+                       else true end)
                   and (if .kind == "app" then
                          (.root | canonical_root)
                          and (.key | test("\\A[^/]+/[a-z][a-z0-9_-]{0,63}\\z"))
@@ -114,7 +118,8 @@ def grants($en; $obs; $a):
    # file actions until the roots are disjoint or a later worker can isolate it.
    | .root as $root
    | (if $root != null and any($obs.resources[]; .id != $r.id and (.root | type == "string")
-                               and (.root == $root or (.root | startswith($root + "/"))))
+                               and (.root == $root or (.root | startswith($root + "/"))
+                                    or (.root as $other | $root | startswith(($other | rtrimstr("/")) + "/"))))
       then $r.actions - ["files.list","files.download","files.write"]
       elif ($r.actions | index("files.write")) != null and (writable_site($r.actions; $obs; $r.id) | not)
       then $r.actions - ["files.write"] else $r.actions end)

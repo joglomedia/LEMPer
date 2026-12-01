@@ -25,7 +25,7 @@ import (
 	"github.com/joglomedia/LEMPer/panel/internal/tlsjobs"
 )
 
-const version = "lemper-panel 0.14.0 inventory-v1"
+const version = "lemper-panel 0.15.0 inventory-v1"
 
 func main() {
 	if err := run(os.Args[1:], os.Stdout); err != nil {
@@ -93,8 +93,9 @@ func run(args []string, stdout io.Writer) error {
 	case len(args) == 2 && args[0] == "serve" && args[1] == "admin":
 		role = server.Admin
 	case len(args) == 4 && args[0] == "access" && validRoleSubject(server.Role(args[2]), args[3]) &&
-		(args[1] == "issue" || args[1] == "recover" || args[1] == "disable" || (args[1] == "check-unused" && args[2] == "tenant")):
-		return manageAccess(args[1], server.Role(args[2]), args[3])
+		(args[1] == "issue" || args[1] == "recover" || args[1] == "disable" ||
+			((args[1] == "check-unused" || args[1] == "active-revision" || args[1] == "reissue-pending") && args[2] == "tenant")):
+		return manageAccess(args[1], server.Role(args[2]), args[3], stdout)
 	default:
 		return errors.New("usage: lemper-panel {serve tenant|serve admin|worker|gateway|accounts-gateway|apps-gateway|mail-gateway|services-gateway|dns-gateway|dns-edit-gateway|version|access {issue|recover|disable} {admin|tenant} SUBJECT}")
 	}

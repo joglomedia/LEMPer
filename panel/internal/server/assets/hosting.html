@@ -13,15 +13,15 @@
         <main id="main" class="hosting" tabindex="-1">
             <nav class="hosting-nav" aria-label="Hosting">
                 <a href="/">Account</a>
-                <a href="/sites"{{if eq .Route "/sites"}} aria-current="page"{{end}}>All sites</a>
-                {{if .AppCatalog}}<a href="/apps">Web apps</a>{{end}}
+                <a href="/sites"{{if eq .Route "/sites"}} aria-current="page"{{end}}>Sites and directories</a>
+                {{if and .AppCatalog (or (not .Site) (not .Site.Directory))}}<a href="/apps">Web apps</a>{{end}}
             </nav>
             <h1>{{.Title}}</h1>
             {{if .Sites}}
-                <nav aria-label="Your sites">
+                <nav aria-label="Your sites and directories">
                     <ul class="site-picker">
                         {{range .Sites}}
-                            <li><a href="{{.URL}}"{{if .Current}} aria-current="page"{{end}}><bdi>{{.Name}}</bdi></a></li>
+                            <li><a href="{{.URL}}"{{if .Current}} aria-current="page"{{end}}><bdi>{{.Name}}</bdi>{{if .Directory}} (directory){{end}}</a></li>
                         {{end}}
                     </ul>
                 </nav>
@@ -34,6 +34,7 @@
                     <div class="hosting-overview">
                         <section class="card" aria-labelledby="site-name">
                             <h2 id="site-name"><bdi>{{.Site.Name}}</bdi></h2>
+                            {{if not .Site.Directory}}
                             <dl class="facts">
                                 <dt>Runtime</dt>
                                 <dd>{{if .Site.Runtime}}{{.Site.Runtime}}{{else}}Unavailable{{end}}</dd>
@@ -47,13 +48,14 @@
                                         Verified {{template "backup-time" .VerifiedAt}}{{else}}Unavailable{{end}}</dd>
                                 {{end}}
                             </dl>
+                            {{end}}
                             {{if .BrowseURL}}
                                 <a class="browse-link" href="{{.BrowseURL}}">Browse files</a>
                             {{else}}
-                                <p>File browsing is unavailable for this site.</p>
+                                <p>File browsing is unavailable.</p>
                             {{end}}
                         </section>
-                        <section class="card" aria-labelledby="quota">
+                        {{if not .Site.Directory}}<section class="card" aria-labelledby="quota">
                             <h2 id="quota">Account quota</h2>
                             {{if .Quota}}
                                 <dl class="facts">
@@ -65,10 +67,10 @@
                             {{else}}
                                 <p>Unavailable</p>
                             {{end}}
-                        </section>
+                        </section>{{end}}
                     </div>
                 {{else if not .Error}}
-                    <p>No sites are enrolled for your account.</p>
+                    <p>No sites are enrolled and no directories are available for your account.</p>
                 {{end}}
             {{else if .Site}}
                 <section class="card" aria-labelledby="site-name">
@@ -76,10 +78,10 @@
                     <nav aria-label="Folder path">
                         <ol class="breadcrumbs">
                             {{if .Folder}}
-                                <li><a href="{{.BrowseURL}}">Site root</a></li>
+                                <li><a href="{{.BrowseURL}}">{{if .Site.Directory}}Directory root{{else}}Site root{{end}}</a></li>
                                 <li><span aria-hidden="true">/</span> <bdi aria-current="page">{{.Folder}}</bdi></li>
                             {{else}}
-                                <li><span aria-current="page">Site root</span></li>
+                                <li><span aria-current="page">{{if .Site.Directory}}Directory root{{else}}Site root{{end}}</span></li>
                             {{end}}
                         </ol>
                         {{if .ParentURL}}<a href="{{.ParentURL}}">Parent folder</a>{{end}}

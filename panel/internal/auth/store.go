@@ -187,9 +187,36 @@ func (s *Store) HasAccount(subject string) (bool, error) {
 	return exists, nil
 }
 
+// ActiveRevision binds an operator's inspection receipt to redeemed credentials.
+// Recovery, disablement and password changes invalidate the recorded revision.
+func (s *Store) ActiveRevision(subject string) (int64, error) {
+	if s.role != "tenant" || !subjectPattern.MatchString(subject) {
+		return 0, errDenied
+	}
+	var revision int64
+	if err := s.db.QueryRow(`SELECT revision FROM accounts WHERE subject = ? AND state = 'active'`, subject).Scan(&revision); err != nil {
+		return 0, authReadError(err)
+	}
+	return revision, nil
+}
+
 // Issue creates a pending account. Recovery replaces all credentials for an
 // existing account and revokes its sessions, including for a disabled account.
 func (s *Store) Issue(subject string, recovery bool) (token, totpSecret string, err error) {
+	return s.issue(subject, recovery, false)
+}
+
+// ReissuePendingTenant resumes an interrupted migration handoff. A concurrent
+// redemption or an operator's disablement must win over a retry.
+func (s *Store) ReissuePendingTenant(subject string) (string, error) {
+	if s.role != "tenant" {
+		return "", errDenied
+	}
+	token, _, err := s.issue(subject, true, true)
+	return token, err
+}
+
+func (s *Store) issue(subject string, recovery, pendingOnly bool) (token, totpSecret string, err error) {
 	if !subjectPattern.MatchString(subject) {
 		return "", "", errors.New("invalid authentication subject")
 	}
@@ -208,8 +235,8 @@ VALUES (?, 'pending', ?, ?, ?) ON CONFLICT DO NOTHING`, subject, digest, expires
 		}
 		result, err := tx.Exec(`UPDATE accounts SET state = 'pending', revision = revision + 1,
     invite_digest = ?, invite_expires = ?, password_salt = NULL, password_hash = NULL,
-    totp_secret = ?, totp_step = -1, attempt_count = 0, attempt_until = 0 WHERE subject = ?`,
-			digest, expires, secret, subject)
+    totp_secret = ?, totp_step = -1, attempt_count = 0, attempt_until = 0
+WHERE subject = ? AND (NOT ? OR state = 'pending')`, digest, expires, secret, subject, pendingOnly)
 		if err := changeOne(result, err, errors.New("authentication account does not exist")); err != nil {
 			return err
 		}

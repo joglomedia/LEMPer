@@ -28,7 +28,7 @@ bash "$root/scripts/build_panel_release.sh" "$output/panel-release" "$work/signi
 (
     cd "$output/panel-release"
     for arch in amd64 arm64; do
-        artifact="lemper-panel-v0.14.0-linux-$arch"
+        artifact="lemper-panel-v0.15.0-linux-$arch"
         test -s "$artifact"
         grep -Eq "^[[:xdigit:]]{64} [ *]$artifact$" SHA256SUMS
     done
@@ -54,3 +54,21 @@ else
     bash "$root/scripts/build_release.sh" "$version" "$output"
     cat "$output/lemper-v$version.tar.gz.sha256" "$output/get-lemper.sha256" >"$output/core.sha256"
 fi
+
+# Exercise the last compatible pilot using the same fixture signer as the candidate.
+previous=b3e5acad21011dd5be23725d6233abb7d263f0ba
+previous_version=0.14.0
+prior="$output/previous"
+checkout="$work/prior"
+mkdir -p -- "$checkout" "$prior"
+git -C "$root" -c safe.directory="$root" archive --format=tar "$previous" | tar -x -C "$checkout"
+[[ $(<"$checkout/panel/VERSION") == "$previous_version" ]]
+bash "$checkout/scripts/build_panel_release.sh" "$prior/panel-release" "$work/signing.pem"
+cp -- "$output/panel-release.pub" "$prior/"
+cp -- "$checkout/get-lemper" "$prior/"
+previous_core=$(sed -n 's/.*PROG_VERSION="\([^"]*\)".*/\1/p' "$checkout/bin/lemper-cli.sh")
+[[ "$previous_core" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+printf '%s\n' "$previous_core" >"$prior/core-version"
+git -C "$root" -c safe.directory="$root" archive --prefix="LEMPer-$previous_core/" "$previous" |
+    gzip -n >"$prior/lemper-v$previous_core.tar.gz"
+(cd "$prior" && sha256sum "lemper-v$previous_core.tar.gz" get-lemper >core.sha256)

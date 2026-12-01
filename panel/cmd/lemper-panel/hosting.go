@@ -71,6 +71,12 @@ func visibleSites(snapshot *inventory.Snapshot, dashboard *inventory.Dashboard) 
 	}
 	var sites []server.Site
 	for _, grant := range grants {
+		list, download := slices.Contains(grant.Actions, "files.list"), slices.Contains(grant.Actions, "files.download")
+		if grant.Kind == "directory" {
+			sites = append(sites, server.Site{ID: grant.ID, Name: grant.Name, Directory: true,
+				Generation: grant.Generation, List: list, Download: download})
+			continue
+		}
 		if grant.Kind != "site" || !slices.Contains(grant.Actions, "site.read") {
 			continue
 		}
@@ -78,7 +84,6 @@ func visibleSites(snapshot *inventory.Snapshot, dashboard *inventory.Dashboard) 
 		if !ok || details.Generation != grant.Generation {
 			continue
 		}
-		list, download := slices.Contains(grant.Actions, "files.list"), slices.Contains(grant.Actions, "files.download")
 		site := server.Site{ID: grant.ID, Name: grant.Name, Runtime: details.Runtime,
 			Generation: grant.Generation, List: list, Download: download,
 			Write: list && download && slices.Contains(grant.Actions, "files.write")}
@@ -117,7 +122,19 @@ func workerResponse(ctx context.Context, method, subject, site string, generatio
 	var socket string
 	err := withCurrentHosting(subject, func(snapshot *inventory.Snapshot, dashboard *inventory.Dashboard) error {
 		grant, ok := snapshot.Resolve(subject, "hosting", site, action, generation)
-		if !ok || grant.Kind != "site" || dashboard.Sites[site].Generation != generation {
+		if !ok {
+			return errDenied
+		}
+		switch grant.Kind {
+		case "directory":
+			if action != "files.list" && action != "files.download" {
+				return errDenied
+			}
+		case "site":
+			if dashboard.Sites[site].Generation != generation {
+				return errDenied
+			}
+		default:
 			return errDenied
 		}
 		if action == "files.write" && (!slices.Contains(grant.Actions, "site.read") ||

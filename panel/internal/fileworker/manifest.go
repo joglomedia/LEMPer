@@ -18,6 +18,7 @@ type siteGrant struct {
 	ID         string
 	Generation int32
 	Dev, Ino   uint64
+	Directory  bool
 	Actions    []string
 	Workspace  workspaceGrant
 }
@@ -75,24 +76,39 @@ func parseManifest(data []byte) (manifest, bool) {
 		return manifest{}, false
 	}
 	m.sites = make(map[string]siteGrant, len(sites))
+	roots := make(map[[2]uint64]bool, len(sites))
 	for _, raw := range sites {
 		var site siteGrant
 		var dev, ino string
+		var kind *string // Absent for v1 site entries.
 		var workspace json.RawMessage
 		if !decodeObject(raw, map[string]any{"id": &site.ID, "generation": &site.Generation, "dev": &dev, "ino": &ino, "actions": &site.Actions},
-			map[string]any{"workspace": &workspace}) ||
+			map[string]any{"workspace": &workspace, "kind": &kind}) ||
 			!identifier.MatchString(site.ID) || site.Generation < 1 || len(site.Actions) == 0 {
 			return manifest{}, false
 		}
+		if kind != nil && *kind != "directory" {
+			return manifest{}, false
+		}
+		site.Directory = kind != nil
 		var devOK, inoOK bool
 		site.Dev, devOK = decimal(dev, 64)
 		site.Ino, inoOK = decimal(ino, 64)
 		if _, exists := m.sites[site.ID]; exists || !devOK || !inoOK || site.Ino == 0 {
 			return manifest{}, false
 		}
+		root := [2]uint64{site.Dev, site.Ino}
+		if roots[root] {
+			return manifest{}, false
+		}
+		roots[root] = true
 		for i, action := range site.Actions {
 			switch action {
-			case "site.read", "files.list", "files.download", "files.write":
+			case "files.list", "files.download":
+			case "site.read", "files.write":
+				if site.Directory {
+					return manifest{}, false
+				}
 			default:
 				return manifest{}, false
 			}

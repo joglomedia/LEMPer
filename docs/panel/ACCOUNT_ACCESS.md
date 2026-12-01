@@ -103,11 +103,12 @@ sudo lemperctl panel disable tenant customer-01
 ```
 
 Each service keeps its SQLite database under `/var/lib/lemper-panel-tenant/` or
-`/var/lib/lemper-panel-admin/`. Back up each database separately using a SQLite-consistent
-backup. The core configuration archive excludes these directories. Protect the backups as
+`/var/lib/lemper-panel-admin/`. Before a panel update, `lemperctl panel checkpoint NAME`
+captures both role stores together. The core configuration archive excludes these directories. Protect the backups as
 credentials because the admin database contains TOTP secrets. Session cookies are host-only and
 require HTTPS. The server expires sessions after 12 hours and rechecks the live subject snapshot on each
 authenticated request. After a reboot, republish the inventory before users sign in.
+[Restore a panel account checkpoint](MIGRATION.md#checkpoint-and-recover-an-update)
 
 A service restart retains enrolled accounts and unexpired sessions. Removing and reinstalling
 the package retains accounts, ends earlier sessions and invalidates outstanding invitations.

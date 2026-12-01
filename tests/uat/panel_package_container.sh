@@ -56,7 +56,9 @@ container=$(podman run -d "${run_options[@]}" --systemd=always --cgroupns=privat
 if [[ -n "$quota_device" ]]; then
     podman exec "$container" test -b /dev/lemper-panel-uat-quota
 fi
-if podman exec "$container" bash /source/tests/uat/panel_package.sh --disposable; then
+uat_args=(--disposable)
+if [[ ${LEMPER_PANEL_UAT_ROLLBACK:-0} == 1 ]]; then uat_args+=(--rollback); fi
+if podman exec "$container" bash /source/tests/uat/panel_package.sh "${uat_args[@]}"; then
     exit 0
 fi
 if [[ -n ${3:-} ]]; then

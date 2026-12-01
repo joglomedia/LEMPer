@@ -236,9 +236,15 @@ CLI version and archives committed source. Panel binary artifacts belong in thei
 workflow. [Core release builder](../../scripts/build_release.sh) ·
 [Core release workflow](../../.github/workflows/release.yml)
 
-On upgrade, back up SQLite consistently, install the new binary alongside the previous version, run
-schema and contract checks and switch only after a successful health check. If a schema migration
-prevents downgrading, restore the matching pre-upgrade panel database and invalidate restored
-sessions and invitations before reopening access. Tenant files stay in place. Disabling the
+The installer stages a signed candidate, retains the previous managed files during activation,
+and rolls back a failed configuration or health check. Before updating, the operator can
+checkpoint both SQLite account stores. Recovery runs database operations as the respective
+service UIDs and fences both roles until the pair is consistent. Restoring the checkpoint
+invalidates sessions and pending invitations. The binary digest, installation, role identities
+and credential history must match. [Panel checkpoint and recovery](MIGRATION.md#checkpoint-and-recover-an-update)
+
+The legacy cutover journal records reviewed identity-to-root mappings and owner acknowledgments.
+Retirement installs a persistent deny rule on the administration listener after checking the live
+cohort ledger. Tenant files stay in place. Disabling the
 component removes its listener and stops its workers. Removal acts only on panel-owned resources and
 preserves account data. Exercise these paths through the [roadmap acceptance gates](ROADMAP.md).
