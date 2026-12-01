@@ -1,6 +1,6 @@
 # Implementation handoff — per-site FastCGI cache for LEMPer
 
-**Owner:** LEMPer hosting-panel counterpart. **First release target:** a managed, single-site WordPress installation on a shared LEMPer host. The core CLI provisions isolated FastCGI and proxy zones. A root-only Go worker now journals and verifies operator jobs without a panel process. Tenant sockets, the WordPress bridge, asset retention, automatic package lifecycle and live migration remain open. [Design and two-vhost experiment](../FASTCGI_CACHE_ISOLATION_PROPOSAL.md) · [Core CLI commands](../FEATURES.md#dedicated-fastcgi-and-reverse-proxy-caches) · [Operator cache worker](#operator-cache-worker)
+**Owner:** LEMPer hosting-panel counterpart. **First release target:** a managed, single-site WordPress installation on a shared LEMPer host. The core CLI provisions isolated FastCGI and proxy zones. The worker journals operator jobs and accepts WordPress jobs over a separate socket for enrolled PHP accounts. The MU plugin bridges upstream purge events and optionally retains retired assets. Automated package lifecycle, panel actions and live migration remain open. [Core CLI commands](../FEATURES.md#dedicated-fastcgi-and-reverse-proxy-caches) · [WordPress setup](#wordpress-mu-plugin)
 
 ## Assignment
 
@@ -128,7 +128,7 @@ request. A retry after invalidation resumes verification on the existing key.
    Each site can hold 16 unfinished jobs and 4,096 total receipts. A failed
    warm can retry up to four attempts, and a later job waits for the earlier
    job to finish. A `verified` whole-site job proves freshness at the configured
-   warm paths. Automatic WordPress events need the later tenant integration.
+   warm paths. WordPress uses the separate enrollment below.
 
 When changing authority, stop the service and socket, hold the core operation
 lock while replacing the binding, advance its generation, then start both units.
@@ -142,6 +142,89 @@ with a fixture-signed arm64 binary on Debian 12 (Nginx 1.22.1, PHP-FPM 8.2.36)
 and Ubuntu 24.04 (Nginx 1.24.0, PHP-FPM 8.3.6). The builder also produced and
 checked the amd64 artifact. Both installed CI variants run the operator fixture.
 [Installed fixture](../../tests/uat/nginx_cache_operator.sh)
+
+## WordPress MU plugin
+
+The integration uses the upstream Nginx Helper calculations, a WordPress
+database outbox and the existing disk-backed worker. The outbox retries a
+lost response with the original request ID. The worker owns freshness
+verification. PHP submits a local path or a site purge through its own
+socket, and the operator endpoint and receipts remain root-only. This
+keeps the plugin independent of the panel, and the initial rollout can use
+the proven Nginx lookup-generation backend without granting PHP write
+access to the cache.
+
+1. Enroll a single-site WordPress installation in a dedicated FastCGI zone
+   and configure the [operator worker](#operator-cache-worker). Record the
+   site's Unix owner with core LEMPer. Assign a distinct Linux UID to every
+   website that needs an independent trust boundary. With the service and
+   socket stopped, add a `wordpress` object to the protected binding and
+   advance its generation under the core operation lock:
+
+   ```json
+   "wordpress": {"login":"shop", "uid":12001, "gid":12001}
+   ```
+
+   Restart the operator units. The service creates
+   `/run/lemper-cache-wordpress/shop/jobs.sock` for this group and checks
+   the connecting UID. Admission, status and execution verify the current
+   core ownership record. WordPress jobs have four active queue slots per
+   site, a separate limit of 4,096 receipts and a host-wide three-second
+   interval between reload attempts.
+2. Create a root-owned empty directory, mode `0555`, at
+   `/var/lib/lemper-cache-wordpress/shop/nginx-helper-empty`. Make that directory
+   and the WordPress socket visible to this account's PHP-FPM pool. Append
+   `/var/lib/lemper-cache-wordpress/shop` and `/run/lemper-cache-wordpress/shop`
+   to this pool's existing `open_basedir` when that restriction is set. PHP needs
+   its cURL extension and Unix-socket support. Enable FastCGI purging in Nginx
+   Helper. Keep any competing full-page cache disabled during enrollment.
+3. Copy [the MU plugin](../../share/wordpress/mu-plugins/lemper-cache.php) and
+   [its asset module](../../share/wordpress/mu-plugins/lemper-cache/assets.php)
+   into `wp-content/mu-plugins/`, keeping the `lemper-cache/assets.php` relative
+   path. Copy files as the site's owner. Compare any existing files with their
+   known previous release before replacing them. Set
+   `define('LEMPER_CACHE_SITE_ID', 'shop');` in `wp-config.php`. Remove any
+   old `RT_WP_NGINX_HELPER_CACHE_PATH` override. Run WordPress cron at least
+   once a minute. **Tools → LEMPer Cache** and `wp lemper-cache status` show
+   the latest state. `wp lemper-cache retry` runs the same outbox drain as cron.
+4. For retired assets, use Autoptimize's static CSS/JS mode and the default
+   `wp-content/cache/autoptimize/` directory. Install and include
+   [the retained-asset Nginx rules](../../etc/nginx/includes/wordpress_retained_assets.conf)
+   in the site's server block with the site's existing PHP-FPM socket in
+   the named fallback. Validate and reload Nginx. Then define the integer
+   `LEMPER_CACHE_ASSET_SECONDS` in `wp-config.php`. Choose 60 to 604,800
+   seconds covering HTML TTL plus any CDN and stale-response overlap.
+   Autoptimize retires the directory atomically and old hashed CSS and JS
+   remain available at the same public URL. The plugin pauses asset clearing
+   when 16 retired directories remain after collection. Custom cache paths
+   and multisite need separate enrollment designs.
+
+Helper per-URL calls queue escaped permalinks. A full purge supersedes other
+events from that request. More than four unique URLs in one request become
+one site purge. Autoptimize's propagated clear and the ensuing Helper hook
+coalesce. Its non-propagated clear still retains assets when enabled and
+leaves HTML invalidation alone. For provider-wide enrollment, keep the
+bridge and durable job API and move invalidation into the running cache
+backend. Use capability-tested native key purges for URL jobs and a
+per-site generation switch for full purges. This avoids a host-wide worker
+reload for each edit and keeps in-flight responses on the retired key.
+
+For rollback, stop the site's service and socket, remove the site's optional
+`wordpress` binding under the operation lock and advance the generation.
+Remove `LEMPER_CACHE_SITE_ID` and clear the `lemper_cache_drain` cron event.
+Keep `LEMPER_CACHE_ASSET_SECONDS`, the plugin files and the retained-asset
+fallback until previous HTML expires.
+Archive the WordPress outbox and worker journal if needed for recovery.
+
+The disposable WordPress fixture passed on Debian 12 arm64 (Nginx 1.22.1,
+PHP-FPM 8.2.36) and Ubuntu 24.04 arm64 (Nginx 1.24.0, PHP-FPM 8.3.6).
+Both used WordPress 7.1.5, Nginx Helper 2.4.1, Autoptimize 3.1.17 and
+WP-CLI 2.12.0. With the panel absent, a WordPress edit survived a socket
+outage. Authenticated dashboard requests and WP-CLI reached verified
+receipts. A single Autoptimize job refreshed two WordPress pages, kept the
+old stylesheet URL working and left both neighboring pages at HIT. An
+actionless clear preserved the HTML generation. Changing the core owner
+denied the former account on submission and status. [Disposable fixture](../../tests/uat/wordpress_cache_bridge.bash)
 
 ## Production pilot, rollback and operator handover
 

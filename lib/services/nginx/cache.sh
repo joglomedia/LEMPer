@@ -38,8 +38,10 @@ function lemper_nginx_cache_command() {
         disable|purge|status) [[ $# == 2 ]] || return 1 ;;
         *) error "Use site cache enable DOMAIN fastcgi|proxy, purge-url DOMAIN PATH, or status/purge/disable DOMAIN."; return 1 ;;
     esac
-    core_is_valid_fqdn "$domain" && [[ "$domain" == "${domain,,}" ]] ||
-        { error "Use the registered lowercase site hostname."; return 1; }
+    if ! core_is_valid_fqdn "$domain" || [[ "$domain" != "${domain,,}" ]]; then
+        error "Use the registered lowercase site hostname."
+        return 1
+    fi
     if [[ "$action" == status ]]; then lemper_nginx_cache_change "$action" "$domain" "$operand"; return "$?"; fi
     lemper_with_lock lemper_nginx_cache_change "$action" "$domain" "$operand"
 }
@@ -366,7 +368,7 @@ function lemper_nginx_cache_change() (
 
 # A durable job carries the original vhost digest and a unique epoch. After
 # interruption replay can re-confirm an installed epoch without restoring a
-# superseded key. The caller holds the shared lock across this entire check.
+# superseded key. The caller holds the shared lock for prepare and invalidate.
 function lemper_nginx_operator_cache_job() {
     local verb="$1" request="$2" bindings="$3"
     local site proof domain kind op path epoch baseline file binding_hash vhost current expected pattern action
@@ -381,6 +383,11 @@ function lemper_nginx_operator_cache_job() {
     binding_hash=$(sha256sum < "$file") && [[ "${binding_hash%% *}" == "$proof" ]] || return 3
     jq -e --arg site "$site" --arg domain "$domain" --arg backend "$kind" \
         '.site_id == $site and .domain == $domain and .backend == $backend' "$file" >/dev/null || return 3
+    if [[ "$verb" == authorize ]]; then
+        lemper_nginx_wordpress_cache_owner "$domain" "$file" || return 3
+        printf '{}\n'
+        return
+    fi
     local root="${LEMPER_NGINX_DIR:-/etc/nginx}"
     vhost="$root/sites-available/$domain.conf"
     lemper_directory_trusted "$root/sites-available" && lemper_directory_trusted "$root/sites-enabled" &&
@@ -398,6 +405,11 @@ function lemper_nginx_operator_cache_job() {
         return "$?"
     fi
     [[ "$verb" == invalidate && "$epoch" =~ ^[a-f0-9]{32}$ && "$baseline" =~ ^[a-f0-9]{64}$ ]] || return 3
+    local actor
+    actor=$(jq -r '.actor // ""' <<< "$request") || return 3
+    if [[ "$actor" == wordpress ]]; then
+        lemper_nginx_wordpress_cache_owner "$domain" "$file" || return 3
+    fi
     case "$op" in
         purge_site) [[ -z "$path" ]] || return 3; action=purge; pattern=default ;;
         purge_url)
@@ -406,6 +418,7 @@ function lemper_nginx_operator_cache_job() {
         *) return 3 ;;
     esac
     if [[ "$current" == "$baseline" ]]; then
+        [[ "$actor" != wordpress ]] || lemper_nginx_wordpress_cache_rate || return 5
         lemper_nginx_cache_change "$action" "$domain" "$path" "$epoch" >/dev/null || return 1
     elif awk -v pattern="$pattern" -v epoch="$epoch;" '
         /^# LEMPer begin cache keys$/ { inside=1 }
@@ -413,9 +426,39 @@ function lemper_nginx_operator_cache_job() {
         inside && NF == 2 && $1 == pattern && $2 == epoch { count++ }
         END { exit count != 1 }
     ' "$vhost"; then
+        [[ "$actor" != wordpress ]] || lemper_nginx_wordpress_cache_rate || return 5
         lemper_nginx_cache_reload >/dev/null || return 1
     else
         return 4
     fi
     printf '{}\n'
 }
+
+# Check the core ownership record again while holding the same lock as apply.
+function lemper_nginx_wordpress_cache_owner() {
+    local domain="$1" binding="$2" state="${LEMPER_SITE_STATE_DIR:-/etc/lemper/sites}" owner uid gid actual
+    # shellcheck disable=SC2034 # The state reader sets these within this function's scope.
+    local LEMPER_SITE_OWNER LEMPER_SITE_WEBROOT LEMPER_SITE_DATABASE
+    IFS=$'\t' read -r owner uid gid < <(jq -er '.wordpress | [.login,.uid,.gid] | @tsv' "$binding") || return 1
+    lemper_directory_trusted "$state" && lemper_nginx_cache_file_trusted "$state/$domain.conf" &&
+        lemper_load_module runtime/site/state && lemper_site_read_state "$domain" || return 1
+    actual=$(id -u -- "$owner") && [[ "$LEMPER_SITE_OWNER" == "$owner" && "$actual" == "$uid" ]] &&
+        [[ "$(id -g -- "$owner")" == "$gid" ]]
+}
+
+# Paired with the host operation lock, this bounds reload attempts across all
+# WordPress sites. Operator requests retain their existing recovery path.
+function lemper_nginx_wordpress_cache_rate() (
+    local directory="${LEMPER_OPERATION_LOCK%/*}" stamp previous=0 temp
+    stamp="$directory/cache-wordpress-apply"
+    lemper_directory_trusted "$directory" || return 1
+    if [[ -e "$stamp" || -L "$stamp" ]]; then
+        lemper_nginx_cache_file_trusted "$stamp" && IFS= read -r previous < "$stamp" &&
+            [[ "$previous" =~ ^[0-9]{1,12}$ ]] || return 1
+    fi
+    (( EPOCHSECONDS - 10#$previous >= 3 )) || return 1
+    umask 077
+    temp=$(lemper_exec mktemp -- "$directory/.cache-wordpress.XXXXXXXX") || return 1
+    trap 'lemper_exec rm -f -- "$temp"' EXIT
+    printf '%s\n' "$EPOCHSECONDS" >"$temp" && lemper_exec mv -fT -- "$temp" "$stamp"
+)

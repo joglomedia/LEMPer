@@ -17,6 +17,7 @@ import (
 
 type fixtureBackend struct {
 	valid          bool
+	ownerChanged   bool
 	prepares       int
 	effects        int
 	verifies       int
@@ -26,6 +27,13 @@ type fixtureBackend struct {
 }
 
 func (b *fixtureBackend) current() bool { return b.valid }
+
+func (b *fixtureBackend) authorizeWordPress(context.Context) error {
+	if b.ownerChanged {
+		return errRevoked
+	}
+	return nil
+}
 
 func (b *fixtureBackend) prepare(context.Context) (string, error) {
 	b.prepares++
@@ -139,4 +147,24 @@ func TestWorkerAcceptsDurablyAndConcealsPreviousBinding(t *testing.T) {
 	}
 	w.target.(*fixtureBackend).valid = false
 	send(http.MethodGet, statusPath, "", 403)
+}
+
+func TestWorkerRevokesQueuedWordPressJobAfterOwnershipChange(t *testing.T) {
+	b := &fixtureBackend{valid: true, ownerChanged: true}
+	w := fixtureWorker(t, b, t.TempDir())
+	defer w.journal.close()
+	w.wordpress = w.binding + wordpressSuffix
+	ctx := t.Context()
+	input, _ := cachecontract.ParseSubmission([]byte(urlRequest))
+	id, err := w.journal.submit(ctx, w.wordpress, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if worked, err := w.step(ctx, time.Now()); !worked || err != nil {
+		t.Fatalf("step: %v, %v", worked, err)
+	}
+	row, err := w.journal.status(ctx, w.wordpress, id)
+	if err != nil || row.state != "revoked" || b.prepares != 0 || b.effects != 0 || b.verifies != 0 {
+		t.Fatalf("revoked job did work: %+v, backend %+v, error %v", row, b, err)
+	}
 }

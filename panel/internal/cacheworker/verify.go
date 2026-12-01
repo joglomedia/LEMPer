@@ -59,7 +59,10 @@ func (h hostBackend) verify(ctx context.Context, input cachecontract.Submission)
 func (h hostBackend) observe(ctx context.Context, path string, bypass bool, expected ...string) ([32]byte, error) {
 	const limit = 2 << 20
 	var empty [32]byte
-	authority := net.JoinHostPort(h.Domain, strconv.Itoa(int(h.Port)))
+	authority := h.Domain
+	if (h.Scheme != "http" || h.Port != 80) && (h.Scheme != "https" || h.Port != 443) {
+		authority = net.JoinHostPort(h.Domain, strconv.Itoa(int(h.Port)))
+	}
 	r, err := http.NewRequestWithContext(ctx, http.MethodGet, h.Scheme+"://"+authority+path, nil)
 	if err != nil || r.URL.EscapedPath() != path {
 		return empty, errors.New("invalid warm path")

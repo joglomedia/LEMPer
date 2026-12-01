@@ -214,3 +214,9 @@ wait_until verified a "$id"
 [[ $(sha256sum /etc/nginx/sites-available/a.cache.test.conf) != "$before" ]]
 response a / HIT a-v1
 printf 'PASS a replacement binding concealed and retired the previous generation jobs\n'
+
+if [[ ${LEMPER_WORDPRESS_FIXTURE:-0} == 1 ]]; then
+    # shellcheck source=tests/uat/wordpress_cache_bridge.bash
+    source "$source_root/tests/uat/wordpress_cache_bridge.bash"
+    panel_wordpress_cache_fixture
+fi

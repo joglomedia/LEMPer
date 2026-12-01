@@ -19,8 +19,34 @@ var jobID = regexp.MustCompile(`^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$`)
 var operatorPath = regexp.MustCompile(`^/[A-Za-z0-9._~/%-]*$`)
 
 type handler struct {
-	worker   *worker
-	lifetime context.Context
+	worker    *worker
+	lifetime  context.Context
+	wordpress bool
+}
+
+func (h handler) binding() string {
+	if h.wordpress {
+		return h.worker.wordpress
+	}
+	return h.worker.binding
+}
+
+func (h handler) authorized(w http.ResponseWriter, ctx context.Context) bool {
+	if !h.worker.target.current() {
+		reply(w, http.StatusForbidden, nil)
+		return false
+	}
+	if h.wordpress {
+		switch err := h.worker.target.authorizeWordPress(ctx); {
+		case errors.Is(err, errRevoked):
+			reply(w, http.StatusForbidden, nil)
+			return false
+		case err != nil:
+			reply(w, http.StatusServiceUnavailable, nil)
+			return false
+		}
+	}
+	return true
 }
 
 func (h handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -68,7 +94,10 @@ func (h handler) submit(w http.ResponseWriter, r *http.Request) {
 		reply(w, http.StatusBadRequest, nil)
 		return
 	}
-	id, err := h.worker.journal.submit(h.lifetime, h.worker.binding, input)
+	if !h.authorized(w, r.Context()) {
+		return
+	}
+	id, err := h.worker.journal.submit(h.lifetime, h.binding(), input)
 	switch {
 	case errors.Is(err, errConflict):
 		reply(w, http.StatusConflict, nil)
@@ -79,8 +108,7 @@ func (h handler) submit(w http.ResponseWriter, r *http.Request) {
 	default:
 		h.worker.notify()
 		// A withdrawn binding must not reveal either a new or an existing ID.
-		if !h.worker.target.current() {
-			reply(w, http.StatusForbidden, nil)
+		if !h.authorized(w, r.Context()) {
 			return
 		}
 		reply(w, http.StatusAccepted, cachecontract.Accepted{JobID: id})
@@ -88,10 +116,11 @@ func (h handler) submit(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h handler) status(w http.ResponseWriter, r *http.Request, id string) {
-	j, err := h.worker.journal.status(r.Context(), h.worker.binding, id)
+	j, err := h.worker.journal.status(r.Context(), h.binding(), id)
+	if !h.authorized(w, r.Context()) {
+		return
+	}
 	switch {
-	case !h.worker.target.current():
-		reply(w, http.StatusForbidden, nil)
 	case errors.Is(err, sql.ErrNoRows):
 		reply(w, http.StatusNotFound, nil)
 	case err != nil:

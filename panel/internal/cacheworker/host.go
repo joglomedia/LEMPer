@@ -35,14 +35,15 @@ var (
 )
 
 type binding struct {
-	Version    int      `json:"version"`
-	Site       string   `json:"site_id"`
-	Generation int32    `json:"generation"`
-	Domain     string   `json:"domain"`
-	Backend    string   `json:"backend"`
-	Scheme     string   `json:"scheme"`
-	Port       uint16   `json:"port"`
-	WarmPaths  []string `json:"warm_paths"`
+	Version    int            `json:"version"`
+	Site       string         `json:"site_id"`
+	Generation int32          `json:"generation"`
+	Domain     string         `json:"domain"`
+	Backend    string         `json:"backend"`
+	Scheme     string         `json:"scheme"`
+	Port       uint16         `json:"port"`
+	WarmPaths  []string       `json:"warm_paths"`
+	WordPress  *wordpressPeer `json:"wordpress,omitempty"`
 }
 
 func (b binding) valid(site string) bool {
@@ -52,6 +53,9 @@ func (b binding) valid(site string) bool {
 		return false
 	}
 	seen := make(map[string]bool, len(b.WarmPaths))
+	if b.WordPress != nil && (b.Backend != "fastcgi" || !b.WordPress.valid()) {
+		return false
+	}
 	for _, path := range b.WarmPaths {
 		if seen[path] || !operatorPath.MatchString(path) || !cachecontract.ValidPath(path) {
 			return false
@@ -107,6 +111,7 @@ type command struct {
 	Path      string `json:"path,omitempty"`
 	Epoch     string `json:"epoch,omitempty"`
 	Baseline  string `json:"baseline,omitempty"`
+	Actor     string `json:"actor,omitempty"`
 }
 
 func (h hostBackend) run(ctx context.Context, action string, j job) (string, error) {
@@ -121,11 +126,18 @@ func (h hostBackend) run(ctx context.Context, action string, j job) (string, err
 	if action == "invalidate" {
 		input.Operation, input.Path, input.Baseline = j.input.Operation, j.input.Path, j.baseline
 		input.Epoch = strings.ReplaceAll(j.id, "-", "")
+		if strings.HasSuffix(j.binding, wordpressSuffix) {
+			input.Actor = "wordpress"
+		}
 	}
 	var result struct {
 		Baseline string `json:"baseline"`
 	}
-	code := gateway.RunAdapter(ctx, 35*time.Second, script, action, "LEMPER_CACHE_OPERATOR=1", input, &result, 4096, 256)
+	timeout := 35 * time.Second
+	if action == "authorize" {
+		timeout = 500 * time.Millisecond
+	}
+	code := gateway.RunAdapter(ctx, timeout, script, action, "LEMPER_CACHE_OPERATOR=1", input, &result, 4096, 256)
 	switch code {
 	case 0:
 		if action == "prepare" && !digest.MatchString(result.Baseline) {
@@ -143,6 +155,11 @@ func (h hostBackend) run(ctx context.Context, action string, j job) (string, err
 
 func (h hostBackend) prepare(ctx context.Context) (string, error) {
 	return h.run(ctx, "prepare", job{})
+}
+
+func (h hostBackend) authorizeWordPress(ctx context.Context) error {
+	_, err := h.run(ctx, "authorize", job{})
+	return err
 }
 
 func (h hostBackend) invalidate(ctx context.Context, j job) error {
@@ -175,15 +192,36 @@ func Serve(listener net.Listener, site string) error {
 	target := hostBackend{binding: b, file: file, fingerprint: fingerprint, client: warmClient(b.Port)}
 	defer target.client.CloseIdleConnections()
 	w := &worker{journal: j, target: target, binding: fingerprint, site: site, gen: b.Generation, wake: make(chan struct{}, 1)}
+	var wordpress net.Listener
+	if b.WordPress != nil {
+		wordpress, err = wordpressListener(site, *b.WordPress)
+		if err != nil {
+			return err
+		}
+		defer wordpress.Close()
+		w.wordpress = fingerprint + wordpressSuffix
+	}
 	workerDone := make(chan error, 1)
 	go func() {
 		workerDone <- w.run(ctx)
 		stop()
 	}()
+	wordpressDone := make(chan error, 1)
+	if wordpress != nil {
+		go func() {
+			wordpressDone <- gateway.ServePeerHTTP(ctx, wordpress, b.WordPress.UID, 5*time.Second, func(lifetime context.Context) http.Handler {
+				return handler{worker: w, lifetime: lifetime, wordpress: true}
+			})
+			stop()
+		}()
+	}
 	httpErr := gateway.ServePeerHTTP(ctx, listener, 0, 5*time.Second, func(lifetime context.Context) http.Handler {
 		return handler{worker: w, lifetime: lifetime}
 	})
 	stop()
+	if wordpress != nil && <-wordpressDone != nil && httpErr == nil {
+		httpErr = errors.New("WordPress cache listener stopped")
+	}
 	if <-workerDone != nil {
 		return errors.New("cache scheduler stopped")
 	}

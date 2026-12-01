@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -151,12 +152,23 @@ func (j *journal) submit(ctx context.Context, binding string, input cachecontrac
 		return "", err
 	}
 	var total, active int
-	err = tx.QueryRowContext(ctx, `SELECT count(*), count(CASE WHEN state IN ('queued','running') THEN 1 END) FROM cache_jobs`).Scan(&total, &active)
+	wordpress := strings.HasSuffix(binding, wordpressSuffix)
+	err = tx.QueryRowContext(ctx, `SELECT count(CASE WHEN (binding GLOB ?) = ? THEN 1 END),
+count(CASE WHEN state IN ('queued','running') THEN 1 END) FROM cache_jobs`, "*"+wordpressSuffix, wordpress).Scan(&total, &active)
 	if err != nil {
 		return "", err
 	}
 	if total >= 4096 || active >= 16 {
 		return "", errFull
+	}
+	if wordpress {
+		err = tx.QueryRowContext(ctx, `SELECT count(*) FROM cache_jobs WHERE binding=? AND state IN ('queued','running')`, binding).Scan(&active)
+		if err != nil {
+			return "", err
+		}
+		if active >= 4 {
+			return "", errFull
+		}
 	}
 	id := newJobID()
 	_, err = tx.ExecContext(ctx, `INSERT INTO cache_jobs(id,binding,request_id,operation,path,state) VALUES (?,?,?,?,?,'queued')`,
@@ -181,9 +193,9 @@ func (j *journal) update(ctx context.Context, r job) error {
 	return err
 }
 
-func (j *journal) revokeOthers(ctx context.Context, binding string) error {
+func (j *journal) revokeOthers(ctx context.Context, binding, wordpress string) error {
 	_, err := j.db.ExecContext(ctx, `UPDATE cache_jobs SET state='revoked', reason='binding_changed'
-WHERE binding != ? AND state IN ('queued','running')`, binding)
+WHERE binding NOT IN (?,?) AND state IN ('queued','running')`, binding, wordpress)
 	return err
 }
 

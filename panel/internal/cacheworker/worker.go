@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/joglomedia/LEMPer/panel/internal/cachecontract"
@@ -14,18 +15,20 @@ import (
 
 type backend interface {
 	current() bool
+	authorizeWordPress(context.Context) error
 	prepare(context.Context) (string, error)
 	invalidate(context.Context, job) error
 	verify(context.Context, cachecontract.Submission) error
 }
 
 type worker struct {
-	journal *journal
-	target  backend
-	binding string
-	site    string
-	gen     int32
-	wake    chan struct{}
+	journal   *journal
+	target    backend
+	binding   string
+	wordpress string
+	site      string
+	gen       int32
+	wake      chan struct{}
 }
 
 func newJobID() string {
@@ -69,11 +72,11 @@ func (w *worker) run(ctx context.Context) error {
 }
 
 func (w *worker) step(ctx context.Context, now time.Time) (bool, error) {
-	binding := w.binding
+	binding, wordpress := w.binding, w.wordpress
 	if !w.target.current() {
-		binding = ""
+		binding, wordpress = "", ""
 	}
-	if err := w.journal.revokeOthers(ctx, binding); err != nil {
+	if err := w.journal.revokeOthers(ctx, binding, wordpress); err != nil {
 		return false, err
 	}
 	r, err := w.journal.next(ctx)
@@ -86,6 +89,12 @@ func (w *worker) step(ctx context.Context, now time.Time) (bool, error) {
 	r.state = "running"
 	if err := w.journal.update(ctx, r); err != nil {
 		return false, err
+	}
+	wordpressJob := strings.HasSuffix(r.binding, wordpressSuffix)
+	if wordpressJob {
+		if err := w.target.authorizeWordPress(ctx); err != nil {
+			return true, w.finish(ctx, r, now, "authorization_check_failed", err)
+		}
 	}
 	if !r.applied {
 		if r.baseline == "" {
@@ -105,7 +114,13 @@ func (w *worker) step(ctx context.Context, now time.Time) (bool, error) {
 			return false, err
 		}
 	}
-	return true, w.finish(ctx, r, now, "verification_failed", w.target.verify(ctx, r.input))
+	err = w.target.verify(ctx, r.input)
+	if err == nil && wordpressJob {
+		if err := w.target.authorizeWordPress(ctx); err != nil {
+			return true, w.finish(ctx, r, now, "authorization_check_failed", err)
+		}
+	}
+	return true, w.finish(ctx, r, now, "verification_failed", err)
 }
 
 func (w *worker) finish(ctx context.Context, r job, now time.Time, reason string, err error) error {
