@@ -22,6 +22,7 @@ import (
 	"github.com/joglomedia/LEMPer/panel/internal/dnsjobs"
 	"github.com/joglomedia/LEMPer/panel/internal/inventory"
 	"github.com/joglomedia/LEMPer/panel/internal/mailjobs"
+	"github.com/joglomedia/LEMPer/panel/internal/servicejobs"
 	"github.com/joglomedia/LEMPer/panel/internal/tlsjobs"
 )
 
@@ -29,7 +30,7 @@ import (
 var indexHTML string
 
 var (
-	pages     = template.Must(template.New("index").Parse(indexHTML + hostingHTML + fileActionsHTML + stackHTML + tlsHTML + accountsHTML + appsHTML + mailHTML + dnsHTML))
+	pages     = template.Must(template.New("index").Parse(indexHTML + hostingHTML + fileActionsHTML + stackHTML + tlsHTML + accountsHTML + appsHTML + mailHTML + dnsHTML + nginxHTML))
 	subjectID = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,63}$`)
 )
 
@@ -47,6 +48,7 @@ type accessBackends struct {
 	overview  func(string) (*inventory.AdminDashboard, error)
 	tls       tlsjobs.Backend
 	accounts  accountjobs.Backend
+	services  servicejobs.Backend
 }
 
 type accessHandler struct {
@@ -132,6 +134,10 @@ func (h *accessHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if h.overview != nil && path == "/stack" {
 			h.serveStack(w, r)
+			return
+		}
+		if h.role == Admin && h.services != nil && (path == "/services/nginx" || path == "/services/nginx/reload") {
+			h.serveNginx(w, r, path == "/services/nginx/reload")
 			return
 		}
 		if h.tls != nil && tlsRoute(path) {

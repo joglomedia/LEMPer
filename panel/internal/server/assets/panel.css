@@ -197,7 +197,7 @@ strong { overflow-wrap: anywhere; }
 .tls-targets { margin: 0; padding-left: 1.5rem; }
 .tls-targets a { display: inline-block; padding-block: 8px; }
 
-.accounts .card { overflow-wrap: anywhere; }
+.accounts .card, .services .card { overflow-wrap: anywhere; }
 .accounts .card > h3 { margin-top: 0; }
 .accounts-managed-heading { margin-top: 32px; }
 .accounts details { margin-top: 24px; }

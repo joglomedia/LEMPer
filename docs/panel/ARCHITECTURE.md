@@ -88,6 +88,8 @@ flowchart LR
     admin -->|Admin TLS socket| gateway[TLS renewal gateway]
     web -->|Tenant TLS socket| gateway
     admin -->|Accounts socket| accounts[Hosting account gateway]
+    admin -->|Services socket| services[Nginx service gateway]
+    services -->|Recheck operator and review under core lock| cli
     accounts -->|Check manager enrollment| inventory
     accounts -->|Record stages| receipts[(Root-owned account journal)]
     accounts -->|Provision and revoke under core lock| cli
@@ -155,6 +157,15 @@ moves, trash and restore check up to 4,096 entries and a depth of 64. Changing a
 retires its trash from the tenant view. [Workspace provisioning](PACKAGING.md#give-a-customer-writable-file-access) · [Quota behavior](../HOSTING.md)
 
 ### Admin and hosting-user service actions
+
+The admin service sends Nginx reviews and reload requests to a root gateway on
+`/run/lemper-panel-services/admin.sock`. It authenticates the Unix peer before
+calling the fixed Nginx adapter. Under the core operation lock, the adapter
+checks the live and published local stack grant, installation, provisioning marker
+and service instance. The review binds the effective configuration, affected
+registered sites and grant generation. Only the review digest and the projected
+status cross the socket. A reload is confirmed by a new worker generation on
+the active instance. [Nginx operation and recovery](SERVICE_CONTROLS.md)
 
 The named administrator signs in with MFA at the separate admin origin. On `GET` or `HEAD /stack`
 the unprivileged service resolves the operator's current local stack grant and reads its protected

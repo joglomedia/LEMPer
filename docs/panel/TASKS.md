@@ -18,7 +18,8 @@ and authoritative checks for verified external domains, and committed and pendin
 revisions for enrolled Knot zones. Task 13 lets an authorized hosting user preview and
 publish a record-set change in a verified Knot zone and check primary and secondary status.
 Task 14 shows the assigned database and last verified site-files backup under separate
-grants. **Task 15 is next** and starts with an administrator validating and reloading Nginx.
+grants. Task 15 lets a named administrator validate and reload managed Nginx after reviewing the
+affected sites. **Task 16 is next** and covers TinyFileManager migration and recovery rehearsal.
 [Manage DNS zones](DNS_ACCESS.md) · [Manage mailboxes](MAILBOXES.md) · [Manage web apps](WEB_APPS.md) ·
 [Manage hosting accounts](HOSTING_ACCOUNTS.md) · [Tenant and administrator TLS renewal](TLS_RENEWAL.md) ·
 [Inventory v1](INVENTORY_V1.md) · [Install the package](PACKAGING.md) · [Account access and recovery](ACCOUNT_ACCESS.md)
@@ -53,7 +54,7 @@ only once its own acceptance case passes.
 | 12. Show DNS ownership and provider mode | 04, 05 | For external DNS, the customer can review suggested web/mail records and run an authoritative check for the verified domain. For local Knot, show enrollment, the last committed revision and pending publication. During CLI enrollment the administrator verifies domain control and binds the zone owner to the hosting account. A site or mailbox grant alone cannot authorize a zone edit. [Core DNS modes](../DNS.md) |
 | 13. Edit records in an enrolled Knot zone | 07, 12 | A customer with a zone-edit grant can add, edit and delete permitted A, AAAA, CNAME, MX and TXT record sets after preview. Rebuild from the complete committed zone, retain other records, advance the SOA serial and validate/apply against the reviewed base revision. Protect authority, delegated subtrees and provider-reserved records. A stale edit prompts a fresh review. Report primary publication separately from secondary convergence and exercise operator resume/rollback. [Zone publication and recovery](../DNS.md#enroll-and-publish-a-customer-zone) |
 | 14. Show database and backup status | 04 | A user can identify their site's assigned database and last verified backup or see that status is unavailable. Test a shared snapshot and an account reassignment. The view exposes only authorized metadata. Download and restore require their own grants and adapters. [Database backups](../DATABASE.md) · [Application backups](../DATA_BACKUP.md) |
-| 15. Add scoped admin service controls | 05, 07 | The administrator can validate and reload one managed service, starting with Nginx, and see affected sites and resulting health. Invalid configuration blocks reload. An unmanaged service, unauthorized operator or stale request is refused. Exercise CLI recovery when the panel is offline. [Core lifecycle](../CLI.md#service-lifecycle) |
+| 15. Add scoped admin service controls | 05, 07 | The administrator can validate and reload one managed service, starting with Nginx, and see affected sites and resulting health. Invalid configuration blocks reload. An unmanaged service, unauthorized operator or stale request is refused. Exercise CLI recovery when the panel is offline. [Nginx enrollment and recovery](SERVICE_CONTROLS.md) |
 
 Task 09 follow-ups include preserving the original request in the recovery form, probing the
 served mount again on completed replay, and defining transaction and audit retention.

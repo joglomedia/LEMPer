@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-	"time"
 
 	"github.com/joglomedia/LEMPer/panel/internal/accountjobs"
 )
@@ -39,27 +38,12 @@ type accountsPage struct {
 }
 
 func (h *accessHandler) serveAccounts(w http.ResponseWriter, r *http.Request, post bool) {
-	setHeaders(w, "'self'")
-	w.Header().Set("Referrer-Policy", "no-referrer")
-	if post && r.Method != http.MethodPost {
-		methodNotAllowed(w, "POST")
-		return
-	}
-	if !post && r.Method != http.MethodGet && r.Method != http.MethodHead {
-		methodNotAllowed(w, "GET, HEAD")
-		return
-	}
-	if r.URL.RawQuery != "" || r.URL.ForceQuery {
-		requestError(w, http.StatusBadRequest)
-		return
-	}
-	if post && !sameOrigin(r) {
-		requestError(w, http.StatusForbidden)
+	if !validAdminActionRequest(w, r, post) {
 		return
 	}
 	cookies := r.CookiesNamed(h.sessionName)
 	if len(cookies) == 0 {
-		accountsSignIn(w, r, post)
+		adminActionSignIn(w, r, post)
 		return
 	}
 	attempt, ok := h.reserve(w, r)
@@ -82,7 +66,7 @@ func (h *accessHandler) serveAccounts(w http.ResponseWriter, r *http.Request, po
 	}
 	actor, fresh, err := h.store.AdminSession(cookieValue(cookies, 256))
 	if err != nil {
-		accountsSignIn(w, r, post)
+		adminActionSignIn(w, r, post)
 		return
 	}
 	attempt.succeeded()
@@ -99,14 +83,6 @@ func (h *accessHandler) serveAccounts(w http.ResponseWriter, r *http.Request, po
 	h.listAccounts(w, r, view, fresh)
 }
 
-func accountsSignIn(w http.ResponseWriter, r *http.Request, post bool) {
-	if post {
-		requestError(w, http.StatusUnauthorized)
-		return
-	}
-	http.Redirect(w, r, "/login", http.StatusSeeOther)
-}
-
 func newAccountRequestID() string {
 	var raw [16]byte
 	rand.Read(raw[:])
@@ -114,7 +90,7 @@ func newAccountRequestID() string {
 }
 
 func (h *accessHandler) listAccounts(w http.ResponseWriter, r *http.Request, view accountsPage, fresh bool) {
-	if !setAccountWriteDeadline(w, accountjobs.CatalogTimeout) {
+	if !setAdminWriteDeadline(w, accountjobs.CatalogTimeout) {
 		return
 	}
 	catalog, err := h.accounts.Catalog(r.Context(), view.Actor)
@@ -170,7 +146,7 @@ func (h *accessHandler) submitAccount(w http.ResponseWriter, r *http.Request, vi
 		h.renderAccountsForm(w, r, http.StatusForbidden, view)
 		return
 	}
-	if !setAccountWriteDeadline(w, accountjobs.ClientTimeout) {
+	if !setAdminWriteDeadline(w, accountjobs.ClientTimeout) {
 		return
 	}
 	result, err := h.accounts.Apply(r.Context(), input)
@@ -197,15 +173,6 @@ func (h *accessHandler) submitAccount(w http.ResponseWriter, r *http.Request, vi
 	}
 	view.Onboarded = input.Operation == "onboard"
 	renderPage(w, http.StatusOK, "accounts", view)
-}
-
-func setAccountWriteDeadline(w http.ResponseWriter, timeout time.Duration) bool {
-	deadline := time.Now().Add(timeout + 2*time.Second)
-	if err := http.NewResponseController(w).SetWriteDeadline(deadline); err != nil && !errors.Is(err, http.ErrNotSupported) {
-		requestError(w, http.StatusServiceUnavailable)
-		return false
-	}
-	return true
 }
 
 func accountsError(err error) (int, string) {

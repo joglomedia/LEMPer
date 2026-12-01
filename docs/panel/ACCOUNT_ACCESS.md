@@ -8,6 +8,8 @@ and browse its published file grants. A named administrator with the local stack
 grant can choose **Open stack overview** on their account page to inspect components, managed
 hosting accounts and site ownership. The observation time is shown in UTC. An administrator
 with only account access can change their password and sign out.
+Adding `service.nginx.reload` to the operator's stack grant enables review and reload of the managed
+Nginx instance with a current authenticator code. [Nginx controls](SERVICE_CONTROLS.md)
 [Grant and refresh stack access](PACKAGING.md#give-an-administrator-read-only-stack-access)
 [Read-only file setup](PACKAGING.md#give-a-customer-read-only-file-access) · [Panel backlog](TASKS.md)
 

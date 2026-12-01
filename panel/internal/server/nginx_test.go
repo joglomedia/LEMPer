@@ -1,0 +1,263 @@
+package server
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/joglomedia/LEMPer/panel/internal/auth"
+	"github.com/joglomedia/LEMPer/panel/internal/inventory"
+	"github.com/joglomedia/LEMPer/panel/internal/servicejobs"
+)
+
+const (
+	nginxPath   = "/services/nginx"
+	nginxReload = "/services/nginx/reload"
+)
+
+type nginxBackend struct {
+	review    servicejobs.Review
+	reviewErr error
+	reloadErr error
+	state     string
+	health    string
+	readBy    []string
+	reloads   []servicejobs.Submission
+}
+
+func (b *nginxBackend) Review(_ context.Context, subject string) (servicejobs.Review, error) {
+	b.readBy = append(b.readBy, subject)
+	return b.review, b.reviewErr
+}
+
+func (b *nginxBackend) Reload(_ context.Context, input servicejobs.Submission) (servicejobs.Result, error) {
+	b.reloads = append(b.reloads, input)
+	return servicejobs.Result{Service: "nginx", State: b.state, Health: b.health, RequestID: input.RequestID}, b.reloadErr
+}
+
+func nginxFixture(t *testing.T, store *auth.Store) (http.Handler, *inventory.AdminDashboard, *nginxBackend) {
+	t.Helper()
+	d := &inventory.AdminDashboard{Stack: "enrolled-instance", Subject: operatorID, Generation: 4, CanReloadNginx: true, ObservedAt: observedAt}
+	b := &nginxBackend{
+		review: servicejobs.Review{Service: "nginx", Generation: 4, Revision: strings.Repeat("d", 64),
+			Validation: "valid", Health: "active", Sites: []string{"first.test", "second.test"}},
+		state: "reloaded", health: "active",
+	}
+	h, err := NewAdminServicesHandler(store, func(s string) bool { return s == operatorID },
+		func(string) (*inventory.AdminDashboard, error) { return d, nil }, nil, nil, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return h, d, b
+}
+
+func TestNginxReviewAccess(t *testing.T) {
+	store := openStore(t, filepath.Join(t.TempDir(), "admin.db"), Admin)
+	session := stackSession(t, store, Admin)
+	h, d, b := nginxFixture(t, store)
+	tenant := openStore(t, filepath.Join(t.TempDir(), "tenant.db"), Tenant)
+	tenantCookie := stackSession(t, tenant, Tenant)
+	tenantWeb := accessFor(t, Tenant, tenant, func(string) bool { return true })
+	requireResponse(t, getAccess(tenantWeb, nginxPath, tenantCookie), 404)
+	requireResponse(t, sendAccess(tenantWeb, formRequest(nginxReload, ""), tenantCookie), 404)
+	requireRedirect(t, getAccess(h, nginxPath), "/login")
+	requireRedirect(t, getAccess(h, nginxPath, tenantCookie), "/login")
+	requireRedirect(t, getAccess(h, nginxPath, &http.Cookie{Name: session.Name, Value: tenantCookie.Value}), "/login")
+	requireResponse(t, sendAccess(h, formRequest(nginxReload, "")), 401)
+	requireResponse(t, getAccess(h, nginxReload, session), 405)
+	requireResponse(t, sendAccess(h, formRequest(nginxPath, ""), session), 405)
+	requireResponse(t, getAccess(h, nginxPath+"?subject=someone", session), 400)
+	requireResponse(t, sendAccess(h, httptest.NewRequest("GET", panelOrigin+nginxPath, strings.NewReader("unit=other")), session), 400)
+
+	d.CanReloadNginx = false
+	stack := getAccess(h, "/stack", session)
+	requireResponse(t, stack, 200, "Stack overview")
+	if strings.Contains(stack.Body.String(), nginxPath) {
+		t.Fatal("health-only overview offered a service control")
+	}
+	denied := getAccess(h, nginxPath, session)
+	requireResponse(t, denied, 403)
+	if strings.Contains(denied.Body.String(), nginxPath) {
+		t.Fatal("a denied operator was offered the Nginx control")
+	}
+	if len(b.readBy) != 0 {
+		t.Fatal("unsigned or unauthorized request reached the service gateway")
+	}
+	d.CanReloadNginx = true
+	b.reviewErr = fmt.Errorf("private diagnostic: %w", servicejobs.ErrUnavailable)
+	requireResponse(t, getAccess(h, "/stack", session), 200, `href="/services/nginx"`)
+	if len(b.readBy) != 0 {
+		t.Fatal("stack overview contacted the service gateway")
+	}
+	failed := getAccess(h, nginxPath, session)
+	requireResponse(t, failed, 503, "temporarily unavailable")
+	if strings.Contains(failed.Body.String(), "private diagnostic") {
+		t.Fatal("unavailable review exposed a diagnostic")
+	}
+	b.reviewErr = nil
+	page := getAccess(h, nginxPath, session)
+	requireResponse(t, page, 200, `src="/assets/lemper-logo.svg"`, `href="/stack"`, "Configuration validation", "Current health",
+		"first.test", "second.test", "other listeners and virtual hosts", `action="/services/nginx/reload"`, `name="totp"`)
+	requireMatchingHead(t, h, nginxPath, page, session)
+	if page.Header().Get("Cache-Control") != "no-store" || page.Header().Get("Referrer-Policy") != "no-referrer" ||
+		!strings.Contains(page.Header().Get("Content-Security-Policy"), "form-action 'self'") {
+		t.Fatal("review lacked private form headers")
+	}
+	for _, actor := range b.readBy {
+		if actor != operatorID {
+			t.Fatal("review used a different actor than the signed-in administrator")
+		}
+	}
+}
+
+func TestNginxBlockedReviews(t *testing.T) {
+	store := openStore(t, filepath.Join(t.TempDir(), "admin.db"), Admin)
+	session := stackSession(t, store, Admin)
+	h, _, b := nginxFixture(t, store)
+	b.review.Sites = []string{}
+	for _, tc := range []struct {
+		validation, health, revision string
+		status                       int
+		message                      string
+	}{
+		{"invalid", "active", "", 200, "Fix the configuration"},
+		{"unchecked", "stopped", "", 200, "Stopped"},
+		{"unchecked", "failed", "", 200, "Failed"},
+		{"unchecked", "unknown", "", 200, "Unknown"},
+		{"valid", "stopped", b.review.Revision, 503, "unavailable"},
+		{"invalid", "active", "/private-secret-fixture", 503, "unavailable"},
+	} {
+		b.review.Validation, b.review.Health, b.review.Revision = tc.validation, tc.health, tc.revision
+		page := getAccess(h, nginxPath, session)
+		requireResponse(t, page, tc.status, tc.message)
+		if tc.status == 200 {
+			requireResponse(t, page, 200, "No enabled, registered sites")
+		}
+		if tc.validation == "unchecked" {
+			requireResponse(t, page, 200, "Not checked")
+			if strings.Contains(page.Body.String(), "Fix the configuration") {
+				t.Fatal("reported an untested configuration as invalid")
+			}
+		}
+		if strings.Contains(page.Body.String(), nginxReload) || strings.Contains(page.Body.String(), "/private-secret-fixture") {
+			t.Fatal("blocked review offered a submission or displayed unsafe data")
+		}
+	}
+	b.review.Validation, b.review.Health, b.review.Revision = "valid", "active", strings.Repeat("a", 64)
+	b.review.Generation++
+	requireResponse(t, getAccess(h, nginxPath, session), 409, "stale")
+	b.reviewErr = servicejobs.ErrDenied
+	requireResponse(t, getAccess(h, nginxPath, session), 403)
+	b.reviewErr = servicejobs.ErrBusy
+	requireResponse(t, getAccess(h, nginxPath, session), 503, "Another server operation")
+}
+
+func TestNginxReload(t *testing.T) {
+	// Exercise real login, code consumption, replay, and expiry without waiting
+	// for successive authenticator periods on the workstation clock.
+	synctest.Test(t, testNginxReload)
+}
+
+func testNginxReload(t *testing.T) {
+	store := openStore(t, filepath.Join(t.TempDir(), "admin.db"), Admin)
+	h, d, b := nginxFixture(t, store)
+	invite, secret, err := store.Issue(operatorID, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code := func() string { return authenticatorCode(t, secret, time.Now().Unix()/30) }
+	if err := store.Redeem(operatorID, invite, firstPassword, code()); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(time.Minute)
+	loginCode := code()
+	token, err := store.Login(operatorID, firstPassword, loginCode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := &http.Cookie{Name: "__Host-lemper-admin-session", Value: token}
+	page := getAccess(h, nginxPath, session)
+	requireResponse(t, page, 200, `name="request_id"`, `name="totp"`)
+	form := dnsFields(t, page, nginxReload)
+	csrf := responseCookie(t, page, Admin, "csrf")
+	form.Set("totp", loginCode)
+	post := func() *httptest.ResponseRecorder {
+		return sendAccess(h, formRequest(nginxReload, form.Encode()), session, csrf)
+	}
+	requireResponse(t, post(), 403, "authenticator code could not be verified")
+	r := formRequest(nginxReload, form.Encode())
+	r.Header.Set("Origin", "https://tenant.test")
+	requireResponse(t, sendAccess(h, r, session, csrf), 403)
+	requireResponse(t, sendAccess(h, formRequest(nginxReload, form.Encode()), session), 403)
+	for _, suffix := range []string{"&subject=other", "&unit=nginx.service", "&path=/etc", "&generation=4"} {
+		requireResponse(t, sendAccess(h, formRequest(nginxReload, form.Encode()+suffix), session, csrf), 400)
+	}
+	form.Del("totp")
+	requireResponse(t, post(), 400)
+	time.Sleep(time.Minute)
+	form.Set("totp", code())
+	form.Set("generation", "04")
+	requireResponse(t, post(), 400)
+	form.Set("generation", "4")
+	form.Set("revision", strings.Repeat("e", 64))
+	requireResponse(t, post(), 403)
+	form.Set("revision", b.review.Revision)
+	d.CanReloadNginx = false
+	requireResponse(t, post(), 403)
+	d.CanReloadNginx = true
+	d.Generation++
+	requireResponse(t, post(), 409, "stale")
+	d.Generation--
+	if len(b.reloads) != 0 {
+		t.Fatal("invalid request reached reload")
+	}
+	success := post()
+	requireResponse(t, success, 200, `id="nginx-result" data-state="reloaded" data-health="active"`, "Nginx reloaded")
+	want := servicejobs.Submission{Subject: operatorID, Generation: 4, Revision: b.review.Revision, RequestID: form.Get("request_id")}
+	if len(b.reloads) != 1 || !want.Valid() || b.reloads[0] != want {
+		t.Fatal("gateway did not receive the reviewed input and session actor")
+	}
+	requireResponse(t, post(), 403)
+	for _, tc := range []struct {
+		err           error
+		state, health string
+		status        int
+		message       string
+	}{
+		{servicejobs.ErrConflict, "", "", 409, "stale"},
+		{servicejobs.ErrDenied, "", "", 403, "unavailable for this account or service"},
+		{servicejobs.ErrBusy, "", "", 503, "Another server operation"},
+		{fmt.Errorf("raw-private-fixture: %w", servicejobs.ErrUnavailable), "", "", 503, "could not confirm"},
+		{nil, "unconfirmed", "failed", 503, `data-state="unconfirmed" data-health="failed"`},
+		{nil, "raw-private-fixture", "active", 503, "could not confirm"},
+	} {
+		time.Sleep(time.Minute)
+		form.Set("totp", code())
+		b.reloadErr, b.state, b.health = tc.err, tc.state, tc.health
+		response := post()
+		requireResponse(t, response, tc.status, tc.message)
+		if strings.Contains(response.Body.String(), "raw-private-fixture") || strings.Contains(response.Body.String(), nginxReload) {
+			t.Fatal("reload failure exposed a diagnostic or offered a blind resubmission")
+		}
+	}
+	time.Sleep(11 * time.Minute)
+	form.Set("totp", code())
+	before := len(b.reloads)
+	requireResponse(t, post(), 403, "Sign in again")
+	old := getAccess(h, nginxPath, session, csrf)
+	requireResponse(t, old, 200, `action="/logout"`)
+	if strings.Contains(old.Body.String(), nginxReload) || len(b.reloads) != before {
+		t.Fatal("stale MFA sign-in permitted a reload")
+	}
+	if err := store.Disable(operatorID); err != nil {
+		t.Fatal(err)
+	}
+	requireResponse(t, post(), 401)
+	requireRedirect(t, getAccess(h, nginxPath, session), "/login")
+}

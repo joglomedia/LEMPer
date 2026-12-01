@@ -28,7 +28,7 @@ bash "$root/scripts/build_panel_release.sh" "$output/panel-release" "$work/signi
 (
     cd "$output/panel-release"
     for arch in amd64 arm64; do
-        artifact="lemper-panel-v0.13.0-linux-$arch"
+        artifact="lemper-panel-v0.14.0-linux-$arch"
         test -s "$artifact"
         grep -Eq "^[[:xdigit:]]{64} [ *]$artifact$" SHA256SUMS
     done

@@ -428,6 +428,36 @@ func TestConcurrentPasswordChanges(t *testing.T) {
 	login(t, s, newPassword, "")
 }
 
+func TestAdminConfirmationSharesReplayCounterAndAttemptBudget(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	clock := func() time.Time { return now }
+	path := filepath.Join(t.TempDir(), "access.db")
+	s, peer := openStore(t, path, "admin", clock), openStore(t, path, "admin", clock)
+	invite, secret := issue(t, s, false)
+	requireOK(t, s.Redeem(testSubject, invite, testPassword, codeAt(secret, now)))
+	now = now.Add(time.Minute)
+	token := login(t, s, testPassword, codeAt(secret, now))
+	now = now.Add(time.Minute)
+	code := codeAt(secret, now)
+	first, second := raceOperations(
+		func() error { return s.ConfirmAdminTOTP(token, code) },
+		func() error { return peer.ConfirmAdminTOTP(token, code) },
+	)
+	requireOneSuccess(t, first, second)
+	_, err := s.Login(testSubject, testPassword, code)
+	requireDenied(t, err)
+	now = now.Add(attemptWindow)
+	for range attemptLimit {
+		requireDenied(t, s.ConfirmAdminTOTP(token, "wrong!"))
+	}
+	requireDenied(t, peer.ConfirmAdminTOTP(token, codeAt(secret, now)))
+	now = now.Add(attemptWindow)
+	requireOK(t, s.ConfirmAdminTOTP(token, codeAt(secret, now)))
+	requireOK(t, s.Logout(token))
+	now = now.Add(time.Minute)
+	requireDenied(t, s.ConfirmAdminTOTP(token, codeAt(secret, now)))
+}
+
 // pauseAttempt stops the next attempt after it reads the account and commits
 // its throttle reservation, so the operator can update the account first.
 func pauseAttempt(t *testing.T, s *Store, operation func() error) (resume chan struct{}, done chan error) {

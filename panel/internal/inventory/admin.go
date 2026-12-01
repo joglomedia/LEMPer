@@ -14,6 +14,8 @@ type AdminDashboard struct {
 	Components                 []AdminComponent
 	Accounts                   []AdminAccount
 	Sites                      []AdminSite
+	// CanReloadNginx comes from the matching grant in the primary publication.
+	CanReloadNginx bool `json:"-"`
 }
 
 type AdminComponent struct{ Name, State string }

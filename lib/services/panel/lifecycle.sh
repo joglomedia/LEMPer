@@ -59,7 +59,7 @@ function lemper_panel_version() (
 
 function lemper_panel_verify_release() {
     local candidate="$1" release="$2" public_key="$3"
-    local version=0.13.0 arch machine asset file digest header modulus
+    local version=0.14.0 arch machine asset file digest header modulus
     case "$(uname -m)" in
         x86_64) arch=amd64; machine='3e 00' ;;
         aarch64) arch=arm64; machine='b7 00' ;;
@@ -120,7 +120,8 @@ function lemper_panel_check_state_directories() {
 function lemper_panel_units() {
     local unit fragment drop paths data state
     local patterns=('lemper-panel@*' 'lemper-panel-worker@*' 'lemper-panel-gateway.*' 'lemper-panel-accounts.*'
-        'lemper-panel-apps.*' 'lemper-panel-tenant-tls.*' 'lemper-panel-mail.*' 'lemper-panel-dns.*' 'lemper-panel-dns-edit.*')
+        'lemper-panel-apps.*' 'lemper-panel-tenant-tls.*' 'lemper-panel-mail.*' 'lemper-panel-dns.*' 'lemper-panel-dns-edit.*'
+        'lemper-panel-services.*')
     # A successful search with no matching unit files returns status 1.
     data=$(systemctl list-unit-files --no-legend --no-pager "${patterns[@]}" 2>&1) ||
         [[ $? == 1 && -z "$data" ]] || return 1
@@ -139,7 +140,8 @@ function lemper_panel_units() {
             lemper-panel-accounts.socket | lemper-panel-accounts.service | \
             lemper-panel-apps.socket | lemper-panel-apps.service | lemper-panel-tenant-tls.socket | \
             lemper-panel-mail.socket | lemper-panel-mail.service | lemper-panel-dns.socket | lemper-panel-dns.service | \
-            lemper-panel-dns-edit.socket | lemper-panel-dns-edit.service)
+            lemper-panel-dns-edit.socket | lemper-panel-dns-edit.service | \
+            lemper-panel-services.socket | lemper-panel-services.service)
                 [[ -v "unit_set[$unit]" ]] || return 1 ;;
             lemper-panel-worker@?*.socket | lemper-panel-worker@?*.service)
                 unit_set["${unit%.*}.socket"]=1
@@ -300,7 +302,7 @@ function lemper_panel_lifecycle() (
     local committed=false units_changed=false units_reloaded=false reload_attempted=false accounts_changed=false
     local web_sockets=(lemper-panel@tenant.socket lemper-panel@admin.socket)
     local gateways=(lemper-panel-gateway lemper-panel-accounts lemper-panel-apps lemper-panel-tenant-tls
-        lemper-panel-mail lemper-panel-dns lemper-panel-dns-edit)
+        lemper-panel-mail lemper-panel-dns lemper-panel-dns-edit lemper-panel-services)
     local gateway previous_units=() unit_files=()
     local -a template_options=()
     local templates=(
@@ -380,7 +382,7 @@ function lemper_panel_lifecycle() (
         fi
     done
     for file in /var/lib/lemper-panel-jobs /var/lib/lemper-panel-accounts /var/lib/lemper-panel-apps \
-        /var/lib/lemper-panel-mail /var/lib/lemper-panel-dns-edit; do
+        /var/lib/lemper-panel-mail /var/lib/lemper-panel-dns-edit /var/lib/lemper-panel-services; do
         [[ -e "$file" || -L "$file" ]] || continue
         if ! lemper_directory_trusted "$file" || [[ "$(stat -c '%u:%g:%a' -- "$file")" != 0:0:700 ]]; then
             error "Unsafe panel audit directory."

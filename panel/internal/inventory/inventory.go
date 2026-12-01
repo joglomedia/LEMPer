@@ -98,7 +98,7 @@ func object(data []byte, fields map[string]any) error {
 }
 
 var allowed = map[string][]string{
-	"stack":     {"health.read"},
+	"stack":     {"health.read", "service.nginx.reload"},
 	"site":      {"site.read", "site.database.read", "site.backup.read", "files.list", "files.download", "files.write"},
 	"app":       {"app.read", "app.runtime.switch", "files.list", "files.download"},
 	"directory": {"files.list", "files.download"},
@@ -133,6 +133,9 @@ func (g *Grant) decode(data json.RawMessage) error {
 		if !slices.Contains(allowed[g.Kind], action) {
 			return errors.New("unsupported resource action")
 		}
+	}
+	if slices.Contains(g.Actions, "service.nginx.reload") && (g.Name != "localhost" || !slices.Contains(g.Actions, "health.read")) {
+		return errors.New("incomplete local Nginx reload grant")
 	}
 	if slices.Contains(g.Actions, "app.runtime.switch") && !slices.Contains(g.Actions, "app.read") {
 		return errors.New("incomplete runtime switch grant")

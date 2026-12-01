@@ -147,6 +147,53 @@ func TestRejectInvalidSnapshot(t *testing.T) {
 	}
 }
 
+func TestLocalNginxReloadGrant(t *testing.T) {
+	const health = `["health.read"]`
+	const both = `["service.nginx.reload","health.read"]`
+	wire := string(golden(t)["person-01"])
+	current := strings.NewReplacer(health, both, `"generation":1`, `"generation":2`).Replace(wire)
+	for _, tc := range []struct {
+		doc        string
+		generation int32
+		reload     bool
+	}{
+		{wire, 1, false}, {current, 2, true},
+	} {
+		s, err := Parse([]byte(tc.doc))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := s.Resolve("person-01", "operator", "res-01", "health.read", tc.generation); !ok {
+			t.Fatal("stack dashboard grant was lost")
+		}
+		for _, q := range []struct {
+			subject, role, id string
+			generation        int32
+			allowed           bool
+		}{
+			{"person-01", "operator", "res-01", tc.generation, tc.reload},
+			{"person-01", "operator", "res-01", tc.generation - 1, false},
+			{"person-01", "operator", "stack-host", tc.generation, false},
+			{"person-02", "operator", "res-01", tc.generation, false},
+			{"person-01", "hosting", "res-01", tc.generation, false},
+		} {
+			if _, ok := s.Resolve(q.subject, q.role, q.id, "service.nginx.reload", q.generation); ok != q.allowed {
+				t.Errorf("unexpected reload authorization for %+v", q)
+			}
+		}
+	}
+	for _, bad := range []string{
+		strings.Replace(current, both, `["service.nginx.reload"]`, 1),
+		strings.Replace(current, `"localhost"`, `"elsewhere"`, 1),
+		strings.Replace(current, `"stack"`, `"site"`, 1),
+		strings.NewReplacer(`"operator"`, `"hosting"`, `"inapplicable"`, `"unavailable"`).Replace(current),
+	} {
+		if _, err := Parse([]byte(bad)); err == nil {
+			t.Error("parsed a mis-scoped service grant")
+		}
+	}
+}
+
 func TestWriteGrantRequiresCompleteSiteAccess(t *testing.T) {
 	wire := string(golden(t)["person-02"])
 	const read = `["site.read","files.list","files.download"]`

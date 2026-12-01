@@ -9,6 +9,7 @@ import (
 	"github.com/joglomedia/LEMPer/panel/internal/accountjobs"
 	"github.com/joglomedia/LEMPer/panel/internal/auth"
 	"github.com/joglomedia/LEMPer/panel/internal/inventory"
+	"github.com/joglomedia/LEMPer/panel/internal/servicejobs"
 	"github.com/joglomedia/LEMPer/panel/internal/tlsjobs"
 )
 
@@ -32,16 +33,22 @@ func NewAdminTLSHandler(store *auth.Store, enrolled func(string) bool, overview 
 
 // NewAdminAccountsHandler adds hosting account management to the admin panel.
 func NewAdminAccountsHandler(store *auth.Store, enrolled func(string) bool, overview func(string) (*inventory.AdminDashboard, error), tls tlsjobs.Backend, accounts accountjobs.Backend) (http.Handler, error) {
+	return NewAdminServicesHandler(store, enrolled, overview, tls, accounts, nil)
+}
+
+// NewAdminServicesHandler adds Nginx controls for operators with the local stack reload grant.
+func NewAdminServicesHandler(store *auth.Store, enrolled func(string) bool, overview func(string) (*inventory.AdminDashboard, error), tls tlsjobs.Backend, accounts accountjobs.Backend, services servicejobs.Backend) (http.Handler, error) {
 	if overview == nil {
 		return nil, errors.New("stack overview requires a backend")
 	}
-	return newAccessHandler(Admin, store, enrolled, accessBackends{overview: overview, tls: tls, accounts: accounts})
+	return newAccessHandler(Admin, store, enrolled, accessBackends{overview: overview, tls: tls, accounts: accounts, services: services})
 }
 
 type stackPage struct {
 	Dashboard *inventory.AdminDashboard
 	Observed  string
 	Error     string
+	ShowNginx bool
 }
 
 func (h *accessHandler) serveStack(w http.ResponseWriter, r *http.Request) {
@@ -91,6 +98,7 @@ func (h *accessHandler) serveStack(w http.ResponseWriter, r *http.Request) {
 	}
 	renderPage(w, http.StatusOK, "stack", stackPage{
 		Dashboard: dashboard, Observed: observed.UTC().Format("2006-01-02 15:04:05 UTC"),
+		ShowNginx: h.services != nil && dashboard.CanReloadNginx,
 	})
 }
 
@@ -100,4 +108,43 @@ func stackError(w http.ResponseWriter, status int) {
 		message = "The published stack overview is unavailable."
 	}
 	renderPage(w, status, "stack", stackPage{Error: message})
+}
+
+func validAdminActionRequest(w http.ResponseWriter, r *http.Request, post bool) bool {
+	setHeaders(w, "'self'")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	if post && r.Method != http.MethodPost {
+		methodNotAllowed(w, "POST")
+		return false
+	}
+	if !post && r.Method != http.MethodGet && r.Method != http.MethodHead {
+		methodNotAllowed(w, "GET, HEAD")
+		return false
+	}
+	if r.URL.RawQuery != "" || r.URL.ForceQuery {
+		requestError(w, http.StatusBadRequest)
+		return false
+	}
+	if post && !sameOrigin(r) {
+		requestError(w, http.StatusForbidden)
+		return false
+	}
+	return true
+}
+
+func adminActionSignIn(w http.ResponseWriter, r *http.Request, post bool) {
+	if post {
+		requestError(w, http.StatusUnauthorized)
+		return
+	}
+	http.Redirect(w, r, "/login", http.StatusSeeOther)
+}
+
+func setAdminWriteDeadline(w http.ResponseWriter, timeout time.Duration) bool {
+	deadline := time.Now().Add(timeout + 2*time.Second)
+	if err := http.NewResponseController(w).SetWriteDeadline(deadline); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		requestError(w, http.StatusServiceUnavailable)
+		return false
+	}
+	return true
 }

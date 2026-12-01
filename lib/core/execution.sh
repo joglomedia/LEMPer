@@ -83,6 +83,7 @@ function lemper_load_module() {
         services/nginx/build) ;;
         services/dns/lifecycle | services/dns/zones | services/dns/access | services/dns/records | runtime/dns/commands) ;;
         services/panel/dns-edit | services/panel/site-status | services/restic/site-backups) ;;
+        services/panel/service-authority | services/panel/service-config | services/panel/service-nginx | services/panel/service-jobs) ;;
         services/panel/inventory | services/panel/lifecycle | services/panel/publication | services/panel/mail-authority | services/panel/mail-jobs | services/panel/dns-authority | runtime/panel/commands) ;;
         runtime/components/lifecycle) ;;
         runtime/backup/commands | services/configuration/backup | runtime/benchmark/commands | services/system/benchmark | runtime/site/list | services/nginx/list | runtime/modsec/commands | services/security/modsec_config | runtime/account/adduser | runtime/site/permissions | services/accounts/permissions | core/encryption) ;;

@@ -1,10 +1,12 @@
 # Install the optional hosting panel
 
-The 0.13.0 pilot lets hosting users inspect their sites, switch an enrolled Laravel mount
+The 0.14.0 pilot lets hosting users inspect their sites, switch an enrolled Laravel mount
 to an approved PHP-FPM runtime and renew a dedicated certificate for an explicitly granted
 site. Customers can also see assigned mailboxes and their live aliases and rotate a
 mailbox password when granted. Operators can provision accounts, change plans, inspect stack health and renew
-certificates for granted sites. The DNS page lets external-provider customers check their
+certificates for granted sites. A separate administrator grant enables Nginx validation and
+graceful reload. [Enable Nginx controls](SERVICE_CONTROLS.md)
+The DNS page lets external-provider customers check their
 records. Customers with an edit grant on an enrolled Knot zone can preview and publish
 record-set changes. [Enroll tenant DNS access](DNS_ACCESS.md)
 [Enable web apps](WEB_APPS.md) · [Enable account management](HOSTING_ACCOUNTS.md) · [Configure TLS renewal](TLS_RENEWAL.md) · [Enroll a mailbox](MAILBOXES.md)
@@ -30,7 +32,7 @@ openssl pkey -in /secure/panel-signing.pem -pubout -out /tmp/panel-release.pub
 For project releases, the `panel-vX.Y.Z` tag workflow checks the tag against `panel/VERSION`,
 runs the Go tests and signs both builds with the repository's `PANEL_RELEASE_SIGNING_KEY`.
 Distribute the trusted public key or its verified fingerprint independently of the download.
-The current core adapter accepts panel version 0.13.0 and inventory contract v1.
+The current core adapter accepts panel version 0.14.0 and inventory contract v1.
 [Release workflow](../../.github/workflows/panel-release.yml) · [Compiler version](../../panel/go.mod)
 
 ## Install on a hosting server
@@ -46,7 +48,7 @@ The current core adapter accepts panel version 0.13.0 and inventory contract v1.
    sudo install -o root -g root -m 0644 /trusted/panel-release.pub /etc/lemper/panel-release.pub
    sudo install -d -o root -g root -m 0755 /var/cache/lemper/panel-release
    sudo install -o root -g root -m 0644 /incoming/{SHA256SUMS,SHA256SUMS.sig} \
-       /incoming/lemper-panel-v0.13.0-linux-{amd64,arm64} /var/cache/lemper/panel-release/
+       /incoming/lemper-panel-v0.14.0-linux-{amd64,arm64} /var/cache/lemper/panel-release/
    ```
 
 3. Set the two origins in the protected LEMPer profile. Use the existing profile update procedure

@@ -1,7 +1,7 @@
 # LEMPer hosting panel product requirements
 
 The optional, single-host panel serves the hosting provider and its customers. A named account
-manager can provision a customer, assign a plan and issue a tenant invitation. With the 0.13.0
+manager can provision a customer, assign a plan and issue a tenant invitation. With the 0.14.0
 pilot, customers can publish files on opted-in sites, switch the PHP runtime for a granted
 Laravel mount and request renewal of a dedicated certificate on an enrolled site they own.
 Customers can see a granted mailbox and its assigned aliases and rotate its password with
@@ -9,7 +9,9 @@ an explicit grant. Customers with a verified zone enrollment can check suggested
 DNS records or inspect local Knot publication status. A local customer with a separate edit
 grant can review and publish changes to A, AAAA, CNAME, MX and TXT record sets.
 On the site dashboard, separate grants show the assigned database name and the last
-verified backup of the site's files. The next milestone gives administrators a scoped Nginx reload.
+verified backup of the site's files. A named administrator with a service grant can validate
+the managed Nginx configuration, see which registered sites share the instance, request a graceful
+reload and see its outcome. [Administrator service controls](SERVICE_CONTROLS.md)
 [DNS access](DNS_ACCESS.md) · [Mailbox access](MAILBOXES.md) · [Priority tasks](TASKS.md) · [Roadmap](ROADMAP.md) ·
 [Architecture](ARCHITECTURE.md)
 

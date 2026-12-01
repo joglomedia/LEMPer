@@ -80,7 +80,8 @@ install_panel_fixture() {
         etc/systemd/system/lemper-panel-tenant-tls.socket \
         etc/systemd/system/lemper-panel-mail.socket etc/systemd/system/lemper-panel-mail.service \
         etc/systemd/system/lemper-panel-dns.socket etc/systemd/system/lemper-panel-dns.service \
-        etc/systemd/system/lemper-panel-dns-edit.socket etc/systemd/system/lemper-panel-dns-edit.service; do
+        etc/systemd/system/lemper-panel-dns-edit.socket etc/systemd/system/lemper-panel-dns-edit.service \
+        etc/systemd/system/lemper-panel-services.socket etc/systemd/system/lemper-panel-services.service; do
         mkdir -p "$tree/${file%/*}"
         printf 'Fixture for %s\n' "$file" > "$tree/$file"
         chmod 0644 "$tree/$file"

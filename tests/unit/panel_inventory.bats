@@ -125,6 +125,21 @@ setup() {
     done
 }
 
+@test "service reload projects only for an independently assigned localhost stack with its health grant" {
+    local approved="$BATS_TEST_TMPDIR/stack.json" filter op
+    op=$(jq -er '.resources[] | select(.kind=="stack") | .owner' "$enrollment")
+    jq '(.resources[] | select(.kind=="stack")).actions += ["service.nginx.reload"]' "$enrollment" > "$approved"
+    run lemper_panel_inventory "$approved" "$observed" "$op"
+    [[ "$status" == 0 ]]
+    jq -e 'any(.grants[]; .kind=="stack" and .name=="localhost"
+        and (.actions|contains(["health.read","service.nginx.reload"])))' <<< "$output"
+    for filter in '.actions=["service.nginx.reload"]' '.key="other"' '.kind="site"'; do
+        jq "(.resources[] | select(.kind==\"stack\")) |= ($filter)" "$approved" > "$changed"
+        run lemper_panel_inventory "$changed" "$observed" "$op"
+        [[ "$status" != 0 ]]
+    done
+}
+
 @test "cross-domain aliases follow their current target even when site ownership stays the same" {
     jq '.aliases[0].target = "admin@alice.example"' "$observed" > "$changed"
     run lemper_panel_inventory "$enrollment" "$changed" person-03

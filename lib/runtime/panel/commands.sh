@@ -18,7 +18,9 @@
 function lemper_panel_command_help() {
     printf '%s\n' 'Usage: lemperctl panel {bootstrap-admin|invite} SUBJECT --output /protected/credentials' \
         '       lemperctl panel recover {admin|tenant} SUBJECT --output /protected/credentials' \
-        '       lemperctl panel disable {admin|tenant} SUBJECT'
+        '       lemperctl panel disable {admin|tenant} SUBJECT' \
+        '       lemperctl panel acknowledge-nginx REQUEST_ID' \
+        '         After verifying the served configuration, release the pending reload and retain its audit record.'
 }
 
 function lemper_panel_command() (
@@ -32,8 +34,28 @@ function lemper_panel_command() (
     fi
     set +x
     local action="$1" operation role subject output=""
+    # The lifecycle CLI and fixed job adapters use the same operation lock.
+    # shellcheck disable=SC2034 # Used by lemper_with_lock through dynamic scope.
+    local LEMPER_OPERATION_LOCK=/run/lemper/operation.lock
+    local PATH=/usr/sbin:/usr/bin:/sbin:/bin
+    export PATH
     shift
     case "$action" in
+        acknowledge-nginx)
+            [[ $# == 1 && "$1" =~ ^[0-9a-f]{64}$ ]] || { lemper_panel_command_help >&2; return 2; }
+            [[ "$EUID" == 0 ]] || { error "Acknowledging an Nginx reload requires root."; return 1; }
+            if [[ "${DRYRUN:-false}" == true ]]; then
+                info "Would acknowledge the pending Nginx reload."
+                return 0
+            fi
+            lemper_load_module services/panel/lifecycle && lemper_load_module services/panel/publication &&
+                lemper_load_module services/panel/site-status && lemper_load_module services/panel/service-jobs || return 1
+            lemper_with_lock lemper_panel_service_acknowledge '' "$1" || {
+                error "Could not acknowledge this request. Check the installation, pending ID and private receipt."
+                return 1
+            }
+            info "Acknowledged the pending Nginx reload."
+            return ;;
         bootstrap-admin) operation=issue; role="admin" ;;
         invite) operation=issue; role=tenant ;;
         recover | disable) operation="$action"; role="${1:-}"; if (($#)); then shift; fi ;;
@@ -52,11 +74,6 @@ function lemper_panel_command() (
         info "Would $operation the panel account."
         return 0
     fi
-    # Use the same fixed operation lock as installation, removal and publication.
-    # shellcheck disable=SC2034 # Used by the core lock helper through dynamic scope.
-    local LEMPER_OPERATION_LOCK=/run/lemper/operation.lock
-    local PATH=/usr/sbin:/usr/bin:/sbin:/bin
-    export PATH
     lemper_load_module services/panel/lifecycle && lemper_load_module services/panel/publication || return 1
     lemper_with_lock lemper_panel_access_command "$operation" "$role" "$subject" "$output"
 )

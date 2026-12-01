@@ -12,6 +12,7 @@
             <nav class="stack-nav" aria-label="Administration">
                 <a href="/">Account</a>
                 <a href="/stack" aria-current="page">Stack overview</a>
+                {{if .ShowNginx}}<a href="/services/nginx">Review Nginx configuration</a>{{end}}
             </nav>
             <h1>Stack overview</h1>
             {{if .Error}}

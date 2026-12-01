@@ -50,7 +50,7 @@ worker_socket="/run/lemper-panel-workers/$fixture_user.sock"
 tenant_socket=/run/lemper-panel/tenant.sock
 admin_socket=/run/lemper-panel/admin.sock
 arch=$(dpkg --print-architecture)
-panel_version=0.13.0
+panel_version=0.14.0
 artifact="lemper-panel-v$panel_version-linux-$arch"
 curl_args=(--noproxy '*' --silent --show-error --max-time 10)
 
@@ -154,27 +154,31 @@ panel_absent() {
     local active units leftover state
     [[ ! -e "$binary" && ! -L "$binary" && ! -e /etc/lemper/installed/panel ]]
     for state in "$tenant_socket" "$admin_socket" "$worker_socket" "$second_worker_socket" \
-        "$tls_gateway_socket" "$tls_tenant_socket" "$accounts_gateway_socket" "$apps_gateway_socket" \
+        "$tls_gateway_socket" "$tls_tenant_socket" "$accounts_gateway_socket" "$apps_gateway_socket" "$services_socket" \
         /run/lemper-panel-mail/tenant.sock /run/lemper-panel-dns/tenant.sock /run/lemper-panel-dns-edit/tenant.sock; do
         [[ ! -e "$state" && ! -L "$state" ]]
     done
     units=$(systemctl list-unit-files --no-legend --no-pager \
         'lemper-panel@*' 'lemper-panel-worker@*' 'lemper-panel-gateway.*' 'lemper-panel-accounts.*' \
-        'lemper-panel-apps.*' 'lemper-panel-tenant-tls.*' 'lemper-panel-mail.*' 'lemper-panel-dns.*' 'lemper-panel-dns-edit.*' 2>&1) ||
+        'lemper-panel-apps.*' 'lemper-panel-services.*' 'lemper-panel-tenant-tls.*' 'lemper-panel-mail.*' \
+        'lemper-panel-dns.*' 'lemper-panel-dns-edit.*' 2>&1) ||
         [[ $? == 1 && -z "$units" ]]
     [[ -z "$units" ]]
     leftover=$(find /etc/systemd/system /run/systemd/system \
         \( -name 'lemper-panel@*' -o -name 'lemper-panel-worker@*' -o -name 'lemper-panel-gateway.*' \
         -o -name 'lemper-panel-accounts.*' -o -name 'lemper-panel-apps.*' -o -name 'lemper-panel-tenant-tls.*' \
-        -o -name 'lemper-panel-mail.*' -o -name 'lemper-panel-dns.*' -o -name 'lemper-panel-dns-edit.*' \) -print -quit)
+        -o -name 'lemper-panel-mail.*' -o -name 'lemper-panel-services.*' -o -name 'lemper-panel-dns.*' \
+        -o -name 'lemper-panel-dns-edit.*' \) -print -quit)
     [[ -z "$leftover" ]]
     active=$(systemctl list-units --no-legend --no-pager --plain --state=active,activating \
         'lemper-panel@*' 'lemper-panel-worker@*' 'lemper-panel-gateway.*' 'lemper-panel-accounts.*' \
-        'lemper-panel-apps.*' 'lemper-panel-tenant-tls.*' 'lemper-panel-mail.*' 'lemper-panel-dns.*' 'lemper-panel-dns-edit.*')
+        'lemper-panel-apps.*' 'lemper-panel-services.*' 'lemper-panel-tenant-tls.*' 'lemper-panel-mail.*' \
+        'lemper-panel-dns.*' 'lemper-panel-dns-edit.*')
     [[ -z "$active" ]]
     nginx -T >"$work/nginx.conf" 2>&1
-    if grep -F -e "$tenant_host" -e "$admin_host" -e "$tenant_socket" -e "$admin_socket" \
+    if grep -Fq -e "$tenant_host" -e "$admin_host" -e "$tenant_socket" -e "$admin_socket" \
         -e "$tls_gateway_socket" -e "$tls_tenant_socket" -e "$accounts_gateway_socket" -e "$apps_gateway_socket" \
+        -e "$services_socket" -e '/services/nginx' \
         -e /run/lemper-panel-mail/tenant.sock -e /run/lemper-panel-dns/tenant.sock -e /run/lemper-panel-dns-edit/tenant.sock "$work/nginx.conf"; then
         return 1
     fi
@@ -266,6 +270,7 @@ removed_origins() {
     for host in "$tenant_host" "$admin_host"; do
         wait_https "$host" /healthz '60:000'
     done
+    wait_https "$admin_host" /services/nginx '60:000'
     cmp /artifacts/panel-release.pub "$pin"
     for host in "$tenant_host" "$admin_host"; do
         [[ -f "/etc/letsencrypt/live/$host/fullchain.pem" && -f "/etc/letsencrypt/live/$host/privkey.pem" ]]
@@ -284,6 +289,8 @@ runtime_tools_absent() {
 . /source/tests/uat/panel_package_write.bash
 # shellcheck source=tests/uat/panel_package_admin.bash
 . /source/tests/uat/panel_package_admin.bash
+# shellcheck source=tests/uat/panel_package_services.bash
+. /source/tests/uat/panel_package_services.bash
 # shellcheck source=tests/uat/panel_package_site_status.bash
 . /source/tests/uat/panel_package_site_status.bash
 # shellcheck source=tests/uat/panel_package_tls.bash
@@ -326,6 +333,13 @@ check explicit-local-stack-binding-and-empty-inventory panel_admin_enrollment
 check published-stack-health-and-ownership panel_admin_health
 check stale-stack-companion-denies-until-republish panel_admin_companion_recovery
 check operator-stack-origin-and-legacy-path-isolation panel_admin_isolation
+check nginx-services-read-only-operator-and-tenant-boundaries panel_services_boundaries
+check nginx-services-granted-preview-and-socket-peers panel_services_preview
+check nginx-services-origin-csrf-and-totp-enforcement panel_services_authorization
+check nginx-services-invalid-config-and-stale-include-review panel_services_stale
+check nginx-services-observable-reload-and-replay panel_services_reload
+check nginx-services-unmanaged-and-live-grant-revocation panel_services_withdraw
+check nginx-services-offline-cli-recovery-and-cleanup panel_services_recover
 check second-hosting-account-and-file-grants panel_file_accounts
 check site-status-grants-and-unavailable-evidence panel_status_fixtures
 check shared-site-backup-and-tenant-https-isolation panel_status_shared_backup
@@ -402,6 +416,7 @@ if [[ "$ID" == ubuntu ]]; then
     check apps-routes-preserved-after-panel-removal panel_apps_preserved
 fi
 check root-audit-preserved-after-removal sha256sum --strict --check "$work/tls-audit.sha256"
+check nginx-services-audit-preserved-after-removal sha256sum --strict --check --status "$services_work/audit.sha256"
 if [[ -b "$panel_write_quota_device" ]]; then
     check offboarded-hosting-account-survives-panel-removal panel_onboarding_preserved
 fi

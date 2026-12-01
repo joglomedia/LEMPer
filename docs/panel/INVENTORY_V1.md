@@ -189,7 +189,7 @@ are labels. The consumer resolves by ID.
 
 | Kind | v1 actions |
 |---|---|
-| stack (operator only) | `health.read` |
+| stack (operator only) | `health.read`, `service.nginx.reload` (requires `health.read` and a locally managed Nginx instance for execution) |
 | site | `site.read`, `site.database.read`, `site.backup.read`, `files.list`, `files.download`, `files.write` |
 | app | `app.read`, `app.runtime.switch`, `files.list`, `files.download` |
 | directory | `files.list`, `files.download` |

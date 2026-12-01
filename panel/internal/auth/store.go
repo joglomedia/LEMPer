@@ -400,6 +400,33 @@ func (s *Store) AdminSession(session string) (subject string, fresh bool, err er
 	return subject, age >= 0 && age <= adminFreshness, nil
 }
 
+// ConfirmAdminTOTP consumes an unused authenticator code for this live admin
+// session. Login and operation confirmations share the account's replay counter.
+func (s *Store) ConfirmAdminTOTP(session, otp string) error {
+	digest := tokenDigest(session)
+	if s.role != "admin" || digest == nil {
+		return errDenied
+	}
+	c, err := s.reserveAttempt("", "active", digest)
+	if err != nil {
+		return err
+	}
+	step, ok := s.matchOTP(c, otp, s.now())
+	if !ok {
+		return errDenied
+	}
+	return s.write(func(tx *sql.Tx) error {
+		now := s.now()
+		if !s.validStep(step, now) {
+			return errDenied
+		}
+		result, err := tx.Exec(`UPDATE accounts SET totp_step = ?
+WHERE subject = (SELECT subject FROM sessions WHERE digest = ? AND expires > ?)
+AND state = 'active' AND revision = ? AND totp_step < ?`, step, digest, now.Unix(), c.revision, step)
+		return changeOne(result, err, errDenied)
+	})
+}
+
 func (s *Store) liveSession(session string) (subject string, remaining time.Duration, err error) {
 	digest := tokenDigest(session)
 	if digest == nil {

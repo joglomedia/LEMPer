@@ -64,6 +64,7 @@ if [[ -n ${3:-} ]]; then
     podman cp "$container:/var/log/lemper-panel-uat/." "$3/" || true
     podman exec "$container" journalctl --no-pager -b -u 'lemper-panel@*' -u 'lemper-panel-worker@*' \
         -u 'lemper-panel-gateway.*' -u 'lemper-panel-tenant-tls.*' -u 'lemper-panel-accounts.*' -u 'lemper-panel-apps.*' \
-        -u 'lemper-panel-mail.*' -u 'lemper-panel-dns.*' -u 'lemper-panel-dns-edit.*' >"$3/panel-journal.log" || true
+        -u 'lemper-panel-mail.*' -u 'lemper-panel-dns.*' -u 'lemper-panel-dns-edit.*' \
+        -u 'lemper-panel-services.*' >"$3/panel-journal.log" || true
 fi
 exit 1

@@ -101,12 +101,16 @@ for management; new PHP installation is restricted to supported versions.
 
 ```bash
 sudo lemperctl stack status nginx
+sudo lemperctl stack reload nginx
 sudo lemperctl stack install php --php-version 8.5
 sudo lemperctl stack restart php
 sudo lemperctl stack restart php --php-version 8.5
 sudo lemperctl stack update php --php-version 8.4
 sudo lemperctl stack remove php --php-version 8.1 --yes
 ```
+
+The Nginx reload runs `nginx -t` under the core operation lock and works while the
+panel is offline. [Administrator Nginx controls and recovery](panel/SERVICE_CONTROLS.md)
 
 PHP installation supports 8.2–8.5. Control/update without a version targets all
 installed versions; control acts on FPM instances. Multi-version removal requires

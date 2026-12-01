@@ -118,8 +118,10 @@ The result shows primary publication and secondary confirmation separately.
 
 The 0.13.0 pilot shows the assigned database name and verified site-files backup times
 under separate site grants. One Restic snapshot can cover several customers. After
-reassignment, the new owner's site needs its own verified backup. Task 15 begins
-scoped administrator service controls with Nginx.
+reassignment, the new owner's site needs its own verified backup. The 0.14.0 pilot
+adds administrator review and graceful reload of the managed Nginx instance,
+with configuration validation, affected registered sites and a worker-generation check.
+[Scoped Nginx control and offline recovery](SERVICE_CONTROLS.md) ·
 [Site status enrollment](PACKAGING.md#show-database-and-backup-status-for-a-site)
 
 **Exit criteria.** Fixtures cover an installed and absent service, a reassigned backup resource and

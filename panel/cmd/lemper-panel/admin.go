@@ -24,6 +24,7 @@ func currentAdmin(subject string) (*inventory.AdminDashboard, error) {
 				if err != nil || dashboard.Stack != grant.ID || dashboard.Generation != grant.Generation {
 					return server.ErrAdminUnavailable
 				}
+				dashboard.CanReloadNginx = slices.Contains(grant.Actions, "service.nginx.reload")
 				return nil
 			}
 		}
