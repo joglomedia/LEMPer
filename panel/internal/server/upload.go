@@ -24,12 +24,12 @@ const (
 func (h *accessHandler) uploadFile(w http.ResponseWriter, r *http.Request, writer FileWriter, subject string, site Site, folder string) {
 	filename, body, status := h.parseUpload(r)
 	if status != 0 {
-		fileActionError(w, site, folder, status)
+		h.fileActionError(w, site, folder, status)
 		return
 	}
 	child, ok := childPath(folder, filename)
 	if !ok {
-		fileActionError(w, site, folder, http.StatusBadRequest)
+		h.fileActionError(w, site, folder, http.StatusBadRequest)
 		return
 	}
 	change := fileops.Change{Operation: "upload", Path: child}
@@ -46,11 +46,11 @@ func (h *accessHandler) uploadFile(w http.ResponseWriter, r *http.Request, write
 	result := body.finishForwarding()
 	switch {
 	case result > 0:
-		fileActionError(w, site, folder, result)
+		h.fileActionError(w, site, folder, result)
 	case err != nil:
-		fileActionError(w, site, folder, fileActionStatus(err))
+		h.fileActionError(w, site, folder, fileActionStatus(err))
 	case result != uploadComplete:
-		fileActionError(w, site, folder, http.StatusServiceUnavailable)
+		h.fileActionError(w, site, folder, http.StatusServiceUnavailable)
 	default:
 		http.Redirect(w, r, fileURL("/files", site, folder)+"#upload-complete", http.StatusSeeOther)
 	}

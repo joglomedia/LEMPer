@@ -205,7 +205,7 @@ func TestTLSReviewSubmissionAndStatus(t *testing.T) {
 		},
 	})
 	requireResponse(t, getAccess(h, "/tls", session), http.StatusOK,
-		`href="/tls/review?site=site-one&amp;generation=17">Review <bdi>example.test</bdi>`)
+		`href="/tls/review?site=site-one&amp;generation=17" aria-label="Review example.test">Review</a>`)
 	review := getAccess(h, tlsReviewPath, session)
 	requireResponse(t, review, http.StatusOK, `action="/tls/renew"`, "example.test", operatorID, target.Fingerprint,
 		`<time datetime="2026-12-31T13:14:15Z">2026-12-31 13:14:15 UTC</time>`)

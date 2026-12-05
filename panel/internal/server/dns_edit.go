@@ -80,7 +80,7 @@ func dnsRecordInput(form url.Values) (dnsjobs.Record, bool) {
 	return dnsjobs.Record{Owner: form.Get("owner"), Type: form.Get("type"), RecordData: dnsjobs.RecordData{TTL: &ttl, Values: values}}, ok
 }
 
-func renderDNSEditError(w http.ResponseWriter, path string, err error) {
+func (h *accessHandler) renderDNSEditError(w http.ResponseWriter, path string, err error) {
 	status, message := dnsError(err)
 	switch {
 	case errors.Is(err, dnsjobs.ErrConflict):
@@ -90,7 +90,7 @@ func renderDNSEditError(w http.ResponseWriter, path string, err error) {
 	case path == "/dns/apply" && errors.Is(err, dnsjobs.ErrUnavailable):
 		message = "The panel could not confirm publication. Return to DNS zones to check the committed and pending revisions."
 	}
-	renderPage(w, status, "dns", dnsPage{Error: message})
+	h.renderPage(w, status, "dns", dnsPage{Error: message})
 }
 
 func (h *accessHandler) serveDNSEdit(w http.ResponseWriter, r *http.Request, path string) {
@@ -122,7 +122,7 @@ func (h *accessHandler) serveDNSEdit(w http.ResponseWriter, r *http.Request, pat
 		record, validTTL := dnsRecordInput(form)
 		preview = dnsjobs.PreviewRequest{RecordsRequest: q, Record: record}
 		if !validTTL || !preview.Valid() {
-			renderDNSEditError(w, path, dnsjobs.ErrInvalid)
+			h.renderDNSEditError(w, path, dnsjobs.ErrInvalid)
 			return
 		}
 	}
@@ -152,7 +152,7 @@ func (h *accessHandler) serveDNSEdit(w http.ResponseWriter, r *http.Request, pat
 		return
 	}
 	if err != nil {
-		renderDNSEditError(w, path, err)
+		h.renderDNSEditError(w, path, err)
 		return
 	}
 	view := dnsEditorPage{Domain: domain, Form: dnsEditForm{ZoneBase: q.ZoneBase}}
@@ -191,8 +191,8 @@ func (h *accessHandler) serveDNSEdit(w http.ResponseWriter, r *http.Request, pat
 		return
 	}
 	if err != nil {
-		renderDNSEditError(w, path, err)
+		h.renderDNSEditError(w, path, err)
 		return
 	}
-	renderPage(w, http.StatusOK, "dns", dnsPage{Editor: &view})
+	h.renderPage(w, http.StatusOK, "dns", dnsPage{Editor: &view})
 }

@@ -247,16 +247,20 @@ func (h *accessHandler) render(w http.ResponseWriter, r *http.Request, status in
 	if token == "" {
 		token = h.newCSRF(w)
 	}
-	renderPage(w, status, "index", page{
+	h.renderPage(w, status, "index", page{
 		Title: h.title, View: view, Subject: subject, CSRF: token,
 		Admin: h.role == Admin, Failed: failed, Dashboard: h.hosting != nil, AppCatalog: h.apps != nil, MailCatalog: h.mail != nil,
 		StackOverview: h.overview != nil, TLSRenewal: h.tls != nil, AccountOps: h.accounts != nil, DNSCatalog: h.dns != nil,
 	})
 }
 
-func renderPage(w http.ResponseWriter, status int, name string, data any) {
+func (h *accessHandler) renderPage(w http.ResponseWriter, status int, name string, data any) {
 	var out bytes.Buffer
-	if err := pages.ExecuteTemplate(&out, name, data); err != nil {
+	view := struct {
+		Navigation panelNavigation
+		Content    any
+	}{h.navigation(name, data), data}
+	if err := pages.ExecuteTemplate(&out, name, view); err != nil {
 		requestError(w, http.StatusInternalServerError)
 		return
 	}

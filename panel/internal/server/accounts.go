@@ -27,7 +27,6 @@ type accountsPage struct {
 	Catalog        *accountjobs.Catalog
 	Rows           []accountRow
 	OnboardRequest string
-	TLSRenewal     bool
 	Reauth         bool
 	Message        string
 	Result         *accountjobs.Result
@@ -70,10 +69,10 @@ func (h *accessHandler) serveAccounts(w http.ResponseWriter, r *http.Request, po
 		return
 	}
 	attempt.succeeded()
-	view := accountsPage{Actor: actor, TLSRenewal: h.tls != nil}
+	view := accountsPage{Actor: actor}
 	if !h.enrolled(actor) {
 		view.Message = "Administrator access is unavailable for this account."
-		renderPage(w, http.StatusForbidden, "accounts", view)
+		h.renderPage(w, http.StatusForbidden, "accounts", view)
 		return
 	}
 	if post {
@@ -103,7 +102,7 @@ func (h *accessHandler) listAccounts(w http.ResponseWriter, r *http.Request, vie
 		if status == http.StatusServiceUnavailable && !errors.Is(err, accountjobs.ErrBusy) {
 			view.Message = "The hosting account catalog is temporarily unavailable."
 		}
-		renderPage(w, status, "accounts", view)
+		h.renderPage(w, status, "accounts", view)
 		return
 	}
 	view.Catalog, view.Reauth = &catalog, !fresh
@@ -128,7 +127,7 @@ func (h *accessHandler) renderAccountsForm(w http.ResponseWriter, r *http.Reques
 	if view.CSRF == "" {
 		view.CSRF = h.newCSRF(w)
 	}
-	renderPage(w, status, "accounts", view)
+	h.renderPage(w, status, "accounts", view)
 }
 
 func (h *accessHandler) submitAccount(w http.ResponseWriter, r *http.Request, view accountsPage, fresh bool, form url.Values) {
@@ -161,7 +160,7 @@ func (h *accessHandler) submitAccount(w http.ResponseWriter, r *http.Request, vi
 			h.renderAccountsForm(w, r, status, view)
 			return
 		}
-		renderPage(w, status, "accounts", view)
+		h.renderPage(w, status, "accounts", view)
 		return
 	}
 	view.Result = &result
@@ -172,7 +171,7 @@ func (h *accessHandler) submitAccount(w http.ResponseWriter, r *http.Request, vi
 		return
 	}
 	view.Onboarded = input.Operation == "onboard"
-	renderPage(w, http.StatusOK, "accounts", view)
+	h.renderPage(w, http.StatusOK, "accounts", view)
 }
 
 func accountsError(err error) (int, string) {

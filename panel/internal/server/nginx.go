@@ -61,7 +61,7 @@ func (h *accessHandler) serveNginx(w http.ResponseWriter, r *http.Request, post 
 	attempt.succeeded()
 	generation, err := h.nginxGrant(subject)
 	if err != nil {
-		nginxError(w, err, false)
+		h.nginxError(w, err, false)
 		return
 	}
 	if post {
@@ -76,7 +76,7 @@ func (h *accessHandler) serveNginx(w http.ResponseWriter, r *http.Request, post 
 		err = servicejobs.ErrUnavailable
 	}
 	if err != nil {
-		nginxError(w, err, false)
+		h.nginxError(w, err, false)
 		return
 	}
 	// The validation call can outlast a session or an inventory publication.
@@ -87,11 +87,11 @@ func (h *accessHandler) serveNginx(w http.ResponseWriter, r *http.Request, post 
 	}
 	currentGeneration, err := h.nginxGrant(subject)
 	if err != nil {
-		nginxError(w, err, false)
+		h.nginxError(w, err, false)
 		return
 	}
 	if review.Generation != generation || generation != currentGeneration {
-		nginxError(w, servicejobs.ErrConflict, false)
+		h.nginxError(w, servicejobs.ErrConflict, false)
 		return
 	}
 	view := nginxPage{Review: &review}
@@ -106,7 +106,7 @@ func (h *accessHandler) serveNginx(w http.ResponseWriter, r *http.Request, post 
 			view.Reauth, view.CSRF = true, nonce
 		}
 	}
-	renderPage(w, http.StatusOK, "nginx", view)
+	h.renderPage(w, http.StatusOK, "nginx", view)
 }
 
 func (h *accessHandler) nginxGrant(subject string) (int32, error) {
@@ -146,15 +146,15 @@ func (h *accessHandler) reloadNginx(w http.ResponseWriter, r *http.Request, sess
 		return
 	}
 	if currentGeneration != generation {
-		nginxError(w, servicejobs.ErrConflict, true)
+		h.nginxError(w, servicejobs.ErrConflict, true)
 		return
 	}
 	if !fresh {
-		renderPage(w, http.StatusForbidden, "nginx", nginxPage{Reauth: true, CSRF: nonce})
+		h.renderPage(w, http.StatusForbidden, "nginx", nginxPage{Reauth: true, CSRF: nonce})
 		return
 	}
 	if h.store.ConfirmAdminTOTP(session, form.Get("totp")) != nil {
-		renderPage(w, http.StatusForbidden, "nginx", nginxPage{Message: "The authenticator code could not be verified. Review Nginx again and enter a new code."})
+		h.renderPage(w, http.StatusForbidden, "nginx", nginxPage{Message: "The authenticator code could not be verified. Review Nginx again and enter a new code."})
 		return
 	}
 	if !setAdminWriteDeadline(w, servicejobs.ClientTimeout) {
@@ -165,17 +165,17 @@ func (h *accessHandler) reloadNginx(w http.ResponseWriter, r *http.Request, sess
 		err = servicejobs.ErrUnavailable
 	}
 	if err != nil {
-		nginxError(w, err, true)
+		h.nginxError(w, err, true)
 		return
 	}
 	status := http.StatusOK
 	if result.State == "unconfirmed" {
 		status = http.StatusServiceUnavailable
 	}
-	renderPage(w, status, "nginx", nginxPage{Result: &result})
+	h.renderPage(w, status, "nginx", nginxPage{Result: &result})
 }
 
-func nginxError(w http.ResponseWriter, err error, submitted bool) {
+func (h *accessHandler) nginxError(w http.ResponseWriter, err error, submitted bool) {
 	status := http.StatusServiceUnavailable
 	message := "The Nginx configuration review is temporarily unavailable."
 	switch {
@@ -188,5 +188,5 @@ func nginxError(w http.ResponseWriter, err error, submitted bool) {
 	case submitted:
 		message = "The panel could not confirm the reload. Check Nginx health before submitting another request."
 	}
-	renderPage(w, status, "nginx", nginxPage{Message: message, Denied: status == http.StatusForbidden})
+	h.renderPage(w, status, "nginx", nginxPage{Message: message, Denied: status == http.StatusForbidden})
 }

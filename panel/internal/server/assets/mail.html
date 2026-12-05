@@ -1,19 +1,17 @@
 {{define "mail"}}
+{{$nav := .Navigation}}{{with .Content}}{{$ := .}}
 <!DOCTYPE html>
 <html lang="en">
 <head>{{template "head" "Mailboxes"}}</head>
 <body>
     <a class="skip-link" href="#main">Skip to content</a>
-    <div class="container">
-        {{template "brand"}}
+    <div class="panel-layout{{if not $nav.Visible}} panel-layout-public{{end}}">
+        {{template "panel-navigation" $nav}}
         <main id="main" class="hosting" tabindex="-1">
-            <nav class="hosting-nav" aria-label="Hosting">
-                <a href="/">Account</a>
-                <a href="/mail"{{if .List}} aria-current="page"{{end}}>Mailboxes</a>
-            </nav>
             <h1>Mailboxes</h1>
+            <p class="page-intro">View assigned mailboxes and the aliases that deliver to them.</p>
             {{if .Message}}<p class="error" role="alert">{{.Message}}</p>{{end}}
-            {{if .Applied}}<p role="status">Mailbox password changed.</p>{{end}}
+            {{if .Applied}}<p class="notice" role="status">Mailbox password changed.</p>{{end}}
             {{if .RequestID}}<p>Request ID <code>{{.RequestID}}</code></p>{{end}}
             {{with .Retry}}
                 <p>To retry this request, enter the same password again. To choose a different password, return to <a href="/mail">Mailboxes</a> and start a new request.</p>
@@ -23,16 +21,24 @@
                 <section class="card">
                     <h2><bdi>{{.Address}}</bdi></h2>
                     {{if .Aliases}}
+                        <div class="well">
                         <h3>Aliases</h3>
-                        <ul>{{range .Aliases}}<li><bdi>{{.}}</bdi></li>{{end}}</ul>
+                        <ul class="aliases">{{range .Aliases}}<li><bdi>{{.}}</bdi></li>{{end}}</ul>
+                        </div>
                     {{else}}<p>No aliases currently deliver to this mailbox.</p>{{end}}
-                    {{with .Rotate}}{{template "mail-password" .}}{{end}}
+                    {{with .Rotate}}
+                        <details class="details-action">
+                            <summary>Change mailbox password</summary>
+                            {{template "mail-password" .}}
+                        </details>
+                    {{end}}
                 </section>
-            {{else}}{{if .List}}<p>No mailboxes are available to your account.</p>{{end}}{{end}}
+            {{else}}{{if .List}}<p class="card">No mailboxes are available to your account.</p>{{end}}{{end}}
         </main>
     </div>
 </body>
 </html>
+{{end}}
 {{end}}
 {{define "mail-password"}}
 <form method="post" action="/mail/password">

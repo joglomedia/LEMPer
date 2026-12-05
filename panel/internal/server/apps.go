@@ -53,7 +53,7 @@ func (h *accessHandler) serveApps(w http.ResponseWriter, r *http.Request, path s
 		return
 	}
 	if !h.enrolled(subject) {
-		renderPage(w, http.StatusForbidden, "apps", appsPage{Message: "Account access is unavailable."})
+		h.renderPage(w, http.StatusForbidden, "apps", appsPage{Message: "Account access is unavailable."})
 		return
 	}
 	switch path {
@@ -73,7 +73,7 @@ func (h *accessHandler) appSessionCurrent(w http.ResponseWriter, r *http.Request
 		return false
 	}
 	if !h.enrolled(subject) {
-		renderPage(w, http.StatusForbidden, "apps", appsPage{Message: "Account access is unavailable."})
+		h.renderPage(w, http.StatusForbidden, "apps", appsPage{Message: "Account access is unavailable."})
 		return false
 	}
 	return true
@@ -124,7 +124,7 @@ func (h *accessHandler) listApps(w http.ResponseWriter, r *http.Request, session
 	}
 	if err != nil {
 		status, message := appError(err)
-		renderPage(w, status, "apps", appsPage{Message: message})
+		h.renderPage(w, status, "apps", appsPage{Message: message})
 		return
 	}
 	view := appsPage{List: true, Rows: make([]appRow, 0, len(catalog.Resources))}
@@ -151,7 +151,7 @@ func (h *accessHandler) listApps(w http.ResponseWriter, r *http.Request, session
 		}
 		view.Rows = append(view.Rows, row)
 	}
-	renderPage(w, http.StatusOK, "apps", view)
+	h.renderPage(w, http.StatusOK, "apps", view)
 }
 
 func (h *accessHandler) submitAppSwitch(w http.ResponseWriter, r *http.Request, session, subject string) {
@@ -189,14 +189,14 @@ func (h *accessHandler) submitAppSwitch(w http.ResponseWriter, r *http.Request, 
 				view.Message = "The panel could not verify the result. Retry this same request to check its outcome."
 			}
 		}
-		renderPage(w, status, "apps", view)
+		h.renderPage(w, status, "apps", view)
 		return
 	}
 	view := appsPage{State: result.State, Result: &result, RequestID: input.RequestID}
 	if result.State == "recovery_required" {
 		view.Recovery = &input
 	}
-	renderPage(w, http.StatusOK, "apps", view)
+	h.renderPage(w, http.StatusOK, "apps", view)
 }
 
 func (h *accessHandler) submitAppDeploy(w http.ResponseWriter, r *http.Request, session, subject string) {
@@ -225,7 +225,7 @@ func (h *accessHandler) submitAppDeploy(w http.ResponseWriter, r *http.Request, 
 	}
 	const conflict = "The site or staged release changed. Return to Web apps to review the current deployment."
 	if input.Revision != reviewedRevision {
-		renderPage(w, http.StatusConflict, "apps", appsPage{Message: conflict})
+		h.renderPage(w, http.StatusConflict, "apps", appsPage{Message: conflict})
 		return
 	}
 	if !h.appSessionCurrent(w, r, session, subject) {
@@ -251,10 +251,10 @@ func (h *accessHandler) submitAppDeploy(w http.ResponseWriter, r *http.Request, 
 				view.Message = "The panel could not verify the deployment. Retry this same request to check its outcome."
 			}
 		}
-		renderPage(w, status, "apps", view)
+		h.renderPage(w, status, "apps", view)
 		return
 	}
-	renderPage(w, http.StatusOK, "apps", appsPage{State: result.State, RequestID: input.RequestID, DeployResult: &result})
+	h.renderPage(w, http.StatusOK, "apps", appsPage{State: result.State, RequestID: input.RequestID, DeployResult: &result})
 }
 
 func appError(err error) (int, string) {

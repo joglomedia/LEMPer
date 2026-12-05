@@ -1,4 +1,5 @@
 {{define "tls"}}
+{{$nav := .Navigation}}{{with .Content}}{{$ := .}}
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -6,33 +7,49 @@
 </head>
 <body>
     <a class="skip-link" href="#main">Skip to content</a>
-    <div class="container">
-        {{template "brand"}}
+    <div class="panel-layout{{if not $nav.Visible}} panel-layout-public{{end}}">
+        {{template "panel-navigation" $nav}}
         <main id="main" class="tls" tabindex="-1">
-            <nav class="stack-nav" aria-label="{{if .Tenant}}Hosting{{else}}Administration{{end}}">
-                <a href="/">Account</a>
-                {{if .Tenant}}<a href="/sites">All sites</a>{{else}}<a href="/stack">Stack overview</a>{{end}}
-                <a href="/tls"{{if .List}} aria-current="page"{{end}}>TLS certificates</a>
-            </nav>
             <h1>{{.Title}}</h1>
+            {{if .List}}<p class="page-intro">Review managed certificates and request renewal for eligible sites.</p>{{end}}
             {{if .Actor}}<p>Signed in as <strong><bdi>{{.Actor}}</bdi></strong>.</p>{{end}}
             <div class="card">
                 {{if .Message}}<p class="error" role="alert">{{.Message}}</p>{{end}}
                 {{if .SignIn}}<p><a href="/login">Sign in</a></p>{{end}}
                 {{if and .List (not .Message)}}
                     {{if .Targets}}
-                        <ul class="tls-targets">
+                        {{if .Tenant}}
+                        <ul class="certificate-list">
                             {{range .Targets}}
-                                <li><a href="/tls/review?site={{.Site}}&amp;generation={{.Generation}}">Review <bdi>{{.Domain}}</bdi></a></li>
+                                <li class="well">
+                                    <h2><bdi>{{.Domain}}</bdi></h2>
+                                    <p>Expires <time datetime="{{.Expires}}">{{.Expires}}</time></p>
+                                    <a class="button secondary" href="/tls/review?site={{.Site}}&amp;generation={{.Generation}}">Review <bdi>{{.Domain}}</bdi></a>
+                                </li>
                             {{end}}
                         </ul>
+                        {{else}}
+                        <h2 id="managed-certificates">Managed certificates</h2>
+                        <table class="data-table tls-table" aria-labelledby="managed-certificates">
+                            <thead><tr><th scope="col">Hostname</th><th scope="col">Expires</th><th scope="col">Action</th></tr></thead>
+                            <tbody>
+                            {{range .Targets}}
+                                <tr>
+                                    <th scope="row"><bdi>{{.Domain}}</bdi></th>
+                                    <td><time datetime="{{.Expires}}">{{.Expires}}</time></td>
+                                    <td><a href="/tls/review?site={{.Site}}&amp;generation={{.Generation}}" aria-label="Review {{.Domain}}">Review</a></td>
+                                </tr>
+                            {{end}}
+                            </tbody>
+                        </table>
+                        {{end}}
                     {{else}}
                         <p>No managed sites are available for TLS renewal to this account.</p>
                     {{end}}
                 {{end}}
                 {{with .Target}}
                     <h2><bdi>{{.Domain}}</bdi></h2>
-                    <dl class="facts">
+                    <dl class="facts well">
                         <dt>Current certificate SHA-256 fingerprint</dt>
                         <dd><code>{{.Fingerprint}}</code></dd>
                         <dt>Covered hostname</dt>
@@ -70,4 +87,5 @@
     </div>
 </body>
 </html>
+{{end}}
 {{end}}

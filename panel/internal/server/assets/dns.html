@@ -1,24 +1,22 @@
 {{define "dns"}}
+{{$nav := .Navigation}}{{with .Content}}{{$ := .}}
 <!DOCTYPE html>
 <html lang="en">
 <head>{{template "head" "DNS zones"}}</head>
 <body>
     <a class="skip-link" href="#main">Skip to content</a>
-    <div class="container">
-        {{template "brand"}}
+    <div class="panel-layout{{if not $nav.Visible}} panel-layout-public{{end}}">
+        {{template "panel-navigation" $nav}}
         <main id="main" class="hosting dns" tabindex="-1">
-            <nav class="hosting-nav" aria-label="Hosting">
-                <a href="/">Account</a>
-                <a href="/dns"{{if .List}} aria-current="page"{{end}}>DNS zones</a>
-            </nav>
             <h1>DNS zones</h1>
+            {{if .List}}<p class="page-intro">Review enrolled zones and verify external DNS or manage local records.</p>{{end}}
             {{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
             {{with .Result}}
                 <h2>Authoritative check</h2>
                 {{if .Match}}
-                    <p role="status"><strong>Verified.</strong> All configured authoritative servers answered over UDP and TCP with the same SOA serial and the suggested apex records.</p>
+                    <p class="notice" role="status"><strong>Verified.</strong> All configured authoritative servers answered over UDP and TCP with the same SOA serial and the suggested apex records.</p>
                 {{else}}
-                    <p role="status"><strong>Not verified.</strong> A configured server was unreachable, or its authoritative answers did not confirm the same SOA serial and the suggested apex records over both UDP and TCP.</p>
+                    <p class="notice notice-warning" role="status"><strong>Not verified.</strong> A configured server was unreachable, or its authoritative answers did not confirm the same SOA serial and the suggested apex records over both UDP and TCP.</p>
                 {{end}}
             {{end}}
             {{with .Retry}}{{template "dns-check" .}}{{end}}
@@ -29,14 +27,14 @@
                     {{if .Check}}
                         <p>External DNS · Enrolled to your account</p>
                         <h3>Suggested apex records</h3>
-                        <dl>
+                        <dl class="facts well">
                             <dt>Web address</dt><dd><code>{{.Domain}}. A {{.IPv4}}</code></dd>
                             {{if .MailHost}}<dt>Mail exchange</dt><dd><code>{{.Domain}}. MX 10 {{.MailHost}}.</code></dd>{{end}}
                         </dl>
                         {{template "dns-check" .Check}}
                     {{else}}
                         <p>Local Knot DNS · Enrolled to your account</p>
-                        <dl>
+                        <dl class="facts well">
                             <dt>Last committed revision</dt><dd>{{if .Committed}}<code>{{.Committed}}</code>{{else}}Not published{{end}}</dd>
                             <dt>Pending publication</dt><dd>{{if .Pending}}<code>{{.Pending}}</code>{{else}}None{{end}}</dd>
                         </dl>
@@ -48,11 +46,12 @@
                         {{end}}
                     {{end}}
                 </section>
-            {{else}}{{if .List}}<p>No DNS zones are enrolled to your account.</p>{{end}}{{end}}
+            {{else}}{{if .List}}<p class="card">No DNS zones are enrolled to your account.</p>{{end}}{{end}}
         </main>
     </div>
 </body>
 </html>
+{{end}}
 {{end}}
 {{define "dns-target"}}
     {{template "csrf" .}}
@@ -67,21 +66,26 @@
 {{define "dns-data"}}
     {{if .Values}}
         <p>TTL {{.TTL}} seconds</p>
-        <ul>{{range .Values}}<li>{{if .}}<code class="dns-value">{{.}}</code>{{else}}<em>Empty string</em>{{end}}</li>{{end}}</ul>
+        <ul class="record-values">{{range .Values}}<li>{{if .}}<code class="dns-value">{{.}}</code>{{else}}<em>Empty string</em>{{end}}</li>{{end}}</ul>
     {{else}}<p>No record set</p>{{end}}
 {{end}}
 {{define "dns-editor"}}
     <h2><bdi>{{.Domain}}</bdi></h2>
     {{with .Records}}
         <section class="card">
-            <h3>Editable record sets</h3>
+            <h3 id="record-sets">Editable record sets</h3>
             <p>Secondaries · {{template "dns-secondaries" .Secondaries}}</p>
-            {{if .Records}}<dl>
+            {{if .Records}}
+            <table class="data-table records-table" aria-labelledby="record-sets">
+                <thead><tr><th scope="col">Owner and type</th><th scope="col">Resource records</th></tr></thead>
+                <tbody>
                 {{range .Records}}
-                    <dt><code>{{.Owner}} {{.Type}}</code></dt>
-                    <dd>{{template "dns-data" .RecordData}}</dd>
+                    <tr><th scope="row"><code>{{.Owner}} {{.Type}}</code></th>
+                    <td>{{template "dns-data" .RecordData}}</td></tr>
                 {{end}}
-            </dl>{{else}}<p>This zone has no editable record sets yet.</p>{{end}}
+                </tbody>
+            </table>
+            {{else}}<p>This zone has no editable record sets yet.</p>{{end}}
         </section>
         <section class="card">
             <h3>Change a record set</h3>

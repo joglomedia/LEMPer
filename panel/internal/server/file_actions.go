@@ -100,7 +100,7 @@ func (h *accessHandler) serveFileAction(w http.ResponseWriter, r *http.Request, 
 		if errors.Is(err, ErrHostingUnavailable) {
 			message = "Site information is unavailable."
 		}
-		hostingError(w, route, hostingStatus(err), message)
+		h.hostingError(w, route, hostingStatus(err), message)
 		return
 	}
 	setHeaders(w, "'self'")
@@ -154,10 +154,10 @@ func (h *accessHandler) viewFileAction(w http.ResponseWriter, r *http.Request, w
 			err = ErrHostingUnavailable
 		}
 		if err != nil {
-			fileActionError(w, site, parentFolder(rel), fileActionStatus(err))
+			h.fileActionError(w, site, parentFolder(rel), fileActionStatus(err))
 			return
 		}
-		renderPage(w, http.StatusOK, "file-actions", editorPage(site, rel, editor, h.actionCSRF(w, r)))
+		h.renderPage(w, http.StatusOK, "file-actions", editorPage(site, rel, editor, h.actionCSRF(w, r)))
 		return
 	}
 	items, err := writer.Trash(r.Context(), subject, site.ID, site.Generation)
@@ -165,14 +165,14 @@ func (h *accessHandler) viewFileAction(w http.ResponseWriter, r *http.Request, w
 		err = ErrHostingUnavailable
 	}
 	if err != nil {
-		fileActionError(w, site, "", fileActionStatus(err))
+		h.fileActionError(w, site, "", fileActionStatus(err))
 		return
 	}
 	data := actionPage(site, "")
 	data.Title, data.Mode = "Trash", "trash"
 	data.CSRF, data.Items = h.actionCSRF(w, r), items
 	data.ActionURL = fileURL("/restore", site, "")
-	renderPage(w, http.StatusOK, "file-actions", data)
+	h.renderPage(w, http.StatusOK, "file-actions", data)
 }
 
 func validTrash(items []fileops.TrashEntry) bool {
@@ -214,11 +214,11 @@ func (h *accessHandler) mutateFile(w http.ResponseWriter, r *http.Request, write
 	}
 	form, status := parseBoundedForm(w, r, fields, false, true, maxBytes)
 	if status != 0 {
-		fileActionError(w, site, folder, status)
+		h.fileActionError(w, site, folder, status)
 		return
 	}
 	if !h.validCSRF(r, form.Get("csrf")) {
-		fileActionError(w, site, folder, http.StatusForbidden)
+		h.fileActionError(w, site, folder, http.StatusForbidden)
 		return
 	}
 	var body io.Reader
@@ -236,7 +236,7 @@ func (h *accessHandler) mutateFile(w http.ResponseWriter, r *http.Request, write
 		// in files saved through the browser editor.
 		text = strings.ReplaceAll(form.Get("text"), "\r\n", "\n")
 		if len(text) > maxEditorBytes {
-			fileActionError(w, site, folder, http.StatusRequestEntityTooLarge)
+			h.fileActionError(w, site, folder, http.StatusRequestEntityTooLarge)
 			return
 		}
 		valid = validEditorText(text) && editorRevision.MatchString(change.Revision)
@@ -246,7 +246,7 @@ func (h *accessHandler) mutateFile(w http.ResponseWriter, r *http.Request, write
 		valid = trashItemID.MatchString(change.Item)
 	}
 	if !valid {
-		fileActionError(w, site, folder, http.StatusBadRequest)
+		h.fileActionError(w, site, folder, http.StatusBadRequest)
 		return
 	}
 	if err := writer.Mutate(r.Context(), subject, site.ID, site.Generation, change, body); err != nil {
@@ -259,9 +259,9 @@ func (h *accessHandler) mutateFile(w http.ResponseWriter, r *http.Request, write
 				data.Error = "The file changed since you opened it. Your draft is below."
 			}
 			data.RefreshURL = fileURL("/edit", site, rel)
-			renderPage(w, status, "file-actions", data)
+			h.renderPage(w, status, "file-actions", data)
 		} else {
-			fileActionError(w, site, folder, status)
+			h.fileActionError(w, site, folder, status)
 		}
 		return
 	}
@@ -317,8 +317,8 @@ func fileActionMessage(status int) string {
 	}
 }
 
-func fileActionError(w http.ResponseWriter, site Site, folder string, status int) {
+func (h *accessHandler) fileActionError(w http.ResponseWriter, site Site, folder string, status int) {
 	data := actionPage(site, folder)
 	data.Title, data.Error = "File action unavailable", fileActionMessage(status)
-	renderPage(w, status, "file-actions", data)
+	h.renderPage(w, status, "file-actions", data)
 }

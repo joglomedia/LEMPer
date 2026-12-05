@@ -208,7 +208,7 @@ panel_dns_edit_enroll() {
     panel_dns_empty second-session
     panel_dns_edit_gateway_denied "$second_subject" "$edit_zone" "$edit_id" 2 "$base"
     panel_dns_edit_open
-    [[ $(panel_dns_xpath "count(//dt[normalize-space(.)='@ MX'])") == 1 ]]
+    [[ $(panel_dns_xpath "count(//th[@scope='row'][normalize-space(.)='@ MX'])") == 1 ]]
     panel_dns_edit_post 403 records second-session
     panel_dns_edit_post 400 records "$edit_session" --data-urlencode "zone=$edit_id"
     cp -- "$edit_work/records/csrf" "$edit_work/valid-csrf"

@@ -212,7 +212,7 @@ func (h *accessHandler) serveHosting(w http.ResponseWriter, r *http.Request, rou
 			requestError(w, http.StatusForbidden)
 			return
 		}
-		hostingError(w, route, http.StatusForbidden, "Account access is unavailable.")
+		h.hostingError(w, route, http.StatusForbidden, "Account access is unavailable.")
 		return
 	}
 	if route == "/download" {
@@ -292,18 +292,18 @@ type fileEntry struct {
 	URL, EditURL, MoveURL, TrashURL, Path string
 }
 
-func hostingError(w http.ResponseWriter, route string, status int, message string) {
+func (h *accessHandler) hostingError(w http.ResponseWriter, route string, status int, message string) {
 	title := "Sites"
 	if route != "/sites" {
 		title = "Files"
 	}
-	renderPage(w, status, "hosting", hostingPage{Title: title, Route: route, Error: message})
+	h.renderPage(w, status, "hosting", hostingPage{Title: title, Route: route, Error: message})
 }
 
 func (h *accessHandler) serveHostingPage(w http.ResponseWriter, r *http.Request, route, subject string, target fileRequest) {
 	sites, quota, err := h.hosting.Sites(subject)
 	if err != nil {
-		hostingError(w, route, hostingStatus(err), "Site information is unavailable.")
+		h.hostingError(w, route, hostingStatus(err), "Site information is unavailable.")
 		return
 	}
 	if route == "/sites" {
@@ -316,7 +316,7 @@ func (h *accessHandler) serveHostingPage(w http.ResponseWriter, r *http.Request,
 			return
 		}
 	}
-	hostingError(w, route, http.StatusForbidden, "File browsing is unavailable for this site. Select a site again to refresh its access.")
+	h.hostingError(w, route, http.StatusForbidden, "File browsing is unavailable for this site. Select a site again to refresh its access.")
 }
 
 func siteURL(site string) string {
@@ -349,7 +349,7 @@ func (h *accessHandler) serveSites(w http.ResponseWriter, sites []Site, quota *Q
 		status = http.StatusForbidden
 		data.Error = "This site is unavailable. Select a site from the list."
 	}
-	renderPage(w, status, "hosting", data)
+	h.renderPage(w, status, "hosting", data)
 }
 
 func (h *accessHandler) serveFiles(w http.ResponseWriter, r *http.Request, subject string, site Site, rel string) {
@@ -363,7 +363,7 @@ func (h *accessHandler) serveFiles(w http.ResponseWriter, r *http.Request, subje
 	listing, err := h.hosting.Files(r.Context(), subject, site.ID, site.Generation, rel)
 	if err != nil {
 		data.Error = "This folder is unavailable. Select another folder."
-		renderPage(w, hostingStatus(err), "hosting", data)
+		h.renderPage(w, hostingStatus(err), "hosting", data)
 		return
 	}
 	if _, ok := h.writableSite(site); ok {
@@ -405,5 +405,5 @@ func (h *accessHandler) serveFiles(w http.ResponseWriter, r *http.Request, subje
 		}
 		data.Entries = append(data.Entries, row)
 	}
-	renderPage(w, http.StatusOK, "hosting", data)
+	h.renderPage(w, http.StatusOK, "hosting", data)
 }

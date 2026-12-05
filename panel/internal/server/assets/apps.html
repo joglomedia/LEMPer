@@ -1,18 +1,15 @@
 {{define "apps"}}
+{{$nav := .Navigation}}{{with .Content}}{{$ := .}}
 <!DOCTYPE html>
 <html lang="en">
 <head>{{template "head" "Web apps"}}</head>
 <body>
     <a class="skip-link" href="#main">Skip to content</a>
-    <div class="container">
-        {{template "brand"}}
+    <div class="panel-layout{{if not $nav.Visible}} panel-layout-public{{end}}">
+        {{template "panel-navigation" $nav}}
         <main id="main" class="hosting apps" tabindex="-1">
-            <nav class="hosting-nav" aria-label="Hosting">
-                <a href="/">Account</a>
-                <a href="/sites">All sites</a>
-                <a href="/apps"{{if .List}} aria-current="page"{{end}}>Web apps</a>
-            </nav>
             <h1>Web apps</h1>
+            {{if .List}}<p class="page-intro">Review available applications and manage their runtime or deployment.</p>{{end}}
             {{if .Message}}<p class="error" role="alert">{{.Message}}</p>{{end}}
             {{if .State}}
                 <section id="app-result" class="card" data-state="{{.State}}" aria-labelledby="app-status">
@@ -58,7 +55,7 @@
             {{range .Rows}}
                 <section class="card" aria-labelledby="app-{{.ID}}">
                     <h2 id="app-{{.ID}}"><bdi>{{.Name}}</bdi>{{if eq .Kind "app"}} <bdi>{{.Mount}}</bdi>{{end}}</h2>
-                    <dl class="facts">
+                    <dl class="facts well">
                         <dt>Application type</dt><dd>{{if eq .AppType "laravel"}}Laravel{{else}}<bdi>{{.AppType}}</bdi>{{end}}</dd>
                         <dt>Document root</dt><dd><bdi>{{.DocumentRoot}}</bdi></dd>
                         <dt>Mount</dt><dd>{{.Mount}}</dd>
@@ -85,12 +82,13 @@
                     {{end}}
                 </section>
             {{else}}
-                {{if .List}}<p>No sites or apps are available to your account.</p>{{end}}
+                {{if .List}}<p class="card">No sites or apps are available to your account.</p>{{end}}
             {{end}}
         </main>
     </div>
 </body>
 </html>
+{{end}}
 {{end}}
 {{define "app-deploy-form"}}
     <form action="/apps/deploy" method="post" data-site-id="{{.Site}}">

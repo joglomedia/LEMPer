@@ -28,6 +28,15 @@ var iconSVG string
 //go:embed assets/upload-progress.js
 var uploadProgressJS string
 
+//go:embed assets/fonts/archivo.woff2
+var archivoFont string
+
+//go:embed assets/fonts/commissioner.woff2
+var commissionerFont string
+
+//go:embed assets/fonts/source-code-pro.woff2
+var sourceCodeProFont string
+
 type response struct {
 	contentType string
 	body        string
@@ -48,6 +57,9 @@ func NewHandler(role Role) (http.Handler, error) {
 		routes["/assets/panel.css"] = response{"text/css; charset=utf-8", panelCSS}
 		routes["/assets/lemper-logo.svg"] = response{"image/svg+xml", logoSVG}
 		routes["/assets/lemper-icon.svg"] = response{"image/svg+xml", iconSVG}
+		routes["/assets/fonts/archivo.woff2"] = response{"font/woff2", archivoFont}
+		routes["/assets/fonts/commissioner.woff2"] = response{"font/woff2", commissionerFont}
+		routes["/assets/fonts/source-code-pro.woff2"] = response{"font/woff2", sourceCodeProFont}
 	}
 	if role == Tenant {
 		routes["/assets/upload-progress.js"] = response{"text/javascript; charset=utf-8", uploadProgressJS}
@@ -77,7 +89,7 @@ func setHeaders(w http.ResponseWriter, formAction string) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Referrer-Policy", "same-origin")
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action "+formAction+"; frame-ancestors 'none'")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action "+formAction+"; frame-ancestors 'none'")
 }
 
 func methodNotAllowed(w http.ResponseWriter, allow string) {

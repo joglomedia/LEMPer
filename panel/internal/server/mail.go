@@ -65,7 +65,7 @@ func (h *accessHandler) serveMail(w http.ResponseWriter, r *http.Request, post b
 	}
 	if err != nil {
 		status, message := mailError(err)
-		renderPage(w, status, "mail", mailPage{Message: message})
+		h.renderPage(w, status, "mail", mailPage{Message: message})
 		return
 	}
 	var csrf string
@@ -83,7 +83,7 @@ func (h *accessHandler) serveMail(w http.ResponseWriter, r *http.Request, post b
 		}
 		view.Rows = append(view.Rows, row)
 	}
-	renderPage(w, http.StatusOK, "mail", view)
+	h.renderPage(w, http.StatusOK, "mail", view)
 }
 
 func (h *accessHandler) rotateMailPassword(w http.ResponseWriter, r *http.Request, session, subject string) {
@@ -129,10 +129,10 @@ func (h *accessHandler) rotateMailPassword(w http.ResponseWriter, r *http.Reques
 			view.Retry = &mailForm{CSRF: csrf, Mailbox: input.Mailbox, Generation: input.Generation,
 				Revision: input.Revision, RequestID: input.RequestID}
 		}
-		renderPage(w, status, "mail", view)
+		h.renderPage(w, status, "mail", view)
 		return
 	}
-	renderPage(w, http.StatusOK, "mail", mailPage{Applied: true, RequestID: result.RequestID})
+	h.renderPage(w, http.StatusOK, "mail", mailPage{Applied: true, RequestID: result.RequestID})
 }
 
 func mailError(err error) (int, string) {

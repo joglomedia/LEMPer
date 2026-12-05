@@ -1,31 +1,27 @@
 {{define "nginx"}}
+{{$nav := .Navigation}}{{with .Content}}{{$ := .}}
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    {{template "head" "Nginx service"}}
+    {{template "head" "Nginx configuration"}}
 </head>
 <body>
     <a class="skip-link" href="#main">Skip to content</a>
-    <div class="container">
-        {{template "brand"}}
+    <div class="panel-layout{{if not $nav.Visible}} panel-layout-public{{end}}">
+        {{template "panel-navigation" $nav}}
         <main id="main" class="services" tabindex="-1">
-            <nav class="stack-nav" aria-label="Administration">
-                <a href="/">Account</a>
-                <a href="/stack">Stack overview</a>
-                {{if not .Denied}}<a href="/services/nginx"{{if .Review}} aria-current="page"{{end}}>Review Nginx configuration</a>{{end}}
-            </nav>
-            <h1>Nginx service</h1>
+            <h1>Nginx configuration</h1>
             {{if .Message}}<p class="error" role="alert">{{.Message}}</p>{{end}}
             {{with .Review}}
                 <section class="card" id="nginx-review" data-validation="{{.Validation}}" data-health="{{.Health}}" aria-labelledby="review-title">
                     <h2 id="review-title">Configuration review</h2>
-                    <dl class="facts">
-                        <dt>Configuration validation</dt><dd>{{if eq .Validation "valid"}}Valid{{else if eq .Validation "invalid"}}Invalid{{else}}Not checked{{end}}</dd>
-                        <dt>Current health</dt><dd>{{template "stack-component-state" .Health}}</dd>
+                    <dl class="facts well">
+                        <dt>Configuration validation</dt><dd><span class="status-badge" data-state="{{.Validation}}">{{if eq .Validation "valid"}}Valid{{else if eq .Validation "invalid"}}Invalid{{else}}Not checked{{end}}</span></dd>
+                        <dt>Current health</dt><dd><span class="status-badge" data-state="{{.Health}}">{{template "stack-component-state" .Health}}</span></dd>
                     </dl>
                     <h3>Affected registered sites</h3>
                     {{if .Sites}}
-                        <ul>{{range .Sites}}<li><bdi>{{.}}</bdi></li>{{end}}</ul>
+                        <ul class="aliases well">{{range .Sites}}<li><bdi>{{.}}</bdi></li>{{end}}</ul>
                     {{else}}
                         <p>No enabled, registered sites were found.</p>
                     {{end}}
@@ -70,4 +66,5 @@
     </div>
 </body>
 </html>
+{{end}}
 {{end}}

@@ -78,36 +78,36 @@ func (h *accessHandler) serveStack(w http.ResponseWriter, r *http.Request) {
 	}
 	attempt.succeeded()
 	if !h.enrolled(subject) {
-		stackError(w, http.StatusForbidden)
+		h.stackError(w, http.StatusForbidden)
 		return
 	}
 
 	dashboard, err := h.overview(subject)
 	if err != nil && !errors.Is(err, ErrAdminUnavailable) {
-		stackError(w, http.StatusForbidden)
+		h.stackError(w, http.StatusForbidden)
 		return
 	}
 	if err != nil || dashboard == nil {
-		stackError(w, http.StatusServiceUnavailable)
+		h.stackError(w, http.StatusServiceUnavailable)
 		return
 	}
 	observed, err := time.Parse(time.RFC3339, dashboard.ObservedAt)
 	if err != nil {
-		stackError(w, http.StatusServiceUnavailable)
+		h.stackError(w, http.StatusServiceUnavailable)
 		return
 	}
-	renderPage(w, http.StatusOK, "stack", stackPage{
+	h.renderPage(w, http.StatusOK, "stack", stackPage{
 		Dashboard: dashboard, Observed: observed.UTC().Format("2006-01-02 15:04:05 UTC"),
 		ShowNginx: h.services != nil && dashboard.CanReloadNginx,
 	})
 }
 
-func stackError(w http.ResponseWriter, status int) {
+func (h *accessHandler) stackError(w http.ResponseWriter, status int) {
 	message := "Stack overview access is unavailable for this account."
 	if status == http.StatusServiceUnavailable {
 		message = "The published stack overview is unavailable."
 	}
-	renderPage(w, status, "stack", stackPage{Error: message})
+	h.renderPage(w, status, "stack", stackPage{Error: message})
 }
 
 func validAdminActionRequest(w http.ResponseWriter, r *http.Request, post bool) bool {

@@ -65,7 +65,7 @@ func (h *accessHandler) serveDNS(w http.ResponseWriter, r *http.Request, post bo
 	}
 	if err != nil {
 		status, message := dnsError(err)
-		renderPage(w, status, "dns", dnsPage{Error: message})
+		h.renderPage(w, status, "dns", dnsPage{Error: message})
 		return
 	}
 	view := dnsPage{List: true}
@@ -85,7 +85,7 @@ func (h *accessHandler) serveDNS(w http.ResponseWriter, r *http.Request, post bo
 		}
 		view.Rows = append(view.Rows, row)
 	}
-	renderPage(w, http.StatusOK, "dns", view)
+	h.renderPage(w, http.StatusOK, "dns", view)
 }
 
 func (h *accessHandler) checkDNS(w http.ResponseWriter, r *http.Request, session, subject string) {
@@ -127,7 +127,7 @@ func (h *accessHandler) checkDNS(w http.ResponseWriter, r *http.Request, session
 	if status == http.StatusServiceUnavailable || (err == nil && !result.Match) {
 		view.Retry = &form
 	}
-	renderPage(w, status, "dns", view)
+	h.renderPage(w, status, "dns", view)
 }
 
 func dnsError(err error) (int, string) {
