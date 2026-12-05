@@ -110,6 +110,9 @@ The current controls enforce disk and inode quotas on the configured filesystem.
 
 ## Revoke panel access
 
+If the managed site is paused or has an unfinished availability change, finish the
+change and resume the site before revoking access.
+
 Open **Revoke panel access**, review the subject and select the confirmation checkbox.
 Revocation disables tenant sign-in, invalidates sessions and outstanding invitations,
 and withdraws the subject's panel grants. The Linux account, disk and inode assignment,
@@ -121,3 +124,22 @@ If a changed site or UID prevents the gateway from verifying ownership, root can
 disable the subject's credentials with `sudo lemperctl panel disable tenant SUBJECT`.
 Review the inventory bindings and publish any grant withdrawals separately.
 [CLI account recovery](ACCOUNT_ACCESS.md#change-a-password-sign-out-or-recover)
+
+## Pause or resume an HTTP site
+
+In **Hosting accounts**, open **Manage site availability** and confirm the reviewed
+action. Sign in with an authenticator within ten minutes of making the change.
+The control supports the standard static HTTP vhost created by panel onboarding
+on a managed Nginx instance. Sites with custom vhosts, HTTPS, or an independently
+disabled registration require server administration.
+
+Pausing serves HTTP 503 for the site hostname. Files, databases, mail, DNS, quotas,
+and the customer's panel access are retained. Resuming restores the original site
+configuration. Resume the site before changing it with `lemperctl site update` or
+removing it with `lemperctl site remove`.
+
+If a change is pending, the administrator who started it can reopen the page and
+retry the recorded request after Nginx is healthy. The panel confirms a new worker
+generation before reporting the change complete. For host diagnostics, run
+`sudo nginx -t` and check `sudo systemctl status nginx`. If the site changed
+after review, reopen the page for a fresh review.

@@ -151,6 +151,12 @@ function lemper_panel_accounts_start() {
                 selected=$(lemper_panel_accounts_selected_plan) || return "$?"
                 start=quota
             else
+                local site_domain birth
+                site_domain=$(jq -er .domain <<< "$account") && birth=$(jq -er .birth <<< "$account") || return 1
+                if lemper_nginx_site_paused "$tree/etc/nginx/sites-enabled/$site_domain.conf" ||
+                    jq -e --arg birth "$birth" '.site_changes[$birth].stage == "pending"' <<< "$ledger" >/dev/null; then
+                    return 4
+                fi
                 selected=null
                 start=disable
             fi
@@ -210,23 +216,27 @@ function lemper_panel_accounts_entry() (
     # shellcheck disable=SC2034 # The receipt module reads this path.
     local state="$1/var/lib/lemper-panel-accounts" ledger_file="$1/var/lib/lemper-panel-accounts/ledger.json"
     local enrollment="$inputs/enrollments.json" bindings="$inputs/current-bindings.json"
-    [[ $# == 3 && "$EUID" == 0 && "$verb" =~ ^(catalog|apply|plans|contact)$ ]] || return 4
+    [[ $# == 3 && "$EUID" == 0 && "$verb" =~ ^(catalog|apply|plans|contact|site)$ ]] || return 4
     umask 077
     ulimit -c 0 || return 1
     case "$verb" in
         plans) request=$(lemper_panel_plans_request) || return "$?" ;;
         contact) request=$(lemper_panel_contacts_request) || return "$?" ;;
+        site) request=$(lemper_panel_managed_site_request) || return "$?" ;;
         *) request=$(lemper_panel_accounts_request "$verb") || return "$?" ;;
     esac
     actor=$(jq -er '.actor' <<< "$request") || return 4
     installation="${LEMPER_PANEL_ACCOUNTS_INSTALLATION:-}"
     lemper_lock_path "$lock" && exec {fd}>>"$lock" || return 1
     flock -n -E 5 "$fd" || { status=$?; [[ "$status" != 5 ]] || return 5; return 1; }
+    trap 'flock -u "$fd"' EXIT
     lemper_directory_trusted "$store" && [[ -d "$store" ]] || return 3
     exec {panel_accounts_store_fd}<"$store" || return 1
     # The standalone publisher takes the inventory store first and tries the
     # core lock nonblockingly. Avoid waiting in the opposite lock order.
     flock -n -E 5 "$panel_accounts_store_fd" || { status=$?; [[ "$status" != 5 ]] || return 5; return 1; }
+    # readlink/stat process substitutions may outlive their final read briefly.
+    trap 'flock -u "$panel_accounts_store_fd"; flock -u "$fd"' EXIT
     lemper_panel_accounts_authorize || return "$?"
     lemper_directory_trusted "$state" || return 1
     if [[ ! -d "$state" && ( "$verb" == apply || "$verb" == plans ) ]]; then
@@ -241,5 +251,6 @@ function lemper_panel_accounts_entry() (
         apply) lemper_panel_accounts_apply ;;
         plans) lemper_panel_plans_execute ;;
         contact) lemper_panel_contacts_execute ;;
+        site) lemper_panel_managed_site_execute ;;
     esac
 )

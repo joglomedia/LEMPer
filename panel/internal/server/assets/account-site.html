@@ -1,0 +1,57 @@
+{{define "account-site"}}
+{{$nav := .Navigation}}{{with .Content}}{{$ := .}}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    {{template "head" "Site availability"}}
+</head>
+<body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <div class="panel-layout{{if not $nav.Visible}} panel-layout-public{{end}}">
+        {{template "panel-navigation" $nav}}
+        <main id="main" class="accounts" tabindex="-1">
+            <nav aria-label="Breadcrumb"><a href="/accounts">Hosting accounts</a></nav>
+            <h1>Site availability</h1>
+            <p>Account <strong><bdi>{{.Subject}}</bdi></strong></p>
+            {{if .Reauth}}
+                <section class="card" aria-labelledby="site-reauth">
+                    <h2 id="site-reauth">Fresh authenticator code required</h2>
+                    <p>Sign out and sign in with a fresh authenticator code to change site availability.</p>
+                    {{template "logout" .}}
+                </section>
+            {{end}}
+            {{if .Error}}
+                <p class="error" role="alert">{{.Error}}</p>
+                <p><a href="/accounts/site/{{.Subject}}">Reload site status</a></p>
+            {{end}}
+            {{with .Site}}
+                <section class="card" aria-labelledby="site-availability" data-site-state="{{.State}}">
+                    <h2 id="site-availability"><bdi>{{.Domain}}</bdi></h2>
+                    {{if eq .State "pending"}}
+                        <p role="status">Nginx has not confirmed the change. {{if $.Request}}Retry this request to finish it.{{else}}Ask the administrator who started it to retry.{{end}}</p>
+                    {{else}}
+                        <p role="status">{{if eq .State "paused"}}The site is paused.{{else}}The site is configured to serve HTTP traffic.{{end}}</p>
+                        {{if $.Saved}}<p>Nginx loaded the change.</p>{{end}}
+                    {{end}}
+                    {{with $.Request}}
+                        {{if eq .Operation "pause"}}
+                            <p>Pausing sends HTTP 503 to visitors. Files, databases, mail, DNS, and hosting panel access are retained.</p>
+                        {{else}}
+                            <p>Resuming restores HTTP service from the existing site configuration.</p>
+                        {{end}}
+                        <form method="post" action="/accounts/site/{{.Subject}}">
+                            {{template "csrf" $}}
+                            <input type="hidden" name="operation" value="{{.Operation}}">
+                            <input type="hidden" name="revision" value="{{.Revision}}">
+                            <input type="hidden" name="request_id" value="{{.RequestID}}">
+                            <button type="submit">{{if eq $.Site.State "pending"}}Retry site change{{else if eq .Operation "pause"}}Confirm pause{{else}}Confirm resume{{end}}</button>
+                        </form>
+                    {{end}}
+                </section>
+            {{end}}
+        </main>
+    </div>
+</body>
+</html>
+{{end}}
+{{end}}

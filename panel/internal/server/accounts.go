@@ -27,6 +27,7 @@ type accountsPage struct {
 	CSRF            string
 	PlansEnabled    bool
 	ContactsEnabled bool
+	SitesEnabled    bool
 	Search          string
 	Catalog         *accountjobs.Catalog
 	Rows            []accountRow
@@ -125,6 +126,7 @@ func (h *accessHandler) listAccounts(w http.ResponseWriter, r *http.Request, vie
 	view.Catalog, view.Reauth = &catalog, !fresh
 	_, view.PlansEnabled = h.accounts.(accountjobs.PlansBackend)
 	_, view.ContactsEnabled = h.accounts.(accountjobs.ContactsBackend)
+	_, view.SitesEnabled = h.accounts.(accountjobs.SiteBackend)
 	if fresh && len(catalog.Plans) != 0 {
 		view.OnboardRequest = newAccountRequestID()
 	}

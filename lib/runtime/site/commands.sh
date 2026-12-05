@@ -246,6 +246,12 @@ function lemper_site_change_execute() {
     local -n targets="$3" requested="$4"
     local -A seen=()
     local unique=()
+    for domain in "${targets[@]}"; do
+        if lemper_nginx_site_paused "${LEMPER_NGINX_DIR:-/etc/nginx}/sites-enabled/$domain.conf"; then
+            error "$domain: resume the managed site in the administrator panel before changing its configuration."
+            return 1
+        fi
+    done
     if [[ "$purge" == true ]]; then
         for domain in "${targets[@]}"; do lemper_site_purge_preflight "$domain" || return 1; done
     fi

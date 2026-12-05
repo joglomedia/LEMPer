@@ -11,7 +11,9 @@ setup() {
     . "$base/lib/services/panel/publication.sh"
     . "$base/lib/services/panel/app-authority.sh"
     . "$base/lib/services/panel/stack-dashboard.sh"
-    for module in account-ops-authority account-ops-ledger account-ops-stages account-ops-plans account-ops-contact account-ops; do
+    . "$base/lib/services/panel/account-host-site.sh"
+    . "$base/lib/services/panel/service-nginx.sh"
+    for module in account-ops-authority account-ops-ledger account-ops-stages account-ops-plans account-ops-contact account-ops-site account-ops; do
         . "$base/lib/services/panel/$module.sh"
     done
     lemper_load_module services/panel/inventory
@@ -37,7 +39,8 @@ setup() {
     offboard_id=33333333333333333333333333333333
     synthetic_token=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
     export LEMPER_PANEL_ACCOUNTS_INSTALLATION=abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789
-    mkdir -p "$inputs" "${lock%/*}" "${installation_file%/*}" "$tree/etc/nginx/sites-available" "$tree/webroots"
+    mkdir -p "$inputs" "${lock%/*}" "${installation_file%/*}" "$tree/etc/nginx/sites-available" \
+        "$tree/etc/nginx/sites-enabled" "$tree/webroots"
     printf '%s\n' "$LEMPER_PANEL_ACCOUNTS_INSTALLATION" > "$installation_file"
     chmod 0644 "$installation_file"
     printf '%s\n' '{"version":1,"operators":["operator-01","operator-02"]}' > "$inputs/account-managers.json"
@@ -120,7 +123,8 @@ stub_account_operations() {
         mkdir -m 0755 -p -- "$root"
         chown -- daemon "$root"
         LEMPER_SITE_STATE_DIR="$tree/etc/lemper/sites" lemper_site_record "$3" "$1" "$root" static false || return 1
-        printf 'server {\n    root "%s";\n}\n' "$root" > "$tree/etc/nginx/sites-available/$3.conf"
+        lemper_panel_host_site_vhost "$3" "$root" > "$tree/etc/nginx/sites-available/$3.conf"
+        ln -s -- "$tree/etc/nginx/sites-available/$3.conf" "$tree/etc/nginx/sites-enabled/$3.conf"
         printf '%s\n' "$root"
     }
 
@@ -128,6 +132,22 @@ stub_account_operations() {
         [[ "$1" == "$root" ]] && lemper_panel_publication_site "$4" "$2" "$3" "$1" "$tree" >/dev/null || return 4
         stat -c '%d:%i' -- "$1"
     }
+
+    lemper_panel_host_nginx_check() {
+        [[ "$1:$2:$3:$4:$5" == "$tree:customer.test:$tree/etc/nginx/sites-enabled/customer.test.conf:$tree/etc/nginx/sites-enabled/customer.test.conf:true" ]] ||
+            return 4
+        [[ ! -e "$tree/conflicting-site" ]] || return 4
+        if [[ -e "$tree/fail-maintenance-config" ]] && lemper_nginx_site_paused "$3"; then return 1; fi
+    }
+
+    lemper_panel_service_instance() {
+        [[ ! -e "$tree/unmanaged-nginx" ]] || return 3
+        printf 'active 12 %064d\n' 0
+    }
+    lemper_panel_service_pid_target() { [[ "$1" == "$tree/etc/nginx/nginx.conf" ]]; }
+    lemper_panel_service_workers() { printf '13:1\n'; }
+    lemper_panel_service_signal() { printf 'reload\n' >> "$events"; }
+    lemper_panel_service_confirm() { [[ ! -e "$tree/fail-reload-confirmation" ]]; }
 
     lemper_panel_access_command() {
         [[ "$2" == tenant ]] || return 1
@@ -151,6 +171,92 @@ stub_account_operations() {
 
 catalog() {
     lemper_panel_accounts_entry "$tree" "$lock" catalog <<< "{\"actor\":\"${1:-$first_actor}\"}"
+}
+
+site_job() {
+    local body
+    body=$(jq -cn --arg actor "${4:-$first_actor}" --arg operation "$1" --arg revision "${2:-}" \
+        --arg request_id "${3:-}" '{$actor,$operation,$revision,$request_id,subject:"customer"}')
+    lemper_panel_accounts_entry "$tree" "$lock" site <<< "$body"
+}
+
+@test "managed site pause and resume fence replays and preserve data" {
+    local revision paused enabled="$tree/etc/nginx/sites-enabled/customer.test.conf"
+    onboard >/dev/null
+    printf 'preserved fixture\n' > "$root/payload"
+    revision=$(site_job read | jq -er 'select(.state == "live") | .revision')
+    run site_job pause "$revision" "$plan_id"
+    [ "$status" -eq 0 ]
+    paused=$(jq -er 'select(.state == "paused") | .revision' <<< "$output")
+    [ "$revision" != "$paused" ]
+    lemper_nginx_site_paused "$enabled"
+    run site_job pause "$revision" "$plan_id"
+    [ "$status" -eq 0 ]
+    [ "$(grep -c '^reload$' "$events")" -eq 1 ]
+    run site_job resume "$revision" "$offboard_id"
+    [ "$status" -eq 4 ]
+    run apply "$offboard_id" offboard '' '' '' "$onboard_id"
+    [ "$status" -eq 4 ]
+    run site_job resume "$paused" "$offboard_id"
+    [ "$status" -eq 0 ]
+    jq -e --arg revision "$revision" 'select(.state == "live" and .revision != $revision)' <<< "$output"
+    [ -L "$enabled" ]
+    [ "$(cat "$root/payload")" = 'preserved fixture' ]
+    run site_job pause "$revision" "$plan_id"
+    [ "$status" -eq 4 ]
+    [ "$(grep -c '^reload$' "$events")" -eq 2 ]
+}
+
+@test "incomplete managed site changes can be retried by the initiating manager" {
+    local revision enabled="$tree/etc/nginx/sites-enabled/customer.test.conf"
+    onboard >/dev/null
+    revision=$(site_job read | jq -er .revision)
+    touch "$tree/fail-maintenance-config"
+    run site_job pause "$revision" "$plan_id"
+    [ "$status" -eq 0 ]
+    jq -e '.state == "pending" and .retry.operation == "pause"' <<< "$output"
+    [ -L "$enabled" ]
+    rm -- "$tree/fail-maintenance-config"
+    touch "$tree/fail-reload-confirmation"
+    run site_job pause "$revision" "$plan_id"
+    [ "$status" -eq 0 ]
+    jq -e '.state == "pending" and .retry.operation == "pause"' <<< "$output"
+    lemper_nginx_site_paused "$enabled"
+    run site_job read '' '' operator-02
+    [ "$status" -eq 0 ]
+    jq -e '.state == "pending" and (has("retry") | not)' <<< "$output"
+    run site_job pause "$revision" "$plan_id" operator-02
+    [ "$status" -eq 4 ]
+    rm -- "$tree/fail-reload-confirmation"
+    run site_job pause "$revision" "$plan_id"
+    [ "$status" -eq 0 ]
+    jq -e '.state == "paused" and (has("retry") | not)' <<< "$output"
+}
+
+@test "managed site controls reject non-managers and changing or independently disabled vhosts" {
+    local revision conf="$tree/etc/nginx/sites-available/customer.test.conf"
+    onboard >/dev/null
+    run site_job read '' '' independent
+    [ "$status" -eq 3 ]
+    revision=$(site_job read | jq -er .revision)
+    touch "$tree/conflicting-site"
+    run site_job pause "$revision" "$plan_id"
+    [ "$status" -eq 4 ]
+    rm -- "$tree/conflicting-site"
+    touch "$tree/unmanaged-nginx"
+    run site_job pause "$revision" "$plan_id"
+    [ "$status" -eq 4 ]
+    rm -- "$tree/unmanaged-nginx"
+    printf '# independent edit\n' >> "$conf"
+    run site_job pause "$revision" "$plan_id"
+    [ "$status" -eq 4 ]
+    lemper_panel_host_site_vhost customer.test "$root" > "$conf"
+    run site_job pause "$revision" "$plan_id"
+    [ "$status" -eq 4 ]
+    rm -- "$tree/etc/nginx/sites-enabled/customer.test.conf"
+    run site_job read
+    [ "$status" -eq 4 ]
+    jq -e 'has("site_changes") | not' "$ledger_file"
 }
 
 contact() {

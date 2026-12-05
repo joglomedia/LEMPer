@@ -391,6 +391,43 @@ panel_onboarding_contacts() {
         $selector//input[@name='display_name' and @value=''])") == true ]]
 }
 
+panel_onboarding_site_controls() (
+    local marker=/etc/lemper/installed/nginx created=false uid path="/accounts/site/$panel_onboarding_subject"
+    local selector="//form[@action='$path']" operation state http csrf revision request_id
+    trap 'if [[ "$created" == true ]]; then rm -- "$marker"; fi' EXIT
+    # Package acceptance uses nginx from APT. Attest the same stock instance
+    # as the service controls fixture without replacing its running unit.
+    if [[ ! -e "$marker" && ! -L "$marker" ]]; then
+        install -m 0600 /dev/null "$marker" || return 1
+        created=true
+    fi
+    uid=$(id -u "$panel_onboarding_login") || return 1
+    panel_onboarding_request 404 "$tenant_host" onboarding-active "$path" || return 1
+    panel_onboarding_website 200 || return 1
+    for operation in pause resume; do
+        state=paused http=503
+        if [[ "$operation" == resume ]]; then state=live http=200; fi
+        panel_onboarding_request 200 "$admin_host" admin-session "$path" || return 1
+        [[ $(panel_onboarding_html "string($selector//input[@name='operation']/@value)") == "$operation" ]] || return 1
+        csrf=$(panel_onboarding_html "string($selector//input[@name='csrf']/@value)") || return 1
+        revision=$(panel_onboarding_html "string($selector//input[@name='revision']/@value)") || return 1
+        request_id=$(panel_onboarding_html "string($selector//input[@name='request_id']/@value)") || return 1
+        panel_onboarding_request 200 "$admin_host" admin-session "$path" --header "Origin: https://$admin_host" \
+            --data-urlencode "csrf=$csrf" --data-urlencode "operation=$operation" \
+            --data-urlencode "revision=$revision" --data-urlencode "request_id=$request_id" || return 1
+        [[ $(panel_onboarding_html "boolean(//section[@data-site-state='$state'])") == true ]] || return 1
+        panel_onboarding_website "$http" || return 1
+        if [[ "$operation" == pause ]] && lemperctl site enable "$panel_onboarding_domain" >"$work/site-enable" 2>&1; then
+            printf 'CLI site enable accepted a provider-paused site.\n' >&2
+            return 1
+        fi
+        cmp -s -- "$work/onboarding-site-content" "$panel_onboarding_public/uat-hosted.txt" || return 1
+        panel_onboarding_quota "$uid" 16384 512 || return 1
+        panel_account_home "$tenant_host" onboarding-active "$panel_onboarding_subject" || return 1
+        site_survives || return 1
+    done
+)
+
 panel_onboarding_imap() (
     local expected="$1" incoming outgoing greeting
     trap mail_close EXIT

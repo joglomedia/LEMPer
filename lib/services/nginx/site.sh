@@ -21,6 +21,16 @@ function lemper_nginx_site_exists() {
     [[ -f "${LEMPER_NGINX_DIR:-/etc/nginx}/sites-available/$1.conf" ]]
 }
 
+function lemper_nginx_site_pause_marker() {
+    printf '%s\n' '# LEMPer managed site pause v1'
+}
+
+function lemper_nginx_site_paused() {
+    local file="$1" marker
+    [[ -f "$file" && ! -L "$file" && "$(stat -c '%u:%g:%a:%h' -- "$file")" == 0:0:600:1 ]] &&
+        IFS= read -r marker < "$file" && [[ "$marker" == "$(lemper_nginx_site_pause_marker)" ]]
+}
+
 function lemper_nginx_site_reload() {
     nginx -t || return 1
     lemper_exec systemctl reload nginx

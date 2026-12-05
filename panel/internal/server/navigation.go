@@ -32,6 +32,8 @@ func (h *accessHandler) navigation(name string, data any) panelNavigation {
 		showNginx = view.ShowNginx
 	case nginxPage:
 		showNginx = !view.Denied
+	case accountSitePage:
+		nav.Active = "accounts"
 	case tlsPage:
 		nav.Visible = !view.SignIn
 	}

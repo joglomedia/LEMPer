@@ -123,6 +123,9 @@
                         {{if and $.ContactsEnabled (eq .State "active") (not $.Reauth)}}
                             <p><a href="/accounts/contact/{{.Subject}}">Edit contact details</a></p>
                         {{end}}
+                        {{if and $.SitesEnabled (eq .State "active") (not $.Reauth)}}
+                            <p><a href="/accounts/site/{{.Subject}}">Manage site availability</a></p>
+                        {{end}}
                         {{if not $.Reauth}}
                             {{with .Resume}}
                                 <form method="post" action="/accounts/apply" data-account-operation="{{.Operation}}" data-account-subject="{{.Subject}}" data-account-retry>

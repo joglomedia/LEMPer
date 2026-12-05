@@ -26,7 +26,8 @@ function lemper_panel_accounts_read_ledger() {
     ledger=$(jq -ces '
         select(length == 1) | .[0]
         | select(.version == 1 and (.requests | type == "object") and (.accounts | type == "object")
-                 and ((has("contacts") | not) or (.contacts | type == "object")))
+                 and ((has("contacts") | not) or (.contacts | type == "object"))
+                 and ((has("site_changes") | not) or (.site_changes | type == "object")))
     ' "$ledger_file")
 }
 

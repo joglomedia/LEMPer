@@ -98,6 +98,32 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	var execute func() (any, error)
 	switch r.URL.EscapedPath() {
+	case accountjobs.SitePath:
+		sites, ok := h.backend.(accountjobs.SiteBackend)
+		if !ok {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		fields, ok := decodeStringFields(w, r, "actor", "operation", "subject", "revision", "request_id")
+		if !ok {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		input := accountjobs.SiteRequest{
+			Actor: *fields["actor"], Operation: *fields["operation"], Subject: *fields["subject"],
+			Revision: *fields["revision"], RequestID: *fields["request_id"],
+		}
+		if !input.Valid() {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		execute = func() (any, error) {
+			result, err := sites.Site(ctx, input)
+			if err == nil && !result.ValidFor(input) {
+				err = accountjobs.ErrUnavailable
+			}
+			return result, err
+		}
 	case accountjobs.ContactPath:
 		contacts, ok := h.backend.(accountjobs.ContactsBackend)
 		if !ok {
