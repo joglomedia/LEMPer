@@ -115,6 +115,12 @@ resulting assets and keep the installed web service independent of a JavaScript 
 This sequence prioritizes existing contracts, dependencies and recovery coverage. Provider
 pilot feedback can reorder independent slices as demand becomes clear.
 
+Prioritize the provider administration workstream alongside cache packaging. Start with
+plan management and reviewed assignment of existing disk and inode quotas, then add
+account suspension, reinstatement and retained-data termination. Deliver enforced limits
+with each resource adapter. Sequence service controls, stack updates and firewall changes
+through their own release gates. [Provider administration delivery order](PROVIDER_ADMIN_ROADMAP.md#operator-experience-and-implementation-order)
+
 | Phase | Scope | Acceptance gate |
 |---|---|---|
 | 1. Cache controls and rollout | Browser status and purge are implemented for enrolled FastCGI and proxy sites, with self-service toggles for eligible FastCGI sites. Finish signed worker install, update, rollback and removal for cache-only and combined deployments before the provider pilot. | Two warmed sites retain isolation. Duplicate submissions resolve to one job. Revocation, missing workers, restart and conflicting CLI activity produce observable outcomes. Package changes retain active bindings and receipts. WordPress still submits with the panel stopped. [Cache acceptance matrix](FASTCGI_CACHE_HANDOFF.md#acceptance-matrix) |
@@ -124,10 +130,11 @@ pilot feedback can reorder independent slices as demand becomes clear.
 | 5. Provider operations | Add role delegation, resource and service diagnostics, reviewable account suspension and offboarding, and component updates one service at a time. Complete provider cutover of the legacy file route by cohort. | A named operator can attribute each action, verify service after a failed update or rollback, and recover through the CLI with the panel offline. A support reader cannot submit a mutation. [Migration and rollback](MIGRATION.md) |
 | 6. Multi-host administration | Add host inventory and capacity reporting first. Introduce placement and remote operations only after enrollment and host-local execution are proven. | A disconnected host's last observation is marked stale. A delayed or duplicate request cannot mutate the wrong host or override a newer binding. A single host remains independently operable. |
 
-Start with the remaining cache packaging and provider rollback rehearsal. The next panel feature
-is reviewed pause and resume for an owned managed site, with files, databases and mail retained.
-Follow it with provider-staged WordPress deployment to an eligible empty project. Extend cache
-self-service to approved reverse-proxy profiles once their upstream cache policy is verified.
+Finish cache packaging and the provider rollback rehearsal as a rollout gate. On the customer
+roadmap, start with reviewed pause and resume for an owned managed site, with files, databases
+and mail retained. Follow it with provider-staged WordPress deployment to an eligible empty
+project. Extend cache self-service to approved reverse-proxy profiles once their upstream cache
+policy is verified.
 [Worker and job contract](FASTCGI_CACHE_HANDOFF.md) · [Current application workflow](WEB_APPS.md)
 
 ## Release acceptance

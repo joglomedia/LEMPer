@@ -7,6 +7,7 @@ acceptance criteria. [Task status](TASKS.md) · [Local Podman UAT](../UAT_REPORT
 [Priority tasks and dependencies](TASKS.md) ·
 [Product requirements](PRD.md) · [Architecture](ARCHITECTURE.md) ·
 [Full-panel capability proposal](CAPABILITY_ROADMAP.md) ·
+[Provider administration priorities](PROVIDER_ADMIN_ROADMAP.md) ·
 [Supported platforms](../../README.md#quick-start)
 
 ## 1. Ownership contract and legacy inventory

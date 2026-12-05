@@ -19,7 +19,7 @@ Providers can migrate legacy file logins in cohorts. Customers receive fresh inv
 and verify their own registered sites or approved read-only storage before cutover.
 [File-manager migration](MIGRATION.md)
 [DNS access](DNS_ACCESS.md) · [Mailbox access](MAILBOXES.md) · [Priority tasks](TASKS.md) · [Roadmap](ROADMAP.md) ·
-[Architecture](ARCHITECTURE.md)
+[Architecture](ARCHITECTURE.md) · [Provider administration proposal](PROVIDER_ADMIN_ROADMAP.md)
 
 ## Why build it
 
@@ -40,8 +40,8 @@ site, directory or service action needs its own verified grant.
 | Mailbox access within a hosting account | See a granted mailbox and its assigned aliases, including an alias in another hosted domain. Change that mailbox's password with a management grant. | The current target mailbox determines alias visibility. Changing a route requires separate authority over the source and permission for the destination. |
 
 The tenant panel gets its own HTTPS hostname. Existing administrator credentials, SQL consoles, PHP
-diagnostics and host-wide cache administration stay on the administrator surface. A planned
-tenant cache action is limited to its explicitly enrolled site. [Per-site cache handoff](FASTCGI_CACHE_HANDOFF.md)
+diagnostics and host-wide cache administration stay on the administrator surface. Tenant cache
+actions are limited to eligible or explicitly enrolled sites. [Per-site cache handoff](FASTCGI_CACHE_HANDOFF.md)
 
 Hosting quotas cover files
 owned by the account UID on the configured filesystem. Database size and virtual mailbox storage

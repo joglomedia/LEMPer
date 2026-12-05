@@ -53,7 +53,7 @@ function lemper_hosting_size() {
     printf '%s\n' "$value"
 }
 function lemper_hosting_plan_read() {
-    local name="$1" root row
+    local name="$1" mode="${2:-limits}" root row status=active
     lemper_hosting_name "$name" || return 1
     root=$(lemper_hosting_root) || return 1
     [[ -f "$root/plans/$name.conf" && ! -L "$root/plans" && ! -L "$root/plans/$name.conf" ]] || {
@@ -61,11 +61,22 @@ function lemper_hosting_plan_read() {
         return 1
     }
     row=$(cat "$root/plans/$name.conf") || return 1
+    if [[ "$row" == *' retired' ]]; then
+        row="${row% retired}"
+        status=retired
+    fi
     [[ "$row" =~ ^[0-9]+\ [0-9]+\ [0-9]+\ [0-9]+$ ]] || return 1
     local limits=()
     read -r -a limits <<<"$row"
     lemper_hosting_limits "${limits[@]}" || return 1
-    printf '%s\n' "$row"
+    case "$mode" in
+        limits) printf '%s\n' "$row" ;;
+        state) printf '%s %s\n' "$row" "$status" ;;
+        available)
+            [[ "$status" == active ]] || { error "Hosting plan is retired."; return 1; }
+            printf '%s\n' "$row" ;;
+        *) return 1 ;;
+    esac
 }
 function lemper_hosting_state_read() {
     local user="$1" root row
@@ -112,7 +123,7 @@ function lemper_hosting_plan_put() {
     lemper_hosting_name "$name" && lemper_hosting_limits "$@" || return 1
     root=$(lemper_hosting_root) || return 1
     if [[ -e "$root/plans/$name.conf" ]]; then
-        row=$(lemper_hosting_plan_read "$name") || return 1
+        row=$(lemper_hosting_plan_read "$name" available) || return 1
         [[ "$row" != "$*" ]] || return 0
         ! lemper_hosting_plan_used "$name" || {
             error "Plan is assigned; create a new plan and reassign accounts to upgrade."
@@ -124,6 +135,14 @@ function lemper_hosting_plan_put() {
         return 0
     }
     lemper_hosting_write "$root/plans/$name.conf" "$*"
+}
+function lemper_hosting_plan_retire() {
+    local name="$1" root row
+    row=$(lemper_hosting_plan_read "$name" state) || return 1
+    [[ "$row" != *' retired' ]] || return 0
+    [[ "${DRYRUN:-false}" != true ]] || { info "Would retire hosting plan $name."; return 0; }
+    root=$(lemper_hosting_root) || return 1
+    lemper_hosting_write "$root/plans/$name.conf" "${row% active} retired"
 }
 function lemper_hosting_plan_delete() {
     local name="$1" root
@@ -159,7 +178,7 @@ function lemper_hosting_user() {
 }
 function lemper_hosting_preflight() {
     local plan="$1" mount="${HOSTING_QUOTA_MOUNT:-/home}" actual
-    lemper_hosting_plan_read "$plan" >/dev/null || return 1
+    lemper_hosting_plan_read "$plan" available >/dev/null || return 1
     lemper_quota_mount "$mount" >/dev/null || return 1
     actual=$(findmnt -rn -T /home -o TARGET) || return 1
     [[ "$actual" == "$mount" ]] || {
@@ -171,7 +190,7 @@ function lemper_hosting_assign() {
     local user="$1" plan="$2" root mount="${HOSTING_QUOTA_MOUNT:-/home}" uid uuid row report used files
     local limits=() original=() previous=() current=() record=()
     root=$(lemper_hosting_root) || return 1
-    row=$(lemper_hosting_plan_read "$plan") || return 1
+    row=$(lemper_hosting_plan_read "$plan" available) || return 1
     read -r -a limits <<<"$row"
     uuid=$(lemper_quota_mount "$mount") || return 1
     uid=$(lemper_hosting_user "$user" "$mount") || return 1

@@ -98,6 +98,24 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	var execute func() (any, error)
 	switch r.URL.EscapedPath() {
+	case accountjobs.PlansPath:
+		plans, ok := h.backend.(accountjobs.PlansBackend)
+		if !ok {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		var input accountjobs.PlanRequest
+		if !decodeRequest(w, r, &input) || !input.Valid() {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		execute = func() (any, error) {
+			result, err := plans.Plan(ctx, input)
+			if err == nil && !result.ValidFor(input) {
+				err = accountjobs.ErrUnavailable
+			}
+			return result, err
+		}
 	case "/v1/catalog":
 		var input accountjobs.CatalogRequest
 		if !decodeRequest(w, r, &input) || !input.Valid() {

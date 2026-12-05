@@ -34,6 +34,12 @@ func (a commandAdapter) Apply(ctx context.Context, input accountjobs.Submission)
 	return result, err
 }
 
+func (a commandAdapter) Plan(ctx context.Context, input accountjobs.PlanRequest) (accountjobs.PlanResponse, error) {
+	var result accountjobs.PlanResponse
+	err := a.run(ctx, applyTimeout, "plans", input, &result)
+	return result, err
+}
+
 func (a commandAdapter) run(ctx context.Context, timeout time.Duration, action string, input, result any) error {
 	if a.installation == "" || gateway.ReadInstallation(gateway.InstallationPath) != a.installation {
 		return accountjobs.ErrDenied

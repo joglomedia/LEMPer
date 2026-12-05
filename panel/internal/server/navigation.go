@@ -1,5 +1,7 @@
 package server
 
+import "github.com/joglomedia/LEMPer/panel/internal/accountjobs"
+
 type panelNavigation struct {
 	Visible bool
 	Role    string
@@ -43,6 +45,8 @@ func (h *accessHandler) navigation(name string, data any) panelNavigation {
 		nav.Role = "Admin"
 		add(h.overview != nil, "stack", "Stack overview", "/stack")
 		add(h.accounts != nil, "accounts", "Hosting accounts", "/accounts")
+		_, plans := h.accounts.(accountjobs.PlansBackend)
+		add(plans, "plans", "Hosting plans", "/plans")
 		add(showNginx, "nginx", "Nginx configuration", "/services/nginx")
 	} else {
 		add(h.hosting != nil, "hosting", "Sites and directories", "/sites")

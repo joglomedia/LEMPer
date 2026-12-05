@@ -54,6 +54,12 @@
                 <div>
                     <section class="card" aria-labelledby="tenant-directory">
                         <h2 id="tenant-directory">Tenant directory</h2>
+                        <form method="get" action="/accounts">
+                            <label for="account-search">Find by account, login, domain or plan</label>
+                            <input id="account-search" name="q" type="search" value="{{$.Search}}" maxlength="256">
+                            <button type="submit">Search</button>
+                            {{if $.Search}}<a href="/accounts">Clear search</a>{{end}}
+                        </form>
                         {{if $.Rows}}
                             <table class="data-table" aria-labelledby="tenant-directory">
                                 <thead><tr><th scope="col">Account</th><th scope="col">Plan</th><th scope="col">Status</th></tr></thead>
@@ -67,7 +73,7 @@
                                     {{end}}
                                 </tbody>
                             </table>
-                        {{else}}<p>No managed hosting accounts are available.</p>{{end}}
+                        {{else}}<p>{{if $.Search}}No account matches this search.{{else}}No managed hosting accounts are available.{{end}}</p>{{end}}
                     </section>
                 </div>
                 <div>
@@ -124,17 +130,21 @@
                             {{end}}
                         {{end}}
                         {{if .PlanRequest}}
-                            <form method="post" action="/accounts/apply" data-account-operation="plan" data-account-subject="{{.Subject}}">
+                            <form method="post" action="{{if $.PlansEnabled}}/plans/review{{else}}/accounts/apply{{end}}" data-account-operation="plan" data-account-subject="{{.Subject}}">
                                 {{template "csrf" $}}
+                                {{if $.PlansEnabled}}
+                                <input type="hidden" name="subject" value="{{.Subject}}">
+                                {{else}}
                                 {{template "accounts-existing" .}}
                                 <input type="hidden" name="operation" value="plan">
                                 <input type="hidden" name="request_id" value="{{.PlanRequest}}">
+                                {{end}}
                                 <label for="plan-{{.Subject}}">New hosting plan</label>
                                 <select id="plan-{{.Subject}}" name="plan" required>
                                     <option value="">Choose a plan</option>
                                     {{range $.Catalog.Plans}}<option value="{{.Name}}">{{.Name}}</option>{{end}}
                                 </select>
-                                <button type="submit">Change plan</button>
+                                <button type="submit">{{if $.PlansEnabled}}Review plan change{{else}}Change plan{{end}}</button>
                             </form>
                         {{end}}
                         {{if .OffboardRequest}}

@@ -48,6 +48,8 @@ root=$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P) || exit 1
     . "$root/lib/services/panel/account-ops-ledger.sh" || exit 1
     # shellcheck source=lib/services/panel/account-ops-stages.sh
     . "$root/lib/services/panel/account-ops-stages.sh" || exit 1
+    # shellcheck source=lib/services/panel/account-ops-plans.sh
+    . "$root/lib/services/panel/account-ops-plans.sh" || exit 1
     # shellcheck source=lib/services/panel/account-ops.sh
     . "$root/lib/services/panel/account-ops.sh" || exit 1
     lemper_load_module services/panel/inventory && lemper_load_module services/panel/lifecycle &&

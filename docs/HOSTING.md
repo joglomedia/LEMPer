@@ -63,13 +63,16 @@ existing behavior and does not enforce hosting limits.
 sudo lemperctl hosting plan put larger \
   --disk-soft=4G --disk-hard=5G --files-soft=100000 --files-hard=120000
 sudo lemperctl hosting assign alice --plan=larger
+sudo lemperctl hosting plan retire starter --yes
 sudo lemperctl hosting detach alice --yes --dry-run
 sudo lemperctl hosting detach alice --yes
 sudo lemperctl hosting plan delete starter --yes
 ```
 
-An assigned plan is immutable: create a new plan and explicitly reassign each
-account. Repeating the same assignment is idempotent. Downgrades below current
+The limits of an assigned plan are immutable. Create a new plan and explicitly reassign each
+account. Retire a plan to prevent fresh assignments and hide it from `hosting plan list`
+while preserving the limits of accounts that still use it. Repeating an active plan
+assignment is idempotent. Downgrades below current
 disk/inode usage are rejected. Reassignment retains the limits captured before
 LEMPer first managed that account's quotas. Detach restores those limits, removes
 only the assignment record, and keeps the account, files and services. If the

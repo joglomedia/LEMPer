@@ -11,7 +11,7 @@ setup() {
     . "$base/lib/services/panel/publication.sh"
     . "$base/lib/services/panel/app-authority.sh"
     . "$base/lib/services/panel/stack-dashboard.sh"
-    for module in account-ops-authority account-ops-ledger account-ops-stages account-ops; do
+    for module in account-ops-authority account-ops-ledger account-ops-stages account-ops-plans account-ops; do
         . "$base/lib/services/panel/$module.sh"
     done
     lemper_load_module services/panel/inventory
@@ -163,6 +163,69 @@ apply() {
 }
 
 onboard() { apply "$onboard_id" onboard daemon customer.test normal ''; }
+
+plans_request() {
+    local body
+    body=$(jq -nc --arg actor "${6:-$first_actor}" --arg action "$1" --arg name "${2:-}" --arg revision "${3:-}" \
+        --argjson hard "${4:-0}" --arg subject "${5:-}" --arg id "${7:-}" '
+        {$actor,$action,$name,$revision,$subject,request_id:$id,
+         limits:{disk_soft:0,disk_hard:$hard,inode_soft:0,inode_hard:$hard}}
+    ')
+    lemper_panel_accounts_entry "$tree" "$lock" plans <<< "$body"
+}
+
+@test "plan management shares core records and fences stale edits, retirement and deletion" {
+    local revision retired
+    run plans_request catalog
+    [ "$status" -eq 0 ]
+    jq -e '.plans == []' <<< "$output"
+    run plans_request save starter '' 1024
+    [ "$status" -eq 0 ]
+    run plans_request save starter '' 4096
+    [ "$status" -eq 4 ]
+    revision=$(plans_request catalog | jq -er '.plans[0].revision')
+    run plans_request save starter "$revision" 2048
+    [ "$status" -eq 0 ]
+    run plans_request delete starter "$revision"
+    [ "$status" -eq 4 ]
+    revision=$(plans_request catalog | jq -er '.plans[0].revision')
+    run plans_request retire starter "$revision"
+    [ "$status" -eq 0 ]
+    retired=$(plans_request catalog | jq -cer '.plans[0] | select(.retired and .limits.disk_hard == 2048)')
+    local LEMPER_HOSTING_ROOT="$tree/etc/lemper/hosting"
+    [ "$(lemper_hosting_plan_read starter)" = '0 2048 0 2048' ]
+    run lemper_hosting_plan_read starter available
+    [ "$status" -ne 0 ]
+    run plans_request delete starter "$(jq -er .revision <<< "$retired")"
+    [ "$status" -eq 0 ]
+    run plans_request catalog ''
+    [ "$status" -eq 0 ]
+    jq -e '.plans == []' <<< "$output"
+    run plans_request catalog '' '' 0 '' independent
+    [ "$status" -eq 3 ]
+}
+
+@test "reviewed assignment binds the live destination and reuses the account ledger" {
+    local review proof revision
+    onboard >/dev/null
+    plans_request save tiny '' 16 >/dev/null
+    review=$(plans_request review tiny '' 0 customer)
+    jq -e '.review.current == "normal" and .review.destination.name == "tiny"' <<< "$review"
+    proof=$(jq -er .review.revision <<< "$review")
+    revision=$(jq -er .review.destination.revision <<< "$review")
+    plans_request save tiny "$revision" 32 >/dev/null
+    run plans_request assign tiny "$proof" 0 customer "$first_actor" "$plan_id"
+    [ "$status" -eq 4 ]
+    [ "$(cat "$tree/plan")" = normal ]
+    proof=$(plans_request review tiny '' 0 customer | jq -er .review.revision)
+    run plans_request assign tiny "$proof" 0 customer "$first_actor" "$plan_id"
+    [ "$status" -eq 0 ]
+    jq -e '.result.state == "complete"' <<< "$output"
+    [ "$(cat "$tree/plan")" = tiny ]
+    run plans_request assign tiny "$proof" 0 customer "$first_actor" "$plan_id"
+    [ "$status" -eq 0 ]
+    [ "$(grep -c '^quota tiny$' "$events")" -eq 1 ]
+}
 
 @test "only a currently published and allowed operator can open the catalog without health grants" {
     run catalog

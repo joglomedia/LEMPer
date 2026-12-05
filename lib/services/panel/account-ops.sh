@@ -210,10 +210,14 @@ function lemper_panel_accounts_entry() (
     # shellcheck disable=SC2034 # The receipt module reads this path.
     local state="$1/var/lib/lemper-panel-accounts" ledger_file="$1/var/lib/lemper-panel-accounts/ledger.json"
     local enrollment="$inputs/enrollments.json" bindings="$inputs/current-bindings.json"
-    [[ $# == 3 && "$EUID" == 0 && "$verb" =~ ^(catalog|apply)$ ]] || return 4
+    [[ $# == 3 && "$EUID" == 0 && "$verb" =~ ^(catalog|apply|plans)$ ]] || return 4
     umask 077
     ulimit -c 0 || return 1
-    request=$(lemper_panel_accounts_request "$verb") || return "$?"
+    if [[ "$verb" == plans ]]; then
+        request=$(lemper_panel_plans_request) || return "$?"
+    else
+        request=$(lemper_panel_accounts_request "$verb") || return "$?"
+    fi
     actor=$(jq -er '.actor' <<< "$request") || return 4
     installation="${LEMPER_PANEL_ACCOUNTS_INSTALLATION:-}"
     lemper_lock_path "$lock" && exec {fd}>>"$lock" || return 1
@@ -225,7 +229,7 @@ function lemper_panel_accounts_entry() (
     flock -n -E 5 "$panel_accounts_store_fd" || { status=$?; [[ "$status" != 5 ]] || return 5; return 1; }
     lemper_panel_accounts_authorize || return "$?"
     lemper_directory_trusted "$state" || return 1
-    if [[ ! -d "$state" && "$verb" == apply ]]; then
+    if [[ ! -d "$state" && ( "$verb" == apply || "$verb" == plans ) ]]; then
         lemper_exec mkdir -m 0700 -- "$state" || return 1
     fi
     if [[ -d "$state" ]]; then
@@ -235,5 +239,6 @@ function lemper_panel_accounts_entry() (
     case "$verb" in
         catalog) lemper_panel_accounts_catalog ;;
         apply) lemper_panel_accounts_apply ;;
+        plans) lemper_panel_plans_execute ;;
     esac
 )

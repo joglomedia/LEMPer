@@ -3,7 +3,8 @@
 The administrator's **Hosting accounts** page at `/accounts` provisions a customer on
 this server. It creates a locked Linux account, assigns a hosting plan, verifies the site
 and issues a single-use tenant invitation. The page lists accounts provisioned through this
-workflow. For the wider inventory, including sites managed through the CLI, open **Stack overview**.
+workflow. Search by account, login, domain or current plan. For the wider inventory,
+including sites managed through the CLI, open **Stack overview**.
 
 ## Enable a named account manager
 
@@ -11,9 +12,9 @@ workflow. For the wider inventory, including sites managed through the CLI, open
    MFA setup. Use the operator's stable panel subject ID for the next step.
    [Package installation](PACKAGING.md) · [Administrator bootstrap](ACCOUNT_ACCESS.md#issue-access)
 2. Check the hosting filesystem with `sudo lemperctl hosting check`. It must have active
-   ext4 user quotas and cover the customers' homes. Create the required plans with
-   `lemperctl hosting plan put` and inspect them with `lemperctl hosting plan list`. Plan
-   limits apply to all files owned by the UID on that filesystem.
+   ext4 user quotas and cover the customers' homes. Create the required plans from
+   **Hosting plans** or with `lemperctl hosting plan put`. Plan limits apply to all files
+   owned by the UID on that filesystem.
    If you replace or remount the hosting volume while the gateway is active, finish
    any pending operation and restart `lemper-panel-accounts.service` so it sees the new mount.
    [Filesystem preparation and plan examples](../HOSTING.md)
@@ -69,11 +70,28 @@ The new installation excludes earlier accounts from its management catalog and r
 requests recorded under the old identity. Use the core CLI to inspect their retained
 hosting plans and sites.
 
-For an active account, select a new plan and choose **Change plan**. The adapter checks
-the UID, filesystem, and live disk and inode usage. A hard limit below usage is refused.
-If another request has changed the account since the page was loaded, reopen the page
-and review the current plan before submitting again.
+For an active account, select a new plan and choose **Review plan change**. The review
+shows the current plan, observed disk and inode use, and the proposed limits. Choose
+**Assign plan** to apply. The adapter checks the reviewed account and plan again and
+refuses a hard limit below live usage. If either changes in the meantime, open a fresh
+review. An interrupted assignment can be resumed with the original request.
 [Hosting quota status and recovery](../HOSTING.md#upgrade-downgrade-and-teardown)
+
+## Manage hosting plans
+
+Open **Hosting plans** at `/plans` from the named account manager's admin session.
+Use a fresh MFA sign-in to change plans. Enter disk limits in KiB and inode limits
+as counts. A soft limit of zero turns off its threshold.
+
+- Create a plan or edit a currently unassigned, active plan.
+- To change the limits of an assigned plan, create a replacement under a new name
+  and review the reassignment of each account.
+- Retire a plan to prevent new assignments in the panel and CLI while keeping
+  existing quotas. Delete an unassigned plan when the panel shows it has no references.
+
+The page and `lemperctl hosting` share the same protected quota plan records.
+The current controls enforce disk and inode quotas on the configured filesystem.
+[Core plan commands](../HOSTING.md#create-a-plan-and-provision-an-account)
 
 ## Revoke panel access
 

@@ -1,0 +1,153 @@
+# Provider administration roadmap
+
+**Proposed scope.** The provider should be able to take a customer from plan selection
+through provisioning, suspension, reinstatement and offboarding, and operate the host
+that serves those accounts. Prioritize single-host administration on the existing
+MFA-protected admin origin. The pilot already provides account and site onboarding,
+plan assignment, panel access revocation, stack health and reviewed Nginx reload.
+[Current account controls](HOSTING_ACCOUNTS.md) · [Current service controls](SERVICE_CONTROLS.md)
+
+The first slice provides a searchable account directory, disk and inode plan management,
+and reviewed plan assignment for managed accounts. Account contact editing and the
+remaining lifecycle and service controls follow. [Use the current plan controls](HOSTING_ACCOUNTS.md#manage-hosting-plans)
+
+## Hosting accounts
+
+| Action | Administrator workflow |
+|---|---|
+| Create | Select a plan and review capacity. Provision a locked, non-sudo hosting identity, apply its quota, optionally create an eligible site, and issue a private invitation when ready. Show the stage and resume an interrupted request. |
+| Edit | Update contact and display details, manage invitation or recovery, and assign a plan. Keep the account ID and Unix UID stable. Treat login renames, ownership transfers and domain changes as separate workflows with dependency checks. |
+| Suspend | Preview which managed access and hosted services will be affected. Revoke panel sessions and block queued writes, then suspend the selected public sites and managed interactive access. Preserve files and backups, leave authoritative DNS published, and keep inbound mail delivery by default. Control mailbox authentication separately. |
+| Unsuspend | Recheck identity, ownership, plan and current service state. Restore the settings applied by the suspension while preserving independent changes such as a mailbox an operator disabled earlier. Issue fresh access if needed and verify affected sites or services before marking the account active. |
+| Terminate | Preview all bound resources and dependencies. Disable access and service registrations, preserve an inventory and recovery record, and move the account to retained-data status. Show the retention deadline and what can be recovered. Run permanent cleanup as a separate reviewed operation after the retention window. |
+
+Use stable account and resource IDs throughout. Early suspension must survive a partially
+completed request. Managed access adapters should consult the committed account state before
+starting new work and again before publishing queued mutations. A receipt lists whichever
+channels have been suspended, restored or still require intervention. An independently managed
+SSH, FTP, site, database or mail channel appears in the impact review as operator-managed.
+Termination checks shared dependencies and filesystem quota assignments before releasing a
+UID. Confirm the applicable backup or export before destroying owned data. Preserve minimal
+audit records and prevent an old receipt from applying to a recreated account.
+[Current quota teardown](../HOSTING.md#upgrade-downgrade-and-teardown) · [Site ownership and removal](../CLI.md#site-ownership-and-removal)
+
+## Hosting plans and limits
+
+Add **Plans** to the admin origin. Create and validate a draft, publish its revision, and
+assign a published revision to a new or existing account. Editing a live plan creates a new
+revision. Existing accounts move after an explicit reassignment with a preview of the
+limits, current usage and affected features. Retire a plan to stop new assignments. Allow
+deletion once it has no active references, with revision history retained for audit.
+The first slice can support the current immutable quota plans through a draft-and-replace
+workflow. Add versioned resource entitlements as their core enforcement lands.
+[Current plan commands and enforcement](../HOSTING.md)
+
+| Plan rule | Enforcement or prerequisite |
+|---|---|
+| Disk space and inode count | Use the existing hard and soft UID quotas on the verified ext4 filesystem. Show the mount, live usage and whether limits are enforceable. |
+| Sites and deployed apps | Count active registrations and pending reservations against separate ceilings. Define how app mounts, staging deployments and parked sites consume slots. |
+| Databases and database users | Count managed database objects and login principals separately. Reuse account-to-site bindings and verify each creation against the shared MariaDB catalog. Add per-database byte reporting before considering a supported byte limit. |
+| Mailboxes, aliases and mailbox storage | Count independently owned mailboxes and aliases by their declared ownership. Add mailbox and account storage limits only with a verified mail quota mechanism. Keep delivery behavior visible when a mailbox reaches its limit. |
+| Features and optional limits | Offer switches for supported capabilities such as managed DNS, dedicated cache and catalog apps. Add cache-zone counts, managed DNS zone counts and backup retention where their adapters can enforce them. |
+
+Expose current use, reserved capacity and each rule's enforcement status. Reject an
+assignment that would put an account below current usage or strand an active entitlement
+unless a reviewed transition can preserve those resources. Reserve slots and create
+resources under one shared authority or lock. Browser and supported CLI creation should
+consult the same enforcement path, including retries and parallel requests. Surface
+adopted and unmanaged resources as reconciliation work where ownership is unclear.
+Host capacity limits apply independently of the customer's plan. Shared database and
+virtual mailbox data require service-specific measurement. [Quota scope](../HOSTING.md#scope)
+
+## Services and stack updates
+
+Give **Services** separate fields for installed version and source, management ownership,
+boot activation, running state, health and observed time. Render each supported action
+from the core's component and instance contract. An externally managed instance can
+appear for diagnosis while LEMPer-managed operations require provisioning evidence.
+[Core registry](../../lib/core/registry.sh) · [Component contract](../MODULE_DECOMPOSITION.md#component-contract)
+
+| Action | Proposed behavior |
+|---|---|
+| Start and stop | Operate one reviewed service instance or an explicit ordered service group. Preview dependent sites, users and listeners, and verify the resulting runtime state. |
+| Enable and disable | Change boot activation on units that support it. Show boot and runtime state separately. A requested start or stop can be reviewed in the same operation with both effects shown. Add an explicit driver capability for these actions. |
+| Restart and reload | Show whether the component supports a native reload or requires a restart. Run the relevant native validation first and report both systemd state and the service-specific health check afterward. |
+| Install and update | Show component, version, verified source, affected resources, prerequisite changes and maintenance impact. Reuse the fixed core drivers with protected configuration and a per-component health and recovery contract. |
+| Remove or uninstall | Review references, which units and packages will be removed, and what data and configuration will be retained. Block removal while dependencies or ownership are ambiguous. Destructive cleanup has its own action. |
+
+Start with existing Nginx reload and a single PHP-FPM version with registered site
+dependencies. Add mail, DNS, databases and other optional components as each proves its
+operations and postconditions. A component can support status and reload before it
+supports update or removal. Review any operation that could interrupt the panel or
+remote administration, and require an independent host recovery path for changes that
+can bring down the management endpoint. [CLI service lifecycle](../CLI.md#service-lifecycle)
+
+Add a separate **Updates** view for LEMPer core releases, signed panel bundles and
+managed component versions. Show the current and proposed versions, platform
+compatibility, package source, dependencies and operations that may cause downtime.
+Keep the version check separate from applying changes. The existing
+`lemperctl update check` reports PHP patch status, so the consolidated view needs a new
+inventory contract.
+Stage verification and preflight, protect configuration and panel checkpoints, and monitor
+health between component updates. Run an update affecting the web service from a
+host-local job that can finish while the browser or panel reconnects. Show config
+rollback, package downgrade and database restore as distinct recovery options.
+Reserve OS upgrades and unsupported service major-version migrations for their
+operator runbooks. [Current update and recovery workflows](../MAINTENANCE.md#update-an-existing-server)
+
+## Security and firewall
+
+Start with a read-only **Security** view for the firewall backend, managed rules,
+pending rollback deadline, public listeners, protection service health, and available
+patch information. Add scoped validation and typed policy edits for LEMPer-managed
+nftables, with port and protocol, allowed source ranges, affected services, and a
+preview of IPv4 and IPv6 reachability. Keep IPv6, established connections and the
+management path visible in the review. Constrain writes to LEMPer's own table and
+preserve provider and third-party tables. Display UFW status and keep backend migration
+on its existing CLI workflow until a browser path passes migration and recovery tests.
+[Native firewall and backend migration](../FIREWALL.md)
+
+Reuse the native timed rollback path. A browser-initiated apply needs an explicit
+pending mode even when the gateway itself runs locally. Arm rollback before
+changing rules and require verification from a fresh SSH connection or the provider
+console before confirming through the host. Show the countdown and last observed
+state in the panel. Test the timer with the panel stopped and safe recovery when a
+new SSH connection fails. Keep arbitrary ruleset editing, protection removal and
+emergency rollback available through the authorized host recovery path.
+[SSH verification and rollback](../FIREWALL.md#ssh-recovery-and-confirmation)
+
+## Operator experience and implementation order
+
+Use a customer detail view for usage, plan, managed resources and recent jobs. Put
+impact review, confirmation and the job receipt in one flow. Add an **Operations**
+view with filters for customer, component, actor and status. Let the operator
+resume an interrupted step from its receipt and copy the applicable CLI recovery
+command. Show observed health and a user-actionable reason when an operation is
+unavailable. Reuse the current Go-rendered admin layout and brand assets, with Bun
+for any JavaScript tooling. [Panel architecture](ARCHITECTURE.md)
+
+Keep policy and lifecycle operations in shared LEMPer drivers. Use versioned requests,
+per-action capability grants and recent MFA for sensitive writes. Separate hosting
+administration, stack maintenance and firewall authority so support staff can read
+diagnostics with a narrower grant. Record actor, target, reviewed revision, steps
+and postconditions in durable host-local receipts outside the web service's write
+access. Reauthorize at execution, reject stale reviews, and reconcile host state
+before retries. Scope this contract to the existing single host and reuse the
+current account ledger and service adapters where they fit.
+[Current account ledger and retries](HOSTING_ACCOUNTS.md#resume-provisioning-or-change-a-plan)
+
+| Order | Implement | Release gate |
+|---|---|---|
+| 1 | Admin **Plans**, existing disk/inode plan creation, revision or replacement, retirement, deletion checks and reviewed account assignment. Add account search and contact edits. | Two accounts on a quota-ready host can use different plans. Over-usage downgrade, referenced deletion and an outdated assignment review are refused. The existing CLI lands on the same state. |
+| 2 | Account suspension and reinstatement with the shared managed-site pause/resume operation. Add data-retaining termination after confirming resource bindings and recovery. | A second account remains available. Existing sessions and queued writes for the suspended account lose authority. Interruption can resume without reopening access early. Mail delivery and held data follow the preview. |
+| 3 | Add enforced site/app, database-user/database and mailbox/alias entitlements alongside the corresponding provisioning operations. | Concurrent CLI and browser requests at the last slot create only one resource. An orphan or failed reservation can be reconciled and the authoritative count is visible. |
+| 4 | Add service capability views and supported runtime controls, then component install, update and uninstall one driver at a time. | An unmanaged component or one with unresolved dependencies cannot be removed. Each supported action verifies health and offers host recovery. |
+| 5 | Add stack release and component update reviews, maintenance receipts and recovery. | Test successful update, failed health check, interrupted execution and recovery with the panel offline on the supported disposable host matrix. |
+| 6 | Add firewall status and typed policy reviews. Enable browser apply after proving out-of-band confirmation and automatic recovery. | A bad rule rolls back by timer with the panel stopped. IPv4, IPv6, a fresh SSH session and unrelated firewall tables remain covered by the acceptance fixture. |
+
+Continue the first milestone with account contact editing. Cache-worker packaging can
+proceed independently and remains a
+provider rollout gate. Reuse the site pause operation for both the customer workflow and
+provider suspension when their underlying effects match. Continue the separate
+customer roadmap for application deployment and databases, mail, DNS and certificates as
+their limits and ownership adapters become available. [Capability delivery order](CAPABILITY_ROADMAP.md#delivery-order)

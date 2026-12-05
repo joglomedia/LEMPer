@@ -107,7 +107,7 @@ function lemper_panel_host_plan_limits() {
     lemper_hosting_name "$plan" || return 4
     file="$directory/$plan.conf"
     lemper_directory_trusted "$directory" && lemper_panel_host_file "$file" 600 || return 4
-    lemper_hosting_plan_read "$plan" || return 4
+    lemper_hosting_plan_read "$plan" "${2:-available}" || return 4
 }
 
 function lemper_panel_account_plans() {

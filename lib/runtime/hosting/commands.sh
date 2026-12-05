@@ -20,7 +20,8 @@ function lemper_hosting_help() {
 Usage: lemperctl hosting <command> [options]
   check                                   Check quota-ready ext4 filesystem.
   plan put NAME --disk-soft=1G --disk-hard=2G --files-soft=50000 --files-hard=60000
-  plan list                               Show plans (disk sizes in KiB).
+  plan list                               Show assignable plans (disk sizes in KiB).
+  plan retire NAME --yes                  Stop new assignments to a plan.
   plan delete NAME --yes                  Delete an unassigned plan.
   assign USER --plan=NAME                  Assign/upgrade a managed account.
   status                                  Show actual usage and limits.
@@ -115,12 +116,16 @@ function lemper_hosting_command() {
                     disk_soft=$(lemper_hosting_size "$disk_soft") && disk_hard=$(lemper_hosting_size "$disk_hard") || return 1
                     lemper_with_lock lemper_hosting_plan_put "$name" "$disk_soft" "$disk_hard" "$file_soft" "$file_hard"
                     ;;
-                delete)
+                retire|delete)
                     [[ "$yes" == true && -z "$disk_soft$disk_hard$file_soft$file_hard" ]] || {
-                        error "Plan deletion requires --yes and a plan name."
+                        error "Plan $sub requires --yes and a plan name."
                         return 1
                     }
-                    lemper_with_lock lemper_hosting_plan_delete "$name"
+                    if [[ "$sub" == retire ]]; then
+                        lemper_with_lock lemper_hosting_plan_retire "$name"
+                    else
+                        lemper_with_lock lemper_hosting_plan_delete "$name"
+                    fi
                     ;;
                 list)
                     [[ -z "$name$disk_soft$disk_hard$file_soft$file_hard" ]] || return 1
@@ -130,7 +135,9 @@ function lemper_hosting_command() {
                     for file in "$root"/plans/*.conf; do
                         [[ -e "$file" ]] || continue
                         name=$(basename "$file" .conf)
-                        row=$(lemper_hosting_plan_read "$name") || return 1
+                        row=$(lemper_hosting_plan_read "$name" state) || return 1
+                        [[ "$row" == *' active' ]] || continue
+                        row="${row% active}"
                         printf '%s %s\n' "$name" "$row"
                     done
                     ;;

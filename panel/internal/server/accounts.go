@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"unicode"
 
 	"github.com/joglomedia/LEMPer/panel/internal/accountjobs"
 )
@@ -24,6 +25,8 @@ type accountRow struct {
 type accountsPage struct {
 	Actor          string
 	CSRF           string
+	PlansEnabled   bool
+	Search         string
 	Catalog        *accountjobs.Catalog
 	Rows           []accountRow
 	OnboardRequest string
@@ -37,7 +40,20 @@ type accountsPage struct {
 }
 
 func (h *accessHandler) serveAccounts(w http.ResponseWriter, r *http.Request, post bool) {
-	if !validAdminActionRequest(w, r, post) {
+	validated := r
+	var search string
+	if !post && r.URL.RawQuery != "" {
+		query, err := url.ParseQuery(r.URL.RawQuery)
+		search = strings.TrimSpace(query.Get("q"))
+		if err != nil || len(r.URL.RawQuery) > 1024 || len(query) != 1 || len(query["q"]) != 1 || len(search) > 256 ||
+			strings.ContainsFunc(query.Get("q"), unicode.IsControl) {
+			requestError(w, http.StatusBadRequest)
+			return
+		}
+		validated = r.Clone(r.Context())
+		validated.URL.RawQuery = ""
+	}
+	if !validAdminActionRequest(w, validated, post) {
 		return
 	}
 	cookies := r.CookiesNamed(h.sessionName)
@@ -69,7 +85,7 @@ func (h *accessHandler) serveAccounts(w http.ResponseWriter, r *http.Request, po
 		return
 	}
 	attempt.succeeded()
-	view := accountsPage{Actor: actor}
+	view := accountsPage{Actor: actor, Search: search}
 	if !h.enrolled(actor) {
 		view.Message = "Administrator access is unavailable for this account."
 		h.renderPage(w, http.StatusForbidden, "accounts", view)
@@ -106,10 +122,14 @@ func (h *accessHandler) listAccounts(w http.ResponseWriter, r *http.Request, vie
 		return
 	}
 	view.Catalog, view.Reauth = &catalog, !fresh
+	_, view.PlansEnabled = h.accounts.(accountjobs.PlansBackend)
 	if fresh && len(catalog.Plans) != 0 {
 		view.OnboardRequest = newAccountRequestID()
 	}
 	for _, account := range catalog.Accounts {
+		if view.Search != "" && !strings.Contains(strings.ToLower(account.Subject+" "+account.Login+" "+account.Domain+" "+account.Plan), strings.ToLower(view.Search)) {
+			continue
+		}
 		row := accountRow{Account: account}
 		if fresh && account.State == "active" {
 			row.OffboardRequest = newAccountRequestID()

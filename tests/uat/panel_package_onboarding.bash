@@ -139,6 +139,40 @@ panel_onboarding_apply() {
     panel_onboarding_private_response
 }
 
+panel_onboarding_plan_review() {
+    local label="$1" plan="$2" descriptor field values="$work/onboarding-$1"
+    local selector="//form[@action='/plans/review' and @data-account-subject='$panel_onboarding_subject']"
+    local apply="//form[@action='/plans/apply'][.//input[@name='action' and @value='assign']]"
+    panel_onboarding_request 200 "$admin_host" admin-session /accounts || return 1
+    descriptor=$(panel_onboarding_html "string($selector//input[@name='csrf']/@value)") || return 1
+    [[ -n "$descriptor" ]] || return 1
+    panel_onboarding_request 200 "$admin_host" admin-session /plans/review --header "Origin: https://$admin_host" \
+        --data-urlencode "csrf=$descriptor" --data-urlencode "subject=$panel_onboarding_subject" --data-urlencode "plan=$plan" ||
+        return 1
+    panel_onboarding_private_response || return 1
+    if [[ "$label" == downgrade ]]; then
+        [[ $(panel_onboarding_html "count($apply)") == 0 ]] || return 1
+        panel_onboarding_html 'string(//p[contains(., "Current usage exceeds")])' | grep -Fq 'proposed hard limits'
+        return "$?"
+    fi
+    [[ $(panel_onboarding_html "count($apply)") == 1 ]] || return 1
+    install -d -m 0700 "$values" || return 1
+    for field in csrf action name subject revision request_id disk_soft disk_hard inode_soft inode_hard; do
+        panel_onboarding_html "string($apply//input[@name='$field']/@value)" | tr -d '\n' >"$values/$field" || return 1
+    done
+    [[ -s "$values/csrf" && $(<"$values/request_id") =~ ^[0-9a-f]{32}$ ]]
+}
+
+panel_onboarding_assign_reviewed() {
+    local expected="$1" label="$2" values="$work/onboarding-$2" field data=()
+    for field in csrf action name subject revision request_id disk_soft disk_hard inode_soft inode_hard; do
+        [[ -s "$values/$field" ]] || return 1
+        data+=(--data-urlencode "$field@$values/$field")
+    done
+    panel_onboarding_request "$expected" "$admin_host" admin-session /plans/apply \
+        --header "Origin: https://$admin_host" "${data[@]}" && panel_onboarding_private_response
+}
+
 panel_onboarding_result() {
     [[ $(panel_onboarding_html 'string(//*[@id="account-result"]/@data-state)') == "$1" ]]
     if [[ -n ${2:-} ]]; then
@@ -310,22 +344,18 @@ panel_onboarding_tenant_and_plan() {
     install -m 0600 -- "$work/onboarding-updated-grants" "$enrollment.next"
     mv -T -- "$enrollment.next" "$enrollment"
     "$panel_publisher"
-    panel_onboarding_form enlarge plan "$panel_onboarding_subject"
-    printf 'uat-larger' >"$work/onboarding-enlarge/plan"
+    panel_onboarding_plan_review enlarge uat-larger
     # Save an independent request against the same revision for the stale check.
-    panel_onboarding_form stale-plan plan "$panel_onboarding_subject"
-    printf 'uat-starter' >"$work/onboarding-stale-plan/plan"
-    panel_onboarding_apply 200 enlarge
+    panel_onboarding_plan_review stale-plan uat-starter
+    panel_onboarding_assign_reviewed 200 enlarge
     panel_onboarding_result complete
     panel_onboarding_quota "$uid" 16384 512
     panel_admin_expect_status 200 "$tenant_host" onboarding-active /sites
     panel_admin_expect_xpath '//section[@aria-labelledby="quota"]//dd[contains(., " / 16384 KiB")]' 'updated tenant disk quota'
-    panel_onboarding_apply 409 stale-plan
+    panel_onboarding_assign_reviewed 409 stale-plan
     panel_onboarding_no_invitation
     runuser -u "$panel_onboarding_login" -- dd if=/dev/zero of="$quota_probe" bs=1M count=2 status=none
-    panel_onboarding_form downgrade plan "$panel_onboarding_subject"
-    printf 'uat-starter' >"$work/onboarding-downgrade/plan"
-    panel_onboarding_apply 409 downgrade
+    panel_onboarding_plan_review downgrade uat-starter
     panel_onboarding_no_invitation
     panel_onboarding_quota "$uid" 16384 512
     [[ $(stat -c '%s' -- "$quota_probe") == 2097152 ]]

@@ -75,6 +75,7 @@ again. The operator runbook describes transaction and audit retention.
 webmail catalog entry and verified release asset, and serves customers already managing mail
 in the panel. No pilot demand ranking has been recorded. Scoped database creation, isolated
 backup restore and operator component installation or update are open for prioritization.
+[Provider administration priorities and acceptance gates](PROVIDER_ADMIN_ROADMAP.md#operator-experience-and-implementation-order)
 
 ### Implementation evidence by task
 
