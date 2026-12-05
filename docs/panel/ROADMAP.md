@@ -6,6 +6,7 @@ browser and resource validation. The sections below describe the delivered miles
 acceptance criteria. [Task status](TASKS.md) · [Local Podman UAT](../UAT_REPORT.md#hosting-panel-and-stack-on-2026-12-01)
 [Priority tasks and dependencies](TASKS.md) ·
 [Product requirements](PRD.md) · [Architecture](ARCHITECTURE.md) ·
+[Full-panel capability proposal](CAPABILITY_ROADMAP.md) ·
 [Supported platforms](../../README.md#quick-start)
 
 ## 1. Ownership contract and legacy inventory
