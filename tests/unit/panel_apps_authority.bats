@@ -1,5 +1,10 @@
 #!/usr/bin/env bats
 
+# shellcheck source=tests/unit/panel_publication_identity.bash
+. "$BATS_TEST_DIRNAME/panel_publication_identity.bash"
+
+getent() { panel_fixture_getent "$@"; }
+
 setup() {
     [[ "$EUID" == 0 && "$(uname -s)" == Linux ]] || skip 'requires root in disposable Linux'
     base="$BATS_TEST_DIRNAME/../.."
@@ -27,6 +32,7 @@ setup() {
     # shellcheck disable=SC2329
     lemper_panel_apps_pool_facts() { fixture_pool "$@"; }
     lemper_load_module services/panel/inventory
+    lemper_load_module services/panel/lifecycle
     lemper_load_module runtime/site/state
     lemper_load_module services/nginx/apps
     tree="$BATS_TEST_TMPDIR/tree"

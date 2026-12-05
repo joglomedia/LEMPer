@@ -1,5 +1,8 @@
 # shellcheck shell=bash
 
+# shellcheck source=tests/unit/panel_publication_identity.bash
+. "$BATS_TEST_DIRNAME/panel_publication_identity.bash"
+
 setup() {
     [[ "$EUID" == 0 && "$(uname -s)" == Linux ]] || skip 'needs root in disposable Linux'
     base="${BATS_TEST_DIRNAME}/../.."
@@ -97,11 +100,11 @@ getent() {
     case "$1:${2:-}" in
         group:lemper-panel-tenant|group:24001) printf 'lemper-panel-tenant:x:24001:\n' ;;
         group:lemper-panel-admin|group:24002) printf 'lemper-panel-admin:x:24002:\n' ;;
-        group:*) command getent "$@" ;;
+        group:*) panel_fixture_getent "$@" ;;
         passwd:*)
             # All Linux identity checks must run inside the real operation lock.
             if flock -n "$lock" true; then return 1; fi
-            command getent "$@" || return 1
+            panel_fixture_getent "$@" || return 1
             if [[ $# == 1 && ${shared_primary_group:-false} == true ]]; then
                 printf 'shared:x:41000:%s::/nonexistent:/usr/sbin/nologin\n' "$(id -g daemon)"
             fi ;;
