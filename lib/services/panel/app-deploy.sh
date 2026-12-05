@@ -53,6 +53,17 @@ function lemper_panel_deploy_private_stage() {
     lemper_directory_trusted "$1" && [[ -d "$1" && "$(stat -c '%u:%g:%a' -- "$1")" == 0:0:700 ]]
 }
 
+# Publish by renaming to the exact destination. The kernel rejects a nonempty
+# directory or a cross-mount move. Stock Ubuntu 26.04 supplies GNU mv with --no-copy.
+function lemper_panel_deploy_rename_dir() {
+    local source="$1" destination="$2"
+    if type -P rename.ul >/dev/null; then
+        lemper_exec rename.ul -- "$source" "$destination" "$source"
+    else
+        lemper_exec mv --no-copy -T -- "$source" "$destination"
+    fi
+}
+
 # Only called inside a private stage. Hash paths, types, ownership, modes and file bytes.
 function lemper_panel_deploy_tree_digest() (
     set -o pipefail
@@ -140,9 +151,9 @@ function lemper_panel_stage_snappymail() (
     verified=$(lemper_panel_deploy_target "$tree" "$subject" "$site") && [[ "$verified" == "$target" ]] &&
         [[ "$(lemper_panel_deploy_empty_id "$public")" == "$destination" ]] || return 1
     if [[ -d "$stage" ]]; then
-        lemper_exec rename.ul -- "$stage" "$work/previous" "$stage" || return 1
+        lemper_panel_deploy_rename_dir "$stage" "$work/previous" || return 1
     fi
-    lemper_exec rename.ul -- "$work/next" "$stage" "$work/next" && sync -- "$parent" || return 1
+    lemper_panel_deploy_rename_dir "$work/next" "$stage" && sync -- "$parent" || return 1
     published=true
     jq -c '{application,version}' <<< "$release"
 )
@@ -151,7 +162,7 @@ function lemper_panel_deploy_clean_build() {
     local work="$1" stage="$2" published="$3"
     if [[ -d "$work/previous" && "$published" == false ]]; then
         if [[ -e "$stage" || -L "$stage" ]] ||
-            ! lemper_exec rename.ul -- "$work/previous" "$stage" "$work/previous"; then
+            ! lemper_panel_deploy_rename_dir "$work/previous" "$stage"; then
             error "Previous private release retained under $work. Restore it before restaging."
             return 1
         fi
@@ -274,9 +285,7 @@ function lemper_panel_deploy_job() {
         lemper_panel_deploy_finish conflict; return "$?"
     fi
 
-    # util-linux rename issues one rename(2). The kernel checks emptiness (including dotfiles)
-    # at the commit point and rejects cross-mount moves. There is no copy/remove fallback.
-    if ! lemper_exec rename.ul -- "$stage/project" "$public" "$stage/project"; then
+    if ! lemper_panel_deploy_rename_dir "$stage/project" "$public"; then
         if [[ "$(lemper_panel_deploy_project_id "$stage/project")" == "$candidate" ]]; then
             lemper_panel_deploy_finish conflict
         else

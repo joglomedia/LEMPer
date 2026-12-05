@@ -42,7 +42,29 @@ setup() {
     create_package
 }
 
-teardown() { [[ -z "${tree:-}" ]] || rm -rf -- "$tree"; }
+teardown() {
+    [[ -z "${tree:-}" ]] || rm -rf -- "$tree"
+    [[ -z "${other_filesystem:-}" ]] || rm -rf -- "$other_filesystem"
+}
+
+# Keep the real rename in the tests, with a hook at the same point on each distro.
+fixture_dir_move() {
+    if declare -F fixture_move_hook >/dev/null; then
+        fixture_move_hook "$@"
+    else
+        command "${@:3}"
+    fi
+}
+
+rename.ul() { fixture_dir_move "$2" "$3" rename.ul "$@"; }
+
+mv() {
+    if [[ "$1" == --no-copy ]]; then
+        fixture_dir_move "$4" "$5" mv "$@"
+    else
+        command mv "$@"
+    fi
+}
 
 fixture_authority() {
     [[ "$1:$2:$3" == "$tree:owner:webmail" && ! -e "$tree/withdrawn" ]] || return 3
@@ -140,6 +162,18 @@ deployed() {
     [[ "$status" == 4 && -e "$public/.keep" && -d "$stage/project" ]]
 }
 
+@test "directory publication refuses a move across filesystems and preserves both directories" {
+    other_filesystem=$(mktemp -d /dev/shm/lemper-deploy-test.XXXXXXXX)
+    local destination="$other_filesystem/public" source="$tree/project" before
+    mkdir -- "$source" "$destination"
+    [[ "$(stat -c %d "$source")" != "$(stat -c %d "$destination")" ]] || skip 'requires a separate filesystem'
+    printf 'staged project\n' > "$source/index.php"
+    before=$(stat -c '%d:%i' "$destination")
+    run lemper_panel_deploy_rename_dir "$source" "$destination"
+    [[ "$status" != 0 && -f "$source/index.php" && -z "$(ls -A "$destination")" ]]
+    [[ "$(stat -c '%d:%i' "$destination")" == "$before" ]]
+}
+
 @test "restaging, changing staged bytes, replacing the destination and reassigning the owner expire reviews" {
     review
     prepare_release >/dev/null
@@ -168,14 +202,14 @@ deployed() {
     local next_id=11111111111111111111111111111111
     review
     # shellcheck disable=SC2317,SC2329 # Inject the racing write at the actual syscall boundary.
-    rename.ul() {
-        [[ "$2" != "$stage/project" ]] || touch "$public/.just-arrived"
-        command rename.ul "$@"
+    fixture_move_hook() {
+        [[ "$1" != "$stage/project" ]] || touch "$public/.just-arrived"
+        command "${@:3}"
     }
     run deploy
     [[ "$status" == 4 && -e "$public/.just-arrived" && ! -e "$public/index.php" && -f "$stage/project/index.php" ]]
     [[ ! -e "$state/$site.deploy.pending" ]]
-    unset -f rename.ul
+    unset -f fixture_move_hook
     rm -- "$public/.just-arrived"
     review "$next_id"
     sync() {
@@ -190,13 +224,13 @@ deployed() {
 @test "interrupted rename reconciles by directory identity while ambiguous state retains the reservation" {
     review
     # shellcheck disable=SC2317,SC2329 # Simulate interruption between the commit syscall and the ledger write.
-    rename.ul() {
-        command rename.ul "$@" || return 1
+    fixture_move_hook() {
+        command "${@:3}" || return 1
         kill -KILL "$BASHPID"
     }
     run deploy
     [[ "$status" == 137 && -f "$public/index.php" && "$(< "$state/$id/phase")" == applying ]]
-    unset -f rename.ul
+    unset -f fixture_move_hook
     mv -T -- "$public" "$public.held"
     install -d -m 0755 -o daemon "$public"
     local changed
@@ -226,9 +260,9 @@ deployed() {
     [[ "$status" != 0 && "$(preview | jq -er '.revision')" == "$revision" ]]
     compatible_php=true
     # shellcheck disable=SC2317,SC2329 # Fail the second rename during replacement.
-    rename.ul() {
-        [[ "$2" != */next ]] || return 1
-        command rename.ul "$@"
+    fixture_move_hook() {
+        [[ "$1" != */next ]] || return 1
+        command "${@:3}"
     }
     run prepare_release
     [[ "$status" != 0 && -f "$stage/project/_include.php" && "$(preview | jq -er '.revision')" == "$revision" ]]
@@ -237,10 +271,10 @@ deployed() {
 @test "a retry interrupted before publication must still match the request and live authority" {
     review
     # shellcheck disable=SC2317,SC2329 # Interrupt the adapter immediately before rename(2).
-    rename.ul() { kill -KILL "$BASHPID"; }
+    fixture_move_hook() { kill -KILL "$BASHPID"; }
     run deploy
     [[ "$status" == 137 && ! -e "$public/index.php" && "$(< "$state/$id/phase")" == applying ]]
-    unset -f rename.ul
+    unset -f fixture_move_hook
     run deploy "$(jq -c '.revision = ("f" * 64)' <<< "$request")"
     [[ "$status" == 4 ]]
     touch "$tree/withdrawn"
