@@ -40,12 +40,13 @@ app_child='
     [ "$output" = SOURCED ]
 }
 @test "generated application hooks belong to the serving vhost" {
-    # shellcheck source=lib/core/loader.sh
-    . "$REAL_BASE_DIR/lib/core/loader.sh"
-    lemper_load_module services/nginx/vhost
-    local DOMAIN=unrelated.test SERVERNAME=parent.test WEBROOT=/srv/parent PHP_VERSION=8.3 USERNAME=www-data FRAMEWORK
-    for FRAMEWORK in default drupal laravel phalcon; do
-        run "create_vhost_$FRAMEWORK"
+    local framework
+    for framework in default drupal laravel phalcon; do
+        run bash -c '
+            . "$1/lib/core/loader.sh" && lemper_load_module services/nginx/vhost || exit 1
+            DOMAIN=unrelated.test SERVERNAME=parent.test WEBROOT=/srv/parent PHP_VERSION=8.3 \
+                USERNAME=www-data FRAMEWORK="$2" "create_vhost_$2"
+        ' _ "$REAL_BASE_DIR" "$framework"
         [ "$status" -eq 0 ]
         [ "$(grep -F '/etc/nginx/site-apps/' <<< "$output")" = '    include /etc/nginx/site-apps/parent.test/*.conf;' ]
     done
