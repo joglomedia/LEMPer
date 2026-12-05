@@ -210,14 +210,14 @@ function lemper_panel_accounts_entry() (
     # shellcheck disable=SC2034 # The receipt module reads this path.
     local state="$1/var/lib/lemper-panel-accounts" ledger_file="$1/var/lib/lemper-panel-accounts/ledger.json"
     local enrollment="$inputs/enrollments.json" bindings="$inputs/current-bindings.json"
-    [[ $# == 3 && "$EUID" == 0 && "$verb" =~ ^(catalog|apply|plans)$ ]] || return 4
+    [[ $# == 3 && "$EUID" == 0 && "$verb" =~ ^(catalog|apply|plans|contact)$ ]] || return 4
     umask 077
     ulimit -c 0 || return 1
-    if [[ "$verb" == plans ]]; then
-        request=$(lemper_panel_plans_request) || return "$?"
-    else
-        request=$(lemper_panel_accounts_request "$verb") || return "$?"
-    fi
+    case "$verb" in
+        plans) request=$(lemper_panel_plans_request) || return "$?" ;;
+        contact) request=$(lemper_panel_contacts_request) || return "$?" ;;
+        *) request=$(lemper_panel_accounts_request "$verb") || return "$?" ;;
+    esac
     actor=$(jq -er '.actor' <<< "$request") || return 4
     installation="${LEMPER_PANEL_ACCOUNTS_INSTALLATION:-}"
     lemper_lock_path "$lock" && exec {fd}>>"$lock" || return 1
@@ -240,5 +240,6 @@ function lemper_panel_accounts_entry() (
         catalog) lemper_panel_accounts_catalog ;;
         apply) lemper_panel_accounts_apply ;;
         plans) lemper_panel_plans_execute ;;
+        contact) lemper_panel_contacts_execute ;;
     esac
 )

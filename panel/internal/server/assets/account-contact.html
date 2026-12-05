@@ -1,0 +1,47 @@
+{{define "account-contact"}}
+{{$nav := .Navigation}}{{with .Content}}{{$ := .}}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    {{template "head" "Account contact details"}}
+</head>
+<body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <div class="panel-layout{{if not $nav.Visible}} panel-layout-public{{end}}">
+        {{template "panel-navigation" $nav}}
+        <main id="main" class="accounts" tabindex="-1">
+            <nav aria-label="Breadcrumb"><a href="/accounts">Hosting accounts</a></nav>
+            <h1>Account contact details</h1>
+            <p>Account <strong><bdi>{{.Subject}}</bdi></strong></p>
+            {{if .Saved}}<p role="status">Contact details saved.</p>{{end}}
+            {{if .Error}}
+                <p class="error" role="alert">{{.Error}}</p>
+                <p><a href="/accounts/contact/{{.Subject}}">Reload contact details</a></p>
+            {{end}}
+            {{if .Reauth}}
+                <section class="card" aria-labelledby="contact-reauth">
+                    <h2 id="contact-reauth">Fresh authenticator code required</h2>
+                    <p>Sign out and sign in with a fresh authenticator code to manage contact details.</p>
+                    {{template "logout" .}}
+                </section>
+            {{end}}
+            {{with .Contact}}
+                <section class="card" aria-label="Edit contact details">
+                    <p>These details are visible to hosting account managers. Leave either field blank to clear it.</p>
+                    <form method="post" action="/accounts/contact/{{.Subject}}" autocomplete="off">
+                        {{template "csrf" $}}
+                        <input type="hidden" name="revision" value="{{.Revision}}">
+                        <label for="contact-name">Display name</label>
+                        <input id="contact-name" name="display_name" value="{{.DisplayName}}" maxlength="120" dir="auto">
+                        <label for="contact-email">Contact email</label>
+                        <input id="contact-email" type="email" name="email" value="{{.Email}}" maxlength="254">
+                        <button type="submit">Save contact details</button>
+                    </form>
+                </section>
+            {{end}}
+        </main>
+    </div>
+</body>
+</html>
+{{end}}
+{{end}}

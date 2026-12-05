@@ -28,7 +28,8 @@ including sites managed through the CLI, open **Stack overview**.
    ```
 
 Remove the operator's ID from that list to withdraw their account-management authority.
-The gateway checks it and the current enrollment on every catalog read, submission and retry.
+The gateway checks it and the current enrollment on every catalog read, contact read,
+submission and retry.
 The stack overview and certificate renewal have their own grants.
 
 ## Provision and invite a customer
@@ -56,6 +57,20 @@ If delivery fails, use the installed CLI and a new private handoff file. Use
 was interrupted before the account was created in the tenant store, use
 `lemperctl panel invite SUBJECT --output FILE`. Both require current enrollment.
 [Issue and recover access](ACCOUNT_ACCESS.md)
+
+## Edit account contact details
+
+From **Hosting accounts**, choose **Edit contact details** on an active managed account.
+Use a named account-manager session within ten minutes of MFA sign-in. Set the display
+name and contact email, then choose **Save contact details**. Leave either field blank to
+clear it. The display name accepts up to 120 UTF-8 bytes. Enter a single email address.
+Accounts created before this feature start with blank details.
+
+The administrator contact form reads its values from the root-owned account ledger.
+Use the contact email for provider reference and the existing private handoff for
+invitations and recovery. If another operator saves first, reload the form and review
+the current values. Contact edits have their own revision, so plan reviews can remain
+open while a manager edits contact details.
 
 ## Resume provisioning or change a plan
 

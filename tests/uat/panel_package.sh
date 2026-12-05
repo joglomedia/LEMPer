@@ -428,6 +428,7 @@ if [[ -b "$panel_write_quota_device" ]]; then
     check hosting-account-authority-origin-csrf-and-mfa panel_onboarding_authorization
     check hosting-account-onboard-interrupt-and-resume panel_onboarding_resume
     check hosting-tenant-redemption-and-plan-limits panel_onboarding_tenant_and_plan
+    check hosting-admin-contact-authority-and-stale-edit panel_onboarding_contacts
     check hosting-account-prepare-independent-mailbox panel_onboarding_mail_fixture
     check mail-two-hosting-owners-and-independent-bindings panel_mail_fixtures
     check mail-live-cross-domain-alias-reassignment panel_mail_alias_move

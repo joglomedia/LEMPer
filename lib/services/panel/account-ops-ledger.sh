@@ -25,7 +25,8 @@ function lemper_panel_accounts_read_ledger() {
     lemper_panel_accounts_private "$ledger_file" 16777216 || return 1
     ledger=$(jq -ces '
         select(length == 1) | .[0]
-        | select(.version == 1 and (.requests | type == "object") and (.accounts | type == "object"))
+        | select(.version == 1 and (.requests | type == "object") and (.accounts | type == "object")
+                 and ((has("contacts") | not) or (.contacts | type == "object")))
     ' "$ledger_file")
 }
 

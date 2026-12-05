@@ -32,7 +32,7 @@ explicitly authorized actors on a host that has the corresponding service.
 
 | Area | Browser pilot | Hosting customer | Provider administrator | Core starting point and gaps |
 |---|---|---|---|---|
-| Accounts and plans | Admin onboarding, plan assignment and panel-access revocation. Tenant quota display. | View features, usage, limits and service status. Later, invite a team member with resource-level access. | Define and assign plans, manage invitations and service suspension, review offboarding and retained data. | Hosting plan and quota commands and staged panel account ledger. Add per-feature entitlements, delegated users and explicit service-suspension semantics. [Hosting](../HOSTING.md) · [Account operations](HOSTING_ACCOUNTS.md) |
+| Accounts and plans | Admin onboarding, account search and contact editing, disk and inode plan management, reviewed plan assignment, and panel-access revocation. Tenant quota display. | View features, usage, limits and service status. Later, invite a team member with resource-level access. | Define per-resource plan limits, manage invitations and service suspension, review offboarding and retained data. | Hosting plan and quota commands and staged panel account ledger. Add per-feature entitlements, delegated users and explicit service-suspension semantics. [Hosting](../HOSTING.md) · [Account operations](HOSTING_ACCOUNTS.md) |
 | Sites and domains | Owned site overview and administrator onboarding. | Create a permitted site or subdomain under a verified domain and plan. Manage aliases, redirects and typed site settings. Preview pause and archive steps. | Create, adopt, transfer or retire sites. Review owner and dependency references, prove domain control and retain data by default. | Site create, inspect, adopt, update, enable, disable and remove exist. Add alias/domain claims and transfer reconciliation before delegation. [Site commands](../CLI.md#accounts-and-sites) · [Site ownership](../CLI.md#site-ownership-and-removal) |
 | Files and storage | Browse and download. Opt-in upload, edit, move and trash/restore. | Add quota-aware search, archive creation and extraction, and resumable transfers after measuring limits. | Enroll approved roots, inspect storage usage and investigate interrupted operations without needing a customer's password. | Retain per-UID workers and explicit roots. Add bounded archive and search operations that preserve filesystem confinement and quota behavior. [File architecture](ARCHITECTURE.md#file-operations) |
 | Web apps and PHP | Scoped Laravel runtime switch and provider-staged SnappyMail deployment. | Deploy supported catalog apps to eligible empty projects, choose permitted installed runtimes, and review app updates and rollback when supported. | Curate releases and supported runtimes, stage verified artifacts, and coordinate compatibility and retirement across sites. | Reuse site/app APIs and verified release staging. Prefer WordPress after SnappyMail once installation, database binding, upgrade and rollback are verified for that catalog entry. [Application catalog](../APPLICATIONS.md) · [Laravel runtimes](../PHP_RUNTIME_LARAVEL.md) |
@@ -115,10 +115,11 @@ resulting assets and keep the installed web service independent of a JavaScript 
 This sequence prioritizes existing contracts, dependencies and recovery coverage. Provider
 pilot feedback can reorder independent slices as demand becomes clear.
 
-Prioritize the provider administration workstream alongside cache packaging. Start with
-plan management and reviewed assignment of existing disk and inode quotas, then add
-account suspension, reinstatement and retained-data termination. Deliver enforced limits
-with each resource adapter. Sequence service controls, stack updates and firewall changes
+Prioritize the provider administration workstream alongside cache packaging. The panel
+supports plan management, reviewed assignment of existing disk and inode quotas, and
+account contact edits. Next add account suspension, reinstatement and retained-data
+termination. Deliver enforced limits with each resource adapter. Sequence service controls,
+stack updates and firewall changes
 through their own release gates. [Provider administration delivery order](PROVIDER_ADMIN_ROADMAP.md#operator-experience-and-implementation-order)
 
 | Phase | Scope | Acceptance gate |

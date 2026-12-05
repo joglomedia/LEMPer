@@ -361,6 +361,36 @@ panel_onboarding_tenant_and_plan() {
     [[ $(stat -c '%s' -- "$quota_probe") == 2097152 ]]
 }
 
+panel_onboarding_contacts() {
+    local path="/accounts/contact/$panel_onboarding_subject" email='contact@customer.example'
+    local selector="//form[@action='$path']" csrf revision newer_csrf newer_revision
+    panel_onboarding_request 404 "$tenant_host" onboarding-active "$path" || return 1
+    panel_onboarding_request 200 "$admin_host" admin-session "$path" || return 1
+    panel_onboarding_private_response || return 1
+    [[ $(panel_onboarding_html "boolean($selector//input[@name='email' and @value=''])") == true ]] || return 1
+    csrf=$(panel_onboarding_html "string($selector//input[@name='csrf']/@value)") || return 1
+    revision=$(panel_onboarding_html "string($selector//input[@name='revision']/@value)") || return 1
+    local save=(--data-urlencode "csrf=$csrf" --data-urlencode "revision=$revision"
+        --data-urlencode 'display_name=Hosting UAT contact' --data-urlencode "email=$email")
+    panel_onboarding_request 403 "$admin_host" admin-session "$path" \
+        --header "Origin: https://$tenant_host" "${save[@]}" || return 1
+    panel_onboarding_request 200 "$admin_host" admin-session "$path" \
+        --header "Origin: https://$admin_host" "${save[@]}" || return 1
+    panel_onboarding_private_response || return 1
+    [[ $(panel_onboarding_html "string($selector//input[@name='email']/@value)") == "$email" ]] || return 1
+    newer_csrf=$(panel_onboarding_html "string($selector//input[@name='csrf']/@value)") || return 1
+    newer_revision=$(panel_onboarding_html "string($selector//input[@name='revision']/@value)") || return 1
+    [[ "$revision" =~ ^[a-f0-9]{32}$ && "$newer_revision" =~ ^[a-f0-9]{32}$ && "$revision" != "$newer_revision" ]] ||
+        return 1
+    panel_onboarding_request 409 "$admin_host" admin-session "$path" \
+        --header "Origin: https://$admin_host" "${save[@]}" || return 1
+    panel_onboarding_request 200 "$admin_host" admin-session "$path" --header "Origin: https://$admin_host" \
+        --data-urlencode "csrf=$newer_csrf" --data-urlencode "revision=$newer_revision" \
+        --data 'display_name=' --data 'email=' || return 1
+    [[ $(panel_onboarding_html "boolean($selector//input[@name='email' and @value=''] and
+        $selector//input[@name='display_name' and @value=''])") == true ]]
+}
+
 panel_onboarding_imap() (
     local expected="$1" incoming outgoing greeting
     trap mail_close EXIT

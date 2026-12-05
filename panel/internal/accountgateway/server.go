@@ -98,6 +98,32 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	var execute func() (any, error)
 	switch r.URL.EscapedPath() {
+	case accountjobs.ContactPath:
+		contacts, ok := h.backend.(accountjobs.ContactsBackend)
+		if !ok {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		fields, ok := decodeStringFields(w, r, "actor", "action", "subject", "revision", "display_name", "email")
+		if !ok {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		input := accountjobs.ContactRequest{
+			Actor: *fields["actor"], Action: *fields["action"], Subject: *fields["subject"],
+			Revision: *fields["revision"], DisplayName: *fields["display_name"], Email: *fields["email"],
+		}
+		if !input.Valid() {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		execute = func() (any, error) {
+			result, err := contacts.Contact(ctx, input)
+			if err == nil && !result.ValidFor(input) {
+				err = accountjobs.ErrUnavailable
+			}
+			return result, err
+		}
 	case accountjobs.PlansPath:
 		plans, ok := h.backend.(accountjobs.PlansBackend)
 		if !ok {
@@ -188,20 +214,28 @@ func decodeRequest(w http.ResponseWriter, r *http.Request, output any) bool {
 }
 
 func decodeSubmission(w http.ResponseWriter, r *http.Request) (accountjobs.Submission, bool) {
-	// Empty strings are meaningful for some operations. Require every field
-	// to be explicitly present and a non-null JSON string.
-	var fields map[string]*string
-	if !decodeRequest(w, r, &fields) || len(fields) != 8 {
+	fields, ok := decodeStringFields(w, r, "actor", "request_id", "operation", "subject", "login", "domain", "plan", "revision")
+	if !ok {
 		return accountjobs.Submission{}, false
-	}
-	for _, field := range []string{"actor", "request_id", "operation", "subject", "login", "domain", "plan", "revision"} {
-		if fields[field] == nil {
-			return accountjobs.Submission{}, false
-		}
 	}
 	return accountjobs.Submission{
 		Actor: *fields["actor"], RequestID: *fields["request_id"], Operation: *fields["operation"],
 		Subject: *fields["subject"], Login: *fields["login"], Domain: *fields["domain"],
 		Plan: *fields["plan"], Revision: *fields["revision"],
 	}, true
+}
+
+func decodeStringFields(w http.ResponseWriter, r *http.Request, names ...string) (map[string]*string, bool) {
+	// Empty strings are meaningful for some operations. Require every field
+	// to be explicitly present and a non-null JSON string.
+	var fields map[string]*string
+	if !decodeRequest(w, r, &fields) || len(fields) != len(names) {
+		return nil, false
+	}
+	for _, field := range names {
+		if fields[field] == nil {
+			return nil, false
+		}
+	}
+	return fields, true
 }

@@ -7,9 +7,9 @@ MFA-protected admin origin. The pilot already provides account and site onboardi
 plan assignment, panel access revocation, stack health and reviewed Nginx reload.
 [Current account controls](HOSTING_ACCOUNTS.md) · [Current service controls](SERVICE_CONTROLS.md)
 
-The first slice provides a searchable account directory, disk and inode plan management,
-and reviewed plan assignment for managed accounts. Account contact editing and the
-remaining lifecycle and service controls follow. [Use the current plan controls](HOSTING_ACCOUNTS.md#manage-hosting-plans)
+The first milestone provides a searchable account directory, contact editing for active
+managed accounts, disk and inode plan management, and reviewed plan assignment.
+[Edit account contacts](HOSTING_ACCOUNTS.md#edit-account-contact-details) · [Manage hosting plans](HOSTING_ACCOUNTS.md#manage-hosting-plans)
 
 ## Hosting accounts
 
@@ -145,9 +145,8 @@ current account ledger and service adapters where they fit.
 | 5 | Add stack release and component update reviews, maintenance receipts and recovery. | Test successful update, failed health check, interrupted execution and recovery with the panel offline on the supported disposable host matrix. |
 | 6 | Add firewall status and typed policy reviews. Enable browser apply after proving out-of-band confirmation and automatic recovery. | A bad rule rolls back by timer with the panel stopped. IPv4, IPv6, a fresh SSH session and unrelated firewall tables remain covered by the acceptance fixture. |
 
-Continue the first milestone with account contact editing. Cache-worker packaging can
-proceed independently and remains a
-provider rollout gate. Reuse the site pause operation for both the customer workflow and
-provider suspension when their underlying effects match. Continue the separate
+Start the second milestone with managed-site pause and resume, then use that operation
+in provider account suspension and reinstatement. Cache-worker packaging can proceed
+independently and remains a provider rollout gate. Continue the separate
 customer roadmap for application deployment and databases, mail, DNS and certificates as
 their limits and ownership adapters become available. [Capability delivery order](CAPABILITY_ROADMAP.md#delivery-order)

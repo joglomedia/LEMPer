@@ -23,20 +23,21 @@ type accountRow struct {
 }
 
 type accountsPage struct {
-	Actor          string
-	CSRF           string
-	PlansEnabled   bool
-	Search         string
-	Catalog        *accountjobs.Catalog
-	Rows           []accountRow
-	OnboardRequest string
-	Reauth         bool
-	Message        string
-	Result         *accountjobs.Result
-	Onboarded      bool
-	Stage          string
-	Retry          *accountjobs.Submission
-	RetryLabel     string
+	Actor           string
+	CSRF            string
+	PlansEnabled    bool
+	ContactsEnabled bool
+	Search          string
+	Catalog         *accountjobs.Catalog
+	Rows            []accountRow
+	OnboardRequest  string
+	Reauth          bool
+	Message         string
+	Result          *accountjobs.Result
+	Onboarded       bool
+	Stage           string
+	Retry           *accountjobs.Submission
+	RetryLabel      string
 }
 
 func (h *accessHandler) serveAccounts(w http.ResponseWriter, r *http.Request, post bool) {
@@ -123,6 +124,7 @@ func (h *accessHandler) listAccounts(w http.ResponseWriter, r *http.Request, vie
 	}
 	view.Catalog, view.Reauth = &catalog, !fresh
 	_, view.PlansEnabled = h.accounts.(accountjobs.PlansBackend)
+	_, view.ContactsEnabled = h.accounts.(accountjobs.ContactsBackend)
 	if fresh && len(catalog.Plans) != 0 {
 		view.OnboardRequest = newAccountRequestID()
 	}

@@ -11,7 +11,7 @@ setup() {
     . "$base/lib/services/panel/publication.sh"
     . "$base/lib/services/panel/app-authority.sh"
     . "$base/lib/services/panel/stack-dashboard.sh"
-    for module in account-ops-authority account-ops-ledger account-ops-stages account-ops-plans account-ops; do
+    for module in account-ops-authority account-ops-ledger account-ops-stages account-ops-plans account-ops-contact account-ops; do
         . "$base/lib/services/panel/$module.sh"
     done
     lemper_load_module services/panel/inventory
@@ -68,6 +68,9 @@ stub_account_operations() {
             return 1
         fi
         if [[ "$1" == mv && "${*: -1}" == "$bindings" && -e "$tree/fail-bindings" ]]; then
+            return 1
+        fi
+        if [[ "$1" == mv && "${*: -1}" == "$ledger_file" && -e "$tree/fail-ledger" ]]; then
             return 1
         fi
         "$@"
@@ -148,6 +151,68 @@ stub_account_operations() {
 
 catalog() {
     lemper_panel_accounts_entry "$tree" "$lock" catalog <<< "{\"actor\":\"${1:-$first_actor}\"}"
+}
+
+contact() {
+    local body
+    body=$(jq -cn --arg actor "${5:-$first_actor}" --arg action "$1" --arg revision "${2:-}" \
+        --arg name "${3:-}" --arg email "${4:-}" --arg subject "${6:-customer}" \
+        '{$actor,$action,$subject,$revision,display_name:$name,$email}')
+    lemper_panel_accounts_entry "$tree" "$lock" contact <<< "$body"
+}
+
+@test "contact edits preserve the account revision and reject stale saves" {
+    local revision before after
+    onboard >/dev/null
+    jq -e 'has("contacts") | not' "$ledger_file"
+    before=$(jq -c '{accounts,requests}' "$ledger_file")
+    run contact read
+    [ "$status" -eq 0 ]
+    jq -e --arg birth "$onboard_id" '. == {subject:"customer",revision:$birth,display_name:"",email:""}' <<< "$output"
+    run contact save "$onboard_id" 'Élodie & Partners' 'Owner+hosting@Customer.test' operator-02
+    [ "$status" -eq 0 ]
+    revision=$(jq -er .revision <<< "$output")
+    [ "$revision" != "$onboard_id" ]
+    jq -e --arg birth "$onboard_id" '.contacts[$birth].updated_by == "operator-02"' "$ledger_file"
+    run contact save "$revision" 'Élodie & Partners' 'Owner+hosting@Customer.test'
+    [ "$status" -eq 0 ]
+    [ "$(jq -er .revision <<< "$output")" = "$revision" ]
+    run contact save "$onboard_id" '' ''
+    [ "$status" -eq 4 ]
+    [ "$(contact read | jq -er .email)" = 'Owner+hosting@Customer.test' ]
+    touch "$tree/fail-ledger"
+    run contact save "$revision" '' ''
+    [ "$status" -eq 1 ]
+    [ "$(contact read | jq -er .revision)" = "$revision" ]
+    rm -- "$tree/fail-ledger"
+    run contact save "$revision" '' ''
+    [ "$status" -eq 0 ]
+    jq -e --arg revision "$revision" '.revision != $revision and .display_name == "" and .email == ""' <<< "$output"
+    after=$(jq -c '{accounts,requests}' "$ledger_file")
+    [ "$before" = "$after" ]
+    [ "$(stat -c '%u:%g:%a' -- "$ledger_file")" = 0:0:600 ]
+}
+
+@test "contact access requires the current manager and verified managed account" {
+    onboard >/dev/null
+    run contact read '' '' '' independent
+    [ "$status" -eq 3 ]
+    run contact read '' '' '' "$first_actor" independent
+    [ "$status" -eq 4 ]
+    run contact save "$onboard_id" $'name\xE2\x80\xAE' 'owner@example.test'
+    [ "$status" -eq 4 ]
+    run contact save "$onboard_id" 'Customer' 'owner..test@example.test'
+    [ "$status" -eq 4 ]
+    run contact save "$onboard_id" "$(printf '%121s' x | tr ' ' a)" ''
+    [ "$status" -eq 4 ]
+    run contact save "$onboard_id" 'Customer' 'owner@example.test'
+    [ "$status" -eq 0 ]
+    run catalog
+    [ "$status" -eq 0 ]
+    [[ "$output" != *owner@example.test* && "$output" != *Customer* ]]
+    rm -- "$tree/user-receipt"
+    run contact read
+    [ "$status" -eq 4 ]
 }
 
 submission() {
