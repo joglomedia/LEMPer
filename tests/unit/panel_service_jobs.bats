@@ -1,0 +1,402 @@
+#!/usr/bin/env bats
+# Bats isolates tests and invokes these fixture replacements from sourced modules.
+# shellcheck disable=SC2030,SC2031,SC2317,SC2329
+
+setup() {
+    [[ "$EUID" == 0 && "$(uname -s)" == Linux && "${BASH_VERSINFO[0]}" -ge 5 ]] || skip 'requires disposable Linux and root'
+    base="$BATS_TEST_DIRNAME/../.."
+    # shellcheck source=lib/core/security.sh
+    . "$base/lib/core/security.sh"
+    # shellcheck source=lib/core/validation.sh
+    . "$base/lib/core/validation.sh"
+    # shellcheck source=lib/core/config.sh
+    . "$base/lib/core/config.sh"
+    # shellcheck source=lib/core/execution.sh
+    . "$base/lib/core/execution.sh"
+    local module
+    for module in lifecycle publication inventory site-status service-authority service-config service-nginx service-jobs; do
+        lemper_load_module "services/panel/$module"
+    done
+    tree="$BATS_TEST_TMPDIR/host"
+    store="$tree/run/lemper-panel-inventory/current"
+    inputs="$tree/etc/lemper/panel"
+    lock="$tree/run/lemper/operation.lock"
+    state="$tree/var/lib/lemper-panel-services"
+    marker="$tree/etc/lemper/installed/nginx"
+    nginx_dir="$tree/etc/nginx"
+    snapshot="$store/admin/oncall.json"
+    private="$store/account-operators/oncall.json"
+    export LEMPER_PANEL_INSTALLATION
+    LEMPER_PANEL_INSTALLATION=$(printf '%064d' 1)
+    request_id=$(printf '%064d' 2)
+    install -d -m 0700 "$state" "$inputs" "$store/account-operators" "$store/admin" "${lock%/*}" \
+        "${marker%/*}" "$nginx_dir"/{sites-enabled,sites-available} "$tree/etc/lemper/sites"
+    printf '%s\n' "$LEMPER_PANEL_INSTALLATION" > "$tree/var/lib/lemper-panel-installation"
+    chmod 0644 "$tree/var/lib/lemper-panel-installation"
+    touch "$marker"
+    printf 'pid /run/nginx.pid;\n' > "$nginx_dir/nginx.conf"
+    printf 'synthetic private config\n' > "$nginx_dir/included"
+    fixture_site bravo.example
+    fixture_site alpha.example
+    fixture_site disabled.example
+    rm -- "$nginx_dir/sites-enabled/disabled.example.conf"
+    ln -s ../sites-available/default "$nginx_dir/sites-enabled/default"
+    admin_uid=$(id -u daemon)
+    jq -n --argjson uid "$admin_uid" '
+        {version:1,subjects:[{id:"oncall",role:"operator",login:"daemon",$uid}],
+         resources:[{id:"actual-stack-72",owner:"oncall",key:"localhost",kind:"stack",generation:7,
+                     actions:["health.read","service.nginx.reload"]}]}' > "$inputs/enrollments.json"
+    jq '{version, identities:[.subjects[]|{subject:.id,login,uid}], resources:[.resources[]|{id,owner,key,kind}]}' \
+        "$inputs/enrollments.json" > "$inputs/current-bindings.json"
+    jq '.identities[0]' "$inputs/current-bindings.json" > "$private"
+    chmod 0600 "$private" "$inputs"/*.json
+    lemper_panel_inventory "$inputs/enrollments.json" <(jq '.+{aliases:[]}' "$inputs/current-bindings.json") oncall > "$snapshot"
+    chgrp 22001 "$snapshot"
+    chmod 0640 "$snapshot"
+    printf '100:1\n' > "$tree/workers"
+    touch "$tree/signals"
+    # Only external observations and the installed package receipt are replaced.
+    lemper_panel_publication_installed() { [[ "$1" == "$tree" && ! -e "$tree/uninstalled" ]]; }
+    lemper_panel_publication_gid() { [[ "$1" == admin ]] && echo 22001; }
+}
+
+fixture_site() {
+    local domain="$1" file="$tree/etc/lemper/sites/$1.conf"
+    printf 'OWNER_MARKER=lemper-site-v1\nDOMAIN=%s\nOWNER=daemon\nWEBROOT=/site\n' "$domain" > "$file"
+    chmod 0600 "$file"
+    touch "$nginx_dir/sites-available/$domain.conf"
+    ln -s "../sites-available/$domain.conf" "$nginx_dir/sites-enabled/$domain.conf"
+}
+
+fixture_host() {
+    lemper_panel_service_instance() {
+        lemper_panel_root_file "$1/etc/lemper/installed/nginx" && [[ ! -s "$1/etc/lemper/installed/nginx" ]] || return 3
+        printf '%s\n' "${fixture_instance:-active 96 unit-digest}"
+    }
+    lemper_panel_service_dump() {
+        [[ ! -e "$tree/invalid" ]] || { echo 'private diagnostic' >&2; return 1; }
+        cat -- "$nginx_dir/nginx.conf" "$nginx_dir/included"
+    }
+    lemper_panel_service_workers() { cat -- "$tree/workers"; }
+    lemper_panel_service_signal() {
+        echo reload >> "$tree/signals"
+        [[ ! -e "$tree/fail" ]] || return 1
+        [[ ! -e "$tree/retain" ]] || return 0
+        echo '200:2' > "$tree/workers"
+    }
+}
+
+job() { lemper_panel_service_job "$tree" "$lock" "$1" <<< "$2"; }
+review() { job review '{"subject":"oncall"}'; }
+submit() { job reload "$submission"; }
+
+form() {
+    revision=$(set -o pipefail; review | jq -er '.revision|select(length == 64)') && [[ "$revision" =~ ^[0-9a-f]{64}$ ]] || return 1
+    submission=$(jq -nc --arg revision "$revision" --arg request_id "$request_id" \
+        '{subject:"oncall",generation:7,$revision,$request_id}')
+}
+
+replace_json() {
+    local file="$1" filter="$2"
+    jq "$filter" "$file" > "$file.next" && cat "$file.next" > "$file" && rm -- "$file.next"
+}
+
+@test "review covers a sorted set of enabled registered sites and never returns native output" {
+    fixture_host
+    run review
+    [[ "$status" == 0 && "$output" != *'private'* ]]
+    jq -e '.validation == "valid" and .health == "active" and .generation == 7 and
+        (.revision|test("^[a-f0-9]{64}$")) and .sites == ["alpha.example","bravo.example"]' <<< "$output"
+    rm "$nginx_dir/sites-enabled/"*.conf
+    run review
+    [[ "$status" == 0 ]]
+    jq -e '.sites == []' <<< "$output"
+    local inactive
+    lemper_panel_service_dump() { touch "$tree/tested"; return 1; }
+    for inactive in stopped failed unknown; do
+        fixture_instance="$inactive"
+        run review
+        [[ "$status" == 0 && ! -e "$tree/tested" ]]
+        jq -e --arg health "$inactive" '.health == $health and .validation == "unchecked" and .revision == ""' <<< "$output"
+    done
+}
+
+@test "named current identity, independent resource binding, installation, and publication all gate access" {
+    fixture_host
+    local file filter
+    while IFS='|' read -r file filter; do
+        cp "$file" "$file.original"
+        replace_json "$file" "$filter"
+        run review
+        [[ "$status" == 3 && -z "$output" ]]
+        cat "$file.original" > "$file"
+    done <<CASES
+$private|.uid += 1
+$snapshot|.grants[0].actions = ["health.read"]
+$snapshot|.grants[0].id = "different-stack"
+$snapshot|.grants[0].generation += 1
+$snapshot|.role = "hosting"
+$inputs/current-bindings.json|.resources = []
+$inputs/current-bindings.json|.identities[0].subject = "replacement"
+$inputs/enrollments.json|.resources[0].actions = ["health.read"]
+$inputs/enrollments.json|.resources[0].key = "remote"
+$inputs/enrollments.json|.subjects[0].role = "hosting"
+CASES
+    touch "$tree/uninstalled"
+    run review
+    [[ "$status" == 3 ]]
+    rm "$tree/uninstalled"
+    LEMPER_PANEL_INSTALLATION=$(printf '%064d' 9)
+    run review
+    [[ "$status" == 3 ]]
+    LEMPER_PANEL_INSTALLATION=$(printf '%064d' 1)
+    lemper_panel_publication_account() { return 1; }
+    run review
+    [[ "$status" == 3 && ! -s "$tree/signals" ]]
+}
+
+@test "native validation failure and a change to included bytes, enabled sites or workers refuse a stale review" {
+    fixture_host
+    form
+    touch "$tree/invalid"
+    run review
+    [[ "$status" == 0 && "$output" != *private* ]]
+    jq -e '.validation == "invalid" and .revision == "" and .health == "active"' <<< "$output"
+    run submit
+    [[ "$status" == 4 && -z "$output" ]]
+    rm "$tree/invalid"
+    printf 'second private configuration\n' > "$nginx_dir/included"
+    run submit
+    [[ "$status" == 4 ]]
+    form
+    ln -s ../sites-available/disabled.example.conf "$nginx_dir/sites-enabled/disabled.example.conf"
+    run submit
+    [[ "$status" == 4 ]]
+    form
+    echo '101:2' > "$tree/workers"
+    run submit
+    [[ "$status" == 4 && ! -s "$tree/signals" ]]
+}
+
+@test "a confirmed reload and its duplicate share one private receipt, and revocation still wins on replay" {
+    fixture_host
+    form
+    run submit
+    [[ "$status" == 0 ]]
+    jq -e '.state == "reloaded" and .health == "active"' <<< "$output"
+    run submit
+    [[ "$status" == 0 && "$(wc -l < "$tree/signals")" == 1 ]]
+    local receipt="$state/$LEMPER_PANEL_INSTALLATION/$request_id.json"
+    [[ "$(stat -c '%a:%u' "$receipt")" == 600:0 ]]
+    jq -e '.stack == "actual-stack-72" and .subject == "oncall" and .login == "daemon" and .outcome == "reloaded" and
+        keys == ["generation","login","outcome","request_id","revision","stack","subject","uid"]' "$receipt"
+    submission=$(jq -c --arg other "$(printf '%064d' 6)" '.revision = $other' <<< "$submission")
+    run submit
+    [[ "$status" == 4 ]]
+    rm -- "$marker"
+    run submit
+    [[ "$status" == 3 ]]
+    touch "$marker"
+    replace_json "$inputs/current-bindings.json" '.resources[0].owner = "new-operator"'
+    run submit
+    [[ "$status" == 3 && -z "$output" && "$(wc -l < "$tree/signals")" == 1 ]]
+}
+
+@test "a successful systemctl exit retaining original workers is unconfirmed and fences subsequent requests" {
+    fixture_host
+    touch "$tree/retain"
+    form
+    run submit
+    [[ "$status" == 0 ]]
+    jq -e '.state == "unconfirmed" and .health == "active"' <<< "$output"
+    run submit
+    [[ "$status" == 0 && "$(wc -l < "$tree/signals")" == 1 && -s "$state/$LEMPER_PANEL_INSTALLATION/pending" ]]
+    submission=$(jq -c --arg new "$(printf '%064d' 3)" '.request_id=$new' <<< "$submission")
+    run submit
+    [[ "$status" == 4 && -z "$output" && "$(wc -l < "$tree/signals")" == 1 ]]
+}
+
+@test "a failed or interrupted signal has a durable uncertain result and never runs twice" {
+    fixture_host
+    form
+    # Kill the locked transaction after its durable pre-signal receipt and fence.
+    lemper_panel_service_signal() { echo interrupted >> "$tree/signals"; kill -KILL "$BASHPID"; }
+    run submit
+    [[ "$status" != 0 ]]
+    run submit
+    [[ "$status" == 0 && "$(wc -l < "$tree/signals")" == 1 ]]
+    jq -e '.state == "unconfirmed"' <<< "$output"
+    # Operator reconciliation clears only the hold and preserves the old request.
+    LEMPER_OPERATION_LOCK="$lock" lemper_with_lock lemper_panel_service_acknowledge "$tree" "$request_id"
+    fixture_host
+    request_id=$(printf '%064d' 3)
+    touch "$tree/fail"
+    form
+    run submit
+    [[ "$status" == 0 && "$(wc -l < "$tree/signals")" == 2 ]]
+    jq -e '.state == "unconfirmed"' <<< "$output"
+}
+
+@test "offline acknowledgement checks the installation, exact fence and protected receipt, and never reloads" {
+    fixture_host
+    form
+    touch "$tree/fail"
+    run submit
+    [[ "$status" == 0 ]]
+    local dir="$state/$LEMPER_PANEL_INSTALLATION" receipt="$state/$LEMPER_PANEL_INSTALLATION/$request_id.json" digest
+    digest=$(sha256sum -- "$receipt")
+    lemper_load_module runtime/panel/commands
+    info() { printf '%s\n' "$*"; }
+    run lemper_panel_command acknowledge-nginx ../pending
+    [[ "$status" == 2 ]]
+    DRYRUN=true run lemper_panel_command acknowledge-nginx "$request_id"
+    [[ "$status" == 0 && -f "$dir/pending" ]]
+    run lemper_panel_service_acknowledge "$tree" "$(printf '%064d' 42)"
+    [[ "$status" != 0 && -f "$dir/pending" ]]
+    touch "$tree/uninstalled"
+    run lemper_panel_service_acknowledge "$tree" "$request_id"
+    [[ "$status" != 0 && -f "$dir/pending" ]]
+    rm "$tree/uninstalled"
+    chmod 0644 "$receipt"
+    run lemper_panel_service_acknowledge "$tree" "$request_id"
+    [[ "$status" != 0 && -f "$dir/pending" ]]
+    chmod 0600 "$receipt"
+    cp "$receipt" "$receipt.saved"
+    replace_json "$receipt" '.request_id = "another"'
+    run lemper_panel_service_acknowledge "$tree" "$request_id"
+    [[ "$status" != 0 && -f "$dir/pending" ]]
+    mv -f "$receipt.saved" "$receipt"
+    LEMPER_OPERATION_LOCK="$lock" lemper_with_lock lemper_panel_service_acknowledge "$tree" "$request_id"
+    [[ ! -e "$dir/pending" && "$(sha256sum -- "$receipt")" == "$digest" && "$(wc -l < "$tree/signals")" == 1 ]]
+    run submit
+    [[ "$status" == 0 && "$(wc -l < "$tree/signals")" == 1 ]]
+    jq -e '.state == "unconfirmed"' <<< "$output"
+}
+
+@test "fixed service adapter rejects malformed, duplicate and oversized submissions and respects the CLI lock" {
+    fixture_host
+    form
+    local payload fd
+    for payload in '{"subject":"oncall","subject":"other"}' '{"subject":"oncall","path":"/tmp"}' \
+        '{"subject":"../oncall"}' "$(printf '%2048s%s' '' '{"subject":"oncall"}')"; do
+        run job review "$payload"
+        [[ "$status" == 3 && -z "$output" ]]
+    done
+    for payload in "${submission/7,/7.0,}" "${submission/7,/7e0,}"; do
+        run job reload "$payload"
+        [[ "$status" == 3 ]]
+    done
+    exec {fd}>>"$lock"
+    flock -n "$fd"
+    run submit
+    [[ "$status" == 5 && ! -s "$tree/signals" ]]
+}
+
+@test "unit evidence alone cannot qualify an unmanaged service, another unit, drop-in or nonstandard reload command" {
+    install -d "$tree/usr/lib/systemd/system" "$tree/usr/sbin"
+    local unit="$tree/usr/lib/systemd/system/nginx.service"
+    cp "$base/etc/systemd/nginx.service" "$unit"
+    cp /bin/true "$tree/usr/sbin/nginx"
+    lemper_panel_service_show() {
+        printf '%s\n' Id=nginx.service LoadState=loaded ActiveState=inactive SubState=dead NeedDaemonReload=no \
+            "DropInPaths=${drop:-}" PIDFile=/run/nginx.pid FragmentPath=/usr/lib/systemd/system/nginx.service
+    }
+    run lemper_panel_service_instance "$tree"
+    [[ "$status:$output" == 0:stopped ]]
+    rm "$marker"
+    run lemper_panel_service_instance "$tree"
+    [[ "$status" == 3 ]]
+    touch "$marker"
+    drop=/etc/other.conf
+    run lemper_panel_service_instance "$tree"
+    [[ "$status" == 3 ]]
+    unset drop
+    sed -i 's/ -s reload/ -c other.conf -s reload/' "$unit"
+    run lemper_panel_service_instance "$tree"
+    [[ "$status" == 3 ]]
+}
+
+@test "oversized native dumps and ambiguous pid targets fail closed" {
+    fixture_host
+    lemper_panel_service_dump() { head -c 8388609 /dev/zero; }
+    run review
+    [[ "$status" == 1 && -z "$output" ]]
+    fixture_host
+    printf 'pid /run/another.pid;\n' > "$nginx_dir/nginx.conf"
+    run review
+    [[ "$status" == 3 && -z "$output" ]]
+}
+
+@test "nested configuration bytes and glob membership participate in a review; private or writable includes are refused" {
+    fixture_host
+    install -d "$nginx_dir/conf.d"
+    local top="$nginx_dir/conf.d/review.conf" child="$nginx_dir/conf.d/first.inc"
+    printf 'pid /run/nginx.pid;\ninclude conf.d/*.conf;\n' > "$nginx_dir/nginx.conf"
+    printf 'include\n "/etc/nginx/conf.d/*.inc";\n' > "$top"
+    echo '# reviewed' > "$child"
+    form
+    echo '# changed nested input' > "$child"
+    run submit
+    [[ "$status" == 4 ]]
+    form
+    touch "$nginx_dir/conf.d/second.inc"
+    run submit
+    [[ "$status" == 4 && ! -s "$tree/signals" ]]
+    chmod 0666 "$child"
+    run review
+    [[ "$status" == 3 && -z "$output" ]]
+    chmod 0644 "$child"
+    printf 'include "/tmp/lemper-nonexistent-*";\n' > "$top"
+    run review
+    [[ "$status" == 3 && -z "$output" ]]
+    rm "$top"
+    ln -s /tmp/alternate-config "$top"
+    run review
+    [[ "$status" == 3 && -z "$output" ]]
+}
+
+@test "native nginx keeps serving the original content with the same workers on invalid and stale reviews" {
+    command -v nginx >/dev/null && command -v curl >/dev/null || skip 'needs nginx and curl'
+    native=$(mktemp -d /tmp/lemper-native.XXXXXXXX)
+    chmod 0755 "$native"
+    local conf="$native/nginx.conf" route="$native/route.conf" socket="$native/http.sock" pidfile="$native/nginx.pid"
+    printf 'pid %s;\nworker_processes 1;\nerror_log %s/error.log;\nevents {}\nhttp { access_log off; server { listen unix:%s; include %s; } }\n' \
+        "$pidfile" "$native" "$socket" "$route" > "$conf"
+    echo 'location / { return 200 original; }' > "$route"
+    /usr/sbin/nginx -p "$native" -c "$conf" 3>&-
+    local master_pid
+    read -r master_pid < "$pidfile"
+    lemper_panel_service_instance() { printf 'active %s fixture-unit\n' "$master_pid"; }
+    lemper_panel_service_dump() { timeout 3s /usr/sbin/nginx -p "$native" -T -q -c "$conf"; }
+    lemper_panel_service_signal() { echo reload >> "$tree/signals"; kill -HUP "$master_pid"; }
+    local prior
+    prior=$(lemper_panel_service_workers "$master_pid")
+    form
+    echo 'fixture_invalid_syntax;' > "$route"
+    run submit
+    [[ "$status" == 4 && "$(lemper_panel_service_workers "$master_pid")" == "$prior" ]]
+    [[ "$(curl -fsS --max-time 2 --unix-socket "$socket" http://localhost/)" == original ]]
+    echo 'location / { return 200 replaced; }' > "$route"
+    run submit
+    [[ "$status" == 4 && "$(lemper_panel_service_workers "$master_pid")" == "$prior" ]]
+    [[ "$(curl -fsS --max-time 2 --unix-socket "$socket" http://localhost/)" == original ]]
+    form
+    run submit
+    [[ "$status" == 0 && "$(jq -er .state <<< "$output")" == reloaded ]]
+    [[ "$(curl -fsS --max-time 2 --unix-socket "$socket" http://localhost/)" == replaced ]]
+    run submit
+    [[ "$status" == 0 && "$(wc -l < "$tree/signals")" == 1 ]]
+}
+
+teardown() {
+    local pid title
+    if [[ -n "${native:-}" && -d "$native" ]]; then
+        # A failing test may have left an invalid on-disk candidate.
+        if [[ -f "$native/nginx.pid" ]] && IFS= read -r pid < "$native/nginx.pid" &&
+            [[ "$pid" =~ ^[1-9][0-9]*$ ]] && IFS= read -r -d '' title < "/proc/$pid/cmdline" &&
+            [[ "$title" == "nginx: master process /usr/sbin/nginx -p $native -c $native/nginx.conf" ]]; then
+            kill -QUIT "$pid"
+        fi
+        rm -rf -- "$native"
+    fi
+}

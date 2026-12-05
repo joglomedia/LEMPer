@@ -186,15 +186,20 @@ function lemper_remove_build_workspace() {
 # Legacy releases assigned these files to the web worker. Their contents cannot
 # be used for a privileged refresh, even after changing ownership retrospectively.
 function lemper_web_tools_tree_safe() {
-    local directory="${1:-/usr/share/nginx/html}" unsafe
+    local directory="${1:-/usr/share/nginx/html}" unsafe legacy="${1:-/usr/share/nginx/html}/lcp/filemanager"
+    # Tenant-owned storage can be inside the legacy application. Neither caller
+    # operates on those directories. Keep the application root, PHP config,
+    # and every other web tool subject to the original ownership/link checks.
+    local -a data=(-type d ! -uid 0 -path "$legacy/storage/*" -prune)
     lemper_directory_trusted "$directory" || { error "Migrate the legacy web-owned Nginx document tree before refreshing tools."; return 1; }
     [[ -d "$directory" ]] || return 0
-    unsafe=$(find "$directory" \( ! -uid 0 -o \( ! -type l -perm /022 \) -o ! \( -type d -o -type f -o -type l \) -o \( -type f -links +1 \) \) -printf x -quit) || return 1
+    unsafe=$(find "$directory" \( "${data[@]}" \) -o \( ! -uid 0 -o \( ! -type l -perm /022 \) -o ! \( -type d -o -type f -o -type l \) -o \( -type f -links +1 \) \) -printf x -quit) || return 1
     [[ -z "$unsafe" ]] || { error "Web tools require a clean, root-owned document tree. See the security migration guide."; return 1; }
     # Composer can install relative links to other files in this protected tree.
-    find "$directory" -type l -exec bash -c '
+    find "$directory" \( "${data[@]}" \) -o -type l -exec bash -c '
         root=$1
-        shift
+        legacy=$2
+        shift 2
         for link do
             target=$(readlink -- "$link") && [[ "$target" != /* ]] || exit 1
             base=${link%/*}
@@ -205,7 +210,8 @@ function lemper_web_tools_tree_safe() {
             done
             [[ "/$target/" != */../* ]] || exit 1
             resolved=$(realpath -e -- "$link") && [[ "$resolved" == "$root/"* &&
-                "$resolved" == "$(realpath -ms -- "$base/$target")" ]] || exit 1
+                "$resolved" == "$(realpath -ms -- "$base/$target")" &&
+                "$resolved" != "$legacy" && "$resolved" != "$legacy/"* ]] || exit 1
         done
-    ' _ "$directory" {} +
+    ' _ "$directory" "$legacy" {} +
 }

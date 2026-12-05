@@ -135,7 +135,7 @@ PHP removal inspects mounted-app fragments as well as ordinary vhosts.
 | Protected profile replacement | `lib/core/config-update.sh` |
 | App request validation and ownership | `lib/runtime/site/apps.sh` |
 | Nginx rendering, hook installation, rollback | `lib/services/nginx/apps.sh` |
-| Laravel routing templates | `etc/nginx/vhost/site_laravel.conf`, `app_laravel.conf` |
+| Laravel routing templates | `etc/nginx/vhost/apps/laravel.stub`, `etc/nginx/vhost/mounts/laravel.stub` |
 
 These modules define functions without source-time dispatch. Existing stack/site
 entry adapters and the shared module loader provide their public interfaces.

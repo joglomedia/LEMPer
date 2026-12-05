@@ -138,6 +138,14 @@ else
     . /etc/lemper/core/loader.sh
 fi
 
+# Panel account management uses installed receipts and service identities.
+if [[ "${1:-}" == panel ]]; then
+    set +x
+    RED=31 GREEN=32 YELLOW=33
+    CLI_PLUGINS_DIR=/etc/lemper/cli-plugins
+    core_init_lemper_cli "$@"
+    exit $?
+fi
 
 # Read the decryption secret from protected input before loading the profile.
 LEMPER_CONFIG_PASSWORD=""

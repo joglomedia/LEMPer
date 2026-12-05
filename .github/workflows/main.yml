@@ -16,6 +16,111 @@ on:
       - 'master'
   workflow_dispatch:
 jobs:
+  panel-inventory:
+    name: Panel inventory and account access
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: panel/go.mod
+          cache: false
+      - name: Verify panel dependencies, inventory and account access
+        working-directory: panel
+        run: |
+          go mod download
+          go mod verify
+          go test -mod=readonly -race ./...
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.2
+      - name: Test file upload progress
+        working-directory: panel
+        run: bun test internal/server/upload_progress.test.js
+  panel-package-build:
+    name: Build signed panel acceptance artifacts
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          # The installed rollback rehearsal also builds the pinned prior panel.
+          fetch-depth: 0
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: panel/go.mod
+          cache: false
+      - name: Build and sign Linux amd64 and arm64 artifacts with a fixture key
+        run: bash tests/uat/panel_package_build.sh "$RUNNER_TEMP/panel-artifacts"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: panel-package-fixtures
+          path: ${{ runner.temp }}/panel-artifacts/
+          if-no-files-found: error
+  panel-package-uat:
+    name: Installed panel package (${{ matrix.name }})
+    needs: panel-package-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: debian:12
+            name: debian-12
+          - image: ubuntu:24.04
+            name: ubuntu-24.04
+          - image: debian:12
+            name: rollback-debian-12
+            rollback: 1
+          - image: ubuntu:24.04
+            name: rollback-ubuntu-24.04
+            rollback: 1
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: panel-package-fixtures
+          path: ${{ runner.temp }}/panel-artifacts/
+      - name: Test signed panel lifecycle in a disposable systemd environment
+        env:
+          BASE_IMAGE: ${{ matrix.image }}
+          ROLLBACK: ${{ matrix.rollback || 0 }}
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -q -y podman
+          rc=0
+          sudo env LEMPER_PANEL_UAT_QUOTA=$((1-ROLLBACK)) LEMPER_PANEL_UAT_ROLLBACK="$ROLLBACK" \
+            bash tests/uat/panel_package_container.sh "$BASE_IMAGE" \
+            "$RUNNER_TEMP/panel-artifacts" "$RUNNER_TEMP/panel-logs" || rc=$?
+          if [[ -d "$RUNNER_TEMP/panel-logs" ]]; then
+            sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/panel-logs"
+          fi
+          exit "$rc"
+      - name: Test signed operator cache worker without the panel UI
+        if: ${{ matrix.rollback != 1 }}
+        env:
+          BASE_IMAGE: ${{ matrix.image }}
+        run: |
+          rc=0
+          sudo env LEMPER_PANEL_UAT_CACHE_OPERATOR=1 bash tests/uat/panel_package_container.sh \
+            "$BASE_IMAGE" "$RUNNER_TEMP/panel-artifacts" "$RUNNER_TEMP/panel-logs" || rc=$?
+          if [[ -d "$RUNNER_TEMP/panel-logs" ]]; then
+            sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/panel-logs"
+          fi
+          exit "$rc"
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: panel-package-logs-${{ matrix.name }}
+          path: ${{ runner.temp }}/panel-logs/
+          if-no-files-found: ignore
   release-archive-acceptance:
     uses: ./.github/workflows/release-acceptance.yml
   protocol-acceptance:
@@ -557,11 +662,16 @@ jobs:
           sudo podman exec lemper-priority-uat bash -c '
             set -e
             apt-get update -qq
-            apt-get install -q -y nginx php-fpm php-cli mariadb-server cron gnupg \
+            apt-get install -q -y nginx libnginx-mod-http-cache-purge php-fpm php-cli php-cgi mariadb-server cron gnupg \
               build-essential libpcre2-dev zlib1g-dev libssl-dev
             touch /run/lemper-priority-uat-authorized
             cp /source/tests/uat/priority_acceptance.sh /run/priority-acceptance.sh
           '
+      - name: Verify static, proxy and FastCGI caching
+        run: |
+          sudo podman exec lemper-priority-uat bash /source/tests/uat/nginx_cache_policy.sh
+          sudo podman exec lemper-priority-uat bash /source/tests/uat/nginx_fastcgi_tracking.sh
+          sudo podman exec lemper-priority-uat bash /source/tests/uat/nginx_site_cache.sh
       - name: Verify service commands and compiled TLS integration
         run: |
           if [[ "${{ matrix.image }}" == ubuntu:24.04 ]]; then

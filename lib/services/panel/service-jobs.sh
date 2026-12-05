@@ -1,0 +1,167 @@
+#!/usr/bin/env bash
+
+# +-------------------------------------------------------------------------+
+# | LEMPer Panel Nginx Review and Reload Jobs                               |
+# +-------------------------------------------------------------------------+
+# | Copyright (c) 2014-2026 MasEDI.Net (https://masedi.net/lemper)          |
+# +-------------------------------------------------------------------------+
+# | This source file is subject to the GNU General Public License           |
+# | that is bundled with this package in the file LICENSE.md.               |
+# |                                                                         |
+# | If you did not receive a copy of the license and are unable to          |
+# | obtain it through the world-wide-web, please send an email              |
+# | to license@lemper.cloud so we can send you a copy immediately.          |
+# +-------------------------------------------------------------------------+
+# | Authors: Edi Septriyanto <me@masedi.net>                                |
+# +-------------------------------------------------------------------------+
+
+function lemper_panel_service_request() {
+    local verb="$1" raw
+    raw=$(timeout -k 1s 2s head -c 2049 | jq -Rers 'select(utf8bytelength <= 2048 and index("\u0000") == null)') || return 3
+    # Reject repeated fields and non-decimal number spellings before jq normalizes them.
+    jq -Rse 'gsub("\"(?:[^\"\\\\]|\\\\.)*\"";"S") | test("\\A(?:[S{}:,\\x20\\t\\r\\n]|\\b[1-9][0-9]{0,9}\\b)*\\z")' \
+        <<< "$raw" >/dev/null && jq --stream -es --arg verb "$verb" '
+        [.[] | select(length == 2)] | length == (if $verb == "review" then 1 else 4 end)
+    ' <<< "$raw" >/dev/null || return 3
+    jq -cesS --arg verb "$verb" '
+        def digest: type == "string" and test("\\A[0-9a-f]{64}\\z");
+        select(length == 1) | .[0] | select(type == "object" and
+            (.subject | type == "string" and test("\\A[a-z][a-z0-9_-]{0,63}\\z")))
+        | select(if $verb == "review" then keys == ["subject"]
+            else keys == ["generation","request_id","revision","subject"] and (.request_id|digest) and (.revision|digest)
+                and (.generation|type == "number" and floor == . and . > 0 and . <= 2147483647) end)
+    ' <<< "$raw" || return 3
+}
+
+function lemper_panel_service_result() {
+    jq -nc --arg request_id "$1" --arg state "$2" --arg health "$3" '{service:"nginx",$request_id,$state,$health}'
+}
+
+function lemper_panel_service_note() (
+    local path="$1" data="$2" tmp
+    tmp=$(lemper_exec mktemp -- "${path%/*}/.note.XXXXXXXX") || return 1
+    trap 'rm -f -- "$tmp"' EXIT
+    printf '%s\n' "$data" > "$tmp" && lemper_exec sync -- "$tmp" &&
+        lemper_exec mv -Tf -- "$tmp" "$path" && lemper_exec sync -- "${path%/*}"
+)
+
+# Offline operator acknowledgement. Keep the receipt so that even an
+# acknowledged unconfirmed request can never signal the service again.
+function lemper_panel_service_acknowledge() {
+    local tree="$1" id="$2" state="$1/var/lib/lemper-panel-services" installation dir file pending receipt
+    [[ "$EUID" == 0 && "$id" =~ ^[0-9a-f]{64}$ && "${DRYRUN:-false}" != true ]] &&
+        lemper_panel_publication_installed "$tree" && installation=$(lemper_panel_site_installation "$tree") || return 1
+    dir="$state/$installation"
+    for file in "$state" "$dir"; do
+        lemper_directory_trusted "$file" && [[ "$(stat -c '%u:%g:%a' -- "$file")" == 0:0:700 ]] || return 1
+    done
+    pending="$dir/pending" receipt="$dir/$id.json"
+    for file in "$pending" "$receipt"; do
+        lemper_panel_publication_private_file "$file" && [[ "$(stat -c %g -- "$file")" == 0 &&
+            "$(stat -c %s -- "$file")" -le 2048 ]] || return 1
+    done
+    cmp -s -- "$pending" <(printf '%s\n' "$id") && jq -es --arg id "$id" '
+        def actor: type == "string" and test("\\A[a-z][a-z0-9_-]{0,63}\\z");
+        length == 1 and (.[0] | keys == ["generation","login","outcome","request_id","revision","stack","subject","uid"]
+            and .request_id == $id and (.outcome == "unconfirmed" or .outcome == "reloaded")
+            and (.subject|actor) and (.stack|actor) and (.login|type == "string" and test("\\A[a-z_][a-z0-9_-]{0,31}\\z"))
+            and (.revision|type == "string" and test("\\A[a-f0-9]{64}\\z"))
+            and (.uid|type == "number" and floor == . and . > 0 and . < 4294967295)
+            and (.generation|type == "number" and floor == . and . > 0 and . <= 2147483647))
+    ' "$receipt" >/dev/null || return 1
+    lemper_exec rm -- "$pending" && lemper_exec sync -- "$dir"
+}
+
+# One root-private receipt per request is both the audit record and replay
+# fence. Never evict IDs automatically. A durable pending ID fences all new
+# submissions until a confirmed outcome, or explicit offline reconciliation.
+function lemper_panel_service_replay() {
+    local receipt="$1" claim="$2" request_id="$3" current_health="$4" previous outcome
+    if [[ ! -e "$receipt" && ! -L "$receipt" ]]; then return 2; fi
+    lemper_panel_publication_private_file "$receipt" && [[ "$(stat -c %s -- "$receipt")" -le 2048 ]] || return 1
+    previous=$(jq -ces 'select(length == 1) | .[0] | select(type == "object")' "$receipt") || return 1
+    jq -e --argjson claim "$claim" 'del(.outcome) == $claim' <<< "$previous" >/dev/null || return 4
+    outcome=$(jq -er '.outcome | select(. == "reloaded" or . == "unconfirmed")' <<< "$previous") || return 1
+    lemper_panel_service_result "$request_id" "$outcome" "$current_health"
+}
+
+function lemper_panel_service_transaction() {
+    local tree="$1" directory="$2" claim="$3" request_id="$4" master="$5" before="$6" instance="$7"
+    local pending="$directory/pending" receipt="$directory/$request_id.json" outcome=unconfirmed current_health=unknown
+    local data live
+    if [[ -e "$pending" || -L "$pending" ]]; then return 4; fi
+    data=$(jq -c '. + {outcome:"unconfirmed"}' <<< "$claim") &&
+        lemper_panel_service_note "$receipt" "$data" &&
+        lemper_panel_service_note "$pending" "$request_id" || return 1
+    if lemper_panel_service_signal "$tree" >/dev/null 2>&1 &&
+        lemper_panel_service_confirm "$tree" "$master" "$before" "$instance"; then
+        outcome=reloaded current_health=active
+        data=$(jq -c '. + {outcome:"reloaded"}' <<< "$claim") &&
+            lemper_panel_service_note "$receipt" "$data" &&
+            lemper_exec rm -- "$pending" && lemper_exec sync -- "$directory" || return 1
+    elif live=$(lemper_panel_service_instance "$tree"); then
+        current_health="${live%% *}"
+    fi
+    lemper_panel_service_result "$request_id" "$outcome" "$current_health"
+}
+
+function lemper_panel_service_locked() {
+    local tree="$1" verb="$2" request="$3" scratch="$4" subject policy generation instance health master before sites
+    local candidate validation=unchecked revision='' rc directory request_id claim
+    subject=$(jq -er .subject <<< "$request") && policy=$(lemper_panel_service_authority "$tree" "$subject") || return 3
+    generation=$(jq -er .generation <<< "$policy") || return 1
+    instance=$(lemper_panel_service_instance "$tree") || return "$?"
+    read -r health master _ <<< "$instance"
+    if [[ "$verb" == reload ]]; then
+        [[ "$health" == active && "$generation" == "$(jq -er .generation <<< "$request")" ]] || return 4
+        directory="$tree/var/lib/lemper-panel-services"
+        lemper_directory_trusted "$directory" && [[ "$(stat -c '%u:%g:%a' -- "$directory")" == 0:0:700 ]] || return 1
+        directory+="/$LEMPER_PANEL_INSTALLATION"
+        if [[ ! -e "$directory" && ! -L "$directory" ]]; then
+            lemper_exec mkdir -m 0700 -- "$directory" && lemper_exec sync -- "${directory%/*}" || return 1
+        fi
+        lemper_directory_trusted "$directory" && [[ "$(stat -c '%u:%g:%a' -- "$directory")" == 0:0:700 ]] || return 1
+        request_id=$(jq -er .request_id <<< "$request") &&
+            claim=$(jq -c --argjson policy "$policy" '. + ($policy | {login,uid,stack:.id})' <<< "$request") || return 1
+        rc=0
+        lemper_panel_service_replay "$directory/$request_id.json" "$claim" "$request_id" "$health" || rc=$?
+        [[ "$rc" == 2 ]] || return "$rc"
+        [[ ! -e "$directory/pending" && ! -L "$directory/pending" ]] || return 4
+    fi
+    sites=$(lemper_panel_service_sites "$tree" "$scratch") && [[ -n "$sites" ]] || return 1
+    if [[ "$health" == active ]]; then
+        before=$(lemper_panel_service_workers "$master" | LC_ALL=C sort) && [[ -n "$before" ]] || return 1
+        rc=0
+        candidate=$(lemper_panel_service_candidate "$tree" "$scratch") || rc=$?
+        case "$rc" in
+            0)
+                revision=$(printf '%s\0' "$LEMPER_PANEL_INSTALLATION" "$policy" "$instance" "$before" "$sites" "$candidate" |
+                    sha256sum) || return 1
+                revision="${revision%% *}" validation=valid ;;
+            4) validation=invalid ;;
+            *) return "$rc" ;;
+        esac
+    fi
+    if [[ "$verb" == review ]]; then
+        jq -nc --argjson generation "$generation" --arg health "$health" --arg revision "$revision" \
+            --arg validation "$validation" --argjson sites "$sites" '{service:"nginx",$generation,$revision,$validation,$health,$sites}'
+        return
+    fi
+    [[ "$validation" == valid && "$(jq -er .revision <<< "$request")" == "$revision" ]] || return 4
+    lemper_panel_service_transaction "$tree" "$directory" "$claim" "$request_id" "$master" "$before" "$instance"
+}
+
+function lemper_panel_service_job() (
+    set -o pipefail
+    umask 077
+    local tree="$1" lock="$2" verb="$3" store="$1/run/lemper-panel-inventory" request fd inventory_fd scratch
+    [[ $# == 3 && "$EUID" == 0 && "${DRYRUN:-false}" != true && "$verb" =~ ^(review|reload)$ ]] || return 3
+    request=$(lemper_panel_service_request "$verb") || return "$?"
+    lemper_lock_path "$lock" && exec {fd}>>"$lock" || return 1
+    flock -n -E 5 "$fd" || { [[ $? == 5 ]] && return 5; return 1; }
+    lemper_directory_trusted "$store" && [[ -d "$store" ]] && exec {inventory_fd}<"$store" || return 3
+    flock -sn -E 5 "$inventory_fd" || { [[ $? == 5 ]] && return 5; return 1; }
+    scratch=$(lemper_exec mktemp -d /tmp/.lemper-service.XXXXXXXX) || return 1
+    trap 'rm -rf -- "$scratch"' EXIT
+    lemper_panel_service_locked "$tree" "$verb" "$request" "$scratch"
+) 2>/dev/null

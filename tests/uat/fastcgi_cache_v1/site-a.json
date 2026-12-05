@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "site_id": "site-a",
+  "generation": 7,
+  "submit_uid": 12001,
+  "canonical_host": "a.cache.test",
+  "aliases": ["www.a.cache.test"],
+  "scheme": "http",
+  "zone": "CACHE_A",
+  "cache_root": "/var/cache/nginx/lemper/site-a",
+  "key_format": "scheme-get-host-path",
+  "warm_paths": ["/", "/caf%C3%A9/"],
+  "socket": "/run/lemper/cache/site-a.sock",
+  "journal": "/var/lib/lemper/cache-jobs/site-a/jobs.sqlite"
+}

@@ -17,7 +17,7 @@
 
 # Functions only. CLI, legacy adapters and TUI share the same capability data.
 function lemper_site_application_uses_release() {
-    case "$1" in mautic | roundcube | snappymail | nextcloud | mybb | phplist | ojs | slim) return 0 ;; *) return 1 ;; esac
+    case "$1" in mautic | roundcube | snappymail | nextcloud | owncloud | mybb | phplist | ojs | slim) return 0 ;; *) return 1 ;; esac
 }
 function lemper_site_application_custom_template() {
     case "$1" in snappymail | nextcloud | mybb | phplist | ojs | slim | xenforo) return 0 ;; *) return 1 ;; esac

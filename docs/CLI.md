@@ -28,6 +28,11 @@ sudo lemperctl site enable example.com
 sudo lemperctl site disable example.com
 ```
 
+Site creation renders the shared Nginx server stub with the selected app's
+document root and routing rules. `site update` retains local vhost edits.
+FastCGI caching requires both managed cache hooks in the selected profile.
+See the [Nginx template layout](../etc/nginx/vhost/README.md).
+
 Application installation is opt-in. Available types, release sources, setup
 routes and manual licensed deployments are grouped in
 [application capabilities](APPLICATIONS.md). Laravel root/subpath deployments
@@ -63,6 +68,8 @@ that machine itself.
 ```bash
 sudo lemperctl site mod --enable-ssl example.com
 sudo lemperctl site mod --enable-fastcgi-cache example.com
+sudo lemperctl site cache enable example.com fastcgi
+sudo lemperctl site cache purge-url example.com /article/
 sudo lemperctl site mod --enable-cors example.com
 sudo lemperctl site mod --disable-cors example.com
 ```
@@ -71,6 +78,11 @@ CORS allows every origin by default. To restrict it, edit the generated
 `set $cors` line in `/etc/nginx/includes/cors-example.com.conf`, validate Nginx
 and reload it. Enable caching only when appropriate for the application's
 authentication and session behavior. See [web and security features](FEATURES.md).
+
+With an enrolled cache worker, `site cache job submit SITE OPERATION REQUEST_ID [PATH]`
+and `site cache job status SITE JOB_ID` submit and check durable operator jobs.
+`purge_url` takes an escaped local path, and `purge_site` purges the site's cache.
+[Worker enrollment and examples](panel/FASTCGI_CACHE_HANDOFF.md#operator-cache-worker)
 
 ## Site ownership and removal
 
@@ -96,12 +108,26 @@ for management; new PHP installation is restricted to supported versions.
 
 ```bash
 sudo lemperctl stack status nginx
+sudo lemperctl stack reload nginx
 sudo lemperctl stack install php --php-version 8.5
 sudo lemperctl stack restart php
 sudo lemperctl stack restart php --php-version 8.5
 sudo lemperctl stack update php --php-version 8.4
 sudo lemperctl stack remove php --php-version 8.1 --yes
 ```
+
+The Nginx reload runs `nginx -t` under the core operation lock and works while the
+panel is offline. [Administrator Nginx controls and recovery](panel/SERVICE_CONTROLS.md)
+
+On a host migrating TinyFileManager, `sudo lemperctl panel migration review`
+lists the legacy logins, their reviewed roots and each owner's cutover status.
+Use `panel checkpoint NAME` before a panel package update and
+`panel restore-checkpoint NAME` to recover its account stores on the matching
+installation and binary. [Migration and rollback procedure](panel/MIGRATION.md)
+
+On a panel host, `sudo lemperctl panel stage-snappymail SUBJECT SITE` prepares a verified
+release for a customer's enrolled webmail site. The customer reviews and activates it from
+**Web apps**. [Prepare the site and grant deployment](panel/WEB_APPS.md#deploy-snappymail)
 
 PHP installation supports 8.2–8.5. Control/update without a version targets all
 installed versions; control acts on FPM instances. Multi-version removal requires

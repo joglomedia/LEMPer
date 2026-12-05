@@ -1,0 +1,96 @@
+package servicejobs
+
+import (
+	"encoding/json/v2"
+	"fmt"
+	"strings"
+	"testing"
+)
+
+func TestReviewContract(t *testing.T) {
+	// Include the full supported scope with maximum-length DNS names.
+	suffix := strings.Repeat("a", 63) + "." + strings.Repeat("b", 63) + "." + strings.Repeat("c", 63) + "." + strings.Repeat("d", 57)
+	review := Review{Service: "nginx", Generation: 1, Validation: "valid", Revision: strings.Repeat("a", 64), Health: "active"}
+	for i := range MaxSites {
+		review.Sites = append(review.Sites, fmt.Sprintf("%03d.%s", i, suffix))
+	}
+	wire, err := json.Marshal(review)
+	if err != nil || !review.Valid() || len(review.Sites[0]) != 253 || len(wire) > MaxResponse {
+		t.Fatal("maximum review does not fit the wire contract")
+	}
+	for _, sites := range [][]string{
+		nil, append(review.Sites, "z.example"), {"a.test", "a.test"}, {"b.test", "a.test"},
+		{"A.test"}, {"a.test."}, {"test"}, {"bad-."}, {"/etc/nginx"}, {"*.example"}, {"a." + review.Sites[0]},
+		{strings.Repeat("a", 64) + ".test"},
+	} {
+		bad := review
+		bad.Sites = sites
+		if bad.Valid() {
+			t.Fatal("accepted invalid site scope")
+		}
+	}
+	review.Sites = []string{}
+	review.Validation = "invalid"
+	if review.Valid() {
+		t.Fatal("invalid configuration carried an actionable revision")
+	}
+	review.Revision = ""
+	if !review.Valid() {
+		t.Fatal("empty scope or explicitly invalid configuration rejected")
+	}
+	wire, err = json.Marshal(review)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, change := range [][2]string{
+		{`"revision":"",`, ""}, {`"revision":""`, `"revision":null`},
+		{`"sites":[]`, `"sites":null`}, {`,"sites":[]`, ""},
+		{"invalid", "valid"}, {"invalid", "unknown"}, {"active", "healthy"}, {"nginx", "other"},
+		{`"generation":1`, `"generation":0`}, {`"service":`, `"log":"private","service":`},
+	} {
+		var got Review
+		if err := json.Unmarshal([]byte(strings.Replace(string(wire), change[0], change[1], 1)), &got); err == nil && got.Valid() {
+			t.Errorf("accepted malformed review with replacement %q", change[1])
+		}
+	}
+}
+
+func TestSubmissionAndResult(t *testing.T) {
+	request := Submission{Subject: "admin-one", Generation: 2, Revision: strings.Repeat("a", 64), RequestID: strings.Repeat("b", 64)}
+	result := Result{Service: "nginx", State: "reloaded", RequestID: request.RequestID, Health: "active"}
+	if !request.Valid() || !result.ValidFor(request) {
+		t.Fatal("valid reload rejected")
+	}
+	for _, mutate := range []func(*Submission){
+		func(s *Submission) { s.Subject = "" }, func(s *Submission) { s.Subject = "bad/user" },
+		func(s *Submission) { s.Generation = 0 }, func(s *Submission) { s.Revision = strings.Repeat("A", 64) },
+		func(s *Submission) { s.RequestID = strings.Repeat("b", 32) },
+	} {
+		bad := request
+		mutate(&bad)
+		if bad.Valid() {
+			t.Fatal("accepted malformed submission")
+		}
+	}
+	for _, health := range []string{"active", "stopped", "failed", "unknown"} {
+		out := result
+		out.Health = health
+		if out.Valid() != (health == "active") {
+			t.Errorf("unexpected confirmed reload for health %q", health)
+		}
+		out.State = "unconfirmed"
+		if !out.ValidFor(request) {
+			t.Errorf("lost unconfirmed health %q", health)
+		}
+	}
+	for _, mutate := range []func(*Result){
+		func(r *Result) { r.Service = "php" }, func(r *Result) { r.Health = "ready" }, func(r *Result) { r.State = "queued" },
+		func(r *Result) { r.RequestID = strings.Repeat("c", 64) }, func(r *Result) { r.RequestID = "bad" },
+	} {
+		bad := result
+		mutate(&bad)
+		if bad.ValidFor(request) {
+			t.Fatal("accepted unverified reload result")
+		}
+	}
+}

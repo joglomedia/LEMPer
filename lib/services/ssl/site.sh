@@ -15,27 +15,32 @@
 # | Authors: Edi Septriyanto <me@masedi.net>                                |
 # +-------------------------------------------------------------------------+
 
+function lemper_ssl_site_cache_preflight() {
+    local vhost="${LEMPER_NGINX_DIR:-/etc/nginx}/sites-available/$1.conf"
+    if grep -q '^# LEMPer managed cache ' "$vhost"; then
+        error "Disable dedicated caching before changing the site's TLS configuration."
+        return 1
+    fi
+}
+
 ##
 # Enable HTTPS (HTTP over SSL).
 ##
 function enable_ssl() {
     # Verify user input hostname (domain name).
     local DOMAIN=${1}
-    verify_vhost "${DOMAIN}"
+    verify_vhost "${DOMAIN}" || return 1
 
     if grep -qE '^[[:space:]]*listen[[:space:]]+([^[:space:]]*:)?443[[:space:]]+ssl([[:space:];]|$)' \
         "/etc/nginx/sites-available/${DOMAIN}.conf"; then
         info "HTTPS is already enabled for ${DOMAIN}."
         return 0
     fi
+    lemper_ssl_site_cache_preflight "$DOMAIN" || return 1
 
     if [[ ! -f "/etc/letsencrypt/live/${DOMAIN}/fullchain.pem" ]]; then
         if [[ "${ENVIRONMENT}" == prod* ]]; then
             echo "Certbot: Get Let's Encrypt certificate..."
-
-            # Get web root path from vhost config, first.
-            local WEBROOT \
-                && WEBROOT=$(grep -wE "set\ \\\$root_path" "/etc/nginx/sites-available/${DOMAIN}.conf" | awk '{print $3}' | cut -d'"' -f2)
 
             # Certbot get Let's Encrypt SSL.
             if [[ -n $(command -v certbot) ]]; then
@@ -43,6 +48,13 @@ function enable_ssl() {
                 if grep -qwE "${DOMAIN}\ \*.${DOMAIN}" "/etc/nginx/sites-available/${DOMAIN}.conf"; then
                     request_dns01_certificate "${DOMAIN}" true || return 1
                 else
+                    local WEBROOT
+                    lemper_load_module services/nginx/site || return 1
+                    WEBROOT=$(lemper_nginx_site_webroots "/etc/nginx/sites-available/$DOMAIN.conf") || return 1
+                    [[ -n "$WEBROOT" && "$WEBROOT" != *$'\n'* ]] || {
+                        error "Cannot identify a single document root for $DOMAIN."
+                        return 1
+                    }
                     run certbot certonly --force-renewal --webroot --noninteractive --preferred-challenges http --agree-tos \
                         --webroot-path="${WEBROOT}" -d "${DOMAIN}"
                 fi
@@ -146,7 +158,8 @@ EOL
 function disable_ssl() {
     # Verify user input hostname (domain name)
     local DOMAIN=${1}
-    verify_vhost "${DOMAIN}"
+    verify_vhost "${DOMAIN}" || return 1
+    lemper_ssl_site_cache_preflight "$DOMAIN" || return 1
 
     # Update vhost config.
     if [[ "${DRYRUN}" != true ]]; then
@@ -180,7 +193,8 @@ function disable_ssl() {
 function remove_ssl() {
     # Verify user input hostname (domain name)
     local DOMAIN=${1}
-    verify_vhost "${DOMAIN}"
+    verify_vhost "${DOMAIN}" || return 1
+    lemper_ssl_site_cache_preflight "$DOMAIN" || return 1
 
     # Update vhost config.
     if [[ "${DRYRUN}" != true ]]; then
@@ -256,17 +270,14 @@ function renew_ssl() {
         if [[ "${ENVIRONMENT}" == prod* ]]; then
             echo "Certbot: Renew Let's Encrypt certificate..."
 
-            # Get web root path from vhost config, first.
-            local WEBROOT \
-                && WEBROOT=$(grep -wE "set\ \\\$root_path" "/etc/nginx/sites-available/${DOMAIN}.conf" | awk '{print $3}' | cut -d'"' -f2)
-
             # Certbot get Let's Encrypt SSL.
             if [[ -n $(command -v certbot) ]]; then
                 # Is it wildcard vhost?
                 if grep -qwE "${DOMAIN}\ \*.${DOMAIN}" "/etc/nginx/sites-available/${DOMAIN}.conf"; then
                     request_dns01_certificate "${DOMAIN}" true || return 1
                 else
-                    run certbot renew --cert-name "${DOMAIN}"
+                    lemper_load_module services/ssl/certificates || return 1
+                    lemper_ssl_renew_lineage run "${DOMAIN}"
                 fi
             else
                 fail "Certbot executable binary not found. Install it first!"

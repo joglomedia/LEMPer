@@ -1,0 +1,32 @@
+[Unit]
+Description=LEMPer TLS renewal gateway
+BindsTo=lemper-panel-gateway.socket lemper-panel-tenant-tls.socket
+After=lemper-panel-gateway.socket lemper-panel-tenant-tls.socket
+
+[Service]
+Sockets=lemper-panel-gateway.socket lemper-panel-tenant-tls.socket
+ExecStart=/usr/local/lib/lemper-panel/lemper-panel gateway
+StateDirectory=lemper-panel-jobs
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+# nginx -T validates the managed listeners, including privileged ports 80 and 443.
+CapabilityBoundingSet=CAP_DAC_OVERRIDE CAP_CHOWN CAP_FOWNER CAP_SETGID CAP_SETUID CAP_NET_BIND_SERVICE
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=-/etc/letsencrypt -/var/lib/letsencrypt -/var/log/letsencrypt /run/lemper
+# Nginx opens its managed log, cache and pid paths when validating the active configuration.
+ReadWritePaths=-/var/log/nginx -/var/lib/nginx -/var/cache/nginx -/run/nginx.pid
+ProtectHome=read-only
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native

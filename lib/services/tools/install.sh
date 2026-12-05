@@ -66,6 +66,8 @@ function init_tools_install() {
 
     [ -x /usr/local/bin/lemper-cli ] && echo_ok "OK"
 
+    lemper_load_module services/tools/legacy-filemanager || return 1
+    lemper_legacy_remove_account_helper '' || return 1
     if [[ "${INSTALL_WEB_ADMIN:-true}" == false ]]; then
         success "LEMPer CLI installed; web administration panels are disabled."
         return 0
@@ -102,31 +104,7 @@ function init_tools_install() {
 
     [ -f /usr/share/nginx/html/lcp/dbadmin/index.php ] && echo_ok "OK"
 
-    # Install File Manager.
-    # Experimental: Tinyfilemanager https://github.com/joglomedia/tinyfilemanager
-    # Clone custom TinyFileManager.
-    echo -n "Installing file manager TinyFileManager..."
-
-    if [ ! -d /usr/share/nginx/html/lcp/filemanager/config ]; then
-        run git clone -q --depth=1 --branch=lemperfm_1.3.0 https://github.com/joglomedia/tinyfilemanager.git \
-            /usr/share/nginx/html/lcp/filemanager
-    else
-        local CURRENT_DIR \
-            && CURRENT_DIR=$(pwd)
-        run cd /usr/share/nginx/html/lcp/filemanager \
-            && run curl -sSL -o /usr/share/nginx/html/lcp/filemanager/index.php \
-                https://raw.githubusercontent.com/joglomedia/tinyfilemanager/lemperfm_1.3.0/index.php \
-            && run cd "${CURRENT_DIR}" || return 1
-    fi
-
-    # Copy TinyFileManager custom account creator.
-    if [ -f /usr/share/nginx/html/lcp/filemanager/adduser-tfm.sh ]; then
-        run cp -f /usr/share/nginx/html/lcp/filemanager/adduser-tfm.sh /etc/lemper/cli-plugins/lemper-tfm
-        run chmod ugo+x /etc/lemper/cli-plugins/lemper-tfm
-    fi
-
-    [[ -f /usr/share/nginx/html/lcp/filemanager/index.php && -x /etc/lemper/cli-plugins/lemper-tfm ]] \
-        && echo_ok "OK"
+    lemper_legacy_filemanager_install '' || return 1
 
     # Install Zend OpCache Web Admin.
     echo -n "Installing phpOpCacheStatus panel..."

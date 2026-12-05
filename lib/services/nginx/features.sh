@@ -60,56 +60,29 @@ function disable_vhost() {
 ##
 # Enable Nginx's fastcgi cache.
 ##
-function enable_fastcgi_cache() {
-    # Verify user input hostname (domain name)
-    local DOMAIN=${1}
-    verify_vhost "${DOMAIN}"
+function enable_fastcgi_cache() { lemper_nginx_set_fastcgi_cache "$1" enable; }
+function disable_fastcgi_cache() { lemper_nginx_set_fastcgi_cache "$1" disable; }
 
-    echo "Enabling FastCGI cache for ${DOMAIN}..."
-
-    if [ -f /etc/nginx/includes/rules_fastcgi_cache.conf ]; then
-        # enable cached directives
-        sed_inplace "s|#include\ /etc/nginx/includes/rules_fastcgi_cache.conf|include\ /etc/nginx/includes/rules_fastcgi_cache.conf|g" \
-            "/etc/nginx/sites-available/${DOMAIN}.conf"
-
-        # enable fastcgi_cache conf
-        sed_inplace "s|#include\ /etc/nginx/includes/fastcgi_cache.conf|include\ /etc/nginx/includes/fastcgi_cache.conf|g" \
-            "/etc/nginx/sites-available/${DOMAIN}.conf"
-
-        if [[ "${DRYRUN:-false}" != true ]]; then sync_site_cors_includes "${DOMAIN}" || return 1; fi
-        # Reload Nginx.
-        reload_nginx
-    else
-        info "FastCGI cache is not enabled. There is no cached configuration."
-        return 1
-    fi
+function lemper_nginx_set_fastcgi_cache() {
+    local domain="$1" action="$2"
+    verify_vhost "$domain" || return 1
+    lemper_nginx_configure_fastcgi_cache "${LEMPER_NGINX_DIR:-/etc/nginx}/sites-available/$domain.conf" "$action" || return 1
+    if [[ "${DRYRUN:-false}" != true ]]; then sync_site_cors_includes "$domain" || return 1; fi
+    reload_nginx
 }
 
-##
-# Disable Nginx's fastcgi cache.
-##
-function disable_fastcgi_cache() {
-    # Verify user input hostname (domain name)
-    local DOMAIN=${1}
-    verify_vhost "${DOMAIN}"
-
-    echo "Disabling FastCGI cache for ${DOMAIN}..."
-
-    if [ -f /etc/nginx/includes/rules_fastcgi_cache.conf ]; then
-        # enable cached directives
-        sed_inplace "s|^\    include\ /etc/nginx/includes/rules_fastcgi_cache.conf|\    #include\ /etc/nginx/includes/rules_fastcgi_cache.conf|g" \
-            "/etc/nginx/sites-available/${DOMAIN}.conf"
-
-        # enable fastcgi_cache conf
-        sed_inplace "s|^\        include\ /etc/nginx/includes/fastcgi_cache.conf|\        #include\ /etc/nginx/includes/fastcgi_cache.conf|g" \
-            "/etc/nginx/sites-available/${DOMAIN}.conf"
-
-        # Reload Nginx.
-        reload_nginx
-    else
-        info "FastCGI cache is not enabled. There is no cached configuration."
-        return 1
-    fi
+# Edit the same hooks in a staged new site or a deployed site.
+function lemper_nginx_configure_fastcgi_cache() {
+    local vhost="$1" action="$2" root="${LEMPER_NGINX_DIR:-/etc/nginx}" hook comment=''
+    for hook in rules_fastcgi_cache fastcgi_cache; do
+        if [[ ! -f "$root/includes/$hook.conf" ]] ||
+            ! grep -Eq "^[[:blank:]]*#?[[:blank:]]*include[[:blank:]]+/etc/nginx/includes/${hook}[.]conf;" "$vhost"; then
+            error "This vhost has no managed FastCGI cache hook: $hook."
+            return 1
+        fi
+    done
+    [[ "$action" == enable ]] || comment='#'
+    sed_inplace -E "s|^([[:blank:]]*)#?[[:blank:]]*(include[[:blank:]]+/etc/nginx/includes/(rules_)?fastcgi_cache[.]conf;)|\1${comment}\2|" "$vhost"
 }
 
 ##
@@ -213,11 +186,9 @@ function disable_compression() {
 
 # Cache locations declare their own headers, so they must carry CORS headers too.
 # Rebuild only this site's includes; preserve its user-edited origin policy file.
-function sync_site_cors_includes() {
-    local domain="$1" vhost="/etc/nginx/sites-available/$1.conf"
-    local include_line="include /etc/nginx/includes/cors-$1.conf;"
-    [[ -f "/etc/nginx/includes/cors-$domain.conf" ]] || return 0
-    awk -v target="$include_line" '
+function lemper_nginx_render_site_cors_includes() {
+    local domain="$1" vhost="$2" root="$3"
+    awk -v target="include $root/includes/cors-$domain.conf;" -v cached="$root/includes/fastcgi_cache.conf;" '
         { trimmed=$0; sub(/^[[:space:]]+/, "", trimmed); sub(/[[:space:]]+$/, "", trimmed) }
         trimmed == target { next }
         {
@@ -226,10 +197,17 @@ function sync_site_cors_includes() {
                 print "    " target
                 server_added=1
             }
-            if (/^[[:space:]]*include[[:space:]]+\/etc\/nginx\/includes\/fastcgi_cache[.]conf;/)
+            if (($1 == "include" && $2 == cached) ||
+                /^[[:space:]]*# LEMPer end cache fastcgi_cache$/)
                 print "        " target
         }
-    ' "$vhost" >"$vhost.tmp" || {
+    ' "$vhost"
+}
+
+function sync_site_cors_includes() {
+    local domain="$1" vhost="/etc/nginx/sites-available/$1.conf"
+    [[ -f "/etc/nginx/includes/cors-$domain.conf" ]] || return 0
+    lemper_nginx_render_site_cors_includes "$domain" "$vhost" /etc/nginx >"$vhost.tmp" || {
         rm -f "$vhost.tmp"
         return 1
     }

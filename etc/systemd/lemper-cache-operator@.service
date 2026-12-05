@@ -1,0 +1,28 @@
+[Unit]
+Description=LEMPer operator cache worker for %i
+Requires=lemper-cache-operator@%i.socket
+After=lemper-cache-operator@%i.socket nginx.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/lib/lemper-cache/lemper-panel cache-worker %i
+Restart=on-failure
+RestartSec=3s
+TimeoutStopSec=45s
+UMask=0077
+RuntimeDirectory=lemper-cache-wordpress/%i
+RuntimeDirectoryMode=0755
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=true
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+IPAddressDeny=any
+IPAddressAllow=localhost
+MemoryMax=192M
+TasksMax=64
+
+[Install]
+WantedBy=multi-user.target

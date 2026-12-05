@@ -39,8 +39,15 @@ Addresses use lowercase ASCII local parts. Aliases target a mailbox, not another
 Use lemperctl stack <install|remove|start|stop|restart|status> mailer for services.
 HELP
 }
+# Bash passes the argument internally. The external encoder receives it only on stdin.
+function lemper_mail_encode_password() {
+    local hash
+    hash=$(printf '%s\n%s\n' "$1" "$1" | doveadm pw -s SHA512-CRYPT 2>/dev/null) || return 1
+    [[ "$hash" == "{SHA512-CRYPT}\$6\$"* && "$hash" != *[[:space:]:]* ]] || return 1
+    printf '%s\n' "$hash"
+}
 function lemper_mail_password_hash() {
-    local file="$1" password confirmation hash
+    local file="$1" password confirmation
     local lines=()
     if [[ -n "$file" ]]; then
         [[ -f "$file" && ! -L "$file" && "$(stat -c %u "$file")" == 0 && "$(stat -c %a "$file")" == 600 ]] || {
@@ -61,9 +68,7 @@ function lemper_mail_password_hash() {
         error "Use a password of 12–1024 characters."; return 1;
     }
     # The password travels through stdin, never argv or dry-run rendering.
-    hash=$(printf '%s\n%s\n' "$password" "$password" | doveadm pw -s SHA512-CRYPT 2>/dev/null) || return 1
-    [[ "$hash" == "{SHA512-CRYPT}\$6\$"* ]] || return 1
-    printf '%s\n' "$hash"
+    lemper_mail_encode_password "$password"
 }
 function lemper_mail_change() {
     local kind="$1" action="$2" address="$3" target="$4" password_file="$5" login="$6" purge="$7" yes="$8"

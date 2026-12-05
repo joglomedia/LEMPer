@@ -30,7 +30,8 @@ function validate_config_value() {
             local peer peers=()
             read -r -a peers <<< "$value"
             for peer in "${peers[@]}"; do core_is_valid_ipv4 "$peer" || return 1; done ;;
-        INSTALL_DNS|INSTALL_QUOTA|PROGRESS_ETA|TRANSFER_PROGRESS) [[ "$value" == true || "$value" == false ]] || return 1 ;;
+        INSTALL_PANEL|INSTALL_DNS|INSTALL_QUOTA|PROGRESS_ETA|TRANSFER_PROGRESS) [[ "$value" == true || "$value" == false ]] || return 1 ;;
+        PANEL_ADMIN_HOST|PANEL_TENANT_HOST) [[ -z "$value" ]] || core_is_valid_fqdn "$value" || return 1 ;;
         HOME|PATH|IFS|ENV|CDPATH|GLOBIGNORE|SHELLOPTS|BASHOPTS|BASH_*|LEMPER_CORE_DIR|LEMPER_CORE_SOURCE_DIR|BASE_DIR|SCRIPTS_DIR|CLI_SOURCE_DIR|CLI_SCRIPT_PATH|CLI_PLUGINS_DIR|CONFIG_FILE|ENVFILE|LEMPER_ENV_FILE|LEMPER_CLI_BIN|LEMPER_ROOT|LEMPER_INSTALL_ROOT|LEMPER_ENTRY_CANONICAL|LEMPER_TOOLING_ALREADY_INSTALLED|LEMPER_TOOLS_SKIP_CLI|LEMPER_MAIL_ROOT|LEMPER_MAIL_HOME_ROOT|LEMPER_SITE_APP_STATE_DIR|LEMPER_PHP_DIR|LD_*)
             printf 'Forbidden configuration key: %s\n' "${key}" >&2; return 1 ;;
         AUTO_INSTALL|FORCE_INSTALL|AUTO_REMOVE|FORCE_REMOVE|DRYRUN|FIX_BROKEN_INSTALL|ENABLE_SWAP|LOGGING|ENCRYPT_CONFIG_AT_REST|SSH_ROOT_LOGIN|SSH_PASSWORDLESS|INSTALL_NGINX|NGINX_WITH_CUSTOMSSL|NGINX_HTTP3|NGINX_WITH_PCRE|NGINX_DYNAMIC_MODULE|NGINX_EXTRA_MODULES|NGX_HTTP_AUTH_PAM|NGX_HTTP_BROTLI|NGX_HTTP_CACHE_PURGE|NGX_HTTP_DAV_EXT|NGX_HTTP_ECHO|NGX_HTTP_FANCYINDEX|NGX_HTTP_GEOIP|NGX_HTTP_GEOIP2|NGX_HTTP_HEADERS_MORE|NGX_HTTP_IMAGE_FILTER|NGX_HTTP_MEMCACHED|NGX_HTTP_NAXSI|NGX_HTTP_NDK|NGX_HTTP_NJS|NGX_HTTP_LUA|NGX_HTTP_PASSENGER|NGX_HTTP_REDIS2|NGX_HTTP_SUBS_FILTER|NGX_HTTP_UPSTREAM_FAIR|NGX_HTTP_VTS|NGX_HTTP_XSLT_FILTER|NGX_MAIL|NGX_NCHAN|NGX_RTMP|NGX_STREAM|NGINX_RATE_LIMITING|NGINX_REWRITE_LOG|DENY_ARCHIVE_FILES|INSTALL_PHP|SESSION_COOKIE_SECURE|INSTALL_PHP_LOADER|INSTALL_PHP_PHALCON|INSTALL_PHP_ZEPHIR|INSTALL_PHP_COMPOSER|INSTALL_IMAGEMAGICK|INSTALL_WEB_ADMIN|INSTALL_MYSQL|MYSQL_SECURE_INSTALL|MYSQL_ALLOW_REMOTE|INSTALL_POSTGRES|INSTALL_MEMCACHED|MEMCACHED_SASL|INSTALL_MONGODB|INSTALL_REDIS|REDIS_REQUIRE_PASSWORD|INSTALL_BUNJS|INSTALL_FTP_SERVER|FTP_SSL_ENABLE|FTP_PASV_MODE|INSTALL_MAILER|INSTALL_SPFDKIM|INSTALL_CERTBOT|ACME_REGISTER_ACCOUNT|ACME_WILDCARD|INSTALL_RESTIC|INSTALL_MONITORING|INSTALL_FW|INSTALL_FAIL2BAN|INSTALL_CROWDSEC|INSTALL_CROWDSEC_WORDPRESS|INSTALL_CROWDSEC_PHPAPPS|INSTALL_MODSEC)
@@ -106,9 +107,26 @@ function validate_config_file() {
     done < "${file}"
     # Cross-option constraints use values from the actual file, not the caller's env.
     local minimum="" maximum="" parser_key parser_value key_only=false unattended=true public_key="" wildcard=false dns_token=""
+    local panel=false tenant_host="" admin_host=""
     while IFS=$'\t' read -r parser_key parser_value; do
-        case "${parser_key}" in FTP_MIN_PORT) minimum="${parser_value}" ;; FTP_MAX_PORT) maximum="${parser_value}" ;; SSH_PASSWORDLESS) key_only="${parser_value}" ;; AUTO_INSTALL) unattended="${parser_value}" ;; RSA_PUB_KEY) public_key="${parser_value}" ;; ACME_WILDCARD) wildcard="${parser_value}" ;; ACME_DNS_API_TOKEN) dns_token="${parser_value}" ;; esac
+        case "${parser_key}" in
+            FTP_MIN_PORT) minimum="$parser_value" ;;
+            FTP_MAX_PORT) maximum="$parser_value" ;;
+            SSH_PASSWORDLESS) key_only="$parser_value" ;;
+            AUTO_INSTALL) unattended="$parser_value" ;;
+            RSA_PUB_KEY) public_key="$parser_value" ;;
+            ACME_WILDCARD) wildcard="$parser_value" ;;
+            ACME_DNS_API_TOKEN) dns_token="$parser_value" ;;
+            INSTALL_PANEL) panel="$parser_value" ;;
+            PANEL_TENANT_HOST) tenant_host="$parser_value" ;;
+            PANEL_ADMIN_HOST) admin_host="$parser_value" ;;
+        esac
     done < <(safe_parse_dotenv "${file}")
+    if [[ "$mode" != compatible && "$panel" == true ]] &&
+        [[ -z "$tenant_host" || -z "$admin_host" || "${tenant_host,,}" == "${admin_host,,}" ]]; then
+        printf 'Panel installation requires two distinct HTTPS hostnames.\n' >&2
+        return 1
+    fi
     if [[ "${mode}" == install && "${key_only}" == true && "${unattended}" == true ]]; then
         valid_ssh_key_material "${public_key}" || {
             printf 'Unattended key-only SSH requires a valid RSA_PUB_KEY before installation.\n' >&2

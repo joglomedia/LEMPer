@@ -4,8 +4,20 @@
 configuration. Application download/setup is a separate choice, enabled with
 `--install-skeleton` (aliases: `--install-app`, `-i`). Install the selected PHP
 runtime and the application's required extensions/tools first.
-CodeIgniter's Composer path uses distribution archives and production dependencies
-as the runtime user; development/test dependencies are omitted.
+Install Composer before creating a new CodeIgniter, Laravel, Lumen or Symfony
+project. The CLI runs Composer as the site owner and checks for its autoloader
+before activating the site. Symfony uses the maintained skeleton and web app
+pack. A fresh Symfony project serves application routes once you define them.
+
+Phalcon generation requires the Phalcon extension and compatible DevTools.
+`phalcon-cli` generates a console application. Run `./run` from its project
+directory. The other Phalcon web profiles serve the generated `public/` tree.
+
+New CodeIgniter and Symfony sites serve `public/index.php` from the project's
+`public/` directory. phpList serves `public_html/lists/`, and complete
+Roundcube packages serve `public_html/`. Site provisioning uses the selected
+document root for HTTP certificate challenges. See the
+[Nginx site and app stubs](../etc/nginx/vhost/README.md).
 
 Release deployment uses Bash with curl, jq, GNU tar, unzip/zipinfo and sha256sum.
 OJS also requires `libxml2-utils` (xmllint). The base installer supplies these
@@ -14,7 +26,8 @@ unzip libxml2-utils`. LEMPer's release helpers do not require Python.
 
 | Capability | Types | Installation flag |
 |---|---|---|
-| Automatic skeleton path | `wordpress`, `wordpress-ms`, `woocommerce`, `laravel`, `lumen`, `symfony`, `codeigniter`, `drupal`, `owncloud`, `phalcon`, `phalcon-cli`, `phalcon-micro`, `phalcon-modules` | Available; downloads or generates project files using existing installers |
+| Automatic skeleton path | `wordpress`, `wordpress-ms`, `woocommerce`, `laravel`, `lumen`, `symfony`, `codeigniter`, `drupal`, `phalcon`, `phalcon-cli`, `phalcon-micro`, `phalcon-modules` | Downloads or generates project files |
+| ownCloud Core 11 release | `owncloud` | Verified production Core package for PHP 8.3–8.5. Finish database and administrator setup with ownCloud. |
 | Complete GitHub release deployment | `mautic`, `roundcube`, `snappymail`, `nextcloud`, `mybb` | Latest stable production package with published SHA-256 verification |
 | Prepared source deployment | `phplist`, `slim` | Latest GitHub release archive plus production Composer dependencies |
 | PKP production deployment | `ojs` | Latest stable production package from PKP's version manifest |
@@ -129,8 +142,8 @@ The A3 acceptance suite exercises rejection before mutations, manual vhosts
 through real PHP-FPM, complete Mautic/Roundcube packages and their setup routes,
 and a CodeIgniter skeleton with HTTP validation. Unattended database/admin/mail
 configuration and Sendy's licensed-artifact interface remain outside this scope.
-Other automatic application paths are retained; this change does not claim new
-live deployment validation for each of them.
+The later [application profile UAT](UAT_REPORT.md#nginx-application-profiles-on-2026-11-29)
+covers the CLI catalog, the Laravel mount lifecycle and legacy vhost templates.
 
 ## Additional applications
 
@@ -146,6 +159,7 @@ and Slim. Existing projects and configuration are preserved on repeated installs
 |---|---|---|---|
 | `snappymail` | Latest normal standalone asset from `the-djmaze/snappymail`; excludes cPanel/Nextcloud variants | Project root | Executes `index.php`; protects `data/` and application internals |
 | `nextcloud` | Latest `nextcloud/server` release, then its matching production asset in `nextcloud-releases/server` | Project root | Official front-controller exceptions, DAV/OCS paths, `.well-known`, static assets and Unix-socket PHP |
+| `owncloud` | Highest stable Core 11 tag with a matching published release and SHA-256 for `owncloud-11.x.y.tar.bz2` | Project root | DAV and OCS front controllers, protected config and data directories, Unix-socket PHP |
 | `mybb` | Latest MyBB 1.8 full `mybb_*.zip`; extracts `Upload/` | Project root | Public PHP allowlist, protected `inc/`, loopback installer and MyBB friendly URLs |
 | `phplist` | GitHub's latest phpList release source archive, then Composer production installation | `PROJECT/public_html/lists` | Issue #66; public endpoint allowlist, protected configuration and loopback administration |
 | `xenforo` | Your licensed installation files; no automatic download | Project root | Issue #149; friendly URLs, protected `src/`, `internal_data/`, installer data and Unix-socket PHP |
@@ -156,6 +170,7 @@ and Slim. Existing projects and configuration are preserved on repeated installs
 sudo lemperctl account webowner
 sudo lemperctl site create webmail.example.com --type=snappymail --runtime=php@8.3 --runtime-user=webowner --install-skeleton
 sudo lemperctl site create cloud.example.com --type=nextcloud --runtime=php@8.3 --runtime-user=webowner --install-skeleton
+sudo lemperctl site create files.example.com --type=owncloud --runtime=php@8.3 --runtime-user=webowner --install-app
 sudo lemperctl site create forum.example.com --type=mybb --runtime=php@8.3 --runtime-user=webowner --install-skeleton
 sudo lemperctl site create lists.example.com --type=phplist --runtime=php@8.3 --runtime-user=webowner --install-skeleton
 sudo lemperctl site create journal.example.com --type=ojs --runtime=php@8.3 --runtime-user=webowner --install-skeleton
@@ -163,6 +178,14 @@ sudo lemperctl site create api.example.com --type=slim --runtime=php@8.3 --runti
 # Deploy your licensed XenForo files separately, then configure its vhost.
 sudo lemperctl site create community.example.com --type=xenforo --runtime=php@8.3 --runtime-user=webowner
 ```
+
+New ownCloud installs track the Core 11 release line because the upstream
+repository also publishes 10.x maintenance releases. LEMPer verifies the GitHub
+asset digest, loads the packaged PHP dependencies and checks the version before
+activating the vhost. The install requires `bzip2`. Run `occ maintenance:install`
+as the runtime user to initialize your database and administrator account, then
+configure the site's trusted domain. Existing ownCloud deployments use the
+upstream upgrade procedure. [ownCloud Core releases](https://github.com/owncloud/core/releases)
 
 Nextcloud's source repository may name a newer release than the distribution
 repository's `latest` endpoint. LEMPer resolves the exact matching distribution

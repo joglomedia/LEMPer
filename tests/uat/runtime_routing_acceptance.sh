@@ -64,7 +64,7 @@ cat >/home/lemper/second-app/public/index.php <<'PHP'
 PHP
 chown -R lemper:lemper /home/lemper/second-app
 cp -a /source/etc/nginx/includes /source/etc/nginx/vhost /etc/nginx/
-cp /source/etc/nginx/fastcgi_params /etc/nginx/fastcgi_params
+cp /source/etc/nginx/{fastcgi_https_map,fastcgi_params} /etc/nginx/
 install -d -m 0755 /etc/nginx/site-apps
 rm -f /etc/nginx/sites-enabled/default
 cat >/etc/nginx/nginx.conf <<'NGINX'
@@ -77,8 +77,8 @@ http {
     include /etc/nginx/mime.types;
     default_type application/octet-stream;
     log_format lp_cache '$remote_addr $request $status';
-    map $https $server_https { default $https; }
-    map $scheme $proto_https { default $scheme; }
+    include /etc/nginx/fastcgi_https_map;
+    include /etc/nginx/includes/static_cache_map.conf;
     include /etc/nginx/sites-enabled/*.conf;
 }
 NGINX
@@ -205,7 +205,7 @@ function mount_update_and_remove() {
     nginx -t
 }
 function access_policy_guard() {
-    local framework=/etc/nginx/vhost/site_default.conf parent=/etc/nginx/sites-available/parent-uat.test.conf backup hash
+    local framework=/etc/nginx/vhost/apps/default.stub parent=/etc/nginx/sites-available/parent-uat.test.conf backup hash
     backup=$(mktemp -d)
     cp "$framework" "$backup/framework"
     cp "$parent" "$backup/parent"

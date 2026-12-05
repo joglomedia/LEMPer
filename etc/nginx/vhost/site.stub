@@ -1,20 +1,24 @@
-# Full vhost for application-specific routing and Unix-socket PHP.
+# LEMPer site type: @TYPE@
 server {
     listen 80;
     listen [::]:80;
     server_name @DOMAIN@;
-    root "@ROOT@";
-    @INDEX@
-    client_max_body_size 512m;
-    disable_symlinks if_not_owner;
-    access_log /var/log/nginx/@DOMAIN@.access.log lp_cache buffer=32k flush=5s;
-    error_log /var/log/nginx/@DOMAIN@.error.log error;
-    include /etc/nginx/site-apps/@DOMAIN@/*.conf;
+
     #ssl_certificate /etc/letsencrypt/live/@DOMAIN@/fullchain.pem;
     #ssl_certificate_key /etc/letsencrypt/live/@DOMAIN@/privkey.pem;
     #ssl_trusted_certificate /etc/letsencrypt/live/@DOMAIN@/fullchain.pem;
     #include /etc/nginx/includes/ssl.conf;
+
+    disable_symlinks if_not_owner;
+    access_log /var/log/nginx/@DOMAIN@.access.log lp_cache buffer=32k flush=5s;
+    error_log /var/log/nginx/@DOMAIN@.error.log error;
+    set $root_path "@ROOT@";
+    root $root_path;
+    include /etc/nginx/site-apps/@DOMAIN@/*.conf;
+    @INDEX@
+    client_max_body_size @BODY_SIZE@;
+
     include /etc/nginx/includes/compression_gzip.conf;
     @SECURITY@
-    @APP_RULES@
+@APP_RULES@
 }

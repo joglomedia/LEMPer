@@ -1,0 +1,55 @@
+package servicegateway
+
+import (
+	"context"
+	"time"
+
+	"github.com/joglomedia/LEMPer/panel/internal/gateway"
+	"github.com/joglomedia/LEMPer/panel/internal/servicejobs"
+)
+
+const (
+	adapterName   = "panel_service_job.sh"
+	reviewTimeout = 30 * time.Second
+	reloadTimeout = 50 * time.Second
+)
+
+type commandAdapter struct{ installation string }
+
+func (a commandAdapter) Review(ctx context.Context, subject string) (servicejobs.Review, error) {
+	var result servicejobs.Review
+	err := a.run(ctx, reviewTimeout, "review", servicejobs.ReviewRequest{Subject: subject}, &result)
+	return result, err
+}
+
+func (a commandAdapter) Reload(ctx context.Context, input servicejobs.Submission) (servicejobs.Result, error) {
+	var result servicejobs.Result
+	err := a.run(ctx, reloadTimeout, "reload", input, &result)
+	return result, err
+}
+
+func (a commandAdapter) run(ctx context.Context, timeout time.Duration, action string, input, result any) error {
+	if a.installation == "" || gateway.ReadInstallation(gateway.InstallationPath) != a.installation {
+		return servicejobs.ErrDenied
+	}
+	path := gateway.TrustedAdapter(adapterName)
+	if path == "" {
+		return servicejobs.ErrUnavailable
+	}
+	return a.runCommand(ctx, timeout, path, action, input, result)
+}
+
+func (a commandAdapter) runCommand(ctx context.Context, timeout time.Duration, path, action string, input, result any) error {
+	switch gateway.RunAdapter(ctx, timeout, path, action, "LEMPER_PANEL_INSTALLATION="+a.installation, input, result, servicejobs.MaxRequest, servicejobs.MaxResponse) {
+	case 0:
+		return nil
+	case 3:
+		return servicejobs.ErrDenied
+	case 4:
+		return servicejobs.ErrConflict
+	case 5:
+		return servicejobs.ErrBusy
+	default:
+		return servicejobs.ErrUnavailable
+	}
+}

@@ -17,6 +17,10 @@ The domain must have a LEMPer ownership record with a database. Missing or
 conflicting legacy mappings fail; reconcile ownership or use the explicit DB
 flags below. The shortcut never guesses a name or reads an application's `.env`.
 
+Operators can grant a hosting customer read access to their site's assigned
+database name in the panel. Where the ownership records conflict, the dashboard
+shows **Unavailable**. [Panel database status](panel/PACKAGING.md#show-database-and-backup-status-for-a-site)
+
 ```bash
 sudo lemperctl db backup --dbname=appdb
 sudo lemperctl db backup --dbname=appdb --dbfile=/var/backups/lemper/sql

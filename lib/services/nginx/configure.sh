@@ -54,7 +54,8 @@ function configure_nginx_files() {
     # Copy configuration directories
     run cp -fr "${SOURCE_DIR}/etc/nginx/conf.d" /etc/nginx/
     run cp -fr "${SOURCE_DIR}/etc/nginx/includes" /etc/nginx/
-    run cp -fr "${SOURCE_DIR}/etc/nginx/vhost" /etc/nginx/
+    configure_nginx_cache_size "${RESOURCE_PROFILE}" /etc/nginx/includes/fastcgi_cache_path.conf || return 1
+    configure_nginx_vhost_files "${SOURCE_DIR}/etc/nginx/vhost" /etc/nginx/vhost || return 1
 
     # Copy custom error pages and index
     [[ ! -d /usr/share/nginx/html ]] && run mkdir -p /usr/share/nginx/html/
@@ -62,7 +63,35 @@ function configure_nginx_files() {
     run cp -f "${SOURCE_DIR}/share/nginx/html/index.html" /usr/share/nginx/html/
 
     # Let's Encrypt acme challenge directory
-    [[ ! -d /usr/share/nginx/html/.well-known ]] && run mkdir -p /usr/share/nginx/html/.well-known/acme-challenge/
+    run mkdir -p /usr/share/nginx/html/.well-known/acme-challenge/
+}
+
+# A legacy site can include these files directly. Fill missing files on an
+# existing host without replacing the routing policy of its running sites.
+function configure_nginx_vhost_files() {
+    local source="$1" target="$2" directory file relative
+    for directory in "$target" "$target/apps" "$target/handlers" "$target/mounts"; do
+        [[ ! -L "$directory" ]] || return 1
+        [[ -d "$directory" ]] || run install -d -m 0755 -- "$directory" || return 1
+    done
+    for file in "$source"/{README.md,site.stub,site_*.conf,apps/*.stub,handlers/*.stub,mounts/*.stub}; do
+        relative="${file#"$source"/}"
+        [[ -f "$file" ]] || return 1
+        [[ -e "$target/$relative" || -L "$target/$relative" ]] ||
+            run install -m 0644 -- "$file" "$target/$relative" || return 1
+    done
+}
+
+# Size the shared zone in the freshly installed template. Keep any additional
+# site zones and the stock medium/large limits intact.
+function configure_nginx_cache_size() {
+    local profile="$1" file="$2" zone_size disk_limit
+    case "$profile" in
+        micro) zone_size=8m; disk_limit=128m ;;
+        small) zone_size=16m; disk_limit=256m ;;
+        *) return 0 ;;
+    esac
+    sed_inplace "s/keys_zone=LEMPERCACHE:100m max_size=1g /keys_zone=LEMPERCACHE:$zone_size max_size=$disk_limit /" "$file"
 }
 
 ##

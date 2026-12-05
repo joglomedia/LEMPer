@@ -24,7 +24,11 @@ Usage: lemperctl dns plan DOMAIN [ZONEFILE | --ipv4=ADDRESS [--mail]]
        lemperctl dns zone apply DOMAIN ZONEFILE [--base=REVISION]
        lemperctl dns zone status|resume|rollback DOMAIN
        lemperctl dns zone retire DOMAIN --base=REVISION --yes
-Use --dry-run for enrollment, publication, rollback and retirement.
+       lemperctl dns access enroll DOMAIN LOGIN --subject=SUBJECT --resource=ID --provider=external|knot --verified
+           [--ipv4=IP --server=IP [--server=IP] [--mail-host=FQDN]]
+       lemperctl dns access revoke DOMAIN
+After verifying domain control, use access enroll to print the incarnation for the separate zone.read grant.
+Use --dry-run for enrollment, revocation, publication, rollback and retirement.
 DNS is optional. Complete zone files preserve existing mail and verification records.
 HELP
 }
@@ -39,6 +43,42 @@ function lemper_dns_zone_status() {
     if [[ -f "$dir/retired" ]]; then echo retired; fi
 }
 
+# CLI operations use the host root. Isolated tests supply a disposable tree.
+function lemper_dns_tree() { printf '\n'; }
+
+function lemper_dns_access_command() {
+    local action="$1" domain="$2" arg key value tree verified=false login=""
+    local DRYRUN="${DRYRUN:-false}" servers=()
+    local -A options=()
+    shift 2
+    for arg in "$@"; do
+        case "$arg" in
+            --dry-run) DRYRUN=true ;;
+            --verified) [[ "$action" == enroll && "$verified" == false ]] || return 1; verified=true ;;
+            --server=?*) [[ "$action" == enroll && ${#servers[@]} -lt 2 ]] || return 1; servers+=("${arg#*=}") ;;
+            --subject=?*|--resource=?*|--provider=?*|--ipv4=?*|--mail-host=?*)
+                key="${arg%%=*}"; value="${arg#*=}"
+                [[ "$action" == enroll && -z "${options[$key]+x}" ]] || return 1
+                if [[ "$key" == --mail-host ]]; then
+                    value="${value%.}"; value="${value,,}"
+                    [[ -n "$value" ]] || return 1
+                fi
+                options[$key]="$value" ;;
+            -*|'') error "Unknown DNS access option."; return 1 ;;
+            *) [[ "$action" == enroll && -z "$login" ]] || return 1; login="$arg" ;;
+        esac
+    done
+    lemper_load_module services/dns/access && tree=$(lemper_dns_tree) || return 1
+    case "$action" in
+        enroll)
+            [[ "$verified" == true ]] || { error "Verify control of the domain and pass --verified."; return 1; }
+            lemper_with_lock lemper_dns_access_enroll "$tree" "$domain" "$login" "${options[--subject]:-}" \
+                "${options[--resource]:-}" "${options[--ipv4]:-}" "${options[--mail-host]:-}" "${options[--provider]:-}" "${servers[@]}" ;;
+        revoke) lemper_with_lock lemper_dns_access_revoke "$tree" "$domain" ;;
+        *) lemper_dns_help; return 1 ;;
+    esac
+}
+
 function lemper_dns_command() {
     local action="${1:-help}" domain arg base="" serial="" ipv4="" mail=false yes=false DRYRUN="${DRYRUN:-false}"
     local args=() file=""
@@ -47,10 +87,11 @@ function lemper_dns_command() {
         version|--version|-v) echo "${CMD_PARENT:-lemperctl} dns version ${PROG_VERSION:-}"; return 0 ;;
     esac
     shift
-    if [[ "$action" == zone ]]; then action="zone-${1:-}"; [[ $# == 0 ]] || shift; fi
+    if [[ "$action" == zone || "$action" == access ]]; then action="$action-${1:-}"; [[ $# == 0 ]] || shift; fi
     domain="${1:-}"; domain="${domain%.}"; domain="${domain,,}"
     core_is_valid_fqdn "$domain" || { error "Specify a valid DNS zone name."; return 1; }
     shift
+    if [[ "$action" == access-* ]]; then lemper_dns_access_command "${action#access-}" "$domain" "$@"; return $?; fi
     for arg in "$@"; do
         case "$arg" in
             --dry-run) DRYRUN=true ;;
@@ -81,7 +122,7 @@ function lemper_dns_command() {
                 fi
             fi ;;
         check) lemper_dns_check "$domain" "$serial" "$ipv4" "$file" "${args[@]}" ;;
-        zone-enroll) [[ ${#args[@]} == 1 ]] && lemper_with_lock lemper_dns_enroll "$domain" "${args[0]}" ;;
+        zone-enroll) [[ ${#args[@]} == 1 ]] && lemper_with_lock lemper_dns_enroll "$domain" "${args[0]}" "$(lemper_dns_tree)" ;;
         zone-validate)
             [[ ${#args[@]} == 1 ]] || return 1
             ( local work; work=$(mktemp -d) || exit 1; trap 'rm -rf -- "$work"' EXIT
@@ -91,7 +132,7 @@ function lemper_dns_command() {
         zone-apply) [[ ${#args[@]} == 1 ]] && lemper_with_lock lemper_dns_apply "$domain" "${args[0]}" "$base" ;;
         zone-rollback) [[ ${#args[@]} == 0 ]] && lemper_with_lock lemper_dns_rollback "$domain" ;;
         zone-retire) [[ ${#args[@]} == 0 && "$yes" == true && -n "$base" ]] &&
-            lemper_with_lock lemper_dns_retire "$domain" "$base" ;;
+            lemper_with_lock lemper_dns_retire "$domain" "$base" "$(lemper_dns_tree)" ;;
         *) lemper_dns_help; return 1 ;;
     esac
 }

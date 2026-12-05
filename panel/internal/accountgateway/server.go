@@ -1,0 +1,189 @@
+// Package accountgateway serves root account operations over the admin Unix socket.
+package accountgateway
+
+import (
+	"context"
+	"encoding/json/v2"
+	"errors"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/joglomedia/LEMPer/panel/internal/accountjobs"
+	"github.com/joglomedia/LEMPer/panel/internal/gateway"
+)
+
+const stateDir = "/var/lib/lemper-panel-accounts"
+
+func Serve(listener net.Listener) error {
+	defer listener.Close()
+	if os.Getuid() != 0 || os.Geteuid() != 0 || os.Getgid() != 0 || os.Getegid() != 0 {
+		return errors.New("accounts gateway requires root")
+	}
+	uid, ok := gateway.AdminUID(listener, accountjobs.GatewaySocket)
+	if !ok {
+		return errors.New("accounts gateway socket is unsafe")
+	}
+	info, err := os.Lstat(stateDir)
+	if err != nil || info.Mode() != os.ModeDir|0o700 || !gateway.TrustedDirectories(stateDir) ||
+		info.Sys().(*syscall.Stat_t).Gid != 0 {
+		return errors.New("accounts gateway state directory is unsafe")
+	}
+	installation := gateway.ReadInstallation(gateway.InstallationPath)
+	if installation == "" {
+		return errors.New("accounts gateway installation identifier is unavailable")
+	}
+	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+	defer cancel()
+	return newHandler(commandAdapter{installation: installation}).serve(ctx, listener, uid)
+}
+
+type handler struct {
+	backend accountjobs.Backend
+	active  chan struct{}
+}
+
+func newHandler(backend accountjobs.Backend) *handler {
+	return &handler{backend: backend, active: make(chan struct{}, 1)}
+}
+
+func (h *handler) serve(ctx context.Context, listener net.Listener, uid uint32) error {
+	lifetime, cancel := context.WithCancel(ctx)
+	defer cancel()
+	peer := gateway.NewPeerListener(listener, uid)
+	serv := &http.Server{
+		Handler: h, ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 4 * time.Second,
+		WriteTimeout: applyTimeout + 3*time.Second, MaxHeaderBytes: 4 << 10,
+		ErrorLog: log.New(io.Discard, "", 0), ConnState: peer.ConnState,
+		BaseContext: func(net.Listener) context.Context { return lifetime },
+	}
+	serv.SetKeepAlivesEnabled(false)
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		<-lifetime.Done()
+		drain, stop := context.WithTimeout(context.Background(), 3*time.Second)
+		defer stop()
+		if serv.Shutdown(drain) != nil {
+			serv.Close()
+		}
+	}()
+	err := serv.Serve(peer)
+	cancel()
+	<-stopped
+	if !errors.Is(err, http.ErrServerClosed) {
+		return errors.New("accounts gateway listener stopped")
+	}
+	return nil
+}
+
+func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if r.Host != "gateway" || r.URL.IsAbs() || r.URL.RawQuery != "" || r.URL.ForceQuery || r.ProtoMajor != 1 || r.ProtoMinor != 1 {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", "POST")
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+
+	ctx := r.Context()
+	var execute func() (any, error)
+	switch r.URL.EscapedPath() {
+	case "/v1/catalog":
+		var input accountjobs.CatalogRequest
+		if !decodeRequest(w, r, &input) || !input.Valid() {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		execute = func() (any, error) {
+			result, err := h.backend.Catalog(ctx, input.Actor)
+			if err == nil && !result.ValidFor(input.Actor) {
+				err = accountjobs.ErrUnavailable
+			}
+			return result, err
+		}
+	case "/v1/apply":
+		input, ok := decodeSubmission(w, r)
+		if !ok || !input.Valid() {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		execute = func() (any, error) {
+			result, err := h.backend.Apply(ctx, input)
+			if err == nil && !result.ValidFor(input) {
+				err = accountjobs.ErrUnavailable
+			}
+			return result, err
+		}
+	default:
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+
+	select {
+	case h.active <- struct{}{}:
+		defer func() { <-h.active }()
+	default:
+		w.WriteHeader(http.StatusTooManyRequests)
+		return
+	}
+	result, err := execute()
+	if err != nil {
+		switch err {
+		case accountjobs.ErrDenied:
+			w.WriteHeader(http.StatusForbidden)
+		case accountjobs.ErrConflict:
+			w.WriteHeader(http.StatusConflict)
+		case accountjobs.ErrBusy:
+			w.WriteHeader(http.StatusTooManyRequests)
+		default:
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}
+		return
+	}
+	body, err := json.Marshal(result)
+	if err != nil || len(body) > accountjobs.MaxResponse {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Write(body)
+}
+
+func decodeRequest(w http.ResponseWriter, r *http.Request, output any) bool {
+	types := r.Header.Values("Content-Type")
+	if r.ContentLength <= 0 || r.ContentLength > accountjobs.MaxRequest || len(r.TransferEncoding) != 0 ||
+		len(types) != 1 || types[0] != "application/json" || len(r.Header.Values("Content-Encoding")) != 0 {
+		return false
+	}
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, accountjobs.MaxRequest))
+	return err == nil && json.Unmarshal(data, output, json.RejectUnknownMembers(true)) == nil
+}
+
+func decodeSubmission(w http.ResponseWriter, r *http.Request) (accountjobs.Submission, bool) {
+	// Empty strings are meaningful for some operations. Require every field
+	// to be explicitly present and a non-null JSON string.
+	var fields map[string]*string
+	if !decodeRequest(w, r, &fields) || len(fields) != 8 {
+		return accountjobs.Submission{}, false
+	}
+	for _, field := range []string{"actor", "request_id", "operation", "subject", "login", "domain", "plan", "revision"} {
+		if fields[field] == nil {
+			return accountjobs.Submission{}, false
+		}
+	}
+	return accountjobs.Submission{
+		Actor: *fields["actor"], RequestID: *fields["request_id"], Operation: *fields["operation"],
+		Subject: *fields["subject"], Login: *fields["login"], Domain: *fields["domain"],
+		Plan: *fields["plan"], Revision: *fields["revision"],
+	}, true
+}

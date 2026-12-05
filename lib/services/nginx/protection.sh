@@ -21,10 +21,8 @@
 function enable_fail2ban() {
     local DOMAIN="${1:-}" framework
     verify_vhost "${DOMAIN}" || return 1
-    framework=$(awk '
-        $1 == "include" && $2 ~ /^\/etc\/nginx\/vhost\/site_[a-z0-9_-]+\.conf;$/ {
-            sub(/^.*\/site_/, "", $2); sub(/\.conf;$/, "", $2); print $2; exit
-        }' "/etc/nginx/sites-available/${DOMAIN}.conf") || return 1
+    lemper_load_module services/nginx/vhost || return 1
+    framework=$(lemper_nginx_vhost_type "/etc/nginx/sites-available/${DOMAIN}.conf") || return 1
     lemper_nginx_fail2ban_enable "$DOMAIN" "$framework" 7d
 }
 
@@ -32,7 +30,7 @@ function lemper_nginx_fail2ban_enable() {
     local domain="$1" filter="$2" bantime="$3"
     local logs=/var/log/nginx jails=/etc/fail2ban/jail.d owner mode stage previous=false log jail
     is_valid_domain "$domain" || return 1
-    case "$filter" in wordpress-*) filter=wordpress ;; esac
+    case "$filter" in wordpress-* | woocommerce) filter=wordpress ;; lumen) filter=laravel ;; phalcon-*) filter=phalcon ;; esac
     [[ "$filter" =~ ^[a-z0-9_-]+$ && "$bantime" =~ ^[0-9]+d$ ]] || {
         error "This site has no supported Fail2ban filter."
         return 1

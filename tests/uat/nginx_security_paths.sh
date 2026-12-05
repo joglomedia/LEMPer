@@ -74,6 +74,7 @@ http {
     scgi_temp_path $work/scgi;
     uwsgi_temp_path $work/uwsgi;
     include $work/nginx/fastcgi_https_map;
+    include $work/nginx/includes/static_cache_map.conf;
     include $work/nginx/proxy_cache;
     include $work/nginx/sites-available/default;
     include $work/nginx/sites-available/default-ssl;

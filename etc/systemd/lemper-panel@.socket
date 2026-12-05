@@ -1,0 +1,13 @@
+[Unit]
+Description=LEMPer panel %i socket
+
+[Socket]
+ListenStream=/run/lemper-panel/%i.sock
+DirectoryMode=0711
+SocketMode=0600
+SocketUser=www-data
+SocketGroup=root
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

@@ -1,0 +1,94 @@
+{{define "stack"}}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    {{template "head" "Stack overview"}}
+</head>
+<body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <div class="container">
+        {{template "brand"}}
+        <main id="main" class="stack" tabindex="-1">
+            <nav class="stack-nav" aria-label="Administration">
+                <a href="/">Account</a>
+                <a href="/stack" aria-current="page">Stack overview</a>
+                {{if .ShowNginx}}<a href="/services/nginx">Review Nginx configuration</a>{{end}}
+            </nav>
+            <h1>Stack overview</h1>
+            {{if .Error}}
+                <p class="error" role="alert">{{.Error}}</p>
+            {{else}}
+                <p>Local host · Last observed <time datetime="{{.Dashboard.ObservedAt}}">{{.Observed}}</time></p>
+                <p>Health and ownership reflect the last inventory publication. Republish inventory from the command line to refresh this view.</p>
+                <div class="stack-overview">
+                    <section class="card" aria-labelledby="components">
+                        <h2 id="components">Services and components</h2>
+                        {{if .Dashboard.Components}}
+                            <table class="stack-table" aria-labelledby="components">
+                                <thead><tr><th scope="col">Component</th><th scope="col">State</th></tr></thead>
+                                <tbody>
+                                    {{range .Dashboard.Components}}
+                                        <tr><th scope="row"><bdi>{{.Name}}</bdi></th><td>{{template "stack-component-state" .State}}</td></tr>
+                                    {{end}}
+                                </tbody>
+                            </table>
+                        {{else}}
+                            <p>No components were reported.</p>
+                        {{end}}
+                    </section>
+                    <section class="card" aria-labelledby="accounts">
+                        <h2 id="accounts">Managed accounts</h2>
+                        {{if .Dashboard.Accounts}}
+                            <table class="stack-table" aria-labelledby="accounts">
+                                <thead><tr><th scope="col">OS login</th><th scope="col">State</th></tr></thead>
+                                <tbody>
+                                    {{range .Dashboard.Accounts}}
+                                        <tr><th scope="row"><bdi>{{.Login}}</bdi></th><td>{{template "stack-enrollment-state" .State}}</td></tr>
+                                    {{end}}
+                                </tbody>
+                            </table>
+                        {{else}}
+                            <p>No managed accounts were reported.</p>
+                        {{end}}
+                    </section>
+                    <section class="card stack-sites" aria-labelledby="sites">
+                        <h2 id="sites">Managed sites</h2>
+                        {{if .Dashboard.Sites}}
+                            <table class="stack-table" aria-labelledby="sites">
+                                <thead><tr><th scope="col">Domain</th><th scope="col">Verified owner</th><th scope="col">State</th></tr></thead>
+                                <tbody>
+                                    {{range .Dashboard.Sites}}
+                                        <tr>
+                                            <th scope="row"><bdi>{{.Domain}}</bdi></th>
+                                            <td>{{if and .Owner (or (eq .State "verified") (eq .State "unenrolled"))}}<bdi>{{.Owner}}</bdi>{{else}}Unavailable{{end}}</td>
+                                            <td>{{template "stack-enrollment-state" .State}}</td>
+                                        </tr>
+                                    {{end}}
+                                </tbody>
+                            </table>
+                        {{else}}
+                            <p>No managed sites were reported.</p>
+                        {{end}}
+                    </section>
+                </div>
+            {{end}}
+        </main>
+    </div>
+</body>
+</html>
+{{end}}
+{{define "stack-component-state" -}}
+    {{if eq . "active"}}Active
+    {{- else if eq . "stopped"}}Stopped
+    {{- else if eq . "failed"}}Failed
+    {{- else if eq . "absent"}}Absent
+    {{- else if eq . "installed"}}Installed
+    {{- else}}Unknown
+    {{- end -}}
+{{end}}
+{{define "stack-enrollment-state" -}}
+    {{if eq . "verified"}}Verified
+    {{- else if eq . "unenrolled"}}No panel enrollment
+    {{- else}}Unverified
+    {{- end -}}
+{{end}}

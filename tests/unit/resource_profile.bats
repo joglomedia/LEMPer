@@ -91,6 +91,26 @@ load_utils() {
     [ "${sizing%% *}" = "3" ]
 }
 
+@test "Nginx sizes the stock FastCGI zone for each profile and respects dry runs" {
+    local checkout="$BASE_DIR" template="$BASE_DIR/etc/nginx/includes/fastcgi_cache_path.conf"
+    local file="$BATS_TEST_TMPDIR/cache.conf" spec profile zone_size disk_limit
+    local site_zone='fastcgi_cache_path /var/cache/nginx/site_cache keys_zone=SITEZONE:100m max_size=1g inactive=60m;'
+    LEMPER_ENV_FILE="$checkout/.env.dist" load_utils
+    # shellcheck source=lib/services/nginx/configure.sh
+    . "$checkout/lib/services/nginx/configure.sh"
+    for spec in 'micro 8m 128m' 'small 16m 256m' 'medium 100m 1g' 'large 100m 1g'; do
+        read -r profile zone_size disk_limit <<<"$spec"
+        cp "$template" "$file"
+        printf '%s\n' "$site_zone" >>"$file"
+        DRYRUN=false configure_nginx_cache_size "$profile" "$file"
+        grep -Fq "keys_zone=LEMPERCACHE:$zone_size max_size=$disk_limit " "$file"
+        grep -Fxq "$site_zone" "$file"
+    done
+    cp "$template" "$file"
+    DRYRUN=true configure_nginx_cache_size micro "$file"
+    cmp "$template" "$file"
+}
+
 @test "tune_php_pool applies sizing, memory_limit and cookie policy" {
     load_utils
 

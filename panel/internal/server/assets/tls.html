@@ -1,0 +1,73 @@
+{{define "tls"}}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    {{template "head" .Title}}
+</head>
+<body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <div class="container">
+        {{template "brand"}}
+        <main id="main" class="tls" tabindex="-1">
+            <nav class="stack-nav" aria-label="{{if .Tenant}}Hosting{{else}}Administration{{end}}">
+                <a href="/">Account</a>
+                {{if .Tenant}}<a href="/sites">All sites</a>{{else}}<a href="/stack">Stack overview</a>{{end}}
+                <a href="/tls"{{if .List}} aria-current="page"{{end}}>TLS certificates</a>
+            </nav>
+            <h1>{{.Title}}</h1>
+            {{if .Actor}}<p>Signed in as <strong><bdi>{{.Actor}}</bdi></strong>.</p>{{end}}
+            <div class="card">
+                {{if .Message}}<p class="error" role="alert">{{.Message}}</p>{{end}}
+                {{if .SignIn}}<p><a href="/login">Sign in</a></p>{{end}}
+                {{if and .List (not .Message)}}
+                    {{if .Targets}}
+                        <ul class="tls-targets">
+                            {{range .Targets}}
+                                <li><a href="/tls/review?site={{.Site}}&amp;generation={{.Generation}}">Review <bdi>{{.Domain}}</bdi></a></li>
+                            {{end}}
+                        </ul>
+                    {{else}}
+                        <p>No managed sites are available for TLS renewal to this account.</p>
+                    {{end}}
+                {{end}}
+                {{with .Target}}
+                    <h2><bdi>{{.Domain}}</bdi></h2>
+                    <dl class="facts">
+                        <dt>Current certificate SHA-256 fingerprint</dt>
+                        <dd><code>{{.Fingerprint}}</code></dd>
+                        <dt>Covered hostname</dt>
+                        <dd><bdi>{{.Domain}}</bdi></dd>
+                        <dt>Current certificate expiry</dt>
+                        <dd><time datetime="{{.Expires}}">{{$.Expires}}</time></dd>
+                    </dl>
+                {{end}}
+                {{if .Reauth}}
+                    <p>Sign out and sign in with a fresh authenticator code. Then review the certificate and submit your renewal request within ten minutes.</p>
+                    {{template "logout" .}}
+                {{end}}
+                {{with .Submission}}
+                    <form method="post" action="/tls/renew">
+                        {{template "csrf" $}}
+                        <input type="hidden" name="site" value="{{.Site}}">
+                        <input type="hidden" name="generation" value="{{.Generation}}">
+                        <input type="hidden" name="baseline" value="{{.Baseline}}">
+                        <input type="hidden" name="request_id" value="{{.RequestID}}">
+                        <button type="submit">{{$.Button}}</button>
+                    </form>
+                {{end}}
+                {{with .Job}}
+                    <h2><bdi>{{.Domain}}</bdi></h2>
+                    <dl class="facts">
+                        <dt>Job ID</dt>
+                        <dd><code>{{.ID}}</code></dd>
+                    </dl>
+                    <p><strong>{{$.Status.Label}}</strong></p>
+                    <p>{{$.Status.Detail}}</p>
+                {{end}}
+                {{if .StatusURL}}<p><a href="{{.StatusURL}}">Refresh job status</a></p>{{end}}
+            </div>
+        </main>
+    </div>
+</body>
+</html>
+{{end}}

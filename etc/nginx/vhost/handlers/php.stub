@@ -1,0 +1,28 @@
+    include /etc/nginx/includes/rules_restriction.conf;
+    include /etc/nginx/includes/rules_staticfiles.conf;
+    #set $naxsi_json_log 1;
+    #include /etc/nginx/includes/naxsi_core.rules;
+    #include /etc/nginx/includes/rules_fastcgi_cache.conf;
+@ROUTES@
+
+    location @PHP_LOCATION@ {
+        try_files $uri =404;
+        fastcgi_split_path_info ^(.+\.php)(/.+)$;
+        fastcgi_index index.php;
+        include /etc/nginx/fastcgi_params;
+        @PHP_PARAMS@
+        include /etc/nginx/includes/fastcgi.conf;
+        fastcgi_pass unix:/run/php/php@PHP@-fpm.@OWNER@.sock;
+        #include /etc/nginx/includes/fastcgi_cache.conf;
+    }
+@PHP_DENY@
+
+    location ~ ^/php-fpm_(status|ping)$ {
+        allow 127.0.0.1;
+        allow ::1;
+        deny all;
+        include /etc/nginx/fastcgi_params;
+        fastcgi_pass unix:/run/php/php@PHP@-fpm.@OWNER@.sock;
+    }
+    #include /etc/nginx/includes/error_pages.conf;
+    #include /etc/nginx/includes/fcgiwrap.conf;

@@ -25,7 +25,7 @@ function lemper_site_release_spec() {
 }
 function lemper_site_release_existing() {
     local type="$1" root="$2" receipt
-    case "$type" in mautic | roundcube | snappymail | nextcloud | mybb | phplist | ojs | slim) ;; *) return 1 ;; esac
+    lemper_site_release_repository "$type" >/dev/null || return 1
     [[ -f "$root/.lemper-release" && ! -L "$root/.lemper-release" ]] || return 1
     receipt=$(cat "$root/.lemper-release") || return 1
     [[ "$receipt" =~ ^${type}\|([0-9]+\.[0-9]+\.[0-9]+([.-][0-9]+)?)\|[a-f0-9]{64}$ ]] || return 1
@@ -37,6 +37,7 @@ function lemper_site_release_repository() {
         roundcube) echo roundcube/roundcubemail ;;
         snappymail) echo the-djmaze/snappymail ;;
         nextcloud) echo nextcloud/server ;;
+        owncloud) echo owncloud/core ;;
         mybb) echo mybb/mybb ;;
         phplist) echo phpList/phplist3 ;;
         ojs) echo pkp/ojs ;;
@@ -58,12 +59,16 @@ function lemper_site_release_target() {
     [[ ! -e "$root" ]] || safe_webroot "$root" "$owner" >/dev/null || return 1
 }
 function lemper_site_release_preflight() {
-    local type="$1" root="$2" owner="$3" php="$4" extensions command
+    local type="$1" root="$2" owner="$3" php="$4" command
     lemper_site_release_repository "$type" >/dev/null || return 1
-    [[ "$php" =~ ^8\.[2-5]$ ]] && is_valid_username "$owner" && [[ "$owner" != root ]] || {
+    if [[ ! "$php" =~ ^8\.[2-5]$ || "$owner" == root ]] || ! is_valid_username "$owner"; then
         error "Release applications require PHP 8.2-8.5 and a non-root runtime user."
         return 1
-    }
+    fi
+    if [[ "$type" == owncloud && "$php" == 8.2 ]]; then
+        error "ownCloud Core 11 requires PHP 8.3 or newer. Select PHP 8.3, 8.4 or 8.5."
+        return 1
+    fi
     lemper_site_release_target "$root" "$owner" || return 1
     if [[ -d "$root" && -n "$(find "$root" -mindepth 1 -maxdepth 1 -print -quit)" ]]; then
         lemper_site_release_existing "$type" "$root" >/dev/null || {
@@ -83,6 +88,10 @@ function lemper_site_release_preflight() {
             error "OJS deployment requires libxml2-utils (xmllint)."
             return 1
         }
+    fi
+    if [[ "$type" == owncloud ]] && ! command -v bzip2 >/dev/null; then
+        error "ownCloud deployment requires bzip2 to unpack the release."
+        return 1
     fi
     getent passwd "$owner" >/dev/null || {
         error "Create the runtime account first."
@@ -105,18 +114,24 @@ function lemper_site_release_preflight() {
             return 1
         }
     fi
+    lemper_site_release_check_extensions "$type" "$php"
+}
+function lemper_site_release_check_extensions() {
+    local type="$1" php="$2" extensions
+    shift 2
     case "$type" in
         mautic) extensions=curl,dom,gd,iconv,imap,intl,mbstring,openssl,pdo_mysql,xml,zip,zlib ;;
         roundcube) extensions=ctype,dom,filter,intl,json,mbstring,openssl,pcre,session,sockets ;;
         snappymail) extensions=ctype,curl,dom,fileinfo,intl,mbstring,openssl ;;
         nextcloud) extensions=ctype,curl,dom,fileinfo,gd,intl,json,mbstring,openssl,session,xml,zip ;;
+        owncloud) extensions=ctype,curl,dom,fileinfo,gd,iconv,intl,json,mbstring,openssl,posix,simplexml,xml,xmlreader,xmlwriter,zip,zlib ;;
         mybb) extensions=ctype,json,mbstring,mysqli,xml ;;
         phplist) extensions=curl,dom,iconv,mbstring,mysqli,xml ;;
         ojs) extensions=bcmath,curl,dom,fileinfo,gd,intl,mbstring,xml,zip ;;
         slim) extensions=json ;;
     esac
     # shellcheck disable=SC2016 # Fixed PHP program; variables belong to PHP.
-    "php$php" -r '
+    "$@" "php$php" -r '
         $missing = array_filter(explode(",", $argv[1]), fn($e) => !extension_loaded($e));
         if (!in_array($argv[2], ["snappymail", "slim", "mybb", "phplist"]) && (!class_exists("PDO") || !PDO::getAvailableDrivers())) $missing[] = "PDO database driver";
         if ($missing) { fwrite(STDERR, "Missing PHP extensions: ".implode(", ", $missing)."\n"); exit(1); }
@@ -129,7 +144,7 @@ function lemper_site_release_permissions() {
         mautic) private=(app/config config var) ;;
         roundcube) private=(config logs temp) ;;
         snappymail) private=(data) ;;
-        nextcloud) private=(config data) ;;
+        nextcloud | owncloud) private=(config data) ;;
         mybb) private=(inc admin/inc) ;;
         phplist) private=(public_html/lists/config) ;;
         ojs) private=(cache/t_cache cache/t_compile cache/_db) ;;
@@ -203,14 +218,16 @@ function lemper_site_release_install() (
     repository=$(lemper_site_release_repository "$type") || return 1
     url="https://api.github.com/repos/$repository/releases/latest"
     [[ "$type" != ojs ]] || url=https://pkp.sfu.ca/ojs/xml/ojs-version.xml
+    [[ "$type" != owncloud ]] || url="https://api.github.com/repos/$repository/git/matching-refs/tags/v11."
     lemper_exec curl -fsSL --proto '=https' --proto-redir '=https' --retry 3 --connect-timeout 20 \
         --max-filesize 2097152 -H 'Accept: application/vnd.github+json' \
         -o "$work/release.json" "$url" || return 1
-    if [[ "$type" == nextcloud ]]; then
-        tag=$(lemper_site_release_spec nextcloud-tag "$work/release.json") || return 1
+    if [[ "$type" == nextcloud || "$type" == owncloud ]]; then
+        tag=$(lemper_site_release_spec "$type-tag" "$work/release.json") || return 1
+        [[ "$type" != nextcloud ]] || repository=nextcloud-releases/server
         lemper_exec curl -fsSL --proto '=https' --proto-redir '=https' --retry 3 --connect-timeout 20 \
-            --max-filesize 2097152 -o "$work/distribution.json" "https://api.github.com/repos/nextcloud-releases/server/releases/tags/$tag" || return 1
-        spec=$(lemper_site_release_spec nextcloud "$work/distribution.json" "$tag") || return 1
+            --max-filesize 2097152 -o "$work/distribution.json" "https://api.github.com/repos/$repository/releases/tags/$tag" || return 1
+        spec=$(lemper_site_release_spec "$type" "$work/distribution.json" "$tag") || return 1
     else
         spec=$(lemper_site_release_spec "$type" "$work/release.json") || return 1
     fi
@@ -253,6 +270,16 @@ function lemper_site_release_install() (
     fi
     lemper_site_application_check_files "$type" "$work/project" || return 1
     case "$type" in
+        owncloud)
+            # occ status opens the database and creates config.php on an unconfigured instance.
+            # Validate the packaged autoloader and version without initializing tenant data.
+            # shellcheck disable=SC2016 # PHP variables are passed literally.
+            lemper_exec sudo -u "$owner" -- "php$php" -r '
+                require $argv[1]."/lib/composer/autoload.php";
+                require $argv[1]."/version.php";
+                exit($OC_VersionString === $argv[2] ? 0 : 1);
+            ' "$work/project" "$version" || { error "ownCloud package failed its runtime or version check."; return 1; }
+            ;;
         mybb | snappymail) lemper_exec sudo -u "$owner" -- "php$php" -l "$work/project/index.php" >/dev/null || return 1 ;;
         *)
             platform=vendor/composer/platform_check.php

@@ -1,0 +1,163 @@
+{{define "backup-time"}}<time datetime="{{.Format "2006-01-02T15:04:05Z07:00"}}">{{.Format "2006-01-02 15:04:05 MST"}}</time>{{end}}
+{{define "hosting"}}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    {{template "head" .Title}}
+    {{if .UploadURL}}<script src="/assets/upload-progress.js" defer></script>{{end}}
+</head>
+<body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <div class="container">
+        {{template "brand"}}
+        <main id="main" class="hosting" tabindex="-1">
+            <nav class="hosting-nav" aria-label="Hosting">
+                <a href="/">Account</a>
+                <a href="/sites"{{if eq .Route "/sites"}} aria-current="page"{{end}}>Sites and directories</a>
+                {{if and .AppCatalog (or (not .Site) (not .Site.Directory))}}<a href="/apps">Web apps</a>{{end}}
+            </nav>
+            <h1>{{.Title}}</h1>
+            {{if .Sites}}
+                <nav aria-label="Your sites and directories">
+                    <ul class="site-picker">
+                        {{range .Sites}}
+                            <li><a href="{{.URL}}"{{if .Current}} aria-current="page"{{end}}><bdi>{{.Name}}</bdi>{{if .Directory}} (directory){{end}}</a></li>
+                        {{end}}
+                    </ul>
+                </nav>
+            {{end}}
+            {{if .Error}}
+                <p class="error" role="alert">{{.Error}}</p>
+            {{end}}
+            {{if eq .Route "/sites"}}
+                {{if .Site}}
+                    <div class="hosting-overview">
+                        <section class="card" aria-labelledby="site-name">
+                            <h2 id="site-name"><bdi>{{.Site.Name}}</bdi></h2>
+                            {{if not .Site.Directory}}
+                            <dl class="facts">
+                                <dt>Runtime</dt>
+                                <dd>{{if .Site.Runtime}}{{.Site.Runtime}}{{else}}Unavailable{{end}}</dd>
+                                {{if .Site.ReadDatabase}}
+                                    <dt>Assigned database</dt>
+                                    <dd>{{if .Site.Database}}<bdi>{{.Site.Database}}</bdi>{{else}}Unavailable{{end}}</dd>
+                                {{end}}
+                                {{if .Site.ReadBackup}}
+                                    <dt>Last verified site backup</dt>
+                                    <dd>{{with .Site.Backup}}Site files backed up {{template "backup-time" .BackedUpAt}}<br>
+                                        Verified {{template "backup-time" .VerifiedAt}}{{else}}Unavailable{{end}}</dd>
+                                {{end}}
+                            </dl>
+                            {{end}}
+                            {{if .BrowseURL}}
+                                <a class="browse-link" href="{{.BrowseURL}}">Browse files</a>
+                            {{else}}
+                                <p>File browsing is unavailable.</p>
+                            {{end}}
+                        </section>
+                        {{if not .Site.Directory}}<section class="card" aria-labelledby="quota">
+                            <h2 id="quota">Account quota</h2>
+                            {{if .Quota}}
+                                <dl class="facts">
+                                    <dt>Disk used / hard limit</dt>
+                                    <dd>{{.Quota.DiskUsedKiB}} KiB / {{.Quota.DiskLimitKiB}} KiB</dd>
+                                    <dt>Inodes used / hard limit</dt>
+                                    <dd>{{.Quota.InodesUsed}} / {{.Quota.InodesLimit}}</dd>
+                                </dl>
+                            {{else}}
+                                <p>Unavailable</p>
+                            {{end}}
+                        </section>{{end}}
+                    </div>
+                {{else if not .Error}}
+                    <p>No sites are enrolled and no directories are available for your account.</p>
+                {{end}}
+            {{else if .Site}}
+                <section class="card" aria-labelledby="site-name">
+                    <h2 id="site-name"><a href="{{.SiteURL}}"><bdi>{{.Site.Name}}</bdi></a></h2>
+                    <nav aria-label="Folder path">
+                        <ol class="breadcrumbs">
+                            {{if .Folder}}
+                                <li><a href="{{.BrowseURL}}">{{if .Site.Directory}}Directory root{{else}}Site root{{end}}</a></li>
+                                <li><span aria-hidden="true">/</span> <bdi aria-current="page">{{.Folder}}</bdi></li>
+                            {{else}}
+                                <li><span aria-current="page">{{if .Site.Directory}}Directory root{{else}}Site root{{end}}</span></li>
+                            {{end}}
+                        </ol>
+                        {{if .ParentURL}}<a href="{{.ParentURL}}">Parent folder</a>{{end}}
+                    </nav>
+                    {{if .CSRF}}
+                        <p id="upload-complete" class="file-notice" role="status" tabindex="-1">File uploaded.</p>
+                        <p id="mkdir-complete" class="file-notice" role="status">Folder created.</p>
+                        <p id="move-complete" class="file-notice" role="status">Item moved.</p>
+                        <p id="save-complete" class="file-notice" role="status">File saved.</p>
+                        <p id="trash-complete" class="file-notice" role="status">Item moved to Trash.</p>
+                        <a href="{{.TrashURL}}">View Trash</a>
+                        <div class="folder-tools">
+                            <form action="{{.UploadURL}}" method="post" enctype="multipart/form-data" data-upload-form>
+                                <input type="hidden" name="csrf" value="{{.CSRF}}">
+                                <label for="upload-file">Upload a new file</label>
+                                <small id="upload-limit">Up to {{.MaxUploadMiB}} MiB.</small>
+                                <input type="file" id="upload-file" name="file" aria-describedby="upload-limit" required>
+                                <button type="submit">Upload</button>
+                                <progress class="upload-progress" max="100" aria-label="Upload progress" hidden></progress>
+                                <p class="upload-status" role="status"></p>
+                            </form>
+                            <form action="{{.MkdirURL}}" method="post">
+                                <input type="hidden" name="csrf" value="{{.CSRF}}">
+                                <label for="folder-name">New folder name</label>
+                                <input type="text" id="folder-name" name="name" maxlength="255" required>
+                                <button type="submit">Create folder</button>
+                            </form>
+                        </div>
+                    {{end}}
+                    {{if .Truncated}}<p>Only part of this folder is shown.</p>{{end}}
+                    {{if .Entries}}
+                        <table class="files{{if .CSRF}} files-writable{{end}}" aria-label="Folder contents">
+                            <thead>
+                                <tr><th scope="col">Name</th><th scope="col">Size</th><th scope="col">Action</th></tr>
+                            </thead>
+                            <tbody>
+                                {{range .Entries}}
+                                    <tr>
+                                        <th scope="row">
+                                            {{if .Dir}}<a href="{{.URL}}"><bdi>{{.Name}}</bdi></a>{{else}}<bdi>{{.Name}}</bdi>{{end}}
+                                        </th>
+                                        <td>{{if not .Dir}}{{.Size}} B{{end}}</td>
+                                        <td>
+                                            <div class="file-links">
+                                                {{if and (not .Dir) .URL}}<a href="{{.URL}}" aria-label="Download {{.Name}}">Download</a>{{end}}
+                                                {{if .EditURL}}<a href="{{.EditURL}}" aria-label="Edit {{.Name}}">Edit</a>{{end}}
+                                            </div>
+                                            {{if .MoveURL}}
+                                                <details class="file-tools">
+                                                    <summary aria-label="Manage {{.Name}}">Manage</summary>
+                                                    <form action="{{.MoveURL}}" method="post">
+                                                        <input type="hidden" name="csrf" value="{{$.CSRF}}">
+                                                        <label>Destination path
+                                                            <input type="text" name="destination" value="{{.Path}}" maxlength="4095" required>
+                                                        </label>
+                                                        <small>Enter a path from the site root to move or rename this item.</small>
+                                                        <button class="secondary" type="submit">Move or rename</button>
+                                                    </form>
+                                                    <form action="{{.TrashURL}}" method="post">
+                                                        <input type="hidden" name="csrf" value="{{$.CSRF}}">
+                                                        <button class="secondary" type="submit" aria-label="Move {{.Name}} to Trash">Move to Trash</button>
+                                                    </form>
+                                                </details>
+                                            {{end}}
+                                        </td>
+                                    </tr>
+                                {{end}}
+                            </tbody>
+                        </table>
+                    {{else if not .Error}}
+                        {{if .Truncated}}<p>No entries are available to display.</p>{{else}}<p>This folder is empty.</p>{{end}}
+                    {{end}}
+                </section>
+            {{end}}
+        </main>
+    </div>
+</body>
+</html>
+{{end}}

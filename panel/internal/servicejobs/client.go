@@ -1,0 +1,66 @@
+package servicejobs
+
+import (
+	"context"
+	"net/http"
+	"time"
+
+	"github.com/joglomedia/LEMPer/panel/internal/gateway"
+)
+
+const (
+	ReviewTimeout = 35 * time.Second
+	ClientTimeout = 55 * time.Second
+)
+
+type client struct{ http *http.Client }
+
+func NewClient() Backend {
+	return &client{http: gateway.RootClient(GatewaySocket, ClientTimeout, ErrUnavailable)}
+}
+
+func (c *client) Review(ctx context.Context, subject string) (Review, error) {
+	input := ReviewRequest{Subject: subject}
+	if !input.Valid() {
+		return Review{}, ErrDenied
+	}
+	ctx, cancel := context.WithTimeout(ctx, ReviewTimeout)
+	defer cancel()
+	var result Review
+	if err := c.call(ctx, ReviewPath, input, &result); err != nil {
+		return Review{}, err
+	}
+	if !result.Valid() {
+		return Review{}, ErrUnavailable
+	}
+	return result, nil
+}
+
+func (c *client) Reload(ctx context.Context, input Submission) (Result, error) {
+	if !input.Valid() {
+		return Result{}, ErrConflict
+	}
+	var result Result
+	if err := c.call(ctx, ReloadPath, input, &result); err != nil {
+		return Result{}, err
+	}
+	if !result.ValidFor(input) {
+		return Result{}, ErrUnavailable
+	}
+	return result, nil
+}
+
+func (c *client) call(ctx context.Context, path string, input, output any) error {
+	switch gateway.PostJSON(ctx, c.http, path, input, output, MaxRequest, MaxResponse) {
+	case http.StatusOK:
+		return nil
+	case http.StatusForbidden:
+		return ErrDenied
+	case http.StatusConflict:
+		return ErrConflict
+	case http.StatusTooManyRequests:
+		return ErrBusy
+	default:
+		return ErrUnavailable
+	}
+}

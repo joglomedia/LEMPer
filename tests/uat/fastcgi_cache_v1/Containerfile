@@ -1,0 +1,8 @@
+ARG GO_VERSION
+FROM docker.io/library/golang:${GO_VERSION}-bookworm
+RUN apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -qy --no-install-recommends \
+    nginx php-cli php-fpm jq curl shellcheck python3-bashate \
+    && rm -rf /var/lib/apt/lists/* \
+    && touch /etc/lemper-disposable-cache-fixture
+WORKDIR /source
+CMD ["bash", "tests/uat/fastcgi_cache_v1/run.sh"]

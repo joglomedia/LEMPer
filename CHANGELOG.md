@@ -16,11 +16,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Hidden primaries support authenticated transfers to independently operated secondaries.
 - The DNS service participates in configuration backup and restore. CI exercises primary
   outage, replication, rollback and retirement on Debian 12 and Ubuntu 24.04.
+- Optional signed hosting panel 0.16.0 with separate MFA-protected admin and
+  tenant origins, scoped file operations, hosting plans, TLS renewals, mailbox
+  and alias access, DNS record editing, and provider-staged SnappyMail deployment.
+- Opt-in per-site FastCGI and reverse-proxy caches, durable operator purge jobs,
+  and a single-site WordPress MU plugin for Nginx Helper and Autoptimize.
 
 ### Fixed
 
 - Generated Nginx vhosts load application mounts from the serving domain's directory.
   See the [mount guide](docs/PHP_RUNTIME_LARAVEL.md) for correcting older vhosts.
+- Correct FastCGI tracking-query handling and static asset caching across the
+  unified Nginx vhost profiles. Preserve private-session bypass and security headers.
 
 ### Security
 

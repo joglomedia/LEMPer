@@ -21,6 +21,57 @@ FastCGI caching and per-site CORS. HTTP/2 is configured for TLS sites. HTTP/3 is
 opt-in through `NGINX_HTTP3` and requires a build with `--with-http_v3_module`;
 its UDP listener and `Alt-Svc` header are enabled only when supported.
 
+### FastCGI caching for ad landing pages
+
+On a site with FastCGI caching enabled, anonymous GET and HEAD requests share
+the clean permalink's cache entry when every query parameter is one of
+`gclid`, `gclsrc`, `gad_source`, `gad_campaignid`, `gbraid`, `wbraid`, `dclid`,
+`fbclid`, `msclkid`, `ttclid`, `_gl`, `srsltid`, `utm_source`, `utm_medium`,
+`utm_campaign`, `utm_term`, `utm_content` or `utm_id`. Use lowercase
+`name=value` pairs joined by `&`. The browser keeps the full URL for analytics.
+A HEAD request can read a warm entry. Only GET fills an empty entry.
+On a cold click PHP receives the clean permalink and an empty query string so
+the shared page can also serve the next visitor. Sites that render different
+content or require server-side attribution for these parameters should retain
+a query bypass for those requests.
+
+Search, preview, mixed or unknown queries, WordPress system routes and
+WordPress login or WooCommerce session cookies bypass the cache. PHP receives
+their original arguments. A clean permalink and its tracking variants are
+invalidated together. Legacy sites use the Nginx Helper purge endpoint.
+Dedicated sites use the CLI commands below.
+
+Generated vhosts append three timing fields to their `lp_cache` access logs.
+`request_time` measures the full request at Nginx in seconds.
+`upstream_header_time` and `upstream_response_time` measure the time to the
+upstream response headers and complete response. A cache hit normally shows
+`-` for both upstream fields. Group requests by `HIT`, `MISS` and `BYPASS`
+when comparing p95 timings.
+
+### Browser and reverse-proxy caching
+
+Public static files have a one-hour browser lifetime. A filename ending in an
+8–64 character hexadecimal fingerprint, optionally followed by `.min`, can use a
+one-year immutable lifetime. The token must include a letter so numeric photo
+dates and IDs keep the shorter lifetime. Publish a new fingerprint when the content changes.
+For example, `theme.a1b2c3d4.css` qualifies and `theme.css?ver=2` keeps the
+one-hour lifetime. JSON, feeds and manifests also keep the shorter lifetime.
+For JS, CSS, fonts and images with stable filenames, an application can publish
+`?asset_rev=<digest>.<etag>`. Use the first 16 lowercase hex characters of
+the file’s SHA-256 digest and Nginx’s static file ETag without quotes (hex
+modification time and byte length joined by a hyphen). A matching URL has a
+one-year browser lifetime. Regenerate the revision when publishing changed
+bytes. Stable filenames with stale validators or ordinary WordPress `?ver=`
+queries keep the one-hour lifetime.
+The shared static-file rules send `Cache-Control: no-store` on errors. When
+Nginx rejects an unsatisfiable range after adding headers, the 416 can also
+carry the original freshness directive. The `no-store` directive takes precedence.
+
+The optional reverse proxy uses fallback lifetimes of one hour for 200/302,
+one day for 301 and one minute for 404. Origin cache controls still apply.
+Server errors cannot populate the proxy cache. An expired successful entry
+can still be served during an upstream outage.
+
 ### Updating existing managed virtual hosts
 
 Package updates preserve the active Nginx configuration. Back up the current
@@ -51,15 +102,85 @@ with both HTTP and HTTPS configurations, update both variants before reloading.
 4. For an explicitly enabled reverse-proxy cache, merge both shipped proxy
    cache files. Check any custom bypass rules and disable shared caching on
    routes that use additional kinds of authentication.
-5. Run `sudo nginx -t` before reloading. After Nginx has opened the new access
+5. To adopt tracking-aware FastCGI caching on an existing installation, make
+   a timestamped backup of `/etc/nginx/fastcgi_cache`, `fastcgi_https_map`,
+   `fastcgi_params`, `includes/fastcgi_cache.conf` and
+   `includes/rules_fastcgi_cache.conf` (all under `/etc/nginx/`).
+   Load `includes/static_cache_map.conf` in the `http` block for the HSTS
+   variable used by cache locations. Merge the templates together, preserving
+   local bypass rules and purge allow addresses.
+6. For the static policy, load `includes/static_cache_map.conf` in the
+   `http` block and merge `includes/cache_static.conf` and
+   `includes/rules_staticfiles.conf` together. Merge the HSTS setting in
+   `includes/ssl.conf` to carry the site's TLS policy into cache locations.
+   Clients with earlier long-lived asset responses may need a new asset URL
+   to see a replacement immediately.
+7. Run `sudo nginx -t` before reloading. After Nginx has opened the new access
    log, update each existing Fail2ban jail to read the matching daemon-owned
    log and reload Fail2ban. Use `sudo lemperctl site update --enable-fail2ban
    <domain>` for a managed site with a supported filter. A site created with
    an optional jail request stays installed if the jail could not be enabled.
 
 `SERVER_PROFILE` selects `micro`, `small`, `medium`, `large` or automatic sizing
-from RAM. Installation tunes Nginx, PHP-FPM and MariaDB for that profile. See
+from RAM. The installer sets the shared FastCGI metadata zone and disk ceiling
+to 8 MiB / 128 MiB for micro, 16 MiB / 256 MiB for small, and 100 MiB / 1 GiB
+for medium and large. Existing hosts can adjust `keys_zone` and `max_size` in
+`/etc/nginx/includes/fastcgi_cache_path.conf` for their active page count,
+page sizes and available disk. Installation also tunes PHP-FPM and MariaDB. See
 [resource sizing](ARCHITECTURE.md) and [site feature commands](CLI.md#site-features).
+
+### Dedicated FastCGI and reverse-proxy caches
+
+Use an enabled vhost with the stock FastCGI cache hooks, or a reverse-proxy
+vhost with a standalone `#include /etc/nginx/includes/proxy_cache.conf;`
+inside the location that contains `proxy_pass`. A vhost can enroll one
+backend. Use its registered lowercase filename domain. Aliases share that
+site's zone and retain separate cache keys.
+
+```bash
+sudo lemperctl site cache enable shop.example.com fastcgi --dry-run
+sudo lemperctl site cache enable shop.example.com fastcgi
+sudo lemperctl site cache enable app.example.com proxy
+sudo lemperctl site cache status shop.example.com
+sudo lemperctl site cache purge-url shop.example.com '/caf%C3%A9/'
+sudo lemperctl site cache purge app.example.com
+sudo lemperctl site cache disable shop.example.com
+```
+
+The command tests the full candidate configuration, atomically replaces the
+site file and confirms replacement Nginx workers. It restores the previous
+file on a failed reload. `purge-url` changes the key for the supplied escaped
+path, its query variants and its aliases. It accepts a local path of up to
+2,048 bytes with slashes, unreserved ASCII or well-formed percent escapes.
+Use the exact escape spelling sent by clients. Each site has room for 64
+distinct URL overrides. `purge` changes the default key for the whole site
+and clears those overrides. Existing requests can finish with their old key.
+These commands leave old cache files to Nginx's expiration while the zone is
+active.
+
+Each enrolled vhost reserves a 2 MiB key zone with a 64 MiB disk target.
+Micro, small and larger hosts admit up to 4, 8 and 32 vhosts respectively.
+Temporarily disabled sites retain their reservation. Disabling dedicated
+caching or removing the vhost unloads its zone and retains the dedicated
+cache directory under `/var/cache/nginx/lemper-sites/`. Clean up retired
+directories separately after old workers exit. Nginx enforces `max_size`
+asynchronously. Legacy zones use their existing budgets.
+
+Dedicated enrollment does not add an HTTP purge handler. Perform TLS enable, disable and
+removal with dedicated caching disabled, then enroll the active vhost again.
+Certificate renewal can run with caching enabled. Operators rolling back to
+legacy caching should refresh the site's legacy entries before reusing them.
+The shared proxy policy now bypasses and declines to store authenticated,
+cookie-bearing and client no-store or no-cache requests. It uses the origin
+identity in its key and ignores `X-Cache-Purge`. Merge the updated proxy
+include on existing shared-zone installations to opt into that behavior.
+[Cache implementation and rollout](FASTCGI_CACHE_ISOLATION_PROPOSAL.md)
+
+The optional worker can queue and verify these operations across a restart.
+Install and enroll it separately from the hosting panel. Single-site WordPress
+installations can opt into Nginx Helper and Autoptimize integration over a
+dedicated PHP-account socket. [Operator cache worker](panel/FASTCGI_CACHE_HANDOFF.md#operator-cache-worker) ·
+[WordPress MU plugin](panel/FASTCGI_CACHE_HANDOFF.md#wordpress-mu-plugin)
 
 ## PHP
 
@@ -96,6 +217,7 @@ PHP 8.1 is EOL and has no PHP2Shell vendor patch. See
 | VSFTPD/Pure-FTPd | `INSTALL_FTP_SERVER`, `FTP_SERVER_NAME` | Select the server and its repository/source installer in the profile |
 | Postfix/Dovecot | `INSTALL_MAILER` | [Mail accounts, domains and TLS](MAIL.md) |
 | Knot authoritative DNS | `INSTALL_DNS`, `DNS_ROLE` | [DNS zones, transfers and verification](DNS.md) |
+| Hosting panel | `INSTALL_PANEL`, `PANEL_ADMIN_HOST`, `PANEL_TENANT_HOST` | [Signed bundle and HTTPS setup](panel/PACKAGING.md) |
 | Restic | `INSTALL_RESTIC` | [Encrypted data backups](DATA_BACKUP.md) |
 | Monit | `INSTALL_MONITORING` | [Health checks and alerts](MONITORING.md) |
 | Filesystem quotas | `INSTALL_QUOTA` | [Hosting plans](HOSTING.md) |
@@ -150,6 +272,12 @@ and [native firewall recovery/UFW migration](FIREWALL.md).
 
 ## Web administration
 
+The optional hosting panel uses separate administrator and tenant HTTPS origins.
+Named MFA-protected operators can inspect stack health, manage hosting accounts and
+run granted TLS and Nginx operations. Hosting users can browse or write files on an
+enrolled site and use granted application, certificate, mailbox and DNS actions.
+[Install the panel](panel/PACKAGING.md) · [Panel task status](panel/TASKS.md)
+
 `INSTALL_WEB_ADMIN` enables the optional `/lcp/` tools; minimal profiles skip
 them. The administration vhost uses HTTP Basic authentication with a dedicated
 administrator verifier at `/etc/nginx/lemper-admin.htpasswd`. Normal hosting
@@ -162,7 +290,7 @@ The fallback listener binds to loopback. Forward port 8082 over SSH and open `ht
 | Tool | Path |
 |---|---|
 | Adminer SQL manager | `/lcp/dbadmin/` |
-| TinyFileManager (experimental) | `/lcp/filemanager/` |
+| TinyFileManager (during migration) | `/lcp/filemanager/` |
 | OPcache status | `/lcp/opcache.php` |
 | phpMemcachedAdmin | `/lcp/memcadmin/` |
 | phpRedisAdmin | `/lcp/redisadmin/` |
@@ -170,3 +298,7 @@ The fallback listener binds to loopback. Forward port 8082 over SSH and open `ht
 Available tools also depend on installed services and PHP. The CLI and
 [TUI](CLI.md) provide administration without web panels. Credentials remain in
 protected local configuration; do not expose raw profiles or backup archives.
+
+Operators can migrate hosting customers to the tenant panel one cohort at a
+time. After every legacy login is accounted for, the cutover retires the file
+route and preserves the sibling administration tools. [File-manager migration](panel/MIGRATION.md)

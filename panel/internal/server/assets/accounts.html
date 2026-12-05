@@ -1,0 +1,163 @@
+{{define "accounts"}}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    {{template "head" "Hosting accounts"}}
+</head>
+<body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <div class="container">
+        {{template "brand"}}
+        <main id="main" class="accounts" tabindex="-1">
+            <nav class="stack-nav" aria-label="Administration">
+                <a href="/">Account</a>
+                <a href="/stack">Stack overview</a>
+                {{if .TLSRenewal}}<a href="/tls">TLS certificates</a>{{end}}
+                <a href="/accounts"{{if .Catalog}} aria-current="page"{{end}}>Hosting accounts</a>
+            </nav>
+            <h1>Hosting accounts</h1>
+            {{if .Actor}}<p>Signed in as <strong><bdi>{{.Actor}}</bdi></strong>.</p>{{end}}
+            {{if .Message}}<p class="error" role="alert">{{.Message}}</p>{{end}}
+            {{if .Reauth}}
+                <section class="card" aria-labelledby="accounts-reauth">
+                    <h2 id="accounts-reauth">Fresh authenticator code required</h2>
+                    <p>Sign out and sign in with a fresh authenticator code. Return here and submit changes within ten minutes.</p>
+                    {{template "logout" .}}
+                </section>
+            {{end}}
+            {{with .Result}}
+                <section class="card" id="account-result" data-state="{{.State}}" data-stage="{{.Stage}}" data-account-subject="{{.Subject}}" aria-labelledby="account-result-title">
+                    <h2 id="account-result-title">{{if eq .State "complete"}}Request complete{{else}}Request pending{{end}}</h2>
+                    <p><strong><bdi>{{.Subject}}</bdi></strong>{{if $.Stage}} · {{$.Stage}}{{end}}</p>
+                    {{if .Invitation}}
+                        <h3>One-time panel invitation</h3>
+                        <p>Share the subject ID and this token with the customer so they can set up their account on the hosting panel.</p>
+                        <p><code id="account-invitation">{{.Invitation}}</code></p>
+                    {{else if eq .Stage "invitation_recovery"}}
+                        <p>The invitation needs operator recovery before the customer can set up their panel account.</p>
+                    {{else if $.Onboarded}}
+                        <p>The invitation is shown only when it is issued. Use panel access recovery if the customer still needs a token.</p>
+                    {{end}}
+                    {{if eq .State "pending"}}<p>Resume this request to continue from the recorded stage.</p>{{end}}
+                </section>
+            {{end}}
+            {{with .Retry}}
+                <section class="card" aria-label="Retry the account request">
+                    <p><bdi>{{.Subject}}</bdi> · <code>{{.RequestID}}</code></p>
+                    <form method="post" action="/accounts/apply" data-account-operation="{{.Operation}}" data-account-subject="{{.Subject}}" data-account-retry>
+                        {{template "csrf" $}}
+                        {{template "accounts-retry-fields" .}}
+                        <button type="submit">{{$.RetryLabel}}</button>
+                    </form>
+                </section>
+            {{end}}
+            {{with .Catalog}}
+                <section class="card" aria-labelledby="account-plans">
+                    <h2 id="account-plans">Available plans</h2>
+                    {{if .Plans}}
+                        <ul>
+                            {{range .Plans}}<li><strong>{{.Name}}</strong> · {{.DiskHardKiB}} KiB disk · {{.InodeHard}} inodes</li>{{end}}
+                        </ul>
+                    {{else}}<p>No hosting plans are available.</p>{{end}}
+                </section>
+                {{if $.OnboardRequest}}
+                    <section class="card" aria-labelledby="account-onboard">
+                        <h2 id="account-onboard">Provision a hosting account</h2>
+                        <form method="post" action="/accounts/apply" data-account-operation="onboard">
+                            {{template "csrf" $}}
+                            <input type="hidden" name="operation" value="onboard">
+                            <input type="hidden" name="request_id" value="{{$.OnboardRequest}}">
+                            <input type="hidden" name="revision" value="">
+                            <label for="account-subject">Subject ID</label>
+                            <input id="account-subject" type="text" name="subject" maxlength="64" autocomplete="off" autocapitalize="none" spellcheck="false" required>
+                            <label for="account-login">Server login</label>
+                            <input id="account-login" type="text" name="login" maxlength="32" autocomplete="off" autocapitalize="none" spellcheck="false" required>
+                            <label for="account-domain">Site domain</label>
+                            <input id="account-domain" type="text" name="domain" maxlength="250" autocomplete="off" autocapitalize="none" spellcheck="false" required>
+                            <label for="account-plan">Hosting plan</label>
+                            <select id="account-plan" name="plan" required>
+                                <option value="">Choose a plan</option>
+                                {{range .Plans}}<option value="{{.Name}}">{{.Name}}</option>{{end}}
+                            </select>
+                            <button type="submit">Provision and issue invitation</button>
+                        </form>
+                    </section>
+                {{end}}
+                <h2 class="accounts-managed-heading">Managed accounts</h2>
+                {{range $.Rows}}
+                    <section class="card" data-account-subject="{{.Subject}}" data-account-state="{{.State}}" aria-labelledby="managed-account-{{.Subject}}">
+                        <h3 id="managed-account-{{.Subject}}"><bdi>{{.Subject}}</bdi></h3>
+                        <dl class="facts">
+                            <dt>Server login</dt><dd><bdi>{{.Login}}</bdi></dd>
+                            <dt>Site</dt><dd><bdi>{{.Domain}}</bdi></dd>
+                            <dt>Plan</dt><dd>{{.Plan}}</dd>
+                            <dt>Status</dt><dd>{{.State}}</dd>
+                        </dl>
+                        {{if not $.Reauth}}
+                            {{with .Resume}}
+                                <form method="post" action="/accounts/apply" data-account-operation="{{.Operation}}" data-account-subject="{{.Subject}}" data-account-retry>
+                                    {{template "csrf" $}}
+                                    {{template "accounts-retry-fields" .}}
+                                    <button type="submit">Resume this request</button>
+                                </form>
+                            {{end}}
+                        {{end}}
+                        {{if .PlanRequest}}
+                            <form method="post" action="/accounts/apply" data-account-operation="plan" data-account-subject="{{.Subject}}">
+                                {{template "csrf" $}}
+                                {{template "accounts-existing" .}}
+                                <input type="hidden" name="operation" value="plan">
+                                <input type="hidden" name="request_id" value="{{.PlanRequest}}">
+                                <label for="plan-{{.Subject}}">New hosting plan</label>
+                                <select id="plan-{{.Subject}}" name="plan" required>
+                                    <option value="">Choose a plan</option>
+                                    {{range $.Catalog.Plans}}<option value="{{.Name}}">{{.Name}}</option>{{end}}
+                                </select>
+                                <button type="submit">Change plan</button>
+                            </form>
+                        {{end}}
+                        {{if .OffboardRequest}}
+                            <details>
+                                <summary>Revoke panel access</summary>
+                                <form method="post" action="/accounts/apply" data-account-operation="offboard" data-account-subject="{{.Subject}}">
+                                    {{template "csrf" $}}
+                                    {{template "accounts-existing" .}}
+                                    <input type="hidden" name="request_id" value="{{.OffboardRequest}}">
+                                    <input type="hidden" name="plan" value="">
+                                    {{template "accounts-offboard-confirm"}}
+                                    <button class="secondary" type="submit">Revoke panel access</button>
+                                </form>
+                            </details>
+                        {{end}}
+                    </section>
+                {{else}}<p>No managed hosting accounts are available.</p>{{end}}
+            {{end}}
+        </main>
+    </div>
+</body>
+</html>
+{{end}}
+
+{{define "accounts-existing"}}
+    <input type="hidden" name="subject" value="{{.Subject}}">
+    <input type="hidden" name="login" value="">
+    <input type="hidden" name="domain" value="">
+    <input type="hidden" name="revision" value="{{.Revision}}">
+{{end}}
+
+{{define "accounts-retry-fields"}}
+    <input type="hidden" name="request_id" value="{{.RequestID}}">
+    <input type="hidden" name="subject" value="{{.Subject}}">
+    <input type="hidden" name="login" value="{{.Login}}">
+    <input type="hidden" name="domain" value="{{.Domain}}">
+    <input type="hidden" name="plan" value="{{.Plan}}">
+    <input type="hidden" name="revision" value="{{.Revision}}">
+    {{if eq .Operation "offboard"}}{{template "accounts-offboard-confirm"}}{{else}}
+        <input type="hidden" name="operation" value="{{.Operation}}">
+    {{end}}
+{{end}}
+
+{{define "accounts-offboard-confirm"}}
+    <p>Revoking panel access ends current sessions and queued panel access. It keeps the site, mail, files, and quota. Disabling the site stops web service. Disabling a mailbox stops mail access. Those are separate operations.</p>
+    <label class="accounts-confirm"><input type="checkbox" name="operation" value="offboard" required> I confirm revoking panel access.</label>
+{{end}}

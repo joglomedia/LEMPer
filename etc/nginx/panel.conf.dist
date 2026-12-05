@@ -1,0 +1,44 @@
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    server_name @HOST@;
+
+    ssl_certificate /etc/letsencrypt/live/@CERT_HOST@/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/@CERT_HOST@/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+
+    if ($ssl_server_name !~* "^@HOST_PATTERN@$") { return 421; }
+    if ($host != @HOST@) { return 421; }
+    if ($http_host !~* "^@HOST_PATTERN@(:443)?$") { return 421; }
+
+    proxy_set_header Host @HOST@;
+    proxy_set_header X-Forwarded-Host @HOST@;
+    proxy_set_header X-Forwarded-Proto https;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header Forwarded "";
+
+    # BEGIN tenant forms
+    location = /upload {
+        # The handler enforces the 32 MiB file limit inside the multipart envelope.
+        client_max_body_size 33m;
+        proxy_http_version 1.1;
+        proxy_request_buffering off;
+        proxy_read_timeout 300s;
+        proxy_pass http://unix:/run/lemper-panel/@ROLE@.sock;
+    }
+    location = /save {
+        # URL-encoding a 256 KiB textarea of newlines expands each LF to %0D%0A.
+        client_max_body_size 2m;
+        proxy_pass http://unix:/run/lemper-panel/@ROLE@.sock;
+    }
+    location ~ ^/dns/(records|preview|apply)$ {
+        # The tenant checks the current catalog before calling the edit gateway.
+        proxy_read_timeout 150s;
+        proxy_pass http://unix:/run/lemper-panel/@ROLE@.sock;
+    }
+    # END tenant forms
+
+    location / {
+        proxy_pass http://unix:/run/lemper-panel/@ROLE@.sock;
+    }
+}

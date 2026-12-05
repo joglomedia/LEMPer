@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    {{template "head" .Title}}
+</head>
+<body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <div class="container">
+        {{template "brand"}}
+        <main id="main" tabindex="-1">
+            <h1>{{.Title}}</h1>
+            <section class="card" aria-labelledby="actions">
+                {{if eq .View "/login"}}
+                    <h2 id="actions">Sign in</h2>
+                    {{template "error" .}}
+                    <form method="post" action="/login">
+                        {{template "subject" .}}
+                        <label for="password">Password</label>
+                        <input id="password" name="password" type="password" autocomplete="current-password" required>
+                        {{template "otp" .}}
+                        <button type="submit">Sign in</button>
+                    </form>
+                    <p><a href="/redeem">Set up or recover an account</a></p>
+                {{else if eq .View "/redeem"}}
+                    <h2 id="actions">Set up or recover an account</h2>
+                    <p>Use the subject ID and one-time token provided by your server administrator.</p>
+                    <p>Use a password of at least 12 characters.</p>
+                    {{if .Admin}}
+                        <p>Add the secret from your administrator to your authenticator app and enter the code it generates. Use a fresh code each time you sign in.</p>
+                    {{end}}
+                    {{template "error" .}}
+                    <form method="post" action="/redeem">
+                        {{template "subject" .}}
+                        <label for="token">One-time token</label>
+                        <input id="token" name="token" type="password" autocomplete="off" required>
+                        <label for="password">New password</label>
+                        <input id="password" name="password" type="password" autocomplete="new-password" required>
+                        {{template "otp" .}}
+                        <button type="submit">Set password</button>
+                    </form>
+                    <p><a href="/login">Return to sign in</a></p>
+                {{else if eq .View "/account"}}
+                    <h2 id="actions">Your account</h2>
+                    <p>Signed in as <strong>{{.Subject}}</strong>.</p>
+                    {{if .Dashboard}}<p><a href="/sites">Open hosting dashboard</a></p>{{end}}
+                    {{if .AppCatalog}}<p><a href="/apps">Manage web apps</a></p>{{end}}
+                    {{if .MailCatalog}}<p><a href="/mail">Manage mailboxes</a></p>{{end}}
+                    {{if .DNSCatalog}}<p><a href="/dns">View DNS zones</a></p>{{end}}
+                    {{if .StackOverview}}<p><a href="/stack">Open stack overview</a></p>{{end}}
+                    {{if .TLSRenewal}}<p><a href="/tls">Manage TLS certificates</a></p>{{end}}
+                    {{if .AccountOps}}<p><a href="/accounts">Manage hosting accounts</a></p>{{end}}
+                    <p>Changing your password signs you out everywhere.</p>
+                    {{template "error" .}}
+                    <form method="post" action="/password">
+                        {{template "csrf" .}}
+                        <label for="current-password">Current password</label>
+                        <input id="current-password" name="current_password" type="password" autocomplete="current-password" required>
+                        <label for="new-password">New password</label>
+                        <input id="new-password" name="new_password" type="password" autocomplete="new-password" required>
+                        <button type="submit">Change password</button>
+                    </form>
+                    {{template "logout" .}}
+                {{else}}
+                    <h2 id="actions">Account access is unavailable</h2>
+                    <p>Contact your server administrator if you need help with access.</p>
+                    {{template "logout" .}}
+                {{end}}
+            </section>
+        </main>
+    </div>
+</body>
+</html>
+{{define "head"}}
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex, nofollow">
+    <title>{{.}} | LEMPer</title>
+    <link rel="icon" href="/assets/lemper-icon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="/assets/panel.css">
+{{end}}
+{{define "brand"}}
+    <header class="header">
+        <img class="brand" src="/assets/lemper-logo.svg" width="424" height="96" alt="LEMPer">
+    </header>
+{{end}}
+{{define "csrf"}}
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+{{end}}
+{{define "subject"}}
+    {{template "csrf" .}}
+    <label for="subject">Subject ID</label>
+    <input id="subject" name="subject" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="64" required>
+{{end}}
+{{define "otp"}}
+    {{if .Admin}}
+        <label for="otp">Authenticator code</label>
+        <input id="otp" name="otp" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
+    {{end}}
+{{end}}
+{{define "logout"}}
+    <form class="sign-out" method="post" action="/logout">
+        {{template "csrf" .}}
+        <button class="secondary" type="submit">Sign out</button>
+    </form>
+{{end}}
+{{define "error"}}
+    {{if .Failed}}
+        <p class="error" role="alert">We couldn’t complete this request. Check your details and try again.</p>
+    {{end}}
+{{end}}

@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "identities": [
+    {"subject":"person-01","login":"ops","uid":1201},
+    {"subject":"person-02","login":"alice","uid":1202,"quota":"available"},
+    {"subject":"person-03","login":"bob","uid":1203,"quota":"unavailable"}
+  ],
+  "resources": [
+    {"id":"res-01","kind":"stack","key":"localhost","owner":"person-01"},
+    {"id":"res-02","kind":"site","key":"alice.example","owner":"person-02","root_uid":1202,"root":"/home/alice/webapps/alice.example"},
+    {"id":"res-03","kind":"site","key":"shop.example","owner":"person-02","root_uid":1202,"root":"/home/alice/webapps/shop.example"},
+    {"id":"res-04","kind":"app","key":"alice.example/shop","owner":"person-03","root_uid":1203,"root":"/home/bob/shop/public"},
+    {"id":"res-05","kind":"directory","key":"Customer media","owner":"person-02","root_uid":1202,"root":"/srv/customer media/alice"},
+    {"id":"res-06","kind":"mailbox","key":"sales@shop.example","owner":"person-03"},
+    {"id":"res-07","kind":"mailbox","key":"admin@alice.example","owner":"person-02"},
+    {"id":"res-08","kind":"zone","key":"shop.example","owner":"person-03"},
+    {"id":"res-09","kind":"site","key":"old.example","owner":"person-02","root_uid":1202,"root":"/home/alice/webapps/old.example"}
+  ],
+  "aliases": [
+    {"address":"team@alice.example","target":"sales@shop.example"},
+    {"address":"postmaster@alice.example","target":"admin@alice.example"}
+  ]
+}

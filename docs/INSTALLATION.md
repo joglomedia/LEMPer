@@ -71,8 +71,8 @@ Add `--dry-run` to validate and inspect the plan before installation.
 
 `--minimal` installs Nginx, PHP, MariaDB, Certbot, Fail2ban and CLI tools. It
 disables optional databases/caches, FTP, mail, Bun, ImageMagick, CrowdSec,
-ModSecurity and web panels. Optional Nginx source modules are disabled and the
-distribution PCRE library is used. SSH/firewall policy still follows the profile.
+ModSecurity, authoritative DNS and web panels. Optional Nginx source modules
+are disabled and the distribution PCRE library is used. SSH/firewall policy still follows the profile.
 Omit `--minimal` to install the services selected in that file.
 
 ## Install from a checkout
@@ -89,12 +89,13 @@ ${EDITOR:-vi} .env
 sudo bash install.sh --config .env --minimal --yes
 ```
 
-For development or pre-publication validation, use your reviewed local
-`release/v4.1.0` checkout, then follow the profile and installation steps above.
-The candidate branch must be available in your clone; the commands do not
-assume it has been published remotely. Review the checkout before running its
-installer. Local development and disposable installation tests are documented in
-[DEVELOPER.md](../DEVELOPER.md).
+For pre-publication testing, use a reviewed `release/v4.1.0` candidate checkout
+and the profile and installation steps above. That candidate includes optional
+Knot DNS and the hosting panel. Stage the matching signed panel bundle and both
+HTTPS certificates before enabling the panel. Omit `--minimal` to include
+opted-in components. Install and enroll the independent Nginx cache worker
+separately. [Panel setup](panel/PACKAGING.md) ·
+[Cache worker setup](panel/FASTCGI_CACHE_HANDOFF.md) · [Disposable installation tests](../DEVELOPER.md)
 
 After CLI installation, the same lifecycle is available through:
 

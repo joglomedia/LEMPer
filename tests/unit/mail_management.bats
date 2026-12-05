@@ -294,3 +294,21 @@ mail_child='
     [[ "$output" == *"Unsupported outbound SMTP TLS policy"* ]]
     [[ "$output" != *MUTATED* ]]
 }
+
+@test "legacy generation gains stable mailbox IDs and a damaged current ID table fails closed" {
+    run bash -c "${mail_child}"'
+        mv "$LEMPER_MAIL_ROOT/generations/initial" "$LEMPER_MAIL_ROOT/generations/.stage.legacy"
+        lemper_mail_select "$LEMPER_MAIL_ROOT" "$LEMPER_MAIL_ROOT/generations/.stage.legacy" || exit 1
+        init_lemper_mail alias add team@first.test bob@second.test || exit 1
+        live="$LEMPER_MAIL_ROOT/current"
+        first=$(readlink "$live")
+        lemper_mail_ids_valid "$first/mailbox-ids" "$first/accounts" || exit 1
+        init_lemper_mail account edit bob@second.test --disable || exit 1
+        cmp "$live/mailbox-ids" "$first/mailbox-ids" || exit 1
+        selected=$(readlink "$live")
+        rm "$live/mailbox-ids"
+        init_lemper_mail account edit bob@second.test --enable && exit 1
+        [[ "$(readlink "$live")" == "$selected" ]]
+    '
+    [ "$status" -eq 0 ]
+}

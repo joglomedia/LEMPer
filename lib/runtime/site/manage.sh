@@ -100,8 +100,10 @@ function remove_vhost() {
     read -t 30 -rp "Press [Enter] to continue..." </dev/tty
 
     # Get web root path from vhost config, first.
-    local WEBROOT \
-        && WEBROOT=$(grep -wE "set\ \\\$root_path" "/etc/nginx/sites-available/${DOMAIN}.conf" | awk '{print $3}' | cut -d'"' -f2)
+    local WEBROOT
+    # shellcheck disable=SC2016 # Match the literal Nginx $root_path variable.
+    WEBROOT=$(sed -nE 's/^[[:blank:]]*set[[:blank:]]+\$root_path[[:blank:]]+"([^"]+)";[[:blank:]]*$/\1/p' \
+        "/etc/nginx/sites-available/${DOMAIN}.conf") || return 1
 
     # Deleting data is a separate opt-in from deleting the vhost config.
     local SITE_OWNER

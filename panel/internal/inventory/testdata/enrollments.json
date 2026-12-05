@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "subjects": [
+    {"id":"person-01","role":"operator","login":"ops","uid":1201},
+    {"id":"person-02","role":"hosting","login":"alice","uid":1202,"legacy_login":"alicefm"},
+    {"id":"person-03","role":"hosting","login":"bob","uid":1203,"legacy_login":"bobfm"}
+  ],
+  "resources": [
+    {"id":"res-01","kind":"stack","key":"localhost","owner":"person-01","generation":1,"actions":["health.read"]},
+    {"id":"res-02","kind":"site","key":"alice.example","owner":"person-02","root":"/home/alice/webapps/alice.example","generation":2,"actions":["site.read","files.list","files.download"]},
+    {"id":"res-03","kind":"site","key":"shop.example","owner":"person-02","root":"/home/alice/webapps/shop.example","generation":1,"actions":["site.read"]},
+    {"id":"res-04","kind":"app","key":"alice.example/shop","owner":"person-03","root":"/home/bob/shop/public","generation":3,"actions":["app.read","files.list"]},
+    {"id":"res-05","kind":"directory","key":"Customer media","owner":"person-02","root":"/srv/customer media/alice","generation":1,"actions":["files.list"]},
+    {"id":"res-06","kind":"mailbox","key":"sales@shop.example","owner":"person-03","generation":1,"actions":["mailbox.read"]},
+    {"id":"res-07","kind":"mailbox","key":"admin@alice.example","owner":"person-02","generation":1,"actions":["mailbox.read"]},
+    {"id":"res-08","kind":"zone","key":"shop.example","owner":"person-03","generation":4,"actions":["zone.read"]},
+    {"id":"res-09","kind":"site","key":"old.example","owner":"person-02","root":"/home/alice/webapps/old.example","generation":5,"actions":[]}
+  ]
+}

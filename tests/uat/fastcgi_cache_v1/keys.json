@@ -1,0 +1,16 @@
+[
+  {
+    "site_id": "site-a",
+    "format": "scheme-get-host-path",
+    "source": "GET-bearing key reported in the handoff; synthetic host and HTTP scheme",
+    "path": "/caf%C3%A9/",
+    "key": "httpGETa.cache.test/caf%C3%A9/"
+  },
+  {
+    "site_id": "site-b",
+    "format": "scheme-host-path",
+    "source": "etc/nginx/fastcgi_cache at 4064912; clean GET",
+    "path": "/caf%C3%A9/",
+    "key": "httpb.cache.test/caf%C3%A9/"
+  }
+]

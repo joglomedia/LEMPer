@@ -1,0 +1,7 @@
+[
+  {"login":"alicefm","root":"/home/alice/webapps/alice.example","status":"matched","resource":"res-02"},
+  {"login":"alicefm","root":"/srv/customer media/alice","status":"matched","resource":"res-05"},
+  {"login":"alicefm","root":"/home/bob/shop/public","status":"review"},
+  {"login":"orphan","root":"/home/alice/webapps/alice.example","status":"review"},
+  {"login":"bobfm","root":"/srv/shared","status":"review"}
+]

@@ -54,24 +54,22 @@ function lemper_site_prepare_directory() {
 }
 
 # Apply modes with the site's privileges, including when its parent is mutable.
-function fixpermission() {
+function fixpermission() (
     local target="${1:-}" owner="${2:-}" resolved uid
     if [[ -n "$target" && "$target" != /* ]]; then
         target="$(pwd -P)/$target"
     fi
-    resolved=$(safe_webroot "$target") || {
-        error "Refusing to change permissions on $target."
-        return 1
-    }
+    resolved=$(safe_webroot "$target") || { error "Refusing to change permissions on $target."; return 1; }
     [[ -n "$owner" ]] || owner=$(stat -c %U -- "$resolved") || return 1
-    is_valid_username "$owner" && uid=$(id -u "$owner") && [[ "$uid" != 0 && "$(stat -c %u -- "$resolved")" == "$uid" ]] || {
-        error "Refusing to change permissions outside a non-root site owner's directory."
-        return 1
-    }
+    if ! is_valid_username "$owner" || ! uid=$(id -u "$owner") || [[ "$uid" == 0 || "$(stat -c %u -- "$resolved")" != "$uid" ]]; then
+        error "Refusing to change permissions outside a non-root site owner's directory."; return 1
+    fi
     # Let find execute chmod directly; symlink or rename races retain tenant privileges.
+    # The runtime account may be unable to return to the caller's working directory.
+    cd / || return 1
     run runuser -u "$owner" -- find "$resolved" -xdev -user "$uid" \
         \( -type d -exec chmod 0755 -- {} \; -o \
         -type f \( \( -name wp-config.php -o -name .env -o -name '.env.*' \) -exec chmod go-rwx -- {} + -o \
         ! -name wp-config.php ! -name .env ! -name '.env.*' -exec chmod 0644 -- {} + \) \) || return 1
     success "Permissions fixed for $resolved."
-}
+)

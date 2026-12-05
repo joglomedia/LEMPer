@@ -1,0 +1,28 @@
+[Unit]
+Description=LEMPer hosting DNS status and authoritative checks
+BindsTo=lemper-panel-dns.socket
+
+[Service]
+ExecStart=/usr/local/lib/lemper-panel/lemper-panel dns-gateway
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_SETGID CAP_SETUID
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/run/lemper
+InaccessiblePaths=-/etc/lemper/dns-keys -/etc/knot/lemper/knot.conf -/etc/lemper/lemper.conf -/etc/letsencrypt -/etc/lemper-mail -/var/vmail
+InaccessiblePaths=-/var/lib/lemper-panel-admin -/var/lib/lemper-panel-tenant -/var/lib/lemper-panel-accounts -/var/lib/lemper-panel-jobs -/var/lib/lemper-panel-mail
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+LimitCORE=0

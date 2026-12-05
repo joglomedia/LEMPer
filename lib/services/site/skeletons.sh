@@ -55,6 +55,7 @@ function create_index_file() {
 }
 
 function lemper_site_write_index() (
+    [[ ! -e "$1" && ! -L "$1" ]] || return 0
     set -o pipefail
     create_index_file | run runuser -u "$USERNAME" -- tee -- "$1" >/dev/null
 )
@@ -153,6 +154,20 @@ function install_wordpress() {
 
 }
 
+function lemper_site_install_phalcon() (
+    local kind="${FRAMEWORK#phalcon-}" staging tool
+    [[ "${DRYRUN:-false}" != true ]] || return 0
+    [[ "$kind" != phalcon ]] || kind=simple
+    tool=$(command -v phalcon) || { error "Install Phalcon DevTools to generate a $kind project."; return 1; }
+    lemper_load_module services/site/releases || return 1
+    # DevTools requires a new directory; the provisioner already owns an empty target.
+    staging=$(runuser -u "$USERNAME" -- mktemp -d) || return 1
+    trap 'runuser -u "$USERNAME" -- rm -rf -- "$staging"' EXIT
+    run sudo -H -u "$USERNAME" -- "$tool" project --name=app --type="$kind" --directory="$staging" || return 1
+    [[ -f "$staging/app/app/config/config.php" ]] || return 1
+    lemper_site_release_publish "$staging/app" "$WEBROOT" "$USERNAME"
+)
+
 # Framework setup and rendering share the validated site request context.
 function lemper_site_setup_skeleton() {
     case "${FRAMEWORK}" in
@@ -165,13 +180,9 @@ function lemper_site_setup_skeleton() {
                 if [[ ! -f "${WEBROOT}/spark" ]]; then
                     echo "Downloading CodeIgniter v4 skeleton files..."
 
-                    if [[ -n "${PHP_COMPOSER_BIN}" ]]; then
-                        run sudo -u "${USERNAME}" -i -- "${PHP_BIN}" "${PHP_COMPOSER_BIN}" \
-                            create-project --prefer-dist --no-dev codeigniter4/appstarter "${WEBROOT}"
-                    else
-                        run runuser -u "$USERNAME" -- git clone --depth=1 --branch=master \
-                            https://github.com/codeigniter4/appstarter.git "$WEBROOT" || return 1
-                    fi
+                    [[ -n "$PHP_COMPOSER_BIN" ]] || { error "Composer is required to install CodeIgniter."; return 1; }
+                    run sudo -u "$USERNAME" -i -- "$PHP_BIN" "$PHP_COMPOSER_BIN" \
+                        create-project --prefer-dist --no-dev codeigniter4/appstarter "$WEBROOT" || return 1
                 else
                     info "It seems that CodeIgniter v4 skeleton files already exists."
                 fi
@@ -186,7 +197,7 @@ function lemper_site_setup_skeleton() {
 
             # Create vhost.
             echo "Creating virtual host file: ${VHOST_FILE}..."
-            create_vhost_laravel >"${VHOST_FILE}"
+            create_vhost_default >"${VHOST_FILE}"
             ;;
 
         drupal)
@@ -212,7 +223,7 @@ function lemper_site_setup_skeleton() {
 
             # Create vhost.
             echo "Creating virtual host file: ${VHOST_FILE}..."
-            create_vhost_drupal >"${VHOST_FILE}"
+            create_vhost_default >"${VHOST_FILE}"
             ;;
 
         laravel | lumen)
@@ -224,13 +235,9 @@ function lemper_site_setup_skeleton() {
                 if [[ ! -f "${WEBROOT}/artisan" ]]; then
                     echo "Downloading ${FRAMEWORK^} skeleton files..."
 
-                    if [[ -n "${PHP_COMPOSER_BIN}" ]]; then
-                        run sudo -u "${USERNAME}" -i -- "${PHP_BIN}" "${PHP_COMPOSER_BIN}" \
-                            create-project --prefer-dist "laravel/${FRAMEWORK}" "${WEBROOT}"
-                    else
-                        run runuser -u "$USERNAME" -- git clone --depth=1 --branch=master \
-                            "https://github.com/laravel/$FRAMEWORK.git" "$WEBROOT" || return 1
-                    fi
+                    [[ -n "$PHP_COMPOSER_BIN" ]] || { error "Composer is required to install ${FRAMEWORK^}."; return 1; }
+                    run sudo -u "$USERNAME" -i -- "$PHP_BIN" "$PHP_COMPOSER_BIN" \
+                        create-project --prefer-dist "laravel/$FRAMEWORK" "$WEBROOT" || return 1
 
                     # create_app_db [app_db_username] [app_db_password] [app_db_name]
                     create_app_db "${APP_DB_USER}" "${APP_DB_PASS}" "${APP_DB_NAME}"
@@ -246,12 +253,9 @@ function lemper_site_setup_skeleton() {
                 fi
             fi
 
-            # Return Lumen framework as Laravel for vhost creation.
-            [[ "${FRAMEWORK}" == "lumen" ]] && FRAMEWORK="laravel"
-
             # Create vhost.
             echo "Creating virtual host file: ${VHOST_FILE}..."
-            create_vhost_laravel >"${VHOST_FILE}"
+            create_vhost_default >"${VHOST_FILE}"
             ;;
 
         phalcon | phalcon-cli | phalcon-micro | phalcon-modules)
@@ -261,32 +265,7 @@ function lemper_site_setup_skeleton() {
             if [[ ${INSTALL_APP} == true ]]; then
                 # Checking Phalcon installation.
                 if [[ ! -f "${WEBROOT}/app/config/config.php" ]]; then
-                    echo "Downloading ${FRAMEWORK} skeleton files..."
-
-                    # Switch Phalcon framework type.
-                    case "${FRAMEWORK}" in
-                        phalcon-cli)
-                            PHALCON_TYPE="cli"
-                            ;;
-                        phalcon-micro)
-                            PHALCON_TYPE="micro"
-                            ;;
-                        phalcon-modules)
-                            PHALCON_TYPE="modules"
-                            ;;
-                        *)
-                            PHALCON_TYPE="simple"
-                            ;;
-                    esac
-
-                    if [[ -n $(command -v phalcon) ]]; then
-                        PHP_PHALCON_BIN=$(command -v phalcon)
-                        run sudo -u "${USERNAME}" -i -- "${PHP_PHALCON_BIN}" project \
-                            --name="${SERVERNAME}" --type="${PHALCON_TYPE}" --directory="/home/${USERNAME}/webapps"
-                    else
-                        run runuser -u "$USERNAME" -- git clone --depth=1 --branch=master \
-                            "https://github.com/joglomedia/$FRAMEWORK-skeleton.git" "$WEBROOT" || return 1
-                    fi
+                    lemper_site_install_phalcon || return 1
                 else
                     info "It seems that ${FRAMEWORK} skeleton files already exists."
                 fi
@@ -299,13 +278,9 @@ function lemper_site_setup_skeleton() {
                 fi
             fi
 
-            # Return Micro framework as Phalcon for vhost creation.
-            [[ "${FRAMEWORK}" == "phalcon-cli" || "${FRAMEWORK}" == "phalcon-micro" || "${FRAMEWORK}" == "phalcon-modules" ]] \
-                && FRAMEWORK="phalcon"
-
             # Create vhost.
             echo "Creating virtual host file: ${VHOST_FILE}..."
-            create_vhost_phalcon >"${VHOST_FILE}"
+            create_vhost_default >"${VHOST_FILE}"
             ;;
 
         symfony)
@@ -317,30 +292,20 @@ function lemper_site_setup_skeleton() {
                 if [ ! -f "${WEBROOT}/src/Kernel.php" ]; then
                     echo "Downloading Symfony skeleton files..."
 
-                    if [[ -n "${PHP_COMPOSER_BIN}" ]]; then
-                        run sudo -u "$USERNAME" -i -- "$PHP_BIN" "$PHP_COMPOSER_BIN" \
-                            create-project --prefer-dist symfony/website-skeleton "$WEBROOT" || return 1
-                    else
-                        warning "Symfony CLI not found, trying to install it first..."
-                        run bash -c "curl -sSL https://get.symfony.com/cli/installer -o - | bash"
-
-                        if [[ -f "${HOME}/.symfony/bin/symfony" ]]; then
-                            run cp -f "${HOME}/.symfony/bin/symfony" /usr/local/bin/symfony
-                            run chmod ugo+x /usr/local/bin/symfony
-                        else
-                            run export PATH="${HOME}/.symfony/bin:${PATH}"
-                        fi
-
-                        run sudo -u "${USERNAME}" -i -- symfony new "${WEBROOT}" --full
-                    fi
+                    [[ -n "$PHP_COMPOSER_BIN" ]] || { error "Composer is required to install Symfony."; return 1; }
+                    run sudo -u "$USERNAME" -i -- "$PHP_BIN" "$PHP_COMPOSER_BIN" \
+                        create-project --prefer-dist symfony/skeleton "$WEBROOT" || return 1
+                    run sudo -u "$USERNAME" -i -- "$PHP_BIN" "$PHP_COMPOSER_BIN" \
+                        require --prefer-dist --no-interaction --working-dir="$WEBROOT" symfony/webapp-pack || return 1
                 else
                     info "It seems that Symfony skeleton files already exists."
                 fi
             else
                 # Create default index file.
-                if [[ ! -e "${WEBROOT}/index.php" ]]; then
+                if [[ ! -e "${WEBROOT}/public/index.php" ]]; then
                     echo "Creating default index file..."
-                    lemper_site_write_index "${WEBROOT}/index.html" || return 1
+                    run runuser -u "$USERNAME" -- mkdir -p -- "${WEBROOT}/public" || return 1
+                    lemper_site_write_index "${WEBROOT}/public/index.html" || return 1
                 fi
             fi
 
@@ -380,9 +345,6 @@ function lemper_site_setup_skeleton() {
                     fi
                 fi
             fi
-
-            # Return WooCommerce as WordPress for vhost creation.
-            [[ "${FRAMEWORK}" == "woocommerce" ]] && FRAMEWORK="wordpress"
 
             # Create vhost.
             echo "Create virtual host file: ${VHOST_FILE}"
@@ -425,10 +387,10 @@ EOL
             echo "Creating virtual host file: ${VHOST_FILE}..."
 
             # Prepare vhost specific rule for WordPress Multisite.
-            prepare_vhost_wpms >"${VHOST_FILE}"
+            prepare_vhost_wpms >"${VHOST_FILE}" || return 1
 
             # Create vhost.
-            create_vhost_default >>"${VHOST_FILE}"
+            create_vhost_default >>"${VHOST_FILE}" || return 1
 
             # Enable wildcard host.
             if grep -qwE "server_name\ ${SERVERNAME};$" "${VHOST_FILE}"; then
@@ -437,34 +399,7 @@ EOL
             fi
             ;;
 
-        owncloud)
-            echo "Setting up OwnCloud virtual host..."
-
-            # Install OwnCloud skeleton.
-            if [[ ${INSTALL_APP} == true ]]; then
-                # Clone new OwnCloud files.
-                if [[ ! -f "${WEBROOT}/occ" ]]; then
-                    echo "Downloading OwnCloud skeleton files..."
-
-                    lemper_site_install_zip https://download.owncloud.com/server/stable/owncloud-complete-latest.zip "$WEBROOT" || return 1
-                else
-                    info "OwnCloud skeleton files already exists."
-                fi
-            else
-                # Create default index file.
-                echo "Creating default index files..."
-
-                if [[ ! -e "${WEBROOT}/index.html" ]]; then
-                    lemper_site_write_index "${WEBROOT}/index.html" || return 1
-                fi
-            fi
-
-            # Create vhost.
-            echo "Creating virtual host file: ${VHOST_FILE}..."
-            create_vhost_default >"${VHOST_FILE}"
-            ;;
-
-        mautic | roundcube | snappymail | nextcloud | mybb | phplist | ojs | slim | xenforo)
+        mautic | roundcube | snappymail | nextcloud | owncloud | mybb | phplist | ojs | slim | xenforo)
             if [[ "$INSTALL_APP" == true ]]; then
                 lemper_load_module services/site/releases || return 1
                 lemper_site_release_install "$FRAMEWORK" "$WEBROOT" "$USERNAME" "$PHP_VERSION" "$SERVERNAME" || return 1
@@ -475,8 +410,13 @@ EOL
                 APP_DB_USER="" APP_DB_PASS="" APP_DB_NAME=""
                 APP_ADMIN_USER="" APP_ADMIN_PASS=""
             else
-                [[ -e "$WEBROOT/index.html" ]] || lemper_site_write_index "$WEBROOT/index.html" || return 1
-                if [[ "$FRAMEWORK" == mautic || "$FRAMEWORK" == roundcube ]]; then
+                local public
+                public=$(lemper_nginx_document_root "$FRAMEWORK" "$WEBROOT") || return 1
+                run runuser -u "$USERNAME" -- mkdir -p -- "$public" || return 1
+                if [[ ! -e "$public/index.php" && ! -e "$public/index.html" ]]; then
+                    lemper_site_write_index "$public/index.html" || return 1
+                fi
+                if [[ "$FRAMEWORK" == mautic || "$FRAMEWORK" == roundcube || "$FRAMEWORK" == owncloud ]]; then
                     create_vhost_default >"$VHOST_FILE"
                 else
                     lemper_load_module services/site/releases || return 1

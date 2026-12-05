@@ -1,0 +1,64 @@
+{{define "file-actions"}}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    {{template "head" .Title}}
+</head>
+<body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <div class="container">
+        {{template "brand"}}
+        <main id="main" class="hosting" tabindex="-1">
+            <nav class="hosting-nav" aria-label="Hosting">
+                <a href="/">Account</a>
+                <a href="{{.SiteURL}}"><bdi>{{.Site.Name}}</bdi></a>
+                <a href="{{.FilesURL}}">Back to files</a>
+                <a href="{{.TrashURL}}"{{if eq .Mode "trash"}} aria-current="page"{{end}}>Trash</a>
+            </nav>
+            <h1>{{.Title}}</h1>
+            {{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
+            {{if eq .Mode "edit"}}
+                <section class="card file-editor" aria-labelledby="file-path">
+                    <h2 id="file-path"><bdi>{{.Path}}</bdi></h2>
+                    {{if .Draft}}
+                        <p>Copy your draft before opening the latest file. Review its contents before applying your changes again.</p>
+                        <p><a href="{{.RefreshURL}}" target="_blank" rel="noopener">Open latest file in a new tab</a></p>
+                    {{end}}
+                    <form action="{{.ActionURL}}" method="post">
+                        <input type="hidden" name="csrf" value="{{.CSRF}}">
+                        <input type="hidden" name="revision" value="{{.Revision}}">
+                        <label for="file-text">{{if .Draft}}Your unsaved draft{{else}}File contents{{end}}</label>
+                        <textarea id="file-text" name="text" rows="18" spellcheck="false" aria-describedby="editor-format">
+{{.Text}}</textarea>
+                        <small id="editor-format">Saves as UTF-8 text with LF line endings.</small>
+                        {{if not .Conflict}}<button type="submit">{{if .Draft}}Retry save{{else}}Save changes{{end}}</button>{{end}}
+                    </form>
+                </section>
+            {{else if eq .Mode "trash"}}
+                <section class="card" aria-labelledby="trash-site">
+                    <h2 id="trash-site"><bdi>{{.Site.Name}}</bdi></h2>
+                    <p id="restore-complete" class="file-notice" role="status">Item restored.</p>
+                    {{if .Items}}
+                        <p>Restoring an item returns it to its original path. The original folder must be available and the path must be free.</p>
+                        <ul class="trash-items" aria-label="Items in Trash">
+                            {{range .Items}}
+                                <li>
+                                    <bdi>{{.Path}}</bdi>
+                                    <form action="{{$.ActionURL}}" method="post">
+                                        <input type="hidden" name="csrf" value="{{$.CSRF}}">
+                                        <input type="hidden" name="item" value="{{.ID}}">
+                                        <button class="secondary" type="submit" aria-label="Restore {{.Path}}">Restore</button>
+                                    </form>
+                                </li>
+                            {{end}}
+                        </ul>
+                    {{else}}
+                        <p>Trash is empty.</p>
+                    {{end}}
+                </section>
+            {{end}}
+        </main>
+    </div>
+</body>
+</html>
+{{end}}

@@ -1,11 +1,11 @@
 # LEMPer — Roadmap &amp; Improvement Plan
 
-> **Latest published version:** [v4.0.0](https://github.com/joglomedia/LEMPer/releases/tag/v4.0.0)
-> **Last Updated:** 2026-11-25
+> **Published baseline:** [v4.0.0](https://github.com/joglomedia/LEMPer/releases/tag/v4.0.0)
+> **Source status reviewed:** 2026-12-04 against `5ece52e` on `feat/hosting-panel`
 > **Released source:** 0155ed0; merged into the default `master` branch
 > **Status:** The original accepted scope, including A4 decomposition, is released.
-> Next implementation order: LMD malware/bot protection, optional Oracle MySQL,
-> optional OpenResty, then PHP source builds. These extensions are planned.
+> This checkout adds security hardening, Knot DNS, the hosting panel pilot, and
+> dedicated Nginx caches with a WordPress integration. The N1–N4 extensions remain planned.
 > See [ROADMAP_AUDIT.md](ROADMAP_AUDIT.md).
 >
 > v3.6.0 ships the TUI log viewer and site wizard, ModSecurity tuning, opt-in
@@ -28,6 +28,18 @@ All accepted numbered capabilities are implemented or explicitly superseded. The
 completes the remaining 2.12/2.37 extraction and ships in v4.0.0. The
 [next implementation queue](#phase-10-post-v4-implementation-queue--planned)
 adds four extensions separately from that completed scope.
+
+This checkout also implements post-release workstreams. The
+[implementation audit](ROADMAP_AUDIT.md#work-delivered-in-the-hosting-panel-branch)
+links the source, operating guides and verification scope for each.
+
+| Workstream | Implemented in this checkout | Remaining scope |
+|---|---|---|
+| Core hardening | The 41-finding remediation updates installation, host and application controls. | Existing-host reconciliation and deployment checks. [Remediation guide](SECURITY_AUDIT_REMEDIATION.md) |
+| Authoritative DNS | Optional unsigned Knot primary, external-provider planning and checks, zone publication and recovery, and authenticated transfers. | DNSSEC automation, comparative performance testing and operator-specific delegation. [DNS guide](DNS.md) |
+| Nginx and applications | Unified application vhost profiles, updated FastCGI and static asset policies, and a verified-package installer for ownCloud Core 11. | Apply profile changes to existing sites through reviewed migration. [Applications](APPLICATIONS.md) · [Nginx features](FEATURES.md) |
+| Hosting panel | Tasks 01–16 have implementation in the 0.16.0 source pilot. Task 17 delivers its first catalog application, SnappyMail. | Provider cutover and the rest of the action catalog. [Panel task status](panel/TASKS.md) |
+| Dedicated caches | Site-scoped FastCGI and reverse-proxy zones, a durable operator worker, and the opt-in single-site WordPress MU plugin. | Panel purge controls, automated cache-worker packaging, and provider rollout. [Cache handoff](panel/FASTCGI_CACHE_HANDOFF.md) |
 
 | Priority area | Implementation |
 |---|---|
@@ -124,12 +136,12 @@ ARM64 acceptance passed **13/13 minimal bootstrap/install/HTTP/SSH/repeat/remove
 checks** against an uncommitted source snapshot; broader platforms, optional
 services and application deployments were not rerun for A4. See
 [MODULE_DECOMPOSITION.md](MODULE_DECOMPOSITION.md).
-The current `9b3963e` candidate passed
+The historical `9b3963e` candidate passed
 [24/24 GitHub jobs](https://github.com/joglomedia/LEMPer/actions/runs/45318207064),
 including **534 Bats tests**, scoped function-entry coverage **86/94 (91.5%)**,
 and **13/13 exact-archive checks on each of Ubuntu 24.04/26.04 and Debian 12 AMD64**.
 All four assets rebuilt identically twice and their checksums verify. See
-[current release evidence](RELEASE_V4.md#verified-candidate-9b3963e) and the
+[retained candidate artifacts](RELEASE_V4.md#verified-candidate-9b3963e) and the
 [production UAT checklist](PRODUCTION_UAT.md). Earlier results in this paragraph
 and below are historical evidence for their named snapshots.
 The fixed `d21b293` candidate passed **524 Bats tests** with scoped function-entry
@@ -137,10 +149,9 @@ coverage **86/94 (91.5%)**, and **13/13 exact-archive acceptance checks on each 
 Debian 12 and Ubuntu 26.04 ARM64**. Tagged publication now requires the shared
 archive acceptance gate; source and final verification notes are kept separate
 from authorization to push/tag/publish.
-At the earlier audit, GitHub returned no runs for the full 9b7511b SHA.
-Current candidate CI and native AMD64 coverage are now verified. v4.0.0 is still
-unpublished; public ACME, external integrations and selected legacy transitions
-need their designated production UAT environments.
+At the earlier audit, GitHub returned no runs for the full `9b7511b` SHA.
+The subsequent v4.0.0 publication and production protocol evidence are recorded
+in the [release audit](ROADMAP_AUDIT.md#current-delivery-and-release-status).
 
 ---
 
@@ -1211,6 +1222,7 @@ items does not authorize changes to a production host.
 | **v3.5.2** | PHP 8.5 support          | 8.5 FPM templates, 8.5 default, install/remove menus, nginx handlers and phpinfo endpoints |
 | **v3.6.0** | Previous release          | TUI logs and site wizard, ModSecurity tuning, HTTP/3, CORS, resource profiles, MyGuard nginx, PHP 8.1 removed from defaults, EOL vhost migration (`--migrate-to`), Adminer 6.2.0, config backup, CrowdSec installer, FTP fixes |
 | **v4.0.0** | Published 2026-11-25 | Issue #92 CLI, pinned bootstrap, unified/minimal lifecycle flows, core/runtime/service decomposition, schema, key-only SSH, release automation, mail hosting and PHP/Laravel enhancements; Restic data backups, native nftables and Monit monitoring |
+| **v4.1.0** | Pre-release candidate | Optional Knot DNS, Panel 0.16.0, unified Nginx vhosts, cache-policy fixes, dedicated cache zones and the opt-in WordPress bridge. [Candidate release notes](RELEASE_NOTES_V4_1.md) |
 | **Post-v4, version TBD** | Planned | N1 LMD/bot protection → N2 optional Oracle MySQL → N3 optional OpenResty → N4 PHP source builds; deliver incrementally after verification |
 
 

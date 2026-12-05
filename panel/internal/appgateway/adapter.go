@@ -1,0 +1,65 @@
+package appgateway
+
+import (
+	"context"
+	"time"
+
+	"github.com/joglomedia/LEMPer/panel/internal/appjobs"
+	"github.com/joglomedia/LEMPer/panel/internal/gateway"
+)
+
+const (
+	adapterName     = "panel_app_job.sh"
+	catalogTimeout  = 17 * time.Second
+	mutationTimeout = 50 * time.Second
+)
+
+type commandAdapter struct{ installation string }
+
+func (a commandAdapter) Catalog(ctx context.Context, subject string) (appjobs.Catalog, error) {
+	var result appjobs.Catalog
+	err := a.run(ctx, catalogTimeout, "catalog", appjobs.CatalogRequest{Subject: subject}, &result)
+	return result, err
+}
+
+func (a commandAdapter) Switch(ctx context.Context, input appjobs.Submission) (appjobs.Result, error) {
+	var result appjobs.Result
+	err := a.run(ctx, mutationTimeout, "switch", input, &result)
+	return result, err
+}
+
+func (a commandAdapter) Deploy(ctx context.Context, input appjobs.DeployRequest) (appjobs.DeployResult, error) {
+	var result appjobs.DeployResult
+	err := a.run(ctx, mutationTimeout, "deploy", input, &result)
+	return result, err
+}
+
+func (a commandAdapter) run(ctx context.Context, timeout time.Duration, action string, input, result any) error {
+	if a.installation == "" || gateway.ReadInstallation(gateway.InstallationPath) != a.installation {
+		return appjobs.ErrDenied
+	}
+	path := gateway.TrustedAdapter(adapterName)
+	if path == "" {
+		return appjobs.ErrUnavailable
+	}
+	return a.runCommand(ctx, timeout, path, action, input, result)
+}
+
+func (a commandAdapter) runCommand(ctx context.Context, timeout time.Duration, path, action string, input, result any) error {
+	maxResponse := appjobs.MaxResponse
+	if action == "deploy" {
+		maxResponse = appjobs.MaxDeployResponse
+	}
+	switch gateway.RunAdapter(ctx, timeout, path, action, "LEMPER_PANEL_APPS_INSTALLATION="+a.installation, input, result, appjobs.MaxRequest, maxResponse) {
+	case 0:
+		return nil
+	case 3:
+		return appjobs.ErrDenied
+	case 4:
+		return appjobs.ErrConflict
+	case 5:
+		return appjobs.ErrBusy
+	default:
+		return appjobs.ErrUnavailable
+	}
+}

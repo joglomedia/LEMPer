@@ -1,0 +1,68 @@
+[
+  {
+    "name": "accept-url", "method": "POST", "target": "/v1/jobs",
+    "body": {"request_id":"a26915e6-a179-4d23-8654-2f74ab5b4bc2","operation":"purge_url","path":"/caf%C3%A9/"},
+    "status": 202, "response": {"job_id":"641eaef8-1759-496c-a437-3cc910e656d4"}
+  },
+  {
+    "name": "retry-url", "method": "POST", "target": "/v1/jobs",
+    "body": {"path":"/caf%C3%A9/","operation":"purge_url","request_id":"a26915e6-a179-4d23-8654-2f74ab5b4bc2"},
+    "status": 202, "response": {"job_id":"641eaef8-1759-496c-a437-3cc910e656d4"}
+  },
+  {
+    "name": "conflicting-reuse", "method": "POST", "target": "/v1/jobs",
+    "body": {"request_id":"a26915e6-a179-4d23-8654-2f74ab5b4bc2","operation":"purge_url","path":"/caf%c3%a9/"},
+    "status": 409, "response": {"error":"request_conflict"}
+  },
+  {
+    "name": "accept-site", "method": "POST", "target": "/v1/jobs",
+    "body": {"request_id":"3d76d02b-4c41-4cf3-8599-39d58b5ce7c7","operation":"purge_site"},
+    "status": 202, "response": {"job_id":"04437925-71e8-4da2-b225-4071e5d37e12"}
+  },
+  {
+    "name": "queued", "method": "GET", "target": "/v1/jobs/641eaef8-1759-496c-a437-3cc910e656d4",
+    "status": 200, "response": {"job_id":"641eaef8-1759-496c-a437-3cc910e656d4","request_id":"a26915e6-a179-4d23-8654-2f74ab5b4bc2","site_id":"site-a","generation":7,"state":"queued","reason":null}
+  },
+  {
+    "name": "running", "method": "GET", "target": "/v1/jobs/641eaef8-1759-496c-a437-3cc910e656d4",
+    "status": 200, "response": {"job_id":"641eaef8-1759-496c-a437-3cc910e656d4","request_id":"a26915e6-a179-4d23-8654-2f74ab5b4bc2","site_id":"site-a","generation":7,"state":"running","reason":null}
+  },
+  {
+    "name": "verified", "method": "GET", "target": "/v1/jobs/641eaef8-1759-496c-a437-3cc910e656d4",
+    "status": 200, "response": {"job_id":"641eaef8-1759-496c-a437-3cc910e656d4","request_id":"a26915e6-a179-4d23-8654-2f74ab5b4bc2","site_id":"site-a","generation":7,"state":"verified","reason":null}
+  },
+  {
+    "name": "failed", "method": "GET", "target": "/v1/jobs/04437925-71e8-4da2-b225-4071e5d37e12",
+    "status": 200, "response": {"job_id":"04437925-71e8-4da2-b225-4071e5d37e12","request_id":"3d76d02b-4c41-4cf3-8599-39d58b5ce7c7","site_id":"site-a","generation":7,"state":"failed","reason":"warm_failed"}
+  },
+  {
+    "name": "revoked-alternative", "method": "GET", "target": "/v1/jobs/04437925-71e8-4da2-b225-4071e5d37e12",
+    "context": "Alternative to failed: operation grant withdrawn while the current binding retains status access.",
+    "status": 200, "response": {"job_id":"04437925-71e8-4da2-b225-4071e5d37e12","request_id":"3d76d02b-4c41-4cf3-8599-39d58b5ce7c7","site_id":"site-a","generation":7,"state":"revoked","reason":"grant_revoked"}
+  },
+  {
+    "name": "foreign-job", "method": "GET", "target": "/v1/jobs/641eaef8-1759-496c-a437-3cc910e656d4",
+    "context": "Current site-b peer and socket, site-a job ID.",
+    "status": 404, "response": {"error":"job_not_found"}
+  },
+  {
+    "name": "former-peer", "method": "GET", "target": "/v1/jobs/641eaef8-1759-496c-a437-3cc910e656d4",
+    "context": "Former site-a UID after an ownership transfer.",
+    "status": 403, "response": {"error":"forbidden"}
+  },
+  {
+    "name": "invalid-site-field", "method": "POST", "target": "/v1/jobs",
+    "body": {"request_id":"a26915e6-a179-4d23-8654-2f74ab5b4bc2","operation":"purge_url","path":"/caf%C3%A9/","site_id":"site-b"},
+    "status": 400, "response": {"error":"invalid_request"}
+  },
+  {
+    "name": "queue-full", "method": "POST", "target": "/v1/jobs",
+    "body": {"request_id":"3965b384-78eb-43b8-9b6f-bd121d42cdb2","operation":"purge_site"},
+    "status": 429, "response": {"error":"queue_full"}
+  },
+  {
+    "name": "journal-unavailable", "method": "POST", "target": "/v1/jobs",
+    "body": {"request_id":"ac736c51-ba1d-4264-8216-815f8e194189","operation":"purge_site"},
+    "status": 503, "response": {"error":"unavailable"}
+  }
+]

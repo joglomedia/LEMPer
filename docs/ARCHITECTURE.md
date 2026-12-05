@@ -1,7 +1,7 @@
 # LEMPer — Architecture Document
 
-> **Version:** 4.0.0 (release preparation; historical audit sections retained)
-> **Last Updated:** 2026-11-23
+> **Baseline:** v4.0.0 with branch-level updates through `5ece52e`
+> **Source status reviewed:** 2026-12-04
 > **Author:** Senior Engineering Audit
 
 ---
@@ -18,6 +18,11 @@ virtual hosts, databases, SSL certificates, and supporting services.
 
 The installed command is `lemperctl`; `lemper-cli` remains a compatibility
 symlink. The implementation filename is still `bin/lemper-cli.sh`.
+
+The checkout includes an optional Go hosting panel, a Knot authoritative DNS
+component, and a dedicated Nginx cache worker for operators and enrolled WordPress
+sites. The core lifecycle remains in Bash. [Panel architecture](panel/ARCHITECTURE.md) ·
+[DNS lifecycle](DNS.md) · [Cache worker](panel/FASTCGI_CACHE_HANDOFF.md)
 
 **Target audience:**
 - System administrators who need to provision PHP hosting servers quickly.
@@ -188,7 +193,7 @@ lemper.sh / install.sh
     │     server_optimization.sh     → Swap, sysctl tuning
     │     server_security.sh         → SSH hardening, UFW/CSF/APF
     │
-    └─> Credentials recap + log file output
+    └─> Installation summary and protected credential storage
 ```
 
 #### 2.2.2 CLI (Runtime) Flow
@@ -196,24 +201,14 @@ lemper.sh / install.sh
 ```
 lemperctl <command> [subcommand] [options]
     │
-    ├─> requires_root()
-    ├─> Load /etc/lemper/lemper.conf (via eval-based sourcing)
-    ├─> init_lemper_cli()
-    │     ├──> help/version
-    │     └──> Source plugin from /etc/lemper/cli-plugins/lemper-<command>
-    │           ├──> site → lemper-site.sh
-    │           │     ├──> add/create → lemper-create.sh (full vhost + framework setup)
-    │           │     ├──> mod/manage → lemper-manage.sh (enable/disable SSL, cache, etc.)
-    │           │     ├──> list → lemper-site-list.sh (table/JSON listing of vhosts)
-    │           │     └──> show → lemper-site-show.sh (detailed vhost + FPM + SSL)
-    │           ├──> db → lemper-db.sh (account/create/drop/import/export/backup/restore)
-    │           ├──> account → lemper-account.sh (interactive user creator)
-    │           ├──> adduser → lemper-adduser.sh (interactive)
-    │           ├──> selfssl → lemper-selfssl.sh (self-signed cert generation)
-    │           ├──> fixpermission → lemper-fixpermission.sh
-    │           └──> bench → lemper-bench.sh
-    │
-    └──> Each plugin runs getopt-based arg parsing + business logic
+    ├─> Handle top-level help and version
+    ├─> Check privileges and load /etc/lemper/lemper.conf as validated data
+    ├─> Dispatch through a registered /etc/lemper/cli-plugins/ loader
+    │     ├──> site: vhosts, applications and dedicated cache commands
+    │     ├──> stack: component lifecycle and full-stack recipes
+    │     ├──> dns: authoritative zone and provider operations
+    │     └──> panel: account access, migration, rollback and staged apps
+    └─> Runtime handlers call service drivers and use the shared lock for mutations
 ```
 
 ### 2.3 Configuration Model
@@ -270,8 +265,8 @@ and nginx keep headroom.
 
 #### 2.3.2 Nginx Configuration Layout
 
-The shipped configuration is split by scope, and every file is copied verbatim
-from `etc/nginx/` to `/etc/nginx/`:
+The Nginx installer uses the files under `etc/nginx/`. The site CLI renders
+managed virtual hosts from the shared server stub and app routing profiles.
 
 | Path | Scope | Contents |
 |---|---|---|
@@ -279,7 +274,8 @@ from `etc/nginx/` to `/etc/nginx/`:
 | `conf.d/` | `http {}` | Optional drop-ins (`mail.conf`) |
 | `cors`, `fastcgi_cache`, `fastcgi_https_map`, `proxy_cache`, `upstream` | `http {}` | Glue maps included by the main config |
 | `includes/` | `server {}` or `location {}` | PHP handlers, monitoring, security, compression, TLS, cache, WAF |
-| `vhost/site_<framework>.conf` | `server {}` | Framework rewrite rules only |
+| `vhost/site.stub` | `server {}` | Common structure for CLI-managed sites |
+| `vhost/apps/<framework>.stub` | `server {}` | Application routing and PHP entry-point policy |
 | `sites-available/` | `server {}` | Full vhosts, including the generated default |
 | `sites-enabled/` | — | Symlinks into `sites-available/` |
 
@@ -494,7 +490,7 @@ up every FPM pool to `/etc/lemper/backups/php2shell-<UTC>/<branch>/` and admin-l
 
 ## 4. Target Architecture (v4.0; CLI alignment implemented)
 
-The v4 candidate implements the shared core modules, schema validation,
+The v4.0.0 release implements the shared core modules, schema validation,
 widely adopted array parser, per-service CLI, guarded site removal, key-only SSH
 policy, provider-backed wildcard issuance/renewal, pinned release bootstrap, and release/
 host-audit workflows. Public wrappers and installed paths retain compatibility.
@@ -506,11 +502,11 @@ Accepted extraction of legacy management and installer internals is complete
 (2.12/2.37). Request-global/API cleanup remains optional maintenance.
 Local bootstrap, mail and PHP/Laravel
 service UAT is recorded in [RELEASE_V4.md](RELEASE_V4.md), [MAIL.md](MAIL.md) and
-[PHP_RUNTIME_LARAVEL.md](PHP_RUNTIME_LARAVEL.md). Candidate publication, public
-ACME and selected external/live-transition validation remain. The committed
-9b3963e candidate passed 24/24 CI jobs, including native AMD64 archive acceptance.
-See the [current roadmap status](ROADMAP_AUDIT.md#current-delivery-and-release-status)
-and [production UAT](PRODUCTION_UAT.md).
+[PHP_RUNTIME_LARAVEL.md](PHP_RUNTIME_LARAVEL.md). The published release and the
+subsequent branch work have distinct verification records. Public ACME and other
+protocol results, provider-specific checks and live-transition limits are recorded
+in the UAT guides. [Source and release status](ROADMAP_AUDIT.md#current-delivery-and-release-status) ·
+[Production UAT](PRODUCTION_UAT.md)
 
 ### 4.1 Guiding Principles
 
@@ -603,14 +599,15 @@ lib/
 │   ├── site/create.sh, manage.sh    compatibility request parsing and feature orchestration
 │   ├── site/state.sh                site ownership and guarded purge
 │   ├── account/, database/, ssl/, tui/ function-only public command handlers
-│   ├── mail/, hosting/, data/        service use cases
+│   ├── mail/, hosting/, data/       service use cases
+│   ├── dns/, panel/                 zone operations, panel access and recovery
 │   ├── stack/commands.sh            independent component lifecycle orchestration
 │   ├── components/lifecycle.sh      named component-driver dispatch
 │   ├── stack/update.sh              update/check orchestration
 │   └── stack/recipe.sh              full-stack orchestration over the component registry
 ├── services/
 │   ├── php/lifecycle.sh             installed inventory, selection, references, updates
-│   ├── nginx/site.sh                site configuration snapshots/removal/reload
+│   ├── nginx/site.sh, cache.sh      site snapshots/reload and dedicated cache generations
 │   ├── nginx/vhost.sh, php/pools.sh ordinary vhost and FPM pool rendering
 │   ├── site/provision.sh, skeletons.sh site provisioning and framework setup
 │   ├── nginx/features.sh, protection.sh, ssl/site.sh site feature drivers
@@ -619,6 +616,7 @@ lib/
 │   ├── configuration/, system/     backup, benchmark and host administration
 │   ├── accounts/, mariadb/, mail/    provisioning, database and mail drivers
 │   ├── apt/, hosting/               repository migration and quota lifecycle
+│   ├── dns/, panel/                 Knot publication and panel lifecycle/gateways
 │   └── systemd.sh                  service validation and control
 ├── compat/
 │   ├── components.sh               installer/remover child-process boundary
@@ -673,6 +671,9 @@ for acceptance evidence and remaining release gates.
 | **PHP** | EOL branches and Launchpad PPA | Maintained Sury archive; shipped 8.2–8.5 templates | Inventory-based legacy management is retained |
 | **Database** | MariaDB 11.1 | 11.4 normally; native 11.8 on Resolute | Major-series changes require deliberate migration |
 | **Cache** | Redis | Redis or Valkey | Shared backend lifecycle |
+| **Dedicated HTTP cache** | Shared Nginx zones | Opt-in FastCGI or reverse-proxy zones, site-bound jobs and WordPress bridge | Manual worker and WordPress enrollment |
+| **Authoritative DNS** | External provider | Optional unsigned Knot primary | External provider remains the default |
+| **Hosting panel** | Legacy web tools | Optional Go binary with separate HTTPS services, Unix sockets and local SQLite account stores | Scoped single-host pilot |
 | **JS runtime** | Unused | Bun.js | Optional |
 | **FTP** | Pure-FTPd/vsftpd | Repo/source installers and TLS | Source-build matrix passed |
 | **SSL** | RSA-2048 self-signed | RSA-4096 named paths and ACME DNS-01 | Public issuance/renewal requires production UAT |

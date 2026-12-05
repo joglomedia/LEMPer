@@ -6,6 +6,10 @@ CLI bootstrap and install this single component. The site, mail and panel lifecy
 
 ## Keep an existing provider
 
+Operators can also enroll a verified domain for a customer's hosting-panel view.
+The customer can review suggested apex records and check the enrolled nameservers
+over UDP and TCP. [Enroll tenant DNS access](panel/DNS_ACCESS.md)
+
 Generate a proposed apex A record, optionally with the existing LEMPer mail service's suggestions.
 Review the customer's current MX, TXT and verification records before making provider changes.
 
@@ -127,6 +131,11 @@ lock, retains the immutable revision, and verifies the served primary serial, re
 TTLs over UDP and TCP. Reapplying identical
 content is safe. Secondary convergence is asynchronous. Complete the explicit secondary check
 before switching a customer's delegation.
+
+To let a hosting customer manage selected record types in this zone, publish
+the complete initial revision first, then enroll the domain for that customer
+and grant `zone.read` and `zone.edit` in the panel. Panel and CLI changes share
+the same revision history and publication lock. [Delegate Knot record editing](panel/DNS_ACCESS.md#grant-record-set-editing-for-local-knot)
 
 ## Recovery, retirement and scope
 

@@ -1,0 +1,13 @@
+[Unit]
+Description=LEMPer tenant Knot record editor socket
+
+[Socket]
+ListenStream=/run/lemper-panel-dns-edit/tenant.sock
+DirectoryMode=0711
+SocketUser=root
+SocketGroup=lemper-panel-tenant
+SocketMode=0660
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

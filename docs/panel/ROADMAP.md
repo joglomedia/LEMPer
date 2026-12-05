@@ -1,0 +1,157 @@
+# LEMPer hosting panel delivery roadmap
+
+**Source pilot 0.16.0.** Tasks 01–16 have implementation, and Task 17 delivers staged
+SnappyMail deployment. The remaining work covers provider cutover, a wider action catalog and
+browser and resource validation. The sections below describe the delivered milestones and their
+acceptance criteria. [Task status](TASKS.md) · [Local Podman UAT](../UAT_REPORT.md#hosting-panel-and-stack-on-2026-12-01)
+[Priority tasks and dependencies](TASKS.md) ·
+[Product requirements](PRD.md) · [Architecture](ARCHITECTURE.md) ·
+[Supported platforms](../../README.md#quick-start)
+
+## 1. Ownership contract and legacy inventory
+
+The signed installation ships a live Bash publisher. It checks independent bindings, site records,
+Unix ownership and scoped grants before producing the inventory consumed by Go. Offline fixtures
+check the same v1 contract, and the installed migration tool reviews legacy mappings.
+[Inventory v1](INVENTORY_V1.md) · [Legacy migration](MIGRATION.md)
+
+Map the current site records, adopted sites, independently owned application mounts, quota
+assignments, virtual mailboxes and DNS zone enrollments. Define a versioned inventory with stable
+resource IDs, action grants, UID checks, grant generations and explicit revocation. Include two
+tenants, two sites sharing a UID, a mount with a different owner, an unavailable quota and a
+cross-domain mail alias.
+Use the same fixtures for the Bash producer and Go consumer.
+[Site ownership](../../lib/runtime/site/state.sh) ·
+[Application mounts](../PHP_RUNTIME_LARAVEL.md#laravel-under-an-existing-domain) ·
+[Mailbox routing](../MAIL.md#domains-accounts-and-addresses)
+
+Record legacy TinyFileManager users and directory mappings as data. Include custom storage outside
+registered webroots. Review ambiguous mappings with the operator, retain a protected backup and use
+fresh panel invitations. The tools installer uses a verified, pinned artifact during
+coexistence. [Migration procedure](MIGRATION.md) · [Legacy installer](../../lib/services/tools/install.sh) ·
+[Fork account helper](https://github.com/joglomedia/tinyfilemanager/blob/3f0435dfe4463a7d025bf53726ef6096031ca807/adduser-tfm.sh)
+
+**Exit criteria.** The inventory produced from each fixture matches the resources the panel expects
+that account to see. An unverified legacy mapping stays unenrolled. Reviewers can trace exactly
+which site, mount, mailbox or zone a grant permits and what account deletion or UID reuse does to it.
+
+## 2. Read-only admin and tenant pilot
+
+The signed package provides separate tenant and administrator sign-in pages and socket-activated
+workers. The operator can issue, recover and disable accounts through the CLI. Hosting users
+can select a site, see its verified runtime and account allowance, and download from an explicitly
+exported root. A named operator with the local stack grant can inspect observed component
+health, managed accounts, sites and ownership gaps at `/stack` on the admin origin.
+[Package installation and acceptance tests](PACKAGING.md) · [Account access](ACCOUNT_ACCESS.md)
+
+| Work | Reviewable result |
+|---|---|
+| Bash integration and packaging | Optional component registration, atomic inventory publication, HTTPS vhost, socket-activated workers, and verified binary install/disable. |
+| Tenant service | Single-use invitation, login and revocation, site selector, quota status, directory listing and download. Workers see only their approved roots. |
+| Root-admin service | CLI bootstrap of a named MFA account, separate admin origin and sessions, redacted health, account and site inventory. |
+| Views and browser assets | Branded sign-in, site overview and file list. Use the canonical SVGs, welcome-page typography, buttons and focus treatment. Any JS dependency, build or test step runs under pinned Bun. |
+
+**Exit criteria.** Install the release artifact on disposable Debian and Ubuntu hosts and exercise
+both CPU architectures. Two enrolled tenants can each retrieve a known file. Neither can follow a
+direct link into the other's site or download a file from an ungranted nested mount. Reassign one
+site while its old owner is signed in and confirm their next download is denied. Verify that the
+administrator sees a stopped service and tenant credentials cannot open either the admin panel or
+the administrator's `/lcp/` route. Disable the panel and confirm hosted sites are still served.
+
+Build the assets in a clean environment with Node.js and npm absent, then run the installed panel
+without Bun. Compare sign-in and file browsing against the brand guide and welcome page at desktop
+width and around 900 px and 640 px. Complete the download using only a keyboard and again with
+JavaScript disabled. Record screenshots, focus behavior and any failed task. Measure idle memory and
+peak memory during concurrent transfers on the `micro` profile to set documented operating limits.
+[Brand guide](../BRAND.md) · [Welcome page](../../share/nginx/html/index.html) ·
+[Resource profiles](../../.env.dist)
+
+## Parallel track for per-site FastCGI caching
+
+The core CLI provisions dedicated FastCGI and reverse-proxy zones. The Go worker journals
+operator jobs independently of the panel. An opt-in single-site WordPress MU plugin submits
+through a site-bound socket, and the installed fixture verifies cached HTML and retained stylesheets
+with the panel absent. Panel purge and status controls, automated cache packaging, and provider
+migration and rollback remain open.
+[Cache handoff](FASTCGI_CACHE_HANDOFF.md) · [Contract and fixture evidence](FASTCGI_CACHE_V1.md)
+
+## 3. Writable file manager
+
+Implemented in the 0.5.0 pilot on explicitly enrolled sites. Customers can create folders,
+upload, move or rename files, edit bounded UTF-8 text, and use quota-accounted trash and
+restore. The package tests check the served welcome page, ownership and modes through Nginx.
+[Operator setup](PACKAGING.md#give-a-customer-writable-file-access) · [Customer guide](ACCOUNT_ACCESS.md#manage-site-files)
+
+**Exit criteria.** On a quota-enabled ext4 fixture, exhaust bytes and inodes separately. Interrupt
+an upload, change a file after opening it in the editor, issue two simultaneous saves and revoke a
+grant during a pending upload. Confirm the user sees the correct outcome, the prior file survives
+failed writes, and partial files are cleaned up. Verify restore handles a name collision without
+overwriting either file. Measure large uploads before setting limits for archives, search or
+resumable transfers. [Quota test environment](../HOSTING.md#scope)
+
+## 4. Hosting self-service
+
+The 0.6.0 pilot implements the first privileged job. A named administrator reviews and
+renews a dedicated site certificate through the gateway. Installed tests cover duplicate
+requests, CLI contention, a verified replacement and recovery after interruption.
+[Enrollment, audit and recovery](TLS_RENEWAL.md)
+
+Hosting users can review granted sites and switch an approved Laravel mount to another installed
+pool for their UID. The gateway verifies the served mount and can restore its previous runtime.
+[Web app enrollment and recovery](WEB_APPS.md)
+
+The first catalog deployment in panel 0.16.0 lets an operator stage SnappyMail for a
+dedicated site. Its hosting user reviews the release and deploys it into the empty project
+with a separate grant. Mailbox and alias provisioning follow their existing workflows.
+[SnappyMail deployment](WEB_APPS.md#deploy-snappymail)
+
+The tenant mail view follows current alias routing and supports password rotation for an
+explicitly bound mailbox.
+[Mailbox enrollment](MAILBOXES.md)
+
+The 0.11.0 pilot shows DNS zones after the operator verifies domain control and binds the
+zone to a hosting account. Customers with an external provider can check suggested apex A
+and optional MX records on the approved authoritative servers. Local Knot customers can
+see their committed and pending revisions. [DNS enrollment and customer checks](DNS_ACCESS.md)
+
+The 0.12.0 pilot lets a customer with both `zone.read` and `zone.edit` preview and
+publish a change to one Knot record set. The preview shows the complete old and new
+sets and proposed SOA serial. A change to the base revision requires a fresh review.
+The result shows primary publication and secondary confirmation separately.
+[Knot editing and recovery](DNS_ACCESS.md#grant-record-set-editing-for-local-knot) ·
+[P1 dependencies](TASKS.md#p1--hosting-self-service-and-day-to-day-administration)
+
+The 0.13.0 pilot shows the assigned database name and verified site-files backup times
+under separate site grants. One Restic snapshot can cover several customers. After
+reassignment, the new owner's site needs its own verified backup. The 0.14.0 pilot
+adds administrator review and graceful reload of the managed Nginx instance,
+with configuration validation, affected registered sites and a worker-generation check.
+[Scoped Nginx control and offline recovery](SERVICE_CONTROLS.md) ·
+[Site status enrollment](PACKAGING.md#show-database-and-backup-status-for-a-site)
+
+**Exit criteria.** Fixtures cover an installed and absent service, a reassigned backup resource and
+an alias routed between domains. Reassign the alias and verify both mailbox views update. A hosting
+user cannot gain database credentials, archive contents or mail routing authority from a status
+view. Switch one owned app's runtime and verify a sibling app still serves traffic. Edit a DNS
+record while an operator publishes another change through the CLI. Verify the stale edit is
+refused and unrelated records survive the reviewed retry.
+
+## 5. Operator actions and migration
+
+The account gateway lets a provider provision a hosting account and site, assign a plan, issue
+an invitation and revoke panel access. Each request records the submitting administrator,
+its target and the stages completed under the shared core lock. [Operator guide](HOSTING_ACCOUNTS.md)
+
+The administrator can preview a managed Nginx reload and verify its result. The migration CLI
+reviews cohorts and issues fresh invitations for verified legacy mappings. The package also supports
+checkpointing and recovery of panel account stores. Provider adoption still requires each cohort to
+verify its roots and recovery access before retirement of the legacy file-manager route. Further
+component actions remain part of Task 17.
+[Nginx controls](SERVICE_CONTROLS.md) · [Cohort review, route retirement and database rollback](MIGRATION.md)
+
+**Exit criteria.** Test install, repeated install, compatible update, failed update, rollback and
+removal on the published target matrix. Reject an incompatible inventory version or invalid release
+signature before activation. Recover a pre-upgrade panel database and invalidate restored sessions.
+Verify tenant files, owners and existing services across enable/disable and rollback. Only claim
+support for platform and feature combinations with recorded results.
+[Panel CI jobs](../../.github/workflows/main.yml) · [Panel release workflow](../../.github/workflows/panel-release.yml)
