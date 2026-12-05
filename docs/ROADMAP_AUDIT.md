@@ -58,7 +58,7 @@ environment requirements are tracked in [PRODUCTION_UAT.md](PRODUCTION_UAT.md).
 
 The v4.1.0 candidate combines the feature branch below with the DNS release
 preparation and subsequent mail and vhost fixes from `release/v4.1.0`. The
-candidate CLI reports 4.1.0. The Panel binary reports 0.16.0 with inventory
+candidate CLI reports 4.1.0-rc.1. The Panel binary reports 0.16.0 with inventory
 contract v1. The historical test results below identify their source revisions.
 [Core CLI version](../bin/lemper-cli.sh) · [Panel version](../panel/VERSION)
 

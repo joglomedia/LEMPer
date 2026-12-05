@@ -1,5 +1,9 @@
 # LEMPer 4.1.0
 
+The first release candidate is `v4.1.0-rc.1`. Use the versioned bootstrap
+download for prerelease testing. It installs into `/opt/lemper/4.1.0-rc.1`.
+[Installation guide](https://github.com/joglomedia/LEMPer/blob/release/v4.1.0/docs/INSTALLATION.md)
+
 Hosting providers can now run an authoritative DNS primary with Knot. External DNS is the
 default. Sites, mailboxes and certificates continue to work with their existing DNS providers.
 
@@ -29,7 +33,10 @@ mailboxes and aliases, and review or publish permitted Knot DNS record sets.
 Providers can stage SnappyMail for an eligible customer site.
 
 The panel uses a signed bundle and explicit resource grants. It is disabled by
-default and skipped by the minimal installer.
+default and skipped by the minimal installer. This candidate includes the panel
+source and installer. For pilot deployments, build the Panel 0.16.0 bundle
+from this tag, sign it with your operator key and provision its trusted
+public key before installation.
 [Panel installation and prerequisites](https://github.com/joglomedia/LEMPer/blob/release/v4.1.0/docs/panel/PACKAGING.md)
 
 ## Nginx cache policy and site isolation

@@ -39,7 +39,7 @@ Linux Mint 21–22 retains its Ubuntu-base support. See
 [installation requirements](docs/INSTALLATION.md#requirements) and
 [Ubuntu 26.04 notes](docs/UBUNTU_26_04.md).
 
-The commands below download the latest installer and install **v4.1.0**. See the
+The commands below install the **v4.1.0-rc.1** prerelease. See the
 [installation guide](docs/INSTALLATION.md) for profiles and checkout installation.
 Existing v3 servers need a backed-up migration plan; database/mail storage major
 upgrades are separate from CLI updates.
@@ -47,13 +47,13 @@ upgrades are separate from CLI updates.
 Install only the CLI:
 
 ```bash
-curl -fsSL https://github.com/joglomedia/LEMPer/releases/latest/download/get-lemper -o get-lemper && sudo bash get-lemper --version 4.1.0
+curl -fsSL https://github.com/joglomedia/LEMPer/releases/download/v4.1.0-rc.1/get-lemper -o get-lemper && sudo bash get-lemper --version 4.1.0-rc.1
 ```
 
 For a fresh minimal stack, first prepare a private profile:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/joglomedia/LEMPer/v4.1.0/.env.dist -o lemper.env
+curl -fsSL https://raw.githubusercontent.com/joglomedia/LEMPer/v4.1.0-rc.1/.env.dist -o lemper.env
 chmod 0600 lemper.env
 ${EDITOR:-vi} lemper.env
 ```
@@ -63,7 +63,7 @@ Set the hostname, IP, administrator email and SSH public key. On ARM64, set
 Then install Nginx, PHP, MariaDB, Certbot, Fail2ban and CLI tools:
 
 ```bash
-curl -fsSL https://github.com/joglomedia/LEMPer/releases/latest/download/get-lemper -o get-lemper && sudo bash get-lemper --version 4.1.0 --install --config ./lemper.env --minimal --yes
+curl -fsSL https://github.com/joglomedia/LEMPer/releases/download/v4.1.0-rc.1/get-lemper -o get-lemper && sudo bash get-lemper --version 4.1.0-rc.1 --install --config ./lemper.env --minimal --yes
 ```
 
 Add `--dry-run` to inspect the plan; omit `--minimal` for the services selected

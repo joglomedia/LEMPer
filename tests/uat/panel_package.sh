@@ -70,7 +70,7 @@ bootstrap_cli() {
     local version checksum archive
     [[ ! -e /opt/lemper/current && ! -e "$config" ]]
     read -r version <"$package_root/core-version"
-    [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+    [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$ ]]
     archive="lemper-v$version.tar.gz"
     (cd "$package_root" && sha256sum --strict --check core.sha256)
     checksum=$(sha256sum "$package_root/$archive")

@@ -7,6 +7,9 @@ if [[ "$(id -u)" -ne 0 || ! -f /run/.containerenv || ! -f /run/lemper-uat/author
     exit 2
 fi
 archive="${LEMPER_UAT_ARCHIVE:-/source/dist/v4.1.0/lemper-v4.1.0.tar.gz}"
+release_version="${archive##*/lemper-v}"
+release_version="${release_version%.tar.gz}"
+[[ "$release_version" =~ ^4\.1\.0(-rc\.[1-9][0-9]*)?$ ]] || exit 2
 profile=/checkout/.env
 logs=/var/log/lemper-uat/v4
 install -d -m 0700 "$logs"
@@ -42,12 +45,12 @@ function bootstrap() {
         # verification before execution; the bootstrap downloads its archive.
         (
             cd /checkout || exit 1
-            curl -fsSL https://github.com/joglomedia/LEMPer/releases/download/v4.1.0/get-lemper -o get-lemper &&
+            curl -fsSL "https://github.com/joglomedia/LEMPer/releases/download/v$release_version/get-lemper" -o get-lemper &&
                 printf '%s  get-lemper\n' "$bootstrap_checksum" | sha256sum -c --status &&
-                sudo bash get-lemper --version 4.1.0 "$@"
+                sudo bash get-lemper --version "$release_version" "$@"
         )
     else
-        bash /checkout/get-lemper --version 4.1.0 --archive "$archive" --sha256 "$checksum" "$@"
+        bash /checkout/get-lemper --version "$release_version" --archive "$archive" --sha256 "$checksum" "$@"
     fi
 }
 function invalid_profile() {
@@ -103,8 +106,8 @@ function php_http() {
     return 1
 }
 function pinned_release() {
-    [[ "$(readlink -f /opt/lemper/current)" == /opt/lemper/4.1.0 ]] &&
-        [[ "$(cat /opt/lemper/4.1.0/.release-sha256)" == "$checksum" ]]
+    [[ "$(readlink -f /opt/lemper/current)" == "/opt/lemper/$release_version" ]] &&
+        [[ "$(cat "/opt/lemper/$release_version/.release-sha256")" == "$checksum" ]]
 }
 function repeat_bootstrap() {
     config_hash=$(sha256sum /etc/lemper/lemper.conf)
@@ -116,8 +119,8 @@ function update_check() {
     [[ "$(sha256sum /etc/lemper/lemper.conf)" == "$config_hash" ]]
 }
 function aliases() {
-    [[ "$(lemperctl --version)" == 'lemperctl version 4.1.0' ]] &&
-        [[ "$(lemper-cli --version)" == 'lemper-cli version 4.1.0' ]] &&
+    [[ "$(lemperctl --version)" == "lemperctl version $release_version" ]] &&
+        [[ "$(lemper-cli --version)" == "lemper-cli version $release_version" ]] &&
         [[ "$(readlink -f /usr/local/bin/lemperctl)" == "$(readlink -f /usr/local/bin/lemper-cli)" ]]
 }
 function ssh_login() {

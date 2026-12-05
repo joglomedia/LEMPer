@@ -1000,8 +1000,11 @@ LEMPer uses [Semantic Versioning](https://semver.org/): `MAJOR.MINOR.PATCH`
    GNU `sha256sum`. The builder produces the archive, archive SHA256, `get-lemper`, and bootstrap
    SHA256. It refuses dirty checkouts and mismatched versions.
 5. Review the artifacts and release limitations. After publishing is authorized,
-   push the reviewed release commit and annotated `v4.1.0` tag. The tag workflow
-   requires archive acceptance, repeats lint/Bats checks and publishes all four assets.
+   push the reviewed release commit and annotated tag matching the CLI version.
+   Use `v4.1.0-rc.1` for the first candidate. For that tag, use `4.1.0-rc.1`
+   in the build command and archive path below. The tag workflow requires archive
+   acceptance, repeats lint/Bats checks and publishes all four assets. Version
+   tags with a suffix publish as prereleases and leave GitHub's Latest release in place.
 6. Verify the published checksums and README one-line commands on a fresh
    disposable server before announcing the release.
 

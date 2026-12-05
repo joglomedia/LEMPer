@@ -37,7 +37,7 @@ bash "$root/scripts/build_panel_release.sh" "$output/panel-release" "$work/signi
 )
 
 version=$(sed -n 's/.*PROG_VERSION="\([^"]*\)".*/\1/p' "$root/bin/lemper-cli.sh")
-[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$ ]]
 printf '%s\n' "$version" >"$output/core-version"
 if [[ ${2:-} == --working-tree ]]; then
     # Local acceptance may run before a commit. Package the same inputs used

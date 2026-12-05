@@ -40,5 +40,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          gh release create "${RELEASE_TAG}" --verify-tag --generate-notes \
+          release_flags=()
+          if [[ "$RELEASE_TAG" == *-* ]]; then
+            release_flags+=(--prerelease --latest=false)
+          fi
+          gh release create "${RELEASE_TAG}" --verify-tag --generate-notes "${release_flags[@]}" \
             --notes-file docs/RELEASE_NOTES_V4_1.md "${RUNNER_TEMP}"/lemper-release/*
