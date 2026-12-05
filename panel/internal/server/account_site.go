@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"regexp"
+	"time"
 
 	"github.com/joglomedia/LEMPer/panel/internal/accountjobs"
 )
@@ -16,17 +17,20 @@ var accountSiteHTML string
 
 var accountSiteRoute = regexp.MustCompile(`^/accounts/site/([a-z][a-z0-9_-]{0,63})$`)
 var accountLifecycleRoute = regexp.MustCompile(`^/accounts/lifecycle/([a-z][a-z0-9_-]{0,63})$`)
+var accountRetentionRoute = regexp.MustCompile(`^/accounts/retention/([a-z][a-z0-9_-]{0,63})$`)
 
 type accountSitePage struct {
-	Subject   string
-	Site      *accountjobs.SiteStatus
-	Request   *accountjobs.SiteRequest
-	CSRF      string
-	Reauth    bool
-	Saved     bool
-	Error     string
-	Lifecycle bool
-	Path      string
+	Subject     string
+	Site        *accountjobs.SiteStatus
+	Request     *accountjobs.SiteRequest
+	CSRF        string
+	Reauth      bool
+	Saved       bool
+	Error       string
+	Lifecycle   bool
+	Retention   bool
+	RetainUntil string
+	Path        string
 }
 
 func accountSiteCSRF(session, nonce string, input accountjobs.SiteRequest) string {
@@ -34,7 +38,7 @@ func accountSiteCSRF(session, nonce string, input accountjobs.SiteRequest) strin
 	return sessionActionCSRF(session, action, nonce)
 }
 
-func (h *accessHandler) serveAccountSite(w http.ResponseWriter, r *http.Request, execute func(context.Context, accountjobs.SiteRequest) (accountjobs.SiteStatus, error), subject string, lifecycle bool) {
+func (h *accessHandler) serveAccountSite(w http.ResponseWriter, r *http.Request, execute func(context.Context, accountjobs.SiteRequest) (accountjobs.SiteStatus, error), subject, path string) {
 	post := r.Method == http.MethodPost
 	if !post && r.Method != http.MethodGet && r.Method != http.MethodHead {
 		setHeaders(w, "'self'")
@@ -63,15 +67,18 @@ func (h *accessHandler) serveAccountSite(w http.ResponseWriter, r *http.Request,
 		requestError(w, http.StatusForbidden)
 		return
 	}
-	view := accountSitePage{Subject: subject, Lifecycle: lifecycle, Path: r.URL.Path}
+	view := accountSitePage{Subject: subject, Lifecycle: path == accountjobs.LifecyclePath,
+		Retention: path == accountjobs.RetentionPath, Path: r.URL.Path}
 	if !fresh {
 		view.Reauth, view.CSRF = true, h.actionCSRF(w, r)
 		h.renderPage(w, http.StatusForbidden, "account-site", view)
 		return
 	}
 	input := accountjobs.SiteRequest{Actor: actor, Operation: "read", Subject: subject}
-	if lifecycle {
+	if view.Lifecycle {
 		input.Operation = "review"
+	} else if view.Retention {
+		input.Operation = "retention_review"
 	}
 	if post {
 		form, status := parseBoundedForm(w, r, []string{"csrf", "operation", "revision", "request_id"}, false, true, accountjobs.MaxRequest)
@@ -80,7 +87,7 @@ func (h *accessHandler) serveAccountSite(w http.ResponseWriter, r *http.Request,
 			return
 		}
 		input.Operation, input.Revision, input.RequestID = form.Get("operation"), form.Get("revision"), form.Get("request_id")
-		if input.RequestID == "" || (lifecycle && !input.ValidLifecycle()) || (!lifecycle && !input.Valid()) {
+		if input.RequestID == "" || !input.ValidForPath(path) {
 			requestError(w, http.StatusBadRequest)
 			return
 		}
@@ -106,12 +113,12 @@ func (h *accessHandler) serveAccountSite(w http.ResponseWriter, r *http.Request,
 		switch {
 		case errors.Is(err, accountjobs.ErrConflict):
 			message = "This site changed after review, or its current configuration is outside the supported site setup. Reload the site status."
-			if lifecycle {
+			if view.Lifecycle || view.Retention {
 				message = "The account or site changed, or a prerequisite could not be verified. Reload the review."
 			}
 		case errors.Is(err, accountjobs.ErrUnavailable):
 			message = "The panel could not confirm the site status. Reload the site status to check the operation."
-			if lifecycle {
+			if view.Lifecycle || view.Retention {
 				message = "The panel could not confirm the account change. Reload the review to check its status."
 			}
 		}
@@ -120,6 +127,9 @@ func (h *accessHandler) serveAccountSite(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	view.Site = &site
+	if site.Retention != nil && site.Retention.Until > 0 {
+		view.RetainUntil = time.Unix(site.Retention.Until, 0).UTC().Format("2 Jan 2006 at 15:04 UTC")
+	}
 	status := http.StatusOK
 	if site.State == "pending" {
 		view.Request = site.Retry
@@ -135,9 +145,14 @@ func (h *accessHandler) serveAccountSite(w http.ResponseWriter, r *http.Request,
 			action = "suspend"
 		case "suspended":
 			action = "reinstate"
+			if view.Retention {
+				action = "terminate"
+			}
+		case "retained":
+			action = "recover"
 		}
 		view.Saved = post
-		if !lifecycle || !post {
+		if path == accountjobs.SitePath || !post {
 			view.Request = &accountjobs.SiteRequest{
 				Actor: actor, Subject: subject, Operation: action, Revision: site.Revision, RequestID: newAccountRequestID(),
 			}

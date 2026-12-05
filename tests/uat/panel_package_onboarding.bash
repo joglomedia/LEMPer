@@ -476,6 +476,55 @@ panel_onboarding_lifecycle() (
     panel_account_home "$tenant_host" onboarding-active "$panel_onboarding_subject"
 )
 
+panel_onboarding_retention_change() {
+    local path="$1" operation="$2" state="$3" selector="//form[@action='$1']" field value
+    local -a data=()
+    panel_onboarding_request 200 "$admin_host" admin-session "$path" || return 1
+    [[ $(panel_onboarding_html "string($selector//input[@name='operation']/@value)") == "$operation" ]] || return 1
+    for field in csrf operation revision request_id; do
+        value=$(panel_onboarding_html "string($selector//input[@name='$field']/@value)") || return 1
+        printf '%s' "$value" >"$work/retention-$field" || return 1
+        data+=(--data-urlencode "$field@$work/retention-$field")
+    done
+    panel_onboarding_request 200 "$admin_host" admin-session "$path" \
+        --header "Origin: https://$admin_host" "${data[@]}" || return 1
+    [[ $(panel_onboarding_html "boolean(//section[@data-site-state='$state'])") == true ]]
+}
+
+panel_onboarding_retention() (
+    local marker=/etc/lemper/installed/nginx created=false uid
+    local lifecycle="/accounts/lifecycle/$panel_onboarding_subject" retention="/accounts/retention/$panel_onboarding_subject"
+    local bindings="$panel_inputs/current-bindings.json"
+    trap 'if [[ "$created" == true ]]; then rm -- "$marker"; fi' EXIT
+    if [[ ! -e "$marker" && ! -L "$marker" ]]; then
+        install -m 0600 /dev/null "$marker" || return 1
+        created=true
+    fi
+    uid=$(id -u "$panel_onboarding_login") || return 1
+    panel_onboarding_request 404 "$tenant_host" onboarding-active "$retention" || return 1
+    panel_onboarding_retention_change "$lifecycle" suspend suspended || return 1
+    panel_onboarding_retention_change "$retention" terminate retained || return 1
+    [[ $(panel_onboarding_html 'boolean(//p[contains(., "Retention deadline")])') == true ]] || return 1
+    [[ $(panel_onboarding_html "boolean(//tbody//bdi[.='$panel_onboarding_domain'])") == true ]] || return 1
+    jq -e --arg subject "$panel_onboarding_subject" '
+        all(.identities[]; .subject != $subject) and all(.resources[]; .owner != $subject)
+    ' "$bindings" >/dev/null || return 1
+    panel_onboarding_website 503 && panel_onboarding_quota "$uid" 16384 512 && site_survives || return 1
+    panel_onboarding_request 409 "$admin_host" admin-session "$lifecycle" || return 1
+    panel_onboarding_retention_change "$retention" recover suspended || return 1
+    [[ ! -e "$panel_publication/tenant/$panel_onboarding_subject.json" ]] || return 1
+    panel_onboarding_website 503 || return 1
+    panel_account_login deny "$tenant_host" retained-tenant "$panel_onboarding_subject" onboarding-active || return 1
+    panel_onboarding_retention_change "$lifecycle" reinstate active || return 1
+    panel_onboarding_website 200 && panel_onboarding_quota "$uid" 16384 512 || return 1
+    panel_account_issue_credentials tenant "$panel_onboarding_subject" retention-recovery recover tenant || return 1
+    openssl rand -hex 24 | tr -d '\n' >"$work/onboarding-active.password" || return 1
+    panel_account_redeem accept "$tenant_host" retention-recovery "$panel_onboarding_subject" retention-recovery onboarding-active ||
+        return 1
+    panel_account_login accept "$tenant_host" onboarding-active "$panel_onboarding_subject" onboarding-active || return 1
+    panel_account_home "$tenant_host" onboarding-active "$panel_onboarding_subject"
+)
+
 panel_onboarding_imap() (
     local expected="$1" incoming outgoing greeting
     trap mail_close EXIT

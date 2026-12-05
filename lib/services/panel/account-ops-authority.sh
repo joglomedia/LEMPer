@@ -72,10 +72,9 @@ function lemper_panel_accounts_site_identity() {
     [[ -n "$conf" ]] && stat -c '%d:%i' -- "$public"
 }
 
-# The source rows and the host receipt are separate evidence. Never change a
-# plan or remove live authority using a receipt for a different incarnation.
-function lemper_panel_accounts_verify_target() {
-    local actual uid login public domain birth site inode verified
+# Verify the host incarnation separately from the panel registrations.
+function lemper_panel_accounts_verify_host() {
+    local actual uid login public domain birth site inode
     IFS=$'\t' read -r uid login public domain birth site inode < <(
         jq -r '[.uid, .login, .public, .domain, .birth, .site, .inode] | @tsv' <<< "$account"
     ) || return 1
@@ -84,11 +83,18 @@ function lemper_panel_accounts_verify_target() {
     lemper_panel_account_verify_user "$login" "$uid" "$birth" || return "$?"
     actual=$(lemper_panel_accounts_site_identity "$public" "$login" "$uid" "$domain") || return "$?"
     [[ "$actual" == "$inode" ]] || return 4
+}
+
+function lemper_panel_accounts_verify_target() {
+    local uid login public domain site verified
+    lemper_panel_accounts_verify_host || return "$?"
     verified=$(lemper_panel_accounts_rows) || return "$?"
     # Offboarding can finish a partially withdrawn publication. Enrollment
     # similarly permits either new source row to be absent before publication.
     if [[ "$operation" == offboard || "$phase" == enroll ]]; then return 0; fi
     if [[ "$operation" == suspend || "$operation" == reinstate || "$operation" == review ]]; then
+        IFS=$'\t' read -r uid login domain public site < <(jq -r '[.uid,.login,.domain,.public,.site] | @tsv' <<< "$account") ||
+            return 1
         lemper_panel_lifecycle_binding "$uid" "$login" "$domain" "$public" "$site"
         return "$?"
     fi

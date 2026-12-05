@@ -29,6 +29,7 @@ type accountsPage struct {
 	ContactsEnabled  bool
 	SitesEnabled     bool
 	LifecycleEnabled bool
+	RetentionEnabled bool
 	Search           string
 	Catalog          *accountjobs.Catalog
 	Rows             []accountRow
@@ -129,6 +130,7 @@ func (h *accessHandler) listAccounts(w http.ResponseWriter, r *http.Request, vie
 	_, view.ContactsEnabled = h.accounts.(accountjobs.ContactsBackend)
 	_, view.SitesEnabled = h.accounts.(accountjobs.SiteBackend)
 	_, view.LifecycleEnabled = h.accounts.(accountjobs.LifecycleBackend)
+	_, view.RetentionEnabled = h.accounts.(accountjobs.RetentionBackend)
 	if fresh && len(catalog.Plans) != 0 {
 		view.OnboardRequest = newAccountRequestID()
 	}

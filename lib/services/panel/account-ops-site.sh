@@ -29,9 +29,11 @@ function lemper_panel_managed_site_request() {
         | select(type == "object" and keys == ["actor","operation","request_id","revision","subject"]
             and all(.[]; type == "string") and (.actor | id) and (.subject | id))
         | select(if (.operation == "read" and $verb == "site") or (.operation == "review" and $verb == "lifecycle")
+                    or (.operation == "retention_review" and $verb == "retention")
                  then .request_id == "" and .revision == ""
                  elif ($verb == "site" and (.operation == "pause" or .operation == "resume"))
-                      or ($verb == "lifecycle" and (.operation == "suspend" or .operation == "reinstate")) then
+                      or ($verb == "lifecycle" and (.operation == "suspend" or .operation == "reinstate"))
+                      or ($verb == "retention" and (.operation == "terminate" or .operation == "recover")) then
                      (.request_id | test("\\A[a-f0-9]{32}\\z")) and (.revision | test("\\A[a-f0-9]{64}\\z"))
                  else false end)
     ' <<< "$body" || return 4

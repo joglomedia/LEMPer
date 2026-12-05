@@ -13,7 +13,7 @@ setup() {
     . "$base/lib/services/panel/stack-dashboard.sh"
     . "$base/lib/services/panel/account-host-site.sh"
     . "$base/lib/services/panel/service-nginx.sh"
-    for module in account-ops-authority account-ops-ledger account-ops-stages account-ops-plans account-ops-contact account-ops-site account-ops-suspension account-ops; do
+    for module in account-ops-authority account-ops-ledger account-ops-stages account-ops-plans account-ops-contact account-ops-site account-ops-suspension account-ops-retention account-ops; do
         . "$base/lib/services/panel/$module.sh"
     done
     lemper_load_module services/panel/inventory
@@ -186,6 +186,77 @@ lifecycle_job() {
     body=$(jq -cn --arg actor "${4:-$first_actor}" --arg operation "$1" --arg revision "${2:-}" \
         --arg request_id "${3:-}" '{$actor,$operation,$revision,$request_id,subject:"customer"}')
     lemper_panel_accounts_entry "$tree" "$lock" lifecycle <<< "$body"
+}
+
+retention_job() {
+    local body
+    body=$(jq -cn --arg actor "$first_actor" --arg operation "$1" --arg revision "${2:-}" \
+        --arg request_id "${3:-}" '{$actor,$operation,$revision,$request_id,subject:"customer"}')
+    lemper_panel_accounts_entry "$tree" "$lock" retention <<< "$body"
+}
+
+@test "retention archives exact registrations and recovers as suspended after interrupted writes" {
+    local proof saved_enrollment saved_bindings revision termination=44444444444444444444444444444444
+    local recovery=55555555555555555555555555555555
+    onboard >/dev/null
+    run retention_job retention_review
+    [ "$status" -eq 4 ]
+    proof=$(lifecycle_job review | jq -er .revision)
+    lifecycle_job suspend "$proof" "$plan_id" >/dev/null
+    jq --arg id "site-$onboard_id" '.tls_renewals = [{actor:"operator-01",site:$id,generation:1}]' \
+        "$enrollment" > "$enrollment.next"
+    mv -T -- "$enrollment.next" "$enrollment"
+    saved_enrollment=$(jq -c '{resources,tls_renewals}' "$enrollment")
+    saved_bindings=$(jq -c '.identities |= sort_by(.subject)' "$bindings")
+    printf 'retained hosted data\n' > "$root/data"
+    proof=$(retention_job retention_review | jq -er 'select(.state == "suspended" and .retention.site == "paused") | .revision')
+    touch "$tree/fail-bindings"
+    run retention_job terminate "$proof" "$termination"
+    [ "$status" -eq 0 ]
+    jq -e '.state == "pending" and .retry.operation == "terminate"' <<< "$output"
+    jq -e '.resources == [] and .tls_renewals == []' "$enrollment"
+    [ ! -e "$current/tenant/customer.json" ]
+    rm -- "$tree/fail-bindings"
+    run retention_job terminate "$proof" "$termination"
+    [ "$status" -eq 0 ]
+    jq -e --argjson now "$EPOCHSECONDS" '.state == "retained" and .retention.until >= ($now + 2591900) and
+        (.retention.resources | length == 1) and .retention.tls_approvals[0].actor == "operator-01"' <<< "$output"
+    jq -e 'all(.identities[]; .subject != "customer") and .resources == []' "$bindings"
+    run lifecycle_job review
+    [ "$status" -eq 4 ]
+    revision=$(retention_job retention_review | jq -er .revision)
+    touch "$tree/fail-enrollment"
+    run retention_job recover "$revision" "$recovery"
+    [ "$status" -eq 0 ]
+    jq -e '.state == "pending" and .retry.operation == "recover"' <<< "$output"
+    [ "$saved_bindings" = "$(jq -c '.identities |= sort_by(.subject)' "$bindings")" ]
+    [ ! -e "$current/tenant/customer.json" ]
+    rm -- "$tree/fail-enrollment"
+    run retention_job recover "$revision" "$recovery"
+    [ "$status" -eq 0 ]
+    jq -e '.state == "suspended"' <<< "$output"
+    [ "$saved_enrollment" = "$(jq -c '{resources,tls_renewals}' "$enrollment")" ]
+    [ "$(cat "$root/data")" = 'retained hosted data' ]
+    [ "$(cat "$tree/auth-customer")" = disabled ]
+    [ ! -e "$current/tenant/customer.json" ]
+}
+
+@test "retention recovery refuses a conflicting registration and preserves its owner" {
+    local proof revision termination=44444444444444444444444444444444
+    onboard >/dev/null
+    proof=$(lifecycle_job review | jq -er .revision)
+    lifecycle_job suspend "$proof" "$plan_id" >/dev/null
+    proof=$(retention_job retention_review | jq -er .revision)
+    retention_job terminate "$proof" "$termination" >/dev/null
+    revision=$(retention_job retention_review | jq -er .revision)
+    jq --arg id "site-$onboard_id" --arg root "$root" '
+        .resources += [{id:$id,kind:"site",key:"customer.test",root:$root,owner:"independent"}]
+    ' "$bindings" > "$bindings.next"
+    mv -T -- "$bindings.next" "$bindings"
+    run retention_job recover "$revision" "$offboard_id"
+    [ "$status" -eq 4 ]
+    jq -e '.resources[0].owner == "independent"' "$bindings"
+    jq -e '.accounts.customer.state == "retained"' "$ledger_file"
 }
 
 @test "suspension withdraws access before site changes and reinstatement advances grants once" {

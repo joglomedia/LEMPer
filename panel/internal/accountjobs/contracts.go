@@ -49,6 +49,7 @@ type Account struct {
 	Revision         string      `json:"revision"`
 	Resume           *Submission `json:"resume,omitempty"`
 	LifecyclePending bool        `json:"lifecycle_pending,omitempty"`
+	RetentionPending bool        `json:"retention_pending,omitempty"`
 }
 
 type Catalog struct {
@@ -76,14 +77,15 @@ func (c Catalog) ValidFor(actor string) bool {
 			return false
 		}
 		switch a.State {
-		case "active", "offboarded", "pending", "suspended":
+		case "active", "offboarded", "pending", "suspended", "retained":
 		default:
 			return false
 		}
 		if a.Resume != nil && !a.validResume(actor) {
 			return false
 		}
-		if a.LifecyclePending && (a.State != "pending" || a.Resume != nil) {
+		if (a.LifecyclePending || a.RetentionPending) && (a.State != "pending" || a.Resume != nil ||
+			(a.LifecyclePending && a.RetentionPending)) {
 			return false
 		}
 		accounts[a.Subject] = true

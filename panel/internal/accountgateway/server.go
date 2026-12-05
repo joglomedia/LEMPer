@@ -98,15 +98,22 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	var execute func() (any, error)
 	switch r.URL.EscapedPath() {
-	case accountjobs.SitePath, accountjobs.LifecyclePath:
-		lifecycle := r.URL.EscapedPath() == accountjobs.LifecyclePath
+	case accountjobs.SitePath, accountjobs.LifecyclePath, accountjobs.RetentionPath:
+		path := r.URL.EscapedPath()
 		var operation func(context.Context, accountjobs.SiteRequest) (accountjobs.SiteStatus, error)
-		if lifecycle {
+		switch path {
+		case accountjobs.RetentionPath:
+			if b, ok := h.backend.(accountjobs.RetentionBackend); ok {
+				operation = b.Retention
+			}
+		case accountjobs.LifecyclePath:
 			if b, ok := h.backend.(accountjobs.LifecycleBackend); ok {
 				operation = b.Lifecycle
 			}
-		} else if b, ok := h.backend.(accountjobs.SiteBackend); ok {
-			operation = b.Site
+		default:
+			if b, ok := h.backend.(accountjobs.SiteBackend); ok {
+				operation = b.Site
+			}
 		}
 		if operation == nil {
 			w.WriteHeader(http.StatusNotFound)
@@ -121,7 +128,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			Actor: *fields["actor"], Operation: *fields["operation"], Subject: *fields["subject"],
 			Revision: *fields["revision"], RequestID: *fields["request_id"],
 		}
-		if (lifecycle && !input.ValidLifecycle()) || (!lifecycle && !input.Valid()) {
+		if !input.ValidForPath(path) {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}

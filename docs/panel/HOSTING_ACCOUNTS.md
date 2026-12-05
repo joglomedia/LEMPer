@@ -171,3 +171,26 @@ account change** and retry. During reinstatement the panel restores the managed 
 before it republishes tenant access. Edit grants using the protected provider
 workflow and leave the suspended subject out of the enrollment list until
 reinstatement completes.
+
+## Terminate with data retention or recover an account
+
+Suspend the account first. In **Hosting accounts**, open **Review retained-data
+termination** and confirm the listed registrations with a fresh MFA session.
+The current workflow supports a single standard managed HTTP site that is already
+paused or disabled. Resolve any additional bound sites before continuing.
+
+Termination withdraws the account's panel bindings, resource grants and related
+TLS renewal approvals into the root-owned account ledger. The primary site keeps
+its paused or disabled response. The Linux login and UID, quota assignment,
+files, databases, backups, and independently managed DNS and mail services are
+retained. Use your backup inventory to review file and database recovery points.
+
+The confirmation shows a retention deadline 30 days from acceptance. Cleanup is
+a separate provider operation. Use **Review recovery** to check the retained
+registrations, then restore them to a **suspended** account. Recovery checks the
+original host identity, site state, quota and registration conflicts. A separate
+reinstatement and fresh tenant invitation restore access.
+
+Keep the reserved identity, quota and site intact until recovery or deliberate
+cleanup. If an account change is interrupted, the initiating manager can open
+**Review pending retention change** and retry after resolving the conflict.

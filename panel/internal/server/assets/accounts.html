@@ -131,6 +131,11 @@
                                 <p><a href="/accounts/lifecycle/{{.Subject}}">{{if .LifecyclePending}}Review pending account change{{else if eq .State "suspended"}}Review reinstatement{{else}}Review suspension{{end}}</a></p>
                             {{end}}
                         {{end}}
+                        {{if and $.RetentionEnabled (not $.Reauth)}}
+                            {{if or (eq .State "suspended") (eq .State "retained") .RetentionPending}}
+                                <p><a href="/accounts/retention/{{.Subject}}">{{if .RetentionPending}}Review pending retention change{{else if eq .State "retained"}}Review recovery{{else}}Review retained-data termination{{end}}</a></p>
+                            {{end}}
+                        {{end}}
                         {{if not $.Reauth}}
                             {{with .Resume}}
                                 <form method="post" action="/accounts/apply" data-account-operation="{{.Operation}}" data-account-subject="{{.Subject}}" data-account-retry>
