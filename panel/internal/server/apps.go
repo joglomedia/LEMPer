@@ -263,6 +263,8 @@ func appError(err error) (int, string) {
 		return http.StatusForbidden, "Access to this application or action is unavailable."
 	case errors.Is(err, appjobs.ErrConflict):
 		return http.StatusConflict, "The reviewed app state is no longer current. Review its runtime before trying again."
+	case errors.Is(err, appjobs.ErrCapacity):
+		return http.StatusUnprocessableEntity, "Your hosting plan’s managed app limit is reached. Contact your hosting provider to review deployments, reservations, or your plan."
 	case errors.Is(err, appjobs.ErrBusy):
 		return http.StatusServiceUnavailable, "Another server operation is in progress. Wait a moment before trying again."
 	default:

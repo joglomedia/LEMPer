@@ -128,6 +128,8 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusForbidden)
 		case errors.Is(err, appjobs.ErrConflict):
 			w.WriteHeader(http.StatusConflict)
+		case errors.Is(err, appjobs.ErrCapacity):
+			w.WriteHeader(http.StatusUnprocessableEntity)
 		case errors.Is(err, appjobs.ErrBusy):
 			w.WriteHeader(http.StatusTooManyRequests)
 		default:

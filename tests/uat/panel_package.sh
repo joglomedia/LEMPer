@@ -393,6 +393,7 @@ check worker-export-isolation panel_file_sandbox
 check apps-gateway-and-tenant-origin-boundaries panel_apps_boundaries
 check snappymail-dedicated-vhost-and-site-grant panel_deploy_fixtures
 check snappymail-operator-staging-and-checksum panel_deploy_staging
+check snappymail-shared-managed-app-capacity panel_deploy_capacity
 check snappymail-host-bind-after-review panel_deploy_alias_denial
 check snappymail-tenant-review-authority-and-nonempty-targets panel_deploy_denials
 check snappymail-tenant-deployment-replay-and-served-release panel_deploy_publish

@@ -26,6 +26,7 @@ var (
 	ErrDenied      = errors.New("app operation denied")
 	ErrConflict    = errors.New("app state has changed")
 	ErrBusy        = errors.New("app service is busy")
+	ErrCapacity    = errors.New("hosting plan app limit reached")
 	ErrUnavailable = errors.New("app service unavailable")
 
 	identifier      = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,63}$`)

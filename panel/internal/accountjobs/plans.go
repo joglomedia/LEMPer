@@ -17,11 +17,13 @@ type QuotaLimits struct {
 	InodeSoft uint64 `json:"inode_soft"`
 	InodeHard uint64 `json:"inode_hard"`
 	MaxSites  uint64 `json:"max_sites,omitzero"`
+	MaxApps   uint64 `json:"max_apps,omitzero"`
 }
 
 func (q QuotaLimits) valid() bool {
 	return q.DiskHard > 0 && q.DiskHard <= maxPlanLimit && q.DiskSoft <= q.DiskHard &&
-		q.InodeHard > 0 && q.InodeHard <= maxPlanLimit && q.InodeSoft <= q.InodeHard && q.MaxSites <= 999999
+		q.InodeHard > 0 && q.InodeHard <= maxPlanLimit && q.InodeSoft <= q.InodeHard &&
+		q.MaxSites <= 999999 && q.MaxApps <= 999999
 }
 
 type PlanRequest struct {
@@ -79,12 +81,16 @@ type PlanReview struct {
 	InodesUsed      uint64      `json:"inodes_used"`
 	SitesRegistered uint64      `json:"sites_registered"`
 	SitesReserved   uint64      `json:"sites_reserved"`
+	AppsRegistered  uint64      `json:"apps_registered"`
+	AppsReserved    uint64      `json:"apps_reserved"`
 }
 
 func (r PlanReview) Fits() bool {
 	maxSites := r.Destination.Limits.MaxSites
+	maxApps := r.Destination.Limits.MaxApps
 	return r.DiskUsed <= r.Destination.Limits.DiskHard && r.InodesUsed <= r.Destination.Limits.InodeHard &&
-		(maxSites == 0 || (r.SitesRegistered <= maxSites && r.SitesReserved <= maxSites-r.SitesRegistered))
+		(maxSites == 0 || (r.SitesRegistered <= maxSites && r.SitesReserved <= maxSites-r.SitesRegistered)) &&
+		(maxApps == 0 || (r.AppsRegistered <= maxApps && r.AppsReserved <= maxApps-r.AppsRegistered))
 }
 
 type PlanResponse struct {

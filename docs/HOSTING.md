@@ -78,6 +78,39 @@ the hostname has no Nginx registration, release the reservation with
 `sudo lemperctl hosting release-site USER DOMAIN --yes`. A failed reservation
 counts toward both new provisioning and a plan downgrade.
 
+## Limit managed apps
+
+Set `--max-apps=5` on `lemperctl hosting plan put` or use **Managed app limit**
+in **Hosting plans**. Zero means unlimited, including on older plans. Set the
+new limit on a replacement plan when the current plan is assigned.
+
+A root installation through `site create --install-skeleton`, a managed Laravel
+mount through `site app add`, and a published SnappyMail deployment through the
+panel each use one slot. The parent site's owner is charged for its mounts,
+including mounts whose PHP pool runs under a different account. Adoption checks
+how many existing managed apps the site brings to the account. A plain site
+registration, a staged release, and files a customer uploads directly use no
+managed app slots.
+
+Use `sudo lemperctl hosting app-usage USER` to see registered apps and outstanding
+reservations. Paused sites retain their app registrations. Unregistering the site
+or removing its mount releases the corresponding completed slot. A plan downgrade
+checks both registered apps and outstanding reservations.
+
+Retry an interrupted CLI operation with the same account, hostname and mount.
+For a root app that already has a vhost and installation metadata, use
+`lemperctl site adopt` to reconcile its ownership. To abandon a failed CLI operation,
+first verify that the corresponding vhost or mount fragment and registration
+are gone. Then release its reservation, using `/` for a root app.
+
+```bash
+sudo lemperctl hosting release-app USER example.com / --yes
+sudo lemperctl hosting release-app USER example.com /shop --yes
+```
+
+For an interrupted panel deployment, recover it with its original request ID.
+[Panel deployment recovery](panel/WEB_APPS.md#recover-a-deployment-request)
+
 ## Upgrade, downgrade and teardown
 
 ```bash
@@ -93,8 +126,9 @@ sudo lemperctl hosting plan delete starter --yes
 The limits of an assigned plan are immutable. Create a new plan and explicitly reassign each
 account. Retire a plan to prevent fresh assignments and hide it from `hosting plan list`
 while preserving the limits of accounts that still use it. Repeating an active plan
-assignment is idempotent. Downgrades below current
-disk/inode usage are rejected. Reassignment retains the limits captured before
+assignment is idempotent. Downgrades below current disk or inode usage, or below
+the combined registered and reserved site or app count, are rejected.
+Reassignment retains the limits captured before
 LEMPer first managed that account's quotas. Detach restores those limits, removes
 only the assignment record, and keeps the account, files and services. If the
 account previously had no limits, detach restores unlimited usage.
@@ -118,8 +152,9 @@ Do not manually delete an account or wipe quota metadata before detaching it.
 
 ## Scope
 
-These are disk/inode hosting packages. They do not claim CPU, RAM, bandwidth,
-site-count, database-size or virtual-mailbox limits. Shared service-owned data
+Hosting packages currently limit disk, inodes, managed sites and managed apps.
+CPU, RAM, bandwidth, database and virtual-mailbox limits are outside their scope.
+Shared service-owned data
 (e.g. MariaDB files and virtual mailboxes) does not belong to the hosting UID.
 PHP temporary/session storage on another filesystem is outside this quota.
 Use a capacity policy for those resources; quotas on `/home` alone cannot protect

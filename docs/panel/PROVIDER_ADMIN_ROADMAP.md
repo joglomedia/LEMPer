@@ -46,7 +46,7 @@ workflow. Add versioned resource entitlements as their core enforcement lands.
 |---|---|
 | Disk space and inode count | Use the existing hard and soft UID quotas on the verified ext4 filesystem. Show the mount, live usage and whether limits are enforceable. |
 | Managed sites | CLI site creation and adoption and panel onboarding enforce the plan limit under the shared operation lock. Live, paused, disabled and reserved sites count. [Site limits](../HOSTING.md#limit-managed-sites) |
-| Deployed apps | Count managed deployments and pending reservations separately from sites. Define how app mounts and staging deployments consume slots. |
+| Deployed apps | CLI root installs, Laravel mounts and panel SnappyMail publication share a separate app limit. Mounts count for the parent site's owner. Staging is free and interrupted publication reserves a slot. [App limits](../HOSTING.md#limit-managed-apps) |
 | Databases and database users | Count managed database objects and login principals separately. Reuse account-to-site bindings and verify each creation against the shared MariaDB catalog. Add per-database byte reporting before considering a supported byte limit. |
 | Mailboxes, aliases and mailbox storage | Count independently owned mailboxes and aliases by their declared ownership. Add mailbox and account storage limits only with a verified mail quota mechanism. Keep delivery behavior visible when a mailbox reaches its limit. |
 | Features and optional limits | Offer switches for supported capabilities such as managed DNS, dedicated cache and catalog apps. Add cache-zone counts, managed DNS zone counts and backup retention where their adapters can enforce them. |
@@ -148,9 +148,9 @@ current account ledger and service adapters where they fit.
 
 The administrator panel supports reviewed suspension, reinstatement, retained-data
 termination and recovery for managed hosting accounts. Recovery restores registrations
-to a suspended account. Managed-site limits are the first enforced resource limit.
-Continue with separate app deployment limits, then database and mail limits as their
-ownership and provisioning operations land.
+to a suspended account. Managed-site and managed-app limits are enforced
+independently. Continue with separate database and database-user limits, followed
+by mailbox and alias limits as their ownership and provisioning operations land.
 [Account suspension](HOSTING_ACCOUNTS.md#suspend-or-reinstate-a-hosting-account) · [Retention and recovery](HOSTING_ACCOUNTS.md#terminate-with-data-retention-or-recover-an-account)
 
 Cache-worker packaging can proceed

@@ -95,6 +95,49 @@ hosting_child='
     if [[ "$status" == 77 ]]; then skip "needs root in disposable Linux"; fi
     [ "$status" -eq 0 ]
 }
+@test "app ceilings count CLI reservations, registered mounts and legacy apps on adoption" {
+    run bash -c "$hosting_child"'
+        [[ $EUID == 0 ]] || exit 77
+        lemper_load_module services/hosting/sites && lemper_load_module services/hosting/apps || exit 1
+        LEMPER_HOSTING_TREE="$TEST_TMPDIR"
+        LEMPER_NGINX_DIR="$TEST_TMPDIR/etc/nginx"
+        LEMPER_SITE_STATE_DIR="$TEST_TMPDIR/etc/lemper/sites"
+        local_apps="$TEST_TMPDIR/etc/lemper/site-apps/live.test"
+        mkdir -p "$LEMPER_NGINX_DIR/sites-available" "$LEMPER_NGINX_DIR/site-apps/live.test" \
+            "$LEMPER_SITE_STATE_DIR" "$TEST_TMPDIR/etc/lemper/vhost.d" "$local_apps" || exit 1
+        id() { if [[ "$*" == "-u -- alice" ]]; then echo 1001; else command id "$@"; fi; }
+        lemper_hosting_plan_put small 128 256 30 40 0 2 || exit 1
+        lemper_hosting_plan_put tiny 128 256 30 40 0 1 || exit 1
+        lemper_hosting_plan_put legacy 128 256 30 40 || exit 1
+        [[ $(lemper_hosting_plan_read legacy entitlements) == "128 256 30 40 0 0 active" ]] || exit 1
+        lemper_hosting_assign alice small || exit 1
+        touch "$LEMPER_NGINX_DIR/sites-available/"{live,adopt}.test.conf
+        (umask 077
+            printf "OWNER_MARKER=lemper-site-v1\nDOMAIN=live.test\nOWNER=alice\n" > "$LEMPER_SITE_STATE_DIR/live.test.conf"
+            touch "$TEST_TMPDIR/etc/lemper/vhost.d/adopt.test.conf"
+        )
+        lemper_hosting_app_admit alice live.test /shop cli || exit 1
+        lemper_hosting_app_admit alice live.test /shop cli || exit 1
+        ! lemper_hosting_app_admit alice live.test /shop panel || exit 1
+        [[ $(lemper_hosting_app_usage alice 1001) == "0 1" ]] || exit 1
+        (umask 077; printf "OWNER=another-runtime-user\n" > "$local_apps/shop.conf")
+        touch "$LEMPER_NGINX_DIR/site-apps/live.test/shop.conf"
+        [[ $(lemper_hosting_app_usage alice 1001) == "1 0" ]] || exit 1
+        ! lemper_hosting_app_finish alice live.test /shop release || exit 1
+        lemper_hosting_app_finish alice live.test /shop committed || exit 1
+        lemper_hosting_app_admit alice live.test /next cli || exit 1
+        ! lemper_hosting_assign alice tiny || exit 1
+        ! lemper_hosting_app_check_adoption alice adopt.test || exit 1
+        lemper_hosting_app_finish alice live.test /next release || exit 1
+        lemper_hosting_app_check_adoption alice adopt.test || exit 1
+        rm -- "$local_apps/shop.conf" "$LEMPER_NGINX_DIR/site-apps/live.test/shop.conf"
+        [[ $(lemper_hosting_app_usage alice 1001) == "0 0" ]] || exit 1
+        lemper_hosting_assign alice tiny
+    '
+    if [[ "$status" == 77 ]]; then skip "needs root in disposable Linux"; fi
+    [ "$status" -eq 0 ]
+}
+
 @test "hosting dry-run neither creates plans nor changes live quotas" {
     run bash -c "$hosting_child"'
         DRYRUN=true lemper_hosting_plan_put tiny 1 100 1 10 || exit 1

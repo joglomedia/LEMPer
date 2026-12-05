@@ -59,6 +59,8 @@ func (a commandAdapter) runCommand(ctx context.Context, timeout time.Duration, p
 		return appjobs.ErrConflict
 	case 5:
 		return appjobs.ErrBusy
+	case 6:
+		return appjobs.ErrCapacity
 	default:
 		return appjobs.ErrUnavailable
 	}

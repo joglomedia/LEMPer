@@ -26,9 +26,10 @@ func TestProviderPlanReviewBindsAssignment(t *testing.T) {
 	store := openStore(t, filepath.Join(t.TempDir(), "admin.db"), Admin)
 	session := stackSession(t, store, Admin)
 	target := accountjobs.ManagedPlan{Name: "larger", Revision: strings.Repeat("b", 64),
-		Limits: accountjobs.QuotaLimits{DiskSoft: 1024, DiskHard: 4096, InodeHard: 200, MaxSites: 2}}
+		Limits: accountjobs.QuotaLimits{DiskSoft: 1024, DiskHard: 4096, InodeHard: 200, MaxSites: 2, MaxApps: 3}}
 	applies := 0
 	reserved := uint64(1)
+	appsReserved := uint64(1)
 	backend := providerPlanFixture{
 		testAccountBackend: testAccountBackend{catalog: func(string) (accountjobs.Catalog, error) {
 			return accountCatalog(), nil
@@ -43,7 +44,7 @@ func TestProviderPlanReviewBindsAssignment(t *testing.T) {
 			case "review":
 				return accountjobs.PlanResponse{Review: &accountjobs.PlanReview{Subject: customerID, Current: "basic",
 					Revision: strings.Repeat("a", 64), Destination: target, DiskUsed: 512, InodesUsed: 12,
-					SitesRegistered: 1, SitesReserved: reserved}}, nil
+					SitesRegistered: 1, SitesReserved: reserved, AppsRegistered: 2, AppsReserved: appsReserved}}, nil
 			case "assign":
 				applies++
 				return accountjobs.PlanResponse{Result: &accountjobs.Result{State: "complete", Stage: "complete",
@@ -60,15 +61,16 @@ func TestProviderPlanReviewBindsAssignment(t *testing.T) {
 		t.Fatal(err)
 	}
 	page := getAccess(h, "/plans", session)
-	requireResponse(t, page, 200, "Create a plan", "Retire plan", "larger")
+	requireResponse(t, page, 200, "Create a plan", "Retire plan", "larger", "Managed app limit")
 	nonce := responseCookie(t, page, Admin, "csrf")
 	requireResponse(t, getAccess(h, "/accounts?q=customer.test", session), 200, customerID, "/plans/review")
 	requireResponse(t, getAccess(h, "/accounts?q=unmatched", session), 200, "No account matches this search.")
 	requireResponse(t, getAccess(h, "/accounts?q=x&q=y", session), http.StatusBadRequest)
 	review := postAccess(h, "/plans/review", url.Values{"subject": {customerID}, "plan": {"larger"}}, nonce, session)
-	requireResponse(t, review, 200, "Review plan assignment", "512 KiB", "4096", "1 registered, 1 reserved, 2 allowed")
+	requireResponse(t, review, 200, "Review plan assignment", "512 KiB", "4096",
+		"1 registered, 1 reserved, 2 allowed", "2 registered, 1 reserved, 3 allowed")
 	form := url.Values{}
-	for _, key := range []string{"csrf", "action", "name", "subject", "revision", "request_id", "disk_soft", "disk_hard", "inode_soft", "inode_hard", "max_sites"} {
+	for _, key := range []string{"csrf", "action", "name", "subject", "revision", "request_id", "disk_soft", "disk_hard", "inode_soft", "inode_hard", "max_sites", "max_apps"} {
 		pattern := regexp.MustCompile(`name="` + key + `" value="([^"]+)"`)
 		match := pattern.FindStringSubmatch(review.Body.String())
 		if len(match) != 2 {
@@ -88,5 +90,12 @@ func TestProviderPlanReviewBindsAssignment(t *testing.T) {
 	requireResponse(t, over, 200, "1 registered, 2 reserved, 2 allowed", "Current usage exceeds")
 	if strings.Contains(over.Body.String(), ">Assign plan</button>") {
 		t.Fatal("over-capacity site assignment was offered")
+	}
+	reserved = 1
+	appsReserved = 2
+	over = postAccess(h, "/plans/review", url.Values{"subject": {customerID}, "plan": {"larger"}}, nonce, session)
+	requireResponse(t, over, 200, "2 registered, 2 reserved, 3 allowed", "Current usage exceeds")
+	if strings.Contains(over.Body.String(), ">Assign plan</button>") {
+		t.Fatal("over-capacity app assignment was offered")
 	}
 }

@@ -86,6 +86,11 @@ function lemper_site_app_apply() {
         info "Would $action Laravel mount $domain$mount ($runtime, user $owner, project $project); project data retained."
         return 0
     fi
+    if [[ "$action" == add ]]; then
+        lemper_load_module services/hosting/plans && lemper_load_module services/hosting/sites &&
+            lemper_load_module services/hosting/apps &&
+            lemper_hosting_app_admit "$LEMPER_SITE_OWNER" "$domain" "$mount" cli || return "$?"
+    fi
     if [[ "$action" != remove ]]; then
         metadata=$(mktemp) || return 1
         if ! printf 'OWNER_MARKER=lemper-app-v1\nDOMAIN=%s\nMOUNT=%s\nTYPE=laravel\nOWNER=%s\nWEBROOT=%s\nPUBLIC_ROOT=%s\nRUNTIME=%s\n' \
@@ -95,6 +100,9 @@ function lemper_site_app_apply() {
     lemper_nginx_app_publish "$domain" "$mount" "$public" "$socket" "$metadata" "$action" || rc=$?
     [[ -z "$metadata" ]] || rm -f "$metadata"
     [[ "$rc" == 0 ]] || return "$rc"
+    if [[ "$action" == add ]]; then
+        lemper_hosting_app_finish "$LEMPER_SITE_OWNER" "$domain" "$mount" committed || return 1
+    fi
     success "Application mount $domain$mount: $action completed; project data retained."
 }
 function lemper_site_app_list() {

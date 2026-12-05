@@ -214,7 +214,7 @@ function lemper_panel_deploy_finish() {
 # the directory inode. Tenant-writable PHP files and release markers are never replay evidence.
 function lemper_panel_deploy_job() {
     local tree="$1" subject="$2" request="$3" state_dir="$4" installation="$5"
-    local site request_id job pending target public stage release phase snapshot candidate verified current digest
+    local site request_id job pending target public stage release phase snapshot candidate verified current digest new=false
     IFS=$'\t' read -r site request_id < <(jq -r '[.site,.request_id]|@tsv' <<< "$request") || return 3
     job="$state_dir/$request_id"
     pending="$state_dir/$site.deploy.pending"
@@ -233,7 +233,7 @@ function lemper_panel_deploy_job() {
         [[ ! -e "$pending" ]] || return 5
         release=$(lemper_panel_deploy_release "$target" "$installation") || return "$?"
         jq -e --argjson request "$request" '.revision == $request.revision' <<< "$release" >/dev/null || return 4
-        lemper_panel_deploy_prepare_job "$state_dir" "$job" "$request" "$release" || return 1
+        new=true
         phase=prepared
     fi
     candidate=$(jq -er '.project' <<< "$release") || return 1
@@ -265,7 +265,22 @@ function lemper_panel_deploy_job() {
         ! jq -e --argjson expected "$release" '. == $expected' <<< "$snapshot" >/dev/null ||
         ! digest=$(lemper_panel_deploy_tree_digest "$stage/project") ||
         [[ "$digest" != "$(jq -er '.digest' <<< "$release")" ]]; then
+        if [[ "$new" == true ]]; then return 4; fi
         lemper_panel_deploy_finish conflict; return "$?"
+    fi
+    if [[ ! -e "$pending" && ! -L "$pending" ]]; then
+        local owner domain
+        # shellcheck disable=SC2034 # Read by shared hosting capacity drivers.
+        local LEMPER_HOSTING_TREE="$tree" LEMPER_HOSTING_ROOT="$tree/etc/lemper/hosting"
+        # shellcheck disable=SC2034 # App capacity uses the same site roots as the core CLI.
+        local LEMPER_SITE_STATE_DIR="$tree/etc/lemper/sites" LEMPER_NGINX_DIR="$tree/etc/nginx"
+        IFS=$'\t' read -r owner domain < <(jq -r '[.login,.domain] | @tsv' <<< "$target") || return 4
+        lemper_load_module services/hosting/plans && lemper_load_module services/hosting/sites &&
+            lemper_load_module services/hosting/apps &&
+            lemper_hosting_app_admit "$owner" "$domain" / panel || return "$?"
+    fi
+    if [[ "$new" == true ]]; then
+        lemper_panel_deploy_prepare_job "$state_dir" "$job" "$request" "$release" || return 1
     fi
     lemper_panel_app_note "$pending" "$request_id" && lemper_panel_app_note "$job/phase" applying || return 1
     if ! verified=$(lemper_panel_deploy_target "$tree" "$subject" "$site") || [[ "$verified" != "$target" ]] ||
