@@ -1,9 +1,9 @@
 # LEMPer panel priority tasks
 
-**Proposed implementation order for a single hosting server.** The first milestone is a provider
-signing in to see stack health and two customers signing in to browse their own sites. The second
-is a provider provisioning a hosting account from the panel and the customer publishing a site
-and managing its services. Each numbered item has a result to demonstrate on a disposable host.
+**Implementation status for the 0.16.0 source pilot.** The acceptance criteria below retain their
+original task numbers. “Implemented” means source and fixture coverage exist for the stated pilot
+scope. Provider rollout, manual browser review and wider platform verification have their own
+acceptance gates. [Local Podman UAT](../UAT_REPORT.md#hosting-panel-and-stack-on-2026-12-01)
 [Product requirements](PRD.md) · [Architecture](ARCHITECTURE.md) · [Delivery roadmap](ROADMAP.md)
 
 ## P0 — First installed pilot
@@ -76,6 +76,26 @@ webmail catalog entry and verified release asset, and serves customers already m
 in the panel. No pilot demand ranking has been recorded. Scoped database creation, isolated
 backup restore and operator component installation or update are open for prioritization.
 
+### Implementation evidence by task
+
+| Task | Status | Source or installed fixture |
+|---|---|---|
+| 01 | Implemented | Shared Bash/Go fixtures and live ownership publication. [Inventory contract](INVENTORY_V1.md) |
+| 02 | Implemented | Signed binaries, systemd sockets and separate HTTPS origins. [Lifecycle driver](../../lib/services/panel/lifecycle.sh) · [Installed matrix](../../.github/workflows/main.yml) |
+| 03 | Implemented | Invitations, separate account stores, admin MFA and recovery. [Account fixture](../../tests/uat/panel_package_accounts.bash) |
+| 04 | Implemented | Tenant dashboard, approved roots, browsing and downloads. [File fixture](../../tests/uat/panel_package_files.bash) |
+| 05 | Implemented | Admin stack health and ownership overview. [Admin fixture](../../tests/uat/panel_package_admin.bash) |
+| 06 | Implemented | Opt-in writable workspaces and trash/restore. [Write fixture](../../tests/uat/panel_package_write.bash) |
+| 07, 10 | Implemented | Audited admin renewal and delegated renewal of a tenant's dedicated certificate. [TLS fixture](../../tests/uat/panel_package_tls.bash) |
+| 08 | Implemented | Quota-backed onboarding, plan changes and panel revocation. [Onboarding fixture](../../tests/uat/panel_package_onboarding.bash) |
+| 09 | Implemented for Laravel | Approved PHP-FPM runtime switches with retry and recovery. [App fixture](../../tests/uat/panel_package_apps.bash) |
+| 11 | Implemented | Granted mailboxes, live assigned aliases and password rotation. [Mail fixture](../../tests/uat/panel_package_mail.bash) |
+| 12, 13 | Implemented | External checks, Knot status and reviewed record-set edits. [DNS fixture](../../tests/uat/panel_package_dns.bash) · [DNS edit fixture](../../tests/uat/panel_package_dns_edit.bash) |
+| 14 | Implemented | Assigned database name and verified site-files backup metadata. [Site status fixture](../../tests/uat/panel_package_site_status.bash) |
+| 15 | Implemented for Nginx | Validation, impact review and verified graceful reload. [Service fixture](../../tests/uat/panel_package_services.bash) |
+| 16 | Implemented tooling | Cohort migration and account-store rollback. Provider cutover and route retirement depend on each site's migration review. [Migration fixture](../../tests/uat/panel_package_migration.bash) · [Recovery fixture](../../tests/uat/panel_package_recovery.bash) |
+| 17 | Partial | Provider-staged SnappyMail deployment is implemented. [Deployment fixture](../../tests/uat/panel_package_deploy.bash) |
+
 For a hosting-provider pilot, demonstrate the full handoff using tasks 08, 06, 09 and 10. Repeat
 with a mail-enabled customer and a Knot-hosted zone using tasks 11–13. Providers using external
 DNS can complete the same handoff with task 12. Schedule legacy cutover per cohort so migration
@@ -87,5 +107,5 @@ can proceed independently of optional service adoption.
 2. The core CLI manages dedicated FastCGI and reverse-proxy zones. Its fixture verifies enable, rollback, URL and site invalidation, and warm entries on the neighboring site. [Operator commands](../FEATURES.md#dedicated-fastcgi-and-reverse-proxy-caches)
 3. The durable worker and CLI job commands support FastCGI and proxy freshness checks and restart recovery. Enrolled WordPress sites use a separate, UID-bound socket. Automated signed package lifecycle remains open. [Operator cache worker](FASTCGI_CACHE_HANDOFF.md#operator-cache-worker)
 4. The single-site MU plugin bridges Nginx Helper and Autoptimize, persists pending events in WordPress, and can retain retired bundles. [Enrollment and rollback](FASTCGI_CACHE_HANDOFF.md#wordpress-mu-plugin)
-5. Add hosting panel purge and status controls for an authorized site.
-6. Exercise cache-only and combined package lifecycles, stage migration and rollback, then schedule a provider pilot. [Implementation handoff and acceptance matrix](FASTCGI_CACHE_HANDOFF.md)
+5. **Open.** Add hosting panel purge and status controls for an authorized site.
+6. **Open.** Automate cache-worker installation, updates and removal, then rehearse migration and rollback for a provider pilot. [Implementation handoff and acceptance matrix](FASTCGI_CACHE_HANDOFF.md)

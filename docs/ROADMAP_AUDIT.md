@@ -1,6 +1,7 @@
 # LEMPer roadmap implementation audit
 
-Status updated: **2026-11-25**. Latest published release:
+Source reviewed **2026-12-04** at `5ece52e` on `feat/hosting-panel`.
+Latest published release recorded here:
 [v4.0.0](https://github.com/joglomedia/LEMPer/releases/tag/v4.0.0), released from
 `0155ed0` and merged into default `master` at `d387ba4`.
 Historical verified candidate:
@@ -12,8 +13,8 @@ The baseline audit inspected **21e27ab32fa18e16d576cc79228a386b307042a4** from a
 used **9b7511b383e6dbcb5cd3da2424b604016134c379** and
 began from a clean checkout. Earlier
 cross-checks and implementation validation are preserved below as history.
-The current release and next implementation queue below supersede earlier
-unpublished-candidate statements. Dated verification entries remain history.
+The branch and release status below supersede earlier unpublished-candidate
+statements. Dated verification entries remain history.
 
 This report supersedes the earlier 2026-11-20 audit; that snapshot remains in
 Git history. It compares all **48 unique numbered roadmap IDs**, Architecture
@@ -48,9 +49,32 @@ Debian 12 AMD64**. PHP/Laravel, mail/PHP/FTP/hosting matrices, priority lifecycl
 and the disposable legacy installation/audit jobs passed.
 
 All four `9b3963e` assets were rebuilt twice on Linux, compared byte-for-byte and
-checksum-verified. [RELEASE_V4.md](RELEASE_V4.md#verified-candidate-9b3963e)
-records their hashes and exact scope. Public protocol/integration cases and their
+checksum-verified. The release guide records the retained artifact location.
+Public protocol/integration cases and their
 environment requirements are tracked in [PRODUCTION_UAT.md](PRODUCTION_UAT.md).
+[Retained candidate artifacts](RELEASE_V4.md#verified-candidate-9b3963e)
+
+### Work delivered in the hosting panel branch
+
+The core CLI in this checkout reports 4.0.0, and the Panel binary reports
+0.16.0 with inventory contract v1. The feature commits below follow the v4.0.0
+tag. The separate `release/v4.1.0` branch contains its own DNS release preparation
+and mail fixes. Use the source or artifact from the intended branch when testing.
+[Core CLI version](../bin/lemper-cli.sh) · [Panel version](../panel/VERSION)
+
+| Workstream | Source and acceptance evidence | Open boundary |
+|---|---|---|
+| Security hardening (`34f418e`) | The remediation guide maps 41 findings to fixes and regression evidence. [Remediation guide](SECURITY_AUDIT_REMEDIATION.md) | Reconcile existing host state before applying changes that affect stored credentials, services or network policy. |
+| Authoritative DNS (`2dbd93f`) | `dns` is registered as an optional component with lifecycle, zone publication, recovery, external planning and authenticated replication. The CI workflow runs a Knot cluster fixture. [Registry](../lib/core/registry.sh) · [DNS guide](DNS.md) · [Cluster fixture](../tests/uat/dns_cluster.sh) | DNSSEC automation, local ACME DNS-01 updates, comparative resource measurements and real delegation remain open. |
+| Nginx profiles and applications (`181689b`, `bdc9abc`) | Application vhosts use shared renderers and profile fragments. The branch includes tracking-query FastCGI and static cache fixes and an installer for ownCloud Core 11. [Profile templates](../etc/nginx/vhost/README.md) · [Applications](APPLICATIONS.md) · [Vhost UAT](UAT_REPORT.md#nginx-application-profiles-on-2026-11-29) | Existing generated vhosts and deployed applications have their own migration or upgrade path. |
+| Panel Tasks 01–16 and Task 17's SnappyMail slice | Bash publishes live grants, and separate Go services enforce admin and tenant access. Signed package and installed fixtures cover the pilot's supported actions. [Task status and evidence](panel/TASKS.md) · [Panel packaging](panel/PACKAGING.md) | Provider cohort cutover, broader browser and resource validation, and the remaining action catalog. |
+| Per-site Nginx cache and WordPress (`4fe0d77`, `f6588b9`, `a289b86`, `5ece52e`) | Dedicated FastCGI and proxy zones, operator jobs and the single-site MU bridge are implemented. A locally signed worker was exercised with real WordPress on Debian 12 and Ubuntu 24.04 arm64. [Operator and WordPress setup](panel/FASTCGI_CACHE_HANDOFF.md) · [Installed fixture](../tests/uat/nginx_cache_operator.sh) | Panel cache actions, automatic enrollment and package lifecycle, and a provider pilot with migration and rollback. |
+
+The local Ubuntu 24.04 arm64 full-profile Podman run used `5ece52e` and a
+locally signed Panel bundle. It verified admin and tenant redemption and sign-in,
+file browsing and download, mailbox aliases, and local Knot publication. The
+run used container-specific setup and left provider rollout as a separate step.
+[Podman observations](UAT_REPORT.md#hosting-panel-and-stack-on-2026-12-01)
 
 ### Next implementation queue — planned, unimplemented
 
@@ -132,16 +156,16 @@ for the contracts and tradeoffs.
 
 ## Release priority follow-through — verified candidate 9b3963e
 
-The numbered implementation scope is complete. Follow-through now addresses the
-release gates from the baseline audit, rather than adding optional product scope.
+This section records the pre-publication `9b3963e` candidate. The
+published-tag results appear in the current delivery section above.
 
 | Priority | Result / remaining action |
 |---|---|
-| P1 — committed assets | All four `9b3963e` assets rebuilt identically twice and passed checksum verification; hashes and retained paths are in [the release guide](RELEASE_V4.md#verified-candidate-9b3963e). |
+| P1 — committed assets | All four `9b3963e` assets rebuilt identically twice and passed checksum verification. [Retained artifact location](RELEASE_V4.md#verified-candidate-9b3963e) |
 | P1 — exact-archive acceptance | The `9b3963e` archive passed 13/13 on Ubuntu 24.04/26.04 and Debian 12 AMD64. Earlier ARM64 results remain dated evidence for their respective commits. |
 | P1 — CI enforcement | [Reusable acceptance](../.github/workflows/release-acceptance.yml) verifies committed asset reproducibility and archive UAT on Ubuntu 24.04/26.04 and Debian 12. It passed for 9b3963e; tagged publication depends on the same gate. Candidate lint, formatting, behavior and compatibility checks passed. |
 | P1 — remote candidate CI | The branch is pushed and run 45318207064 passed 24/24 jobs for the full `9b3963e` SHA. Further commits require reviewing their own candidate CI. |
-| P1 — publication | v4.0.0 remains unpublished. After final verification notes are committed, rebuild/review the final assets and CI before setting the release date and authorized tagging/publication. |
+| P1 — publication | Publication was pending at this candidate. The later `v4.0.0` tag passed its publication workflow. [Current release status](#current-delivery-and-release-status) |
 | P2 — wider deployment validation | Native AMD64 matrix coverage is delivered. [Production UAT](PRODUCTION_UAT.md) distinguishes local protocol checks from public ACME, external mail/alerts, remote provider endpoints and selected live transitions. |
 
 Local source and artifact mounts remain read-only; service changes stay in the

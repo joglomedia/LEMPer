@@ -217,6 +217,7 @@ PHP 8.1 is EOL and has no PHP2Shell vendor patch. See
 | VSFTPD/Pure-FTPd | `INSTALL_FTP_SERVER`, `FTP_SERVER_NAME` | Select the server and its repository/source installer in the profile |
 | Postfix/Dovecot | `INSTALL_MAILER` | [Mail accounts, domains and TLS](MAIL.md) |
 | Knot authoritative DNS | `INSTALL_DNS`, `DNS_ROLE` | [DNS zones, transfers and verification](DNS.md) |
+| Hosting panel | `INSTALL_PANEL`, `PANEL_ADMIN_HOST`, `PANEL_TENANT_HOST` | [Signed bundle and HTTPS setup](panel/PACKAGING.md) |
 | Restic | `INSTALL_RESTIC` | [Encrypted data backups](DATA_BACKUP.md) |
 | Monit | `INSTALL_MONITORING` | [Health checks and alerts](MONITORING.md) |
 | Filesystem quotas | `INSTALL_QUOTA` | [Hosting plans](HOSTING.md) |
@@ -271,10 +272,11 @@ and [native firewall recovery/UFW migration](FIREWALL.md).
 
 ## Web administration
 
-The optional hosting panel provides a separate tenant HTTPS origin. An enrolled
-customer can view their mailboxes and current aliases and rotate a mailbox password
-when the operator grants that action. [Install the panel](panel/PACKAGING.md) ·
-[Assign a mailbox](panel/MAILBOXES.md)
+The optional hosting panel uses separate administrator and tenant HTTPS origins.
+Named MFA-protected operators can inspect stack health, manage hosting accounts and
+run granted TLS and Nginx operations. Hosting users can browse or write files on an
+enrolled site and use granted application, certificate, mailbox and DNS actions.
+[Install the panel](panel/PACKAGING.md) · [Panel task status](panel/TASKS.md)
 
 `INSTALL_WEB_ADMIN` enables the optional `/lcp/` tools; minimal profiles skip
 them. The administration vhost uses HTTP Basic authentication with a dedicated

@@ -245,6 +245,8 @@ get-lemper
 get-lemper.sha256
 ```
 
+### Verified candidate 9b3963e
+
 The verified candidate artifacts are under `dist/v4.0.0/9b3963e/` (ignored by
 Git). Older preparation assets under `dist/v4.0.0/` came from earlier commits or temporary snapshots.
 Use the assets for the exact reviewed commit and rebuild after further commits.

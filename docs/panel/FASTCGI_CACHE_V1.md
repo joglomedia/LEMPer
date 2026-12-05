@@ -1,6 +1,6 @@
 # FastCGI cache contract v1
 
-Phase 1 defines a site binding and the HTTP messages for a durable cache job. The executable fixture runs two Nginx vhosts and two PHP-FPM pools. The job exchanges are protocol examples. Service provisioning, a durable worker, WordPress hooks and panel actions belong to later milestones. [Handoff](FASTCGI_CACHE_HANDOFF.md) · [Isolation proposal](../FASTCGI_CACHE_ISOLATION_PROPOSAL.md)
+Phase 1 defines a site binding and the HTTP messages for a durable cache job. The executable fixture runs two Nginx vhosts and two PHP-FPM pools. Its manifest and socket paths below describe that fixture. The installed worker reuses the job envelope with the operator manifest under `/etc/lemper/cache-operator`, a separate PHP socket for enrolled WordPress sites, and a narrower path alphabet of letters, digits, `._~/-` and valid percent escapes. Browser purge actions remain open. [Installed operator and WordPress contracts](FASTCGI_CACHE_HANDOFF.md#operator-cache-worker) · [Isolation proposal](../FASTCGI_CACHE_ISOLATION_PROPOSAL.md)
 
 ## Site binding
 

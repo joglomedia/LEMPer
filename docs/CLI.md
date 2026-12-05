@@ -79,6 +79,11 @@ CORS allows every origin by default. To restrict it, edit the generated
 and reload it. Enable caching only when appropriate for the application's
 authentication and session behavior. See [web and security features](FEATURES.md).
 
+With an enrolled cache worker, `site cache job submit SITE OPERATION REQUEST_ID [PATH]`
+and `site cache job status SITE JOB_ID` submit and check durable operator jobs.
+`purge_url` takes an escaped local path, and `purge_site` purges the site's cache.
+[Worker enrollment and examples](panel/FASTCGI_CACHE_HANDOFF.md#operator-cache-worker)
+
 ## Site ownership and removal
 
 ```bash

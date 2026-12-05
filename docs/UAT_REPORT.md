@@ -1,5 +1,33 @@
 # Podman UAT report
 
+## Hosting panel and stack on 2026-12-01
+
+The local full-profile UAT used `5ece52e` on Ubuntu 24.04 arm64 with systemd.
+It bootstrapped the core 4.0.0 CLI from the checkout archive and installed a locally
+signed Panel 0.16.0 bundle. The Mac accessed separate admin and tenant HTTPS origins
+through loopback port 9443 using a local CA. Nginx 1.30.8 served the demo site with
+PHP-FPM 8.5.13. MariaDB, PostgreSQL, Valkey, Memcached, Knot, Postfix, Dovecot,
+Pure-FTPd and Fail2ban were active. Bun 1.4.5 and Restic were installed.
+
+| Verification | Observed result |
+|---|---|
+| Panel access | The admin redeemed an invitation, signed in with MFA, and opened the stack overview and hosting plans. A separate tenant redeemed an invitation and signed in on the tenant origin. |
+| Hosting resources | The tenant browsed and downloaded a file from its enrolled PHP site, saw its assigned mailbox aliases, and opened its Knot zone. The fixture published a writable workspace and DNS-edit grant. This smoke run covered read paths for those two resources. |
+| Local DNS and quotas | Knot returned authoritative answers over UDP and TCP for the fixture zone. An ext4 `/home` volume verified user quotas and supplied two hosting plans. |
+
+The install used a pinned source Nginx version, an alternate signed MariaDB mirror,
+component-level recovery after a profile reset, and container-specific HTTPS and
+Memcached unit overrides. Public delegation, public mail delivery, ACME issuance,
+browser UX review and production upgrades have separate acceptance scopes.
+[Panel packaging](panel/PACKAGING.md) · [Production UAT](PRODUCTION_UAT.md)
+
+Separate fixture-signed cache runs passed on Debian 12 and Ubuntu 24.04 arm64. They
+covered the operator worker and the real WordPress bridge, including old stylesheet
+retrieval and unchanged neighboring cache hits. The Ubuntu 24.04 pre-commit Bats run
+reported 822 passing tests for this change. These results describe the implementation
+revision and were reviewed as existing evidence during the documentation audit.
+[Cache platform and plugin versions](panel/FASTCGI_CACHE_HANDOFF.md#wordpress-mu-plugin)
+
 ## Nginx application profiles on 2026-11-29
 
 The working tree on `fix/nginx-cache-policy` at base `181689b` ran in a
@@ -77,10 +105,10 @@ notifications.
 
 ## Earlier acceptance runs
 
-Current v4 committed-candidate evidence is in [RELEASE_V4.md](RELEASE_V4.md#verified-candidate-9b3963e):
-24/24 CI jobs, 534 Bats tests and exact-archive native AMD64 acceptance on three
-distributions. Selected local protocol checks and pending external targets are
-tracked in [PRODUCTION_UAT.md](PRODUCTION_UAT.md).
+The `9b3963e` release candidate passed 24/24 CI jobs, 534 Bats tests and
+native amd64 archive acceptance on three distributions. The release and
+production UAT guides record later verification and its scope.
+[Retained candidate artifacts](RELEASE_V4.md#verified-candidate-9b3963e) · [Production UAT](PRODUCTION_UAT.md)
 
 The dated results below preserve the original Podman acceptance snapshot.
 

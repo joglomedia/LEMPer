@@ -1,15 +1,16 @@
 # Authoritative DNS for LEMPer
 
 **Implementation status.** The unsigned Knot primary, external planning, publication and
-secondary verification are implemented. See the [operator guide](DNS.md) for available commands,
-tested deployments and current limits. DNSSEC automation and the comparative performance
-benchmark remain planned. The design below records the original scope.
+secondary verification are implemented. The panel can check approved external nameservers and
+publish scoped record-set edits to an enrolled Knot zone. The comparative performance benchmark,
+DNSSEC and local ACME DNS-01 automation remain open. [Core operating guide](DNS.md) ·
+[Panel DNS access](panel/DNS_ACCESS.md)
 
 Keep externally managed DNS as the default for a single hosting VPS.
 Offer **Knot DNS** as an optional core service for operators who want LEMPer to publish their
-zones. Ship the CLI and service independently of the web panel. The first milestone is a DNS
-plan that works with any provider and a private, two-server pilot that demonstrates publication,
-replication and recovery.
+zones. The CLI and service run independently of the web panel. A disposable two-server fixture
+exercises publication, replication and recovery on Debian 12 and Ubuntu 24.04 in CI.
+[Workflow](../.github/workflows/main.yml) · [Cluster fixture](../tests/uat/dns_cluster.sh)
 
 ## What LEMPer needs
 
@@ -17,7 +18,7 @@ A hosting operator needs authoritative answers for domains they control. A websi
 recursive resolver looks up those answers. Only the authoritative role belongs in this component.
 The host keeps its current resolver configuration, including any local stub used by applications.
 
-LEMPer already has a reserved `[dns]` profile section. Its mail CLI prints suggested MX, SPF,
+The `[dns]` profile configures the optional service. The mail CLI prints suggested MX, SPF,
 DKIM and DMARC records, and its ACME adapter implements Cloudflare and DigitalOcean DNS-01.
 Neither existing workflow requires a local nameserver. Creating a site, mailbox or certificate
 does not by itself confer authority over a DNS zone. Model zone ownership and delegation
@@ -55,34 +56,28 @@ For signed zones, signature expiry is another deadline. [Secondary placement](ht
 
 ## Core implementation
 
-- **Lifecycle.** Propose `dns` as the component name and `INSTALL_DNS=false` as the default.
-  Register the component in the existing registry and execution contracts. Put Knot lifecycle and
-  validation in `lib/services/dns/`, CLI use cases in `lib/runtime/dns/`, and managed templates
-  in `etc/`. Wire the existing install, remove and stack entry points. Use signed distribution
-  packages and allow a CLI-only host to install just this component. Check the daemon, checker,
-  service paths and supported configuration features on each advertised distro/architecture.
-  Preserve unmanaged configurations and refuse an occupied listener without interrupting it.
+- **Lifecycle.** The `dns` component is off by default (`INSTALL_DNS=false`). A CLI-only
+  host can install it from signed distribution packages. CLI use cases live
+  in `lib/runtime/dns/`, the lifecycle and zone drivers live in `lib/services/dns/`, and the
+  managed Knot template lives in `etc/knot/`. Installation preserves unmanaged configurations
+  and checks the intended listener before activation.
   [Component contract](MODULE_DECOMPOSITION.md#component-contract) · [Registry](../lib/core/registry.sh)
-- **Publication.** Proposed verbs are `lemperctl dns plan`, `dns check`, `dns zone validate`
-  and `dns zone apply`. The first two also work with external DNS. Start with a complete,
-  operator-supplied zone file per enrolled primary zone and a preview of the changes. Compare
-  against the last applied revision, validate using the packaged zone checker, then publish atomically
-  under the existing operation lock. Check the served SOA serial and expected records before
-  reporting local success. Show secondary convergence separately. On rollback, republish the
-  previous contents with a newer SOA serial so secondaries accept the correction.
+- **Publication.** `lemperctl dns plan` and `dns check` also work with external DNS.
+  `dns zone validate` and `dns zone apply` operate on a complete zone file. Publication validates
+  the reviewed base and candidate, applies under the core lock, and checks the served SOA serial
+  and expected records. Secondary convergence is checked separately. `dns zone rollback`
+  republishes earlier contents with a newer SOA serial.
   [Knot zone checker](https://www.knot-dns.cz/docs/latest/html/man_kzonecheck.html) · [Knot zone loading and journals](https://www.knot-dns.cz/docs/latest/html/operation.html)
 - **One writer per zone.** For the first release, LEMPer owns the unsigned input file on the
   primary. Select the packaged Knot version's input-only zone-file mode, keep dynamic updates
   disabled and advance serials relative to the *served* serial using DNS serial arithmetic.
   Secondaries take their copy by transfer. A future dynamic-update mode needs a distinct
   ownership and backup contract, especially for short-lived ACME TXT records. [Knot file and journal modes](https://www.knot-dns.cz/docs/latest/html/operation.html#handling-zone-file-journal-changes-serials) · [SOA serial arithmetic](https://www.rfc-editor.org/rfc/rfc1982.html)
-- **Network policy.** Bind explicit service addresses. A public authority needs inbound UDP
-  **and** TCP 53. A hidden primary limits both to its transfer peers and approved monitoring
-  sources. Keep the control socket local and privileged. LEMPer's UFW setup currently opens 53
-  unconditionally, CSF lists it among TCP ports, and native nftables has no DNS service rule.
-  Make managed inbound rules follow the selected role, preserve outbound resolution, and
-  report existing rules of uncertain ownership before migrating them. Include provider firewall
-  checks before delegation. [UFW and CSF setup](../lib/services/system/security.sh) · [nftables rules](../lib/services/firewall/nftables.sh)
+- **Network policy.** Knot binds one explicit IPv4 address. The local role uses loopback.
+  Managed UFW and native nftables configuration follows the DNS role for UDP and TCP 53.
+  Hidden mode limits queries to its listener address and configured peers. Review any inherited
+  firewall rules and provider firewall settings before delegation.
+  [UFW setup](../lib/services/system/security.sh) · [nftables rules](../lib/services/firewall/nftables.sh)
 - **Ownership and recovery.** Protect TSIG secrets and future signing keys from profiles printed
   by the CLI, logs and dry-run output. Back up the managed config, zones and applicable Knot state
   consistently, including signing keys and timing metadata when enabled. Restore on an isolated
@@ -120,5 +115,5 @@ For signed zones, signature expiry is another deadline. [Secondary placement](ht
    recovery, rollover, signature-expiry alerts and parent DS publication/verification. Consider
    local DNS-01 after proving narrowly scoped TXT updates, simultaneous challenges and cleanup
    that preserves other TXT values. Existing provider-specific renewal remains available for
-   externally managed zones. A future panel can consume the core zone permissions and operations
-   once the CLI contract is stable. [Knot signing operations](https://www.knot-dns.cz/docs/latest/html/operation.html) · [Current certificate support](FEATURES.md)
+   externally managed zones. Panel record editing uses the current unsigned zone publication
+   contract. [Knot signing operations](https://www.knot-dns.cz/docs/latest/html/operation.html) · [Current certificate support](FEATURES.md)

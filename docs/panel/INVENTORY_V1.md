@@ -93,7 +93,8 @@ identity. The publisher intersects its root-owned descriptor with the pinned
 For Knot, it also checks the current core owner, active enrollment and core
 incarnation. [DNS enrollment and verification](DNS_ACCESS.md)
 
-Directory collection remains roadmap work. The root-only
+Publication supports read-only custom directory grants whose independent binding pins the
+device and inode and whose export passes the worker's scope checks. The root-only
 `current/apps/<subject>.json` companion carries the approved app policy. The app gateway checks
 it against the published grant, current private inputs and live host state on each request.
 [App enrollment and runtime policy](WEB_APPS.md)

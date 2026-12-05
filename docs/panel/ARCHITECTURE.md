@@ -1,9 +1,9 @@
 # LEMPer hosting panel architecture
 
-**Status — proposed design for a single host.** Build the panel as a Go module in the LEMPer
-monorepo. Serve HTML through Nginx and run the web service and file workers under systemd. Bash
-retains ownership of installation, account provisioning and stack operations. See the
-[product requirements](PRD.md), [delivery roadmap](ROADMAP.md) and [priority tasks](TASKS.md).
+**Implemented single-host pilot.** The panel is a Go module in the LEMPer monorepo. Nginx
+serves the HTTPS origins, and systemd isolates the web services, gateways and file workers. Bash
+owns installation, account provisioning and stack operations.
+[Product requirements](PRD.md) · [Delivery roadmap](ROADMAP.md) · [Task status](TASKS.md)
 The opt-in package implements the two web origins, worker socket activation and role-specific
 account stores. The CLI bootstraps administrators. An enrolled account manager can provision
 hosting users from the administrator origin. The web services check the current
@@ -33,32 +33,29 @@ generation. The account's IMAP password travels through the adapter's stdin.
 LEMPer already defines the relationship between a site, its webroot and its runtime. Those records
 will evolve as the panel gains resource grants. A monorepo lets an ownership change, its web
 consumer and an end-to-end test land in one review. Give the panel its own binary releases so an
-operator can apply a compatible panel fix independently. Revisit a separate repository if another
-stack adopts the contract or a separate team assumes release ownership.
+operator can apply a compatible panel fix independently. The signed build emits separate Linux
+artifacts for amd64 and arm64.
 [Site records](../../lib/runtime/site/state.sh) ·
 [LEMPer component boundaries](../MODULE_DECOMPOSITION.md)
 
-| Proposed location | Responsibility |
+| Location | Responsibility |
 |---|---|
 | `panel/` | Go module, `net/http` handlers, `html/template` views, embedded assets, file worker and Go tests. One binary can run in different modes under distinct service identities. |
-| `docs/panel/` | Product, architecture and delivery decisions. Add versioned contract examples here when the first producer and consumer exist. |
+| `docs/panel/` | Product, architecture and delivery decisions, including inventory v1 and cache job contracts. |
 | `lib/services/panel/`, registry, `etc/` | Bash lifecycle driver, allowed entry points, Nginx and systemd templates. Use the existing install/update/remove conventions, dry-run behavior and provisioning markers. |
 | `tests/unit/` and `tests/uat/` | Bash integration and disposable Linux acceptance tests through installed entry points. |
 
 Go keeps the panel available during changes to tenant PHP runtimes and supports directory-relative
-file operations. The project takes on maintenance of a Go module and two Linux binary builds. SQLite
-on local disk is sufficient for panel identities, revocable sessions, UI preferences and job display
-on one host. Keep its transactions short and observe contention during the pilot. Resource ownership
-and privileged job decisions come from LEMPer. [Go directory handles](https://go.dev/blog/osroot) ·
-[SQLite concurrency](https://sqlite.org/wal.html)
+file operations. SQLite stores panel identities and sessions locally. The cache worker and several
+operation gateways maintain their own durable job state. LEMPer's protected inventory and live
+host records determine resource ownership and authority. [Panel build](../../scripts/build_panel_release.sh) ·
+[Account store](../../panel/internal/auth) · [Cache journal](../../panel/internal/cacheworker/journal.go)
 
 ### Browser assets and Bun
 
-Use semantic HTML, standard forms and a small local stylesheet. Add a pinned, locally served HTMX
-distribution where partial page updates improve navigation or job status. Keep uploads and downloads
-on ordinary HTTP endpoints. Render the same page or fragment from one Go template and restore
-keyboard focus after swaps. [HTMX documentation](https://htmx.org/docs/) ·
-[Panel visual requirements](PRD.md#visual-and-interaction-requirements)
+Go templates render HTML and standard forms. The binary embeds local styles, brand assets and
+the upload-progress enhancement. The normal form remains available without JavaScript.
+[Embedded assets](../../panel/internal/server/assets) · [Panel visual requirements](PRD.md#visual-and-interaction-requirements)
 
 **Bun is the only JavaScript toolchain for the panel.** When dependency installation, asset bundling
 or JavaScript tests are needed, pin Bun in development and CI, commit `bun.lock` alongside the panel
@@ -72,8 +69,8 @@ script enhances the native form. From `panel/`, run its dependency-free tests wi
 
 ## Request and ownership boundaries
 
-The Bash producer and Go consumer implement the first read-only contract. Its fixtures describe
-both panel roles, resource grants, revocation and legacy root reconciliation.
+The Bash publisher and Go consumer share inventory v1. Its fixtures describe both panel roles,
+resource grants, revocation and legacy root reconciliation.
 [Inventory v1](INVENTORY_V1.md)
 
 ```mermaid
@@ -158,6 +155,16 @@ Trash records bind the original relative path and inode to the subject, site and
 Restore requires a free original pathname. Each scope supports up to 200 trash items. Directory
 moves, trash and restore check up to 4,096 entries and a depth of 64. Changing a grant generation
 retires its trash from the tenant view. [Workspace provisioning](PACKAGING.md#give-a-customer-writable-file-access) · [Quota behavior](../HOSTING.md)
+
+### Dedicated cache jobs
+
+The same binary has an independent `cache-worker SITE` mode. A manually installed systemd unit
+serves the root-only operator socket and, for an enrolled WordPress site, a separate PHP socket
+bound to the site's Unix UID. A root-owned manifest identifies the target. The worker journals
+the job, and the fixed Bash adapter verifies the current site owner before applying a WordPress
+purge under the core lock. The worker verifies the new cache key at the site's loopback origin.
+The WordPress outbox, operator worker and retained-asset route operate independently of the
+panel web services. Browser purge actions remain on the roadmap. [Cache enrollment](FASTCGI_CACHE_HANDOFF.md)
 
 ### Admin and hosting-user service actions
 

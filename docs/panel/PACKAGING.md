@@ -1,5 +1,12 @@
 # Install the optional hosting panel
 
+Use core source that includes the `panel` component and supports the bundle's
+version and inventory contract. The current branch-local pilot uses core 4.0.0
+source after the published tag and Panel 0.16.0. The separately enrolled cache
+worker has its own installation procedure.
+[Source status](../ROADMAP_AUDIT.md#work-delivered-in-the-hosting-panel-branch) ·
+[Cache worker setup](FASTCGI_CACHE_HANDOFF.md#operator-cache-worker)
+
 The 0.16.0 pilot lets hosting users inspect their sites, switch an enrolled Laravel mount
 to an approved PHP-FPM runtime and renew a dedicated certificate for an explicitly granted
 site. Customers can deploy a staged SnappyMail release on a dedicated site with a deployment

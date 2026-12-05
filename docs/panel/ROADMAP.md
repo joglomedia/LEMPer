@@ -1,19 +1,19 @@
 # LEMPer hosting panel delivery roadmap
 
-**Pilot status.** Hosting users can browse their own sites and publish files on opted-in
-workspaces. An enrolled administrator can inspect stack health and request renewal of a
-dedicated TLS certificate. Account managers can onboard customers, change plans and revoke panel
-access. Hosting users can switch an enrolled Laravel mount's runtime and request renewal
-of a dedicated certificate on their own explicitly granted site.
-[Manage web apps](WEB_APPS.md) · [Manage hosting accounts](HOSTING_ACCOUNTS.md)
+**Source pilot 0.16.0.** Tasks 01–16 have implementation, and Task 17 delivers staged
+SnappyMail deployment. The remaining work covers provider cutover, a wider action catalog and
+browser and resource validation. The sections below describe the delivered milestones and their
+acceptance criteria. [Task status](TASKS.md) · [Local Podman UAT](../UAT_REPORT.md#hosting-panel-and-stack-on-2026-12-01)
 [Priority tasks and dependencies](TASKS.md) ·
 [Product requirements](PRD.md) · [Architecture](ARCHITECTURE.md) ·
 [Supported platforms](../../README.md#quick-start)
 
 ## 1. Ownership contract and legacy inventory
 
-The v1 contract and legacy mapping review run against shared offline fixtures. Installation,
-live ownership collection and publication begin with the pilot. [Inventory v1](INVENTORY_V1.md)
+The signed installation ships a live Bash publisher. It checks independent bindings, site records,
+Unix ownership and scoped grants before producing the inventory consumed by Go. Offline fixtures
+check the same v1 contract, and the installed migration tool reviews legacy mappings.
+[Inventory v1](INVENTORY_V1.md) · [Legacy migration](MIGRATION.md)
 
 Map the current site records, adopted sites, independently owned application mounts, quota
 assignments, virtual mailboxes and DNS zone enrollments. Define a versioned inventory with stable
@@ -68,11 +68,11 @@ peak memory during concurrent transfers on the `micro` profile to set documented
 
 ## Parallel track for per-site FastCGI caching
 
-The v1 contract and disposable two-site fixture establish how Bash, Go and PHP identify a
-cache, submit a job and read its result. Next, generate the per-site Nginx zone and test
-scoped invalidation through the core CLI. Then package the durable worker and connect
-single-site WordPress. Verify HTML and retained assets with the panel stopped before adding
-panel controls. The operator pilot follows package acceptance and a rollback rehearsal.
+The core CLI provisions dedicated FastCGI and reverse-proxy zones. The Go worker journals
+operator jobs independently of the panel. An opt-in single-site WordPress MU plugin submits
+through a site-bound socket, and the installed fixture verifies cached HTML and retained stylesheets
+with the panel absent. Panel purge and status controls, automated cache packaging, and provider
+migration and rollback remain open.
 [Cache handoff](FASTCGI_CACHE_HANDOFF.md) · [Contract and fixture evidence](FASTCGI_CACHE_V1.md)
 
 ## 3. Writable file manager
@@ -142,17 +142,16 @@ The account gateway lets a provider provision a hosting account and site, assign
 an invitation and revoke panel access. Each request records the submitting administrator,
 its target and the stages completed under the shared core lock. [Operator guide](HOSTING_ACCOUNTS.md)
 
-Add impact preview and one verified
-service reload before widening the component catalog. Test each operation alongside its CLI
-equivalent and audit the actor, target and outcome. Migrate legacy accounts in batches using the
-verified mappings from phase 1. Retire the old file-manager route after operators verify migrated
-roots and recovery access.
-Other administrator tools in `/lcp/` retain their own lifecycle.
-[Cohort review, route retirement and database rollback](MIGRATION.md)
+The administrator can preview a managed Nginx reload and verify its result. The migration CLI
+reviews cohorts and issues fresh invitations for verified legacy mappings. The package also supports
+checkpointing and recovery of panel account stores. Provider adoption still requires each cohort to
+verify its roots and recovery access before retirement of the legacy file-manager route. Further
+component actions remain part of Task 17.
+[Nginx controls](SERVICE_CONTROLS.md) · [Cohort review, route retirement and database rollback](MIGRATION.md)
 
 **Exit criteria.** Test install, repeated install, compatible update, failed update, rollback and
 removal on the published target matrix. Reject an incompatible inventory version or invalid release
 signature before activation. Recover a pre-upgrade panel database and invalidate restored sessions.
 Verify tenant files, owners and existing services across enable/disable and rollback. Only claim
 support for platform and feature combinations with recorded results.
-[LEMPer release checks](../../.github/workflows/release-acceptance.yml)
+[Panel CI jobs](../../.github/workflows/main.yml) · [Panel release workflow](../../.github/workflows/panel-release.yml)
