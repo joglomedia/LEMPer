@@ -158,7 +158,10 @@ function lemper_site_install_phalcon() (
     local kind="${FRAMEWORK#phalcon-}" staging tool
     [[ "${DRYRUN:-false}" != true ]] || return 0
     [[ "$kind" != phalcon ]] || kind=simple
-    tool=$(command -v phalcon) || { error "Install Phalcon DevTools to generate a $kind project."; return 1; }
+    tool=$(command -v phalcon) || {
+        error "Install Phalcon DevTools to generate a $kind project."
+        return 1
+    }
     lemper_load_module services/site/releases || return 1
     # DevTools requires a new directory; the provisioner already owns an empty target.
     staging=$(runuser -u "$USERNAME" -- mktemp -d) || return 1
@@ -180,7 +183,10 @@ function lemper_site_setup_skeleton() {
                 if [[ ! -f "${WEBROOT}/spark" ]]; then
                     echo "Downloading CodeIgniter v4 skeleton files..."
 
-                    [[ -n "$PHP_COMPOSER_BIN" ]] || { error "Composer is required to install CodeIgniter."; return 1; }
+                    [[ -n "$PHP_COMPOSER_BIN" ]] || {
+                        error "Composer is required to install CodeIgniter."
+                        return 1
+                    }
                     run sudo -u "$USERNAME" -i -- "$PHP_BIN" "$PHP_COMPOSER_BIN" \
                         create-project --prefer-dist --no-dev codeigniter4/appstarter "$WEBROOT" || return 1
                 else
@@ -235,7 +241,10 @@ function lemper_site_setup_skeleton() {
                 if [[ ! -f "${WEBROOT}/artisan" ]]; then
                     echo "Downloading ${FRAMEWORK^} skeleton files..."
 
-                    [[ -n "$PHP_COMPOSER_BIN" ]] || { error "Composer is required to install ${FRAMEWORK^}."; return 1; }
+                    [[ -n "$PHP_COMPOSER_BIN" ]] || {
+                        error "Composer is required to install ${FRAMEWORK^}."
+                        return 1
+                    }
                     run sudo -u "$USERNAME" -i -- "$PHP_BIN" "$PHP_COMPOSER_BIN" \
                         create-project --prefer-dist "laravel/$FRAMEWORK" "$WEBROOT" || return 1
 
@@ -292,7 +301,10 @@ function lemper_site_setup_skeleton() {
                 if [ ! -f "${WEBROOT}/src/Kernel.php" ]; then
                     echo "Downloading Symfony skeleton files..."
 
-                    [[ -n "$PHP_COMPOSER_BIN" ]] || { error "Composer is required to install Symfony."; return 1; }
+                    [[ -n "$PHP_COMPOSER_BIN" ]] || {
+                        error "Composer is required to install Symfony."
+                        return 1
+                    }
                     run sudo -u "$USERNAME" -i -- "$PHP_BIN" "$PHP_COMPOSER_BIN" \
                         create-project --prefer-dist symfony/skeleton "$WEBROOT" || return 1
                     run sudo -u "$USERNAME" -i -- "$PHP_BIN" "$PHP_COMPOSER_BIN" \

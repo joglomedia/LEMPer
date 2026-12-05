@@ -78,8 +78,8 @@ function init_bunjs_remove() {
         fi
 
         # Remove apt package if installed via repo.
-        if package_state=$(dpkg-query -W -f='${db:Status-Status}' bun 2>/dev/null) &&
-            [[ -n "$package_state" && "$package_state" != not-installed ]]; then
+        if package_state=$(dpkg-query -W -f='${db:Status-Status}' bun 2>/dev/null) \
+            && [[ -n "$package_state" && "$package_state" != not-installed ]]; then
             run apt-get purge -q -y bun || return 1
         fi
 

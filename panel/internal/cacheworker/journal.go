@@ -82,17 +82,27 @@ func privateMode(path string, mode os.FileMode) bool {
 }
 
 func privateInfo(info os.FileInfo, mode os.FileMode) bool {
+	return privateInfoOwnedBy(info, mode, 0, 0)
+}
+
+func privateInfoOwnedBy(info os.FileInfo, mode os.FileMode, uid, gid uint32) bool {
 	if info.Mode() != mode {
 		return false
 	}
 	owner := info.Sys().(*syscall.Stat_t)
-	return owner.Uid == 0 && owner.Gid == 0 && (mode.IsDir() || owner.Nlink == 1)
+	return owner.Uid == uid && owner.Gid == gid && (mode.IsDir() || owner.Nlink == 1)
 }
 
 func openDB(ctx context.Context, path string, dir *os.File) (*sql.DB, error) {
+	// openJournal has already checked that the locked directory is root-owned.
+	info, err := dir.Stat()
+	if err != nil {
+		return nil, err
+	}
+	owner := info.Sys().(*syscall.Stat_t)
 	for _, suffix := range []string{"", "-journal", "-wal", "-shm"} {
-		name := path + suffix
-		if _, err := os.Lstat(name); !errors.Is(err, os.ErrNotExist) && !privateMode(name, 0o600) {
+		file, err := os.Lstat(path + suffix)
+		if !errors.Is(err, os.ErrNotExist) && (err != nil || !privateInfoOwnedBy(file, 0o600, owner.Uid, owner.Gid)) {
 			return nil, errors.New("unsafe cache journal file")
 		}
 	}

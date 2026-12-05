@@ -27,7 +27,7 @@ function lemper_nginx_vhost_dir() {
 function lemper_nginx_render_stub() {
     local file="$1"
     shift
-    (( $# % 2 == 0 )) || return 1
+    (($# % 2 == 0)) || return 1
     awk '
         BEGIN {
             for (i=1; i<ARGC-1; i+=2) {
@@ -54,8 +54,8 @@ function lemper_nginx_render_stub() {
 function lemper_nginx_site_routes() {
     local type="$1" directory="$2" installed="${LEMPER_NGINX_DIR:-/etc/nginx}/vhost"
     local legacy="site_$type.conf"
-    if [[ -f "$installed/$legacy" ]] && ! cmp -s "$directory/$legacy" "$installed/$legacy" &&
-        ! cmp -s "$directory/apps/$type.stub" "$installed/$legacy"; then
+    if [[ -f "$installed/$legacy" ]] && ! cmp -s "$directory/$legacy" "$installed/$legacy" \
+        && ! cmp -s "$directory/apps/$type.stub" "$installed/$legacy"; then
         printf '    include /etc/nginx/vhost/%s;\n' "$legacy"
     elif [[ -f "$installed/apps/$type.stub" ]]; then
         printf '    include /etc/nginx/vhost/apps/%s.stub;\n' "$type"
@@ -80,11 +80,13 @@ function lemper_nginx_document_root() {
     local type="$1" project="$2" mode="${3:-site}"
     case "$type" in
         laravel | lumen | codeigniter | symfony | slim | phalcon | phalcon-cli | phalcon-micro | phalcon-modules)
-            printf '%s/public\n' "$project" ;;
+            printf '%s/public\n' "$project"
+            ;;
         phplist) printf '%s/public_html/lists\n' "$project" ;;
         roundcube)
             [[ "$mode" != package ]] || project="$project/public_html"
-            printf '%s\n' "$project" ;;
+            printf '%s\n' "$project"
+            ;;
         *) printf '%s\n' "$project" ;;
     esac
 }
@@ -123,18 +125,24 @@ function lemper_nginx_render_site() {
         mautic:package | roundcube:package)
             index='index index.php index.html;'
             if [[ "$app" == mautic ]]; then
-                entries=index; setup='^/(index\.php/)?installer(/|$)'; script=index.php
+                entries=index
+                setup='^/(index\.php/)?installer(/|$)'
+                script=index.php
             else
-                entries='index|static'; setup='^/installer\.php$'; script=installer.php
+                entries='index|static'
+                setup='^/installer\.php$'
+                script=installer.php
             fi
             routes=$(lemper_nginx_site_routes "$app" "$directory") || return 1
             rules=$(lemper_nginx_render_stub "$directory/handlers/release.stub" ROUTES "$routes" \
                 ENTRIES "$entries" SETUP "$setup" SETUP_SCRIPT "$script" PHP "$php" OWNER "$owner") || return 1
             ;;
         owncloud:* | snappymail:* | nextcloud:* | mybb:* | phplist:* | ojs:* | slim:* | xenforo:*)
-            index='index index.php index.html;'; body_size=512m
+            index='index index.php index.html;'
+            body_size=512m
             if [[ "$app" == nextcloud ]]; then
-                security=''; index=''
+                security=''
+                index=''
                 grep -Eq '[[:space:]]mjs[[:space:];]' /etc/nginx/mime.types 2>/dev/null || extra_mime+='text/javascript mjs; '
                 grep -Eq '[[:space:]]wasm[[:space:];]' /etc/nginx/mime.types 2>/dev/null || extra_mime+='application/wasm wasm; '
                 [[ -z "$extra_mime" ]] || extra_mime="types { $extra_mime }"

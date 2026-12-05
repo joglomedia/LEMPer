@@ -278,7 +278,10 @@ function lemper_site_release_install() (
                 require $argv[1]."/lib/composer/autoload.php";
                 require $argv[1]."/version.php";
                 exit($OC_VersionString === $argv[2] ? 0 : 1);
-            ' "$work/project" "$version" || { error "ownCloud package failed its runtime or version check."; return 1; }
+            ' "$work/project" "$version" || {
+                error "ownCloud package failed its runtime or version check."
+                return 1
+            }
             ;;
         mybb | snappymail) lemper_exec sudo -u "$owner" -- "php$php" -l "$work/project/index.php" >/dev/null || return 1 ;;
         *)

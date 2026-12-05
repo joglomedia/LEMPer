@@ -77,8 +77,8 @@ function configure_nginx_vhost_files() {
     for file in "$source"/{README.md,site.stub,site_*.conf,apps/*.stub,handlers/*.stub,mounts/*.stub}; do
         relative="${file#"$source"/}"
         [[ -f "$file" ]] || return 1
-        [[ -e "$target/$relative" || -L "$target/$relative" ]] ||
-            run install -m 0644 -- "$file" "$target/$relative" || return 1
+        [[ -e "$target/$relative" || -L "$target/$relative" ]] \
+            || run install -m 0644 -- "$file" "$target/$relative" || return 1
     done
 }
 
@@ -87,8 +87,14 @@ function configure_nginx_vhost_files() {
 function configure_nginx_cache_size() {
     local profile="$1" file="$2" zone_size disk_limit
     case "$profile" in
-        micro) zone_size=8m; disk_limit=128m ;;
-        small) zone_size=16m; disk_limit=256m ;;
+        micro)
+            zone_size=8m
+            disk_limit=128m
+            ;;
+        small)
+            zone_size=16m
+            disk_limit=256m
+            ;;
         *) return 0 ;;
     esac
     sed_inplace "s/keys_zone=LEMPERCACHE:100m max_size=1g /keys_zone=LEMPERCACHE:$zone_size max_size=$disk_limit /" "$file"

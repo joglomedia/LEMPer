@@ -18,13 +18,13 @@ image="lemper-panel-uat-${base/:/-}"
 base_image="docker.io/library/$base"
 platform="linux/$(podman info --format '{{.Host.Arch}}')"
 selinux_enabled=$(podman info --format '{{.Host.Security.SELinuxEnabled}}')
-run_options=(--cap-add SYS_ADMIN)
+# The disposable systemd fixture exercises nested mounts for the units'
+# sandboxing directives. SYS_ADMIN alone leaves required mounts masked.
+run_options=(--privileged)
 if [[ "$cache_operator" == 1 ]]; then
     [[ ${LEMPER_PANEL_UAT_QUOTA:-0} == 0 && ${LEMPER_PANEL_UAT_ROLLBACK:-0} == 0 ]] || exit 2
     image+=":cache-operator"
-    # This disposable test starts a second mount namespace from systemd.
-    # Capabilities alone leave its proc and cgroup mounts masked on Podman.
-    run_options=(--network none --privileged)
+    run_options+=(--network none)
 fi
 container='' quota_dir='' quota_device=''
 # shellcheck disable=SC2329 # Invoked by the EXIT trap.
@@ -63,6 +63,20 @@ podman build --platform "$platform" --pull="$pull" --layers --build-arg BASE_IMA
 container=$(podman run -d "${run_options[@]}" --systemd=always --cgroupns=private \
     --cpus 2 --memory 2g --tmpfs /run --tmpfs /tmp \
     -v "$root:/source:ro" -v "$artifacts:/artifacts:ro" "$image")
+ready=false
+for ((attempt = 0; attempt < 30; attempt++)); do
+    if podman exec "$container" systemctl show --property=Version --value >/dev/null 2>&1; then
+        ready=true
+        break
+    fi
+    [[ $(podman inspect --format '{{.State.Running}}' "$container") == true ]] || break
+    sleep 1
+done
+if [[ "$ready" == false ]]; then
+    printf 'The disposable panel systemd fixture did not start.\n' >&2
+    podman logs "$container" >&2
+    exit 1
+fi
 if [[ -n "$quota_device" ]]; then
     podman exec "$container" test -b /dev/lemper-panel-uat-quota
 fi

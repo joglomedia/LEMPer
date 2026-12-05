@@ -336,7 +336,7 @@ function lemper_site_provision() (
                     lemper_site_release_permissions "$requested_type" "$project_root" "$USERNAME" || return 1
                 else
                     fixpermission "$WEBROOT" "$USERNAME" || return 1
-                    if [[ "$INSTALL_APP" == true && ( "$requested_type" == phalcon-cli || "$requested_type" == phalcon-modules ) &&
+                    if [[ "$INSTALL_APP" == true && ("$requested_type" == phalcon-cli || "$requested_type" == phalcon-modules) &&
                         -f "$project_root/run" && ! -L "$project_root/run" ]]; then
                         run runuser -u "$USERNAME" -- chmod u+x -- "$project_root/run" || return 1
                     fi

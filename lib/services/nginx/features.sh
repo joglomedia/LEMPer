@@ -75,8 +75,8 @@ function lemper_nginx_set_fastcgi_cache() {
 function lemper_nginx_configure_fastcgi_cache() {
     local vhost="$1" action="$2" root="${LEMPER_NGINX_DIR:-/etc/nginx}" hook comment=''
     for hook in rules_fastcgi_cache fastcgi_cache; do
-        if [[ ! -f "$root/includes/$hook.conf" ]] ||
-            ! grep -Eq "^[[:blank:]]*#?[[:blank:]]*include[[:blank:]]+/etc/nginx/includes/${hook}[.]conf;" "$vhost"; then
+        if [[ ! -f "$root/includes/$hook.conf" ]] \
+            || ! grep -Eq "^[[:blank:]]*#?[[:blank:]]*include[[:blank:]]+/etc/nginx/includes/${hook}[.]conf;" "$vhost"; then
             error "This vhost has no managed FastCGI cache hook: $hook."
             return 1
         fi
