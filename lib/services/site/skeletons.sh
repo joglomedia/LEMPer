@@ -99,6 +99,10 @@ function create_app_db() {
     APP_DB_PASS=${2:-"$(openssl rand -base64 64 | tr -dc 'a-zA-Z0-9' | fold -w 16 | head -n 1)"}
     APP_DB_NAME=${3:-"app_${APP_UID}"}
 
+    if [[ -n "${LEMPER_HOSTING_DATABASE_OWNER:-}" ]]; then
+        lemper_hosting_database_provision "$LEMPER_HOSTING_DATABASE_OWNER" "$APP_DB_NAME" "$APP_DB_USER" "$APP_DB_PASS" pair
+        return "$?"
+    fi
     LEMPER_DB_PASSWORD="${APP_DB_PASS}" run lemper-cli db account create --dbuser="${APP_DB_USER}" \
         && run lemper-cli db create --dbname="${APP_DB_NAME}" --dbuser="${APP_DB_USER}"
 }
@@ -240,7 +244,7 @@ function lemper_site_setup_skeleton() {
                         create-project --prefer-dist "laravel/$FRAMEWORK" "$WEBROOT" || return 1
 
                     # create_app_db [app_db_username] [app_db_password] [app_db_name]
-                    create_app_db "${APP_DB_USER}" "${APP_DB_PASS}" "${APP_DB_NAME}"
+                    create_app_db "${APP_DB_USER}" "${APP_DB_PASS}" "${APP_DB_NAME}" || return 1
                 else
                     info "It seems that ${FRAMEWORK^} skeleton files already exists."
                 fi

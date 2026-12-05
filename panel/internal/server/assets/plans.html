@@ -27,6 +27,12 @@
                         {{if .Destination.Limits.MaxApps}}
                             <dt>Managed apps</dt><dd>{{.AppsRegistered}} registered, {{.AppsReserved}} reserved, {{.Destination.Limits.MaxApps}} allowed</dd>
                         {{end}}
+                        {{if .Destination.Limits.MaxDatabases}}
+                            <dt>Managed databases</dt><dd>{{.DatabasesRegistered}} registered, {{.DatabasesReserved}} reserved, {{.Destination.Limits.MaxDatabases}} allowed</dd>
+                        {{end}}
+                        {{if .Destination.Limits.MaxDBUsers}}
+                            <dt>Managed database users</dt><dd>{{.DBUsersRegistered}} registered, {{.DBUsersReserved}} reserved, {{.Destination.Limits.MaxDBUsers}} allowed</dd>
+                        {{end}}
                     </dl>
                     {{if not $.Request}}<p class="error">Current usage exceeds the proposed hard limits. Choose a larger plan or reduce usage first.</p>{{end}}
                     <p><a href="/accounts">Back to hosting accounts</a></p>
@@ -74,6 +80,8 @@
                         <dt>Inode limits</dt><dd>{{.Limits.InodeSoft}} soft, {{.Limits.InodeHard}} hard</dd>
                         <dt>Managed sites</dt><dd>{{if .Limits.MaxSites}}{{.Limits.MaxSites}}{{else}}Unlimited{{end}}</dd>
                         <dt>Managed apps</dt><dd>{{if .Limits.MaxApps}}{{.Limits.MaxApps}}{{else}}Unlimited{{end}}</dd>
+                        <dt>Managed databases</dt><dd>{{if .Limits.MaxDatabases}}{{.Limits.MaxDatabases}}{{else}}Unlimited{{end}}</dd>
+                        <dt>Managed database users</dt><dd>{{if .Limits.MaxDBUsers}}{{.Limits.MaxDBUsers}}{{else}}Unlimited{{end}}</dd>
                     </dl>
                     {{if and $.Fresh (not .Retired) (not .Referenced)}}
                         <details>
@@ -134,6 +142,8 @@
     <input type="hidden" name="inode_hard" value="0">
     <input type="hidden" name="max_sites" value="0">
     <input type="hidden" name="max_apps" value="0">
+    <input type="hidden" name="max_databases" value="0">
+    <input type="hidden" name="max_db_users" value="0">
 {{end}}
 
 {{define "plan-limit-fields"}}
@@ -143,5 +153,7 @@
     <label>Inode hard limit <input name="inode_hard" type="number" value="{{with .}}{{.InodeHard}}{{end}}" min="1" max="999999999999" required></label>
     <label>Managed site limit <input name="max_sites" type="number" value="{{if .}}{{.MaxSites}}{{else}}0{{end}}" min="0" max="999999" required></label>
     <label>Managed app limit <input name="max_apps" type="number" value="{{if .}}{{.MaxApps}}{{else}}0{{end}}" min="0" max="999999" required></label>
-    <p>Use zero for an unlimited site or app count.</p>
+    <label>Managed database limit <input name="max_databases" type="number" value="{{if .}}{{.MaxDatabases}}{{else}}0{{end}}" min="0" max="999999" required></label>
+    <label>Managed database user limit <input name="max_db_users" type="number" value="{{if .}}{{.MaxDBUsers}}{{else}}0{{end}}" min="0" max="999999" required></label>
+    <p>Use zero for an unlimited resource count.</p>
 {{end}}

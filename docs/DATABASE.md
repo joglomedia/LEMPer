@@ -3,6 +3,35 @@
 Use `lemperctl db` for MySQL/MariaDB operations. `lemper-cli` remains an alias.
 The following behavior is implemented in the v4 working tree.
 
+## Provision managed databases
+
+Use the provider CLI to create local MariaDB resources bound to a Linux hosting
+account. Supply an explicit lowercase schema name and use a protected password
+file for the login. Omit `--dbuser` when creating a schema without an initial
+grant. The optional grant requires an existing, confirmed login for the same
+hosting account and applies to the exact schema.
+
+```bash
+sudo lemperctl db account create --hosting-user=customer --dbuser=customer_app \
+  --dbpass-file=/root/customer-app.pass
+sudo lemperctl db create --hosting-user=customer --dbname=customer_app --dbuser=customer_app
+sudo lemperctl hosting db-usage customer
+```
+
+WordPress and Laravel-family site installers reserve both resources before
+creating either one when the runtime account has a hosting plan. The provider
+panel can configure the limits and review assignments. Tenant database views
+show assigned site metadata. Provider-level SQL, unmanaged CLI operations,
+and remote servers are outside the plan's ownership and accounting.
+
+After an interrupted managed creation, check both names and any grants in
+MariaDB before confirming the records. The CLI can retry a reserved name
+when the object is still absent. If a partially created object is present,
+the provider must reconcile it before retrying. Dropping a confirmed object
+frees its slot. Use `hosting release-db` and review any remaining grants
+before reusing that managed name.
+[Plan limits and reservation commands](HOSTING.md#limit-managed-databases-and-database-users)
+
 ## SQL backups and restoration
 
 Owned sites also support domain shortcuts:

@@ -12,18 +12,20 @@ const maxPlanLimit = 999999999999
 var planRevision = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
 type QuotaLimits struct {
-	DiskSoft  uint64 `json:"disk_soft"`
-	DiskHard  uint64 `json:"disk_hard"`
-	InodeSoft uint64 `json:"inode_soft"`
-	InodeHard uint64 `json:"inode_hard"`
-	MaxSites  uint64 `json:"max_sites,omitzero"`
-	MaxApps   uint64 `json:"max_apps,omitzero"`
+	DiskSoft     uint64 `json:"disk_soft"`
+	DiskHard     uint64 `json:"disk_hard"`
+	InodeSoft    uint64 `json:"inode_soft"`
+	InodeHard    uint64 `json:"inode_hard"`
+	MaxSites     uint64 `json:"max_sites,omitzero"`
+	MaxApps      uint64 `json:"max_apps,omitzero"`
+	MaxDatabases uint64 `json:"max_databases,omitzero"`
+	MaxDBUsers   uint64 `json:"max_db_users,omitzero"`
 }
 
 func (q QuotaLimits) valid() bool {
 	return q.DiskHard > 0 && q.DiskHard <= maxPlanLimit && q.DiskSoft <= q.DiskHard &&
 		q.InodeHard > 0 && q.InodeHard <= maxPlanLimit && q.InodeSoft <= q.InodeHard &&
-		q.MaxSites <= 999999 && q.MaxApps <= 999999
+		q.MaxSites <= 999999 && q.MaxApps <= 999999 && q.MaxDatabases <= 999999 && q.MaxDBUsers <= 999999
 }
 
 type PlanRequest struct {
@@ -73,24 +75,30 @@ func (p ManagedPlan) valid() bool {
 }
 
 type PlanReview struct {
-	Subject         string      `json:"subject"`
-	Current         string      `json:"current"`
-	Revision        string      `json:"revision"`
-	Destination     ManagedPlan `json:"destination"`
-	DiskUsed        uint64      `json:"disk_used"`
-	InodesUsed      uint64      `json:"inodes_used"`
-	SitesRegistered uint64      `json:"sites_registered"`
-	SitesReserved   uint64      `json:"sites_reserved"`
-	AppsRegistered  uint64      `json:"apps_registered"`
-	AppsReserved    uint64      `json:"apps_reserved"`
+	Subject             string      `json:"subject"`
+	Current             string      `json:"current"`
+	Revision            string      `json:"revision"`
+	Destination         ManagedPlan `json:"destination"`
+	DiskUsed            uint64      `json:"disk_used"`
+	InodesUsed          uint64      `json:"inodes_used"`
+	SitesRegistered     uint64      `json:"sites_registered"`
+	SitesReserved       uint64      `json:"sites_reserved"`
+	AppsRegistered      uint64      `json:"apps_registered"`
+	AppsReserved        uint64      `json:"apps_reserved"`
+	DatabasesRegistered uint64      `json:"databases_registered"`
+	DatabasesReserved   uint64      `json:"databases_reserved"`
+	DBUsersRegistered   uint64      `json:"db_users_registered"`
+	DBUsersReserved     uint64      `json:"db_users_reserved"`
 }
 
 func (r PlanReview) Fits() bool {
-	maxSites := r.Destination.Limits.MaxSites
-	maxApps := r.Destination.Limits.MaxApps
-	return r.DiskUsed <= r.Destination.Limits.DiskHard && r.InodesUsed <= r.Destination.Limits.InodeHard &&
-		(maxSites == 0 || (r.SitesRegistered <= maxSites && r.SitesReserved <= maxSites-r.SitesRegistered)) &&
-		(maxApps == 0 || (r.AppsRegistered <= maxApps && r.AppsReserved <= maxApps-r.AppsRegistered))
+	limits := r.Destination.Limits
+	fits := func(limit, registered, reserved uint64) bool {
+		return limit == 0 || (registered <= limit && reserved <= limit-registered)
+	}
+	return r.DiskUsed <= limits.DiskHard && r.InodesUsed <= limits.InodeHard &&
+		fits(limits.MaxSites, r.SitesRegistered, r.SitesReserved) && fits(limits.MaxApps, r.AppsRegistered, r.AppsReserved) &&
+		fits(limits.MaxDatabases, r.DatabasesRegistered, r.DatabasesReserved) && fits(limits.MaxDBUsers, r.DBUsersRegistered, r.DBUsersReserved)
 }
 
 type PlanResponse struct {

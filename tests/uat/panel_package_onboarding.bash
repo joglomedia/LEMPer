@@ -157,7 +157,8 @@ panel_onboarding_plan_review() {
     fi
     [[ $(panel_onboarding_html "count($apply)") == 1 ]] || return 1
     install -d -m 0700 "$values" || return 1
-    for field in csrf action name subject revision request_id disk_soft disk_hard inode_soft inode_hard max_sites max_apps; do
+    for field in csrf action name subject revision request_id disk_soft disk_hard inode_soft inode_hard \
+        max_sites max_apps max_databases max_db_users; do
         panel_onboarding_html "string($apply//input[@name='$field']/@value)" | tr -d '\n' >"$values/$field" || return 1
     done
     [[ -s "$values/csrf" && $(<"$values/request_id") =~ ^[0-9a-f]{32}$ ]]
@@ -165,7 +166,8 @@ panel_onboarding_plan_review() {
 
 panel_onboarding_assign_reviewed() {
     local expected="$1" label="$2" values="$work/onboarding-$2" field data=()
-    for field in csrf action name subject revision request_id disk_soft disk_hard inode_soft inode_hard max_sites max_apps; do
+    for field in csrf action name subject revision request_id disk_soft disk_hard inode_soft inode_hard \
+        max_sites max_apps max_databases max_db_users; do
         [[ -s "$values/$field" ]] || return 1
         data+=(--data-urlencode "$field@$values/$field")
     done

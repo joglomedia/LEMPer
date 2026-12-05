@@ -111,6 +111,33 @@ sudo lemperctl hosting release-app USER example.com /shop --yes
 For an interrupted panel deployment, recover it with its original request ID.
 [Panel deployment recovery](panel/WEB_APPS.md#recover-a-deployment-request)
 
+## Limit managed databases and database users
+
+Use `--max-databases` and `--max-db-users` when creating a plan, or set the two
+limits in **Hosting plans**. Zero means unlimited. Older plan records give both
+resources unlimited capacity. The assignment review shows existing use and
+reservations for each cap, and checks capacity again before changing the plan.
+
+The count includes managed schemas and local MariaDB logins created with
+`lemperctl db ... --hosting-user=USER`, app databases and logins provisioned by
+LEMPer for accounts on a plan, and older site bindings that match the local
+MariaDB catalog. A site's retained database keeps its ownership when the
+vhost is unregistered. A database can share a login with another database
+owned by the same hosting account. Each schema and each local login count once.
+
+Use `sudo lemperctl hosting db-usage USER` to view the counts and pending names.
+The provider can confirm an interrupted operation after verifying the live
+object, ownership, and any required grants. If the object is absent, release
+the record. Both actions require the hosting account, resource kind and exact
+name.
+
+```bash
+sudo lemperctl hosting confirm-db USER database customer_app --yes
+sudo lemperctl hosting release-db USER login customer_app_user --yes
+```
+
+[Managed database commands and recovery](DATABASE.md#provision-managed-databases)
+
 ## Upgrade, downgrade and teardown
 
 ```bash
@@ -127,7 +154,7 @@ The limits of an assigned plan are immutable. Create a new plan and explicitly r
 account. Retire a plan to prevent fresh assignments and hide it from `hosting plan list`
 while preserving the limits of accounts that still use it. Repeating an active plan
 assignment is idempotent. Downgrades below current disk or inode usage, or below
-the combined registered and reserved site or app count, are rejected.
+the combined registered and reserved site, app, database, or login count, are rejected.
 Reassignment retains the limits captured before
 LEMPer first managed that account's quotas. Detach restores those limits, removes
 only the assignment record, and keeps the account, files and services. If the
@@ -152,8 +179,9 @@ Do not manually delete an account or wipe quota metadata before detaching it.
 
 ## Scope
 
-Hosting packages currently limit disk, inodes, managed sites and managed apps.
-CPU, RAM, bandwidth, database and virtual-mailbox limits are outside their scope.
+Hosting packages currently limit disk, inodes, managed sites, apps, databases,
+and database users. CPU, RAM, bandwidth, database storage, and virtual-mailbox
+limits are outside their scope.
 Shared service-owned data
 (e.g. MariaDB files and virtual mailboxes) does not belong to the hosting UID.
 PHP temporary/session storage on another filesystem is outside this quota.

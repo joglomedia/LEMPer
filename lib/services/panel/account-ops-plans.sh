@@ -27,8 +27,10 @@ function lemper_panel_plans_request() {
         def blank: all(.limits[]; . == 0);
         select(length == 1) | .[0]
         | select(keys == ["action","actor","limits","name","request_id","revision","subject"] and (.actor | id)
-            and (.limits | (keys - ["max_apps","max_sites"]) == ["disk_hard","disk_soft","inode_hard","inode_soft"]
-                and all(.[]; number) and ((.max_sites // 0) <= 999999) and ((.max_apps // 0) <= 999999)))
+            and (.limits | (keys - ["max_apps","max_sites","max_databases","max_db_users"])
+                    == ["disk_hard","disk_soft","inode_hard","inode_soft"]
+                and all(.[]; number) and
+                all([.max_sites,.max_apps,.max_databases,.max_db_users][]; (. // 0) <= 999999)))
         | select(if .action == "catalog" then .name == "" and .subject == "" and .request_id == "" and .revision == "" and blank
             else (.name | id and length <= 32)
             and (if .action == "save" then .subject == "" and .request_id == "" and (.revision == "" or (.revision | rev))
@@ -46,20 +48,21 @@ function lemper_panel_plans_request() {
 
 function lemper_panel_plans_snapshot() {
     local name="$1" file="$LEMPER_HOSTING_ROOT/plans/$1.conf" row revision facts
-    local disk_soft disk_hard inode_soft inode_hard max_sites max_apps status referenced=false
+    local disk_soft disk_hard inode_soft inode_hard max_sites max_apps max_databases max_db_users status referenced=false
     lemper_hosting_name "$name" || return 4
     if [[ ! -e "$file" && ! -L "$file" ]]; then printf 'null\n'; return; fi
     lemper_panel_accounts_private "$file" 1024 &&
-        row=$(lemper_hosting_plan_read "$name" entitlements) &&
+        row=$(lemper_hosting_plan_read "$name" resources) &&
         facts=$(stat -c '%d:%i:%s:%y:%z' -- "$file") &&
         revision=$(printf '%s\n' "$facts" "$row" | sha256sum) || return 1
-    read -r disk_soft disk_hard inode_soft inode_hard max_sites max_apps status <<< "$row"
+    read -r disk_soft disk_hard inode_soft inode_hard max_sites max_apps max_databases max_db_users status <<< "$row"
     if lemper_hosting_plan_used "$name"; then referenced=true; fi
     jq -nc --arg name "$name" --arg revision "${revision%% *}" --arg status "$status" --argjson referenced "$referenced" \
         --argjson disk_soft "$disk_soft" --argjson disk_hard "$disk_hard" \
         --argjson inode_soft "$inode_soft" --argjson inode_hard "$inode_hard" --argjson max_sites "$max_sites" \
-        --argjson max_apps "$max_apps" \
-        '{$name,$revision,$referenced,retired:($status == "retired"),limits:{$disk_soft,$disk_hard,$inode_soft,$inode_hard,$max_sites,$max_apps}}'
+        --argjson max_apps "$max_apps" --argjson max_databases "$max_databases" --argjson max_db_users "$max_db_users" \
+        '{$name,$revision,$referenced,retired:($status == "retired"),
+          limits:{$disk_soft,$disk_hard,$inode_soft,$inode_hard,$max_sites,$max_apps,$max_databases,$max_db_users}}'
 }
 
 function lemper_panel_plans_catalog() {
@@ -86,7 +89,8 @@ function lemper_panel_plans_change() {
         save)
             local limits=()
             read -r -a limits < <(jq -r '.limits |
-                [.disk_soft,.disk_hard,.inode_soft,.inode_hard,(.max_sites // 0),(.max_apps // 0)] | @tsv' <<< "$request") ||
+                [.disk_soft,.disk_hard,.inode_soft,.inode_hard,(.max_sites // 0),(.max_apps // 0),
+                    (.max_databases // 0),(.max_db_users // 0)] | @tsv' <<< "$request") ||
                 return 4
             lemper_hosting_plan_put "$name" "${limits[@]}" >/dev/null || return 4 ;;
         retire) lemper_hosting_plan_retire "$name" >/dev/null || return 4 ;;
@@ -100,6 +104,8 @@ function lemper_panel_plans_assignment() {
     local action="$1" plan="$2" destination="$3" subject operation=plan phase="" account
     local expected revision current login uid usage receipt_id recorded inner result registered=0 reserved=0 max_sites
     local apps_registered=0 apps_reserved=0 max_apps
+    local databases_registered=0 databases_reserved=0 db_users_registered=0 db_users_reserved=0
+    local max_databases max_db_users database_usage
     subject=$(jq -er .subject <<< "$request") && receipt_id=$(jq -er .request_id <<< "$request") || return 4
     account=$(jq -ce --arg id "$subject" --arg installation "$installation" '
         .accounts[$id] | select(.installation == $installation)
@@ -128,6 +134,8 @@ function lemper_panel_plans_assignment() {
         jq -e '.disk_used_kib >= 0 and .inodes_used >= 0' <<< "$usage" >/dev/null || return 1
         max_sites=$(jq -er '.limits.max_sites' <<< "$destination") || return 1
         max_apps=$(jq -er '.limits.max_apps' <<< "$destination") || return 1
+        max_databases=$(jq -er '.limits.max_databases' <<< "$destination") &&
+            max_db_users=$(jq -er '.limits.max_db_users' <<< "$destination") || return 1
         if ((max_sites > 0)); then
             lemper_load_module services/hosting/sites &&
                 read -r registered reserved <<< "$(lemper_hosting_site_usage "$login" "$uid")" &&
@@ -138,12 +146,21 @@ function lemper_panel_plans_assignment() {
                 read -r apps_registered apps_reserved <<< "$(lemper_hosting_app_usage "$login" "$uid")" &&
                 [[ "$apps_registered:$apps_reserved" =~ ^[0-9]+:[0-9]+$ ]] || return 4
         fi
+        if ((max_databases || max_db_users)); then
+            lemper_load_module services/hosting/database &&
+                database_usage=$(lemper_hosting_database_usage "$login" "$uid") &&
+                read -r databases_registered databases_reserved db_users_registered db_users_reserved <<< "$database_usage" ||
+                return 4
+        fi
         if [[ "$action" == review ]]; then
             jq -nc --arg subject "$subject" --arg current "$current" --arg revision "$expected" \
                 --argjson destination "$destination" --argjson usage "$usage" \
                 --argjson sites_registered "$registered" --argjson sites_reserved "$reserved" \
                 --argjson apps_registered "$apps_registered" --argjson apps_reserved "$apps_reserved" \
+                --argjson databases_registered "$databases_registered" --argjson databases_reserved "$databases_reserved" \
+                --argjson db_users_registered "$db_users_registered" --argjson db_users_reserved "$db_users_reserved" \
                 '{review:{$subject,$current,$revision,$destination,$sites_registered,$sites_reserved,$apps_registered,$apps_reserved,
+                    $databases_registered,$databases_reserved,$db_users_registered,$db_users_reserved,
                     disk_used:$usage.disk_used_kib,inodes_used:$usage.inodes_used}}'
             return "$?"
         fi
@@ -151,6 +168,8 @@ function lemper_panel_plans_assignment() {
             <<< "$usage" >/dev/null || return 4
         ((max_sites == 0 || registered + reserved <= max_sites)) || return 4
         ((max_apps == 0 || apps_registered + apps_reserved <= max_apps)) || return 4
+        ((max_databases == 0 || databases_registered + databases_reserved <= max_databases)) || return 4
+        ((max_db_users == 0 || db_users_registered + db_users_reserved <= max_db_users)) || return 4
     fi
     [[ "$action" == assign ]] || return 4
     inner=$(jq -nc --arg actor "$actor" --arg id "$receipt_id" --arg subject "$subject" --arg plan "$plan" --arg revision "$revision" \
@@ -165,7 +184,7 @@ function lemper_panel_plans_execute() {
     # shellcheck disable=SC2034 # Read by the shared site capacity driver.
     local LEMPER_SITE_STATE_DIR="$tree/etc/lemper/sites" LEMPER_NGINX_DIR="$tree/etc/nginx"
     # shellcheck disable=SC2034 # Read by the shared application capacity driver.
-    local LEMPER_HOSTING_TREE="$tree"
+    local LEMPER_HOSTING_TREE="$tree" LEMPER_HOSTING_DB_PANEL=true
     lemper_directory_trusted "$LEMPER_HOSTING_ROOT/plans" &&
         lemper_directory_trusted "$LEMPER_HOSTING_ROOT/assignments" || return 1
     action=$(jq -er .action <<< "$request") || return 4

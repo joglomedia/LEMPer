@@ -54,7 +54,7 @@ function lemper_hosting_size() {
     printf '%s\n' "$value"
 }
 function lemper_hosting_plan_read() {
-    local name="$1" mode="${2:-limits}" root row status=active max_sites=0 max_apps=0
+    local name="$1" mode="${2:-limits}" root row status=active max_sites=0 max_apps=0 databases=0 db_users=0
     lemper_hosting_name "$name" || return 1
     root=$(lemper_hosting_root) || return 1
     [[ -f "$root/plans/$name.conf" && ! -L "$root/plans" && ! -L "$root/plans/$name.conf" ]] || {
@@ -65,6 +65,16 @@ function lemper_hosting_plan_read() {
     if [[ "$row" == *' retired' ]]; then
         row="${row% retired}"
         status=retired
+    fi
+    if [[ "$row" == *' db_users='* ]]; then
+        db_users="${row##* db_users=}"
+        row="${row% db_users=*}"
+        lemper_hosting_site_limit "$db_users" || return 1
+    fi
+    if [[ "$row" == *' databases='* ]]; then
+        databases="${row##* databases=}"
+        row="${row% databases=*}"
+        lemper_hosting_site_limit "$databases" || return 1
     fi
     if [[ "$row" == *' apps='* ]]; then
         max_apps="${row##* apps=}"
@@ -85,6 +95,7 @@ function lemper_hosting_plan_read() {
         state) printf '%s %s\n' "$row" "$status" ;;
         policy) printf '%s %s %s\n' "$row" "$max_sites" "$status" ;;
         entitlements) printf '%s %s %s %s\n' "$row" "$max_sites" "$max_apps" "$status" ;;
+        resources) printf '%s %s %s %s %s %s\n' "$row" "$max_sites" "$max_apps" "$databases" "$db_users" "$status" ;;
         available)
             [[ "$status" == active ]] || { error "Hosting plan is retired."; return 1; }
             printf '%s\n' "$row" ;;
@@ -131,22 +142,27 @@ function lemper_hosting_plan_used() {
     return 1
 }
 function lemper_hosting_plan_put() {
-    local name="$1" root row desired max_sites max_apps old_sites=0 old_apps=0 current
+    local name="$1" root row desired max_sites max_apps databases db_users current
+    local old_sites=0 old_apps=0 old_databases=0 old_db_users=0
     shift
-    [[ $# -ge 4 && $# -le 6 ]] || return 1
+    [[ $# -ge 4 && $# -le 8 ]] || return 1
     lemper_hosting_name "$name" && lemper_hosting_limits "${@:1:4}" || return 1
     desired="$1 $2 $3 $4"
     root=$(lemper_hosting_root) || return 1
     if [[ -e "$root/plans/$name.conf" ]]; then
         row=$(lemper_hosting_plan_read "$name" available) || return 1
-        current=$(lemper_hosting_plan_read "$name" entitlements) || return 1
-        read -r _ _ _ _ old_sites old_apps _ <<< "$current"
+        current=$(lemper_hosting_plan_read "$name" resources) || return 1
+        read -r _ _ _ _ old_sites old_apps old_databases old_db_users _ <<< "$current"
     fi
     max_sites="${5:-$old_sites}"
     max_apps="${6:-$old_apps}"
-    lemper_hosting_site_limit "$max_sites" && lemper_hosting_site_limit "$max_apps" || return 1
+    databases="${7:-$old_databases}"
+    db_users="${8:-$old_db_users}"
+    lemper_hosting_site_limit "$max_sites" && lemper_hosting_site_limit "$max_apps" &&
+        lemper_hosting_site_limit "$databases" && lemper_hosting_site_limit "$db_users" || return 1
     if [[ -n "${row:-}" ]]; then
-        [[ "$row" != "$desired" || "$old_sites" != "$max_sites" || "$old_apps" != "$max_apps" ]] || return 0
+        if [[ "$row" == "$desired" && "$old_sites" == "$max_sites" && "$old_apps" == "$max_apps" &&
+            "$old_databases" == "$databases" && "$old_db_users" == "$db_users" ]]; then return 0; fi
         ! lemper_hosting_plan_used "$name" || {
             error "Plan is assigned; create a new plan and reassign accounts to upgrade."
             return 1
@@ -158,6 +174,8 @@ function lemper_hosting_plan_put() {
     }
     if [[ "$max_sites" != 0 ]]; then desired+=" sites=$max_sites"; fi
     if [[ "$max_apps" != 0 ]]; then desired+=" apps=$max_apps"; fi
+    if [[ "$databases" != 0 ]]; then desired+=" databases=$databases"; fi
+    if [[ "$db_users" != 0 ]]; then desired+=" db_users=$db_users"; fi
     lemper_hosting_write "$root/plans/$name.conf" "$desired"
 }
 function lemper_hosting_plan_retire() {
@@ -221,6 +239,7 @@ function lemper_hosting_assign() {
     uid=$(lemper_hosting_user "$user" "$mount") || return 1
     lemper_hosting_plan_sites_fit "$user" "$uid" "$plan" || return 1
     lemper_hosting_plan_apps_fit "$user" "$uid" "$plan" || return 1
+    lemper_hosting_plan_databases_fit "$user" "$uid" "$plan" || return 1
     report=$(lemper_quota_read "$uid" "$mount") || return 1
     local values=()
     read -r -a values <<<"$report"
@@ -295,6 +314,18 @@ function lemper_hosting_plan_apps_fit() {
         [[ "$registered:$reserved" =~ ^[0-9]+:[0-9]+$ ]] || return 1
     (( registered + reserved <= max_apps )) || {
         error "Current managed app use and reservations exceed the proposed app limit."
+        return 4
+    }
+}
+function lemper_hosting_plan_databases_fit() {
+    local user="$1" uid="$2" plan="$3" limits databases db_users used reserved users users_reserved
+    limits=$(lemper_hosting_plan_read "$plan" resources) || return 1
+    read -r _ _ _ _ _ _ databases db_users _ <<< "$limits" || return 1
+    (( databases || db_users )) || return 0
+    lemper_load_module services/hosting/database && limits=$(lemper_hosting_database_usage "$user" "$uid") || return 1
+    read -r used reserved users users_reserved <<< "$limits" || return 1
+    (( (!databases || used + reserved <= databases) && (!db_users || users + users_reserved <= db_users) )) || {
+        error "Current databases, database users or reservations exceed the proposed plan limits."
         return 4
     }
 }

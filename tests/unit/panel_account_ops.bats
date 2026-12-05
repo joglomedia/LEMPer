@@ -11,6 +11,7 @@ setup() {
     . "$base/lib/services/panel/publication.sh"
     . "$base/lib/services/panel/app-authority.sh"
     . "$base/lib/services/panel/stack-dashboard.sh"
+    . "$base/lib/services/panel/account-host.sh"
     . "$base/lib/services/panel/account-host-site.sh"
     . "$base/lib/services/panel/service-nginx.sh"
     for module in account-ops-authority account-ops-ledger account-ops-stages account-ops-plans account-ops-contact account-ops-site account-ops-suspension account-ops-retention account-ops; do
@@ -488,9 +489,9 @@ onboard() { apply "$onboard_id" onboard daemon customer.test normal ''; }
 plans_request() {
     local body
     body=$(jq -nc --arg actor "${6:-$first_actor}" --arg action "$1" --arg name "${2:-}" --arg revision "${3:-}" \
-        --argjson hard "${4:-0}" --arg subject "${5:-}" --arg id "${7:-}" '
+        --argjson hard "${4:-0}" --arg subject "${5:-}" --arg id "${7:-}" --argjson dbs "${8:-0}" '
         {$actor,$action,$name,$revision,$subject,request_id:$id,
-         limits:{disk_soft:0,disk_hard:$hard,inode_soft:0,inode_hard:$hard}}
+         limits:{disk_soft:0,disk_hard:$hard,inode_soft:0,inode_hard:$hard,max_databases:$dbs}}
     ')
     lemper_panel_accounts_entry "$tree" "$lock" plans <<< "$body"
 }
@@ -546,6 +547,24 @@ plans_request() {
     run plans_request assign tiny "$proof" 0 customer "$first_actor" "$plan_id"
     [ "$status" -eq 0 ]
     [ "$(grep -c '^quota tiny$' "$events")" -eq 1 ]
+}
+
+@test "reviewed capped plan rejects a managed database reservation added before assignment" {
+    local hosting="$tree/etc/lemper/hosting" claims review proof
+    onboard >/dev/null
+    plans_request save dbsmall '' 64 '' "$first_actor" '' 1 >/dev/null
+    claims="$hosting/database-claims"
+    mkdir -m 0700 "$claims"
+    mariadb() { printf 'database\tmysql\ndatabase\tone\n'; }
+    printf 'database one daemon %s active\n' "$fixture_uid" > "$claims/database.one.conf"
+    review=$(plans_request review dbsmall '' 0 customer)
+    jq -e '.review.destination.limits.max_databases == 1 and
+        .review.databases_registered == 1 and .review.databases_reserved == 0' <<< "$review"
+    proof=$(jq -er .review.revision <<< "$review")
+    printf 'database two daemon %s pending\n' "$fixture_uid" > "$claims/database.two.conf"
+    run plans_request assign dbsmall "$proof" 0 customer "$first_actor" "$plan_id"
+    [ "$status" -eq 4 ]
+    [ "$(cat "$tree/plan")" = normal ]
 }
 
 @test "only a currently published and allowed operator can open the catalog without health grants" {
