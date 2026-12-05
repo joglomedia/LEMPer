@@ -119,6 +119,19 @@ function lemper_dns_answer() {
     ' <<<"$result"
 }
 
+# Knot can finish reloading its configuration before serving the new zone.
+function lemper_dns_wait_serial() {
+    local domain="$1" server="$2" serial="$3" attempt udp tcp
+    for attempt in 1 2 3 4 5; do
+        if udp=$(lemper_dns_answer "$domain" "$server" +notcp SOA) && [[ "$udp" == "$serial" ]] &&
+            tcp=$(lemper_dns_answer "$domain" "$server" +tcp SOA) && [[ "$tcp" == "$serial" ]]; then
+            return 0
+        fi
+        ((attempt == 5)) || sleep 0.25
+    done
+    return 1
+}
+
 function lemper_dns_check_records() {
     local domain="$1" server="$2" transport="$3" work="$4" name type
     while read -r name type; do
@@ -246,7 +259,9 @@ function lemper_dns_apply() (
     temporary=$(mktemp "$root/published/.zone.XXXXXXXX") || return 1
     printf 'zone:\n  - domain: %s\n    file: "%s/%s.zone"\n' "$domain" "$dir" "$candidate" >"$temporary" &&
         chgrp knot "$temporary" && chmod 0640 "$temporary" && mv -fT "$temporary" "$root/published/$domain.conf" || return 1
-    if ! lemper_exec knotc -c "$root/knot.conf" -b reload || ! lemper_dns_check "$domain" "$serial" "" "$work/zone" "$current"; then
+    if ! lemper_exec knotc -c "$root/knot.conf" -b reload ||
+        ! lemper_dns_wait_serial "$domain" "$current" "$serial" ||
+        ! lemper_dns_check "$domain" "$serial" "" "$work/zone" "$current"; then
         error "Publication pending. Repair the service and retry the same revision."; return 1
     fi
     if [[ -n "$committed" && "$committed" != "$candidate" ]]; then

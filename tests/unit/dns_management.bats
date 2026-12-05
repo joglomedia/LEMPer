@@ -63,6 +63,25 @@ setup() {
     [[ "$output" == *'No authoritative SOA'* ]]
 }
 
+@test "publication waits for the staged serial on both transports after reload" {
+    sleep() { :; }
+    lemper_dns_answer() {
+        if [[ "$3" == +tcp ]]; then
+            echo "${tcp_serial:-8}"
+        else
+            echo "$3" >> "$TEST_TMPDIR/queries"
+            if [[ $(wc -l < "$TEST_TMPDIR/queries") -lt 3 ]]; then echo 7; else echo 8; fi
+        fi
+    }
+    run lemper_dns_wait_serial shop.example 192.0.2.1 8
+    [ "$status" = 0 ]
+    [ "$(wc -l < "$TEST_TMPDIR/queries")" -eq 3 ]
+    tcp_serial=7
+    run lemper_dns_wait_serial shop.example 192.0.2.1 8
+    [ "$status" = 1 ]
+    [ "$(wc -l < "$TEST_TMPDIR/queries")" -eq 8 ]
+}
+
 @test "zone compilation preserves TXT values and isolates include paths from the host" {
     command -v named-compilezone >/dev/null || skip "bind9-utils required"
     cat > "$TEST_TMPDIR/source" <<'ZONE'
