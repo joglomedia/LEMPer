@@ -20,12 +20,15 @@ type QuotaLimits struct {
 	MaxApps      uint64 `json:"max_apps,omitzero"`
 	MaxDatabases uint64 `json:"max_databases,omitzero"`
 	MaxDBUsers   uint64 `json:"max_db_users,omitzero"`
+	MaxMailboxes uint64 `json:"max_mailboxes,omitzero"`
+	MaxAliases   uint64 `json:"max_aliases,omitzero"`
 }
 
 func (q QuotaLimits) valid() bool {
 	return q.DiskHard > 0 && q.DiskHard <= maxPlanLimit && q.DiskSoft <= q.DiskHard &&
 		q.InodeHard > 0 && q.InodeHard <= maxPlanLimit && q.InodeSoft <= q.InodeHard &&
-		q.MaxSites <= 999999 && q.MaxApps <= 999999 && q.MaxDatabases <= 999999 && q.MaxDBUsers <= 999999
+		q.MaxSites <= 999999 && q.MaxApps <= 999999 && q.MaxDatabases <= 999999 && q.MaxDBUsers <= 999999 &&
+		q.MaxMailboxes <= 999999 && q.MaxAliases <= 999999
 }
 
 type PlanRequest struct {
@@ -89,6 +92,8 @@ type PlanReview struct {
 	DatabasesReserved   uint64      `json:"databases_reserved"`
 	DBUsersRegistered   uint64      `json:"db_users_registered"`
 	DBUsersReserved     uint64      `json:"db_users_reserved"`
+	Mailboxes           uint64      `json:"mailboxes"`
+	Aliases             uint64      `json:"aliases"`
 }
 
 func (r PlanReview) Fits() bool {
@@ -98,7 +103,8 @@ func (r PlanReview) Fits() bool {
 	}
 	return r.DiskUsed <= limits.DiskHard && r.InodesUsed <= limits.InodeHard &&
 		fits(limits.MaxSites, r.SitesRegistered, r.SitesReserved) && fits(limits.MaxApps, r.AppsRegistered, r.AppsReserved) &&
-		fits(limits.MaxDatabases, r.DatabasesRegistered, r.DatabasesReserved) && fits(limits.MaxDBUsers, r.DBUsersRegistered, r.DBUsersReserved)
+		fits(limits.MaxDatabases, r.DatabasesRegistered, r.DatabasesReserved) && fits(limits.MaxDBUsers, r.DBUsersRegistered, r.DBUsersReserved) &&
+		(limits.MaxMailboxes == 0 || r.Mailboxes <= limits.MaxMailboxes) && (limits.MaxAliases == 0 || r.Aliases <= limits.MaxAliases)
 }
 
 type PlanResponse struct {

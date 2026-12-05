@@ -489,9 +489,10 @@ onboard() { apply "$onboard_id" onboard daemon customer.test normal ''; }
 plans_request() {
     local body
     body=$(jq -nc --arg actor "${6:-$first_actor}" --arg action "$1" --arg name "${2:-}" --arg revision "${3:-}" \
-        --argjson hard "${4:-0}" --arg subject "${5:-}" --arg id "${7:-}" --argjson dbs "${8:-0}" '
+        --argjson hard "${4:-0}" --arg subject "${5:-}" --arg id "${7:-}" --argjson dbs "${8:-0}" \
+        --argjson aliases "${9:-0}" '
         {$actor,$action,$name,$revision,$subject,request_id:$id,
-         limits:{disk_soft:0,disk_hard:$hard,inode_soft:0,inode_hard:$hard,max_databases:$dbs}}
+         limits:{disk_soft:0,disk_hard:$hard,inode_soft:0,inode_hard:$hard,max_databases:$dbs,max_aliases:$aliases}}
     ')
     lemper_panel_accounts_entry "$tree" "$lock" plans <<< "$body"
 }
@@ -563,6 +564,25 @@ plans_request() {
     proof=$(jq -er .review.revision <<< "$review")
     printf 'database two daemon %s pending\n' "$fixture_uid" > "$claims/database.two.conf"
     run plans_request assign dbsmall "$proof" 0 customer "$first_actor" "$plan_id"
+    [ "$status" -eq 4 ]
+    [ "$(cat "$tree/plan")" = normal ]
+}
+
+@test "reviewed mail plan uses the selected generation and refuses an alias cap below assigned use" {
+    local mail="$tree/etc/lemper-mail" review proof selected
+    onboard >/dev/null
+    plans_request save mailsmall '' 64 '' "$first_actor" '' 0 1 >/dev/null
+    selected="$mail/generations/.stage.fixture"
+    mkdir -p "$selected"
+    printf 'mail@customer.test\tfixture-verifier\tdisabled\n' > "$selected/accounts"
+    printf 'mail@customer.test\tdaemon\t%s\n' "$fixture_uid" > "$selected/mailbox-owners"
+    printf 'one@customer.test\tmail@customer.test\ntwo@other.test\tmail@customer.test\n' > "$selected/aliases"
+    chmod 0600 "$selected/accounts" "$selected/mailbox-owners"
+    ln -s "$selected" "$mail/current"
+    review=$(plans_request review mailsmall '' 0 customer)
+    jq -e '.review.destination.limits.max_aliases == 1 and .review.mailboxes == 1 and .review.aliases == 2' <<< "$review"
+    proof=$(jq -er .review.revision <<< "$review")
+    run plans_request assign mailsmall "$proof" 0 customer "$first_actor" "$plan_id"
     [ "$status" -eq 4 ]
     [ "$(cat "$tree/plan")" = normal ]
 }

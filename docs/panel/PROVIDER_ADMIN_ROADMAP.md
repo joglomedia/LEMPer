@@ -48,7 +48,7 @@ workflow. Add versioned resource entitlements as their core enforcement lands.
 | Managed sites | CLI site creation and adoption and panel onboarding enforce the plan limit under the shared operation lock. Live, paused, disabled and reserved sites count. [Site limits](../HOSTING.md#limit-managed-sites) |
 | Deployed apps | CLI root installs, Laravel mounts and panel SnappyMail publication share a separate app limit. Mounts count for the parent site's owner. Staging is free and interrupted publication reserves a slot. [App limits](../HOSTING.md#limit-managed-apps) |
 | Databases and database users | Provider plans cap managed local MariaDB databases and login principals independently. CLI and site provisioning verify the local catalog and retain interrupted reservations. Tenant provisioning and per-database byte reporting remain planned. [Database limits](../HOSTING.md#limit-managed-databases-and-database-users) |
-| Mailboxes, aliases and mailbox storage | Count independently owned mailboxes and aliases by their declared ownership. Add mailbox and account storage limits only with a verified mail quota mechanism. Keep delivery behavior visible when a mailbox reaches its limit. |
+| Mailboxes, aliases and mailbox storage | Provider plans cap owned mailboxes and their assigned aliases independently. Core routing changes and ownership share one mail generation. Add mailbox and account storage limits with a verified mail quota mechanism and observable delivery behavior. [Mail count limits](../HOSTING.md#limit-managed-mailboxes-and-aliases) |
 | Features and optional limits | Offer switches for supported capabilities such as managed DNS, dedicated cache and catalog apps. Add cache-zone counts, managed DNS zone counts and backup retention where their adapters can enforce them. |
 
 Expose current use, reserved capacity and each rule's enforcement status. Reject an
@@ -149,8 +149,8 @@ current account ledger and service adapters where they fit.
 The administrator panel supports reviewed suspension, reinstatement, retained-data
 termination and recovery for managed hosting accounts. Recovery restores registrations
 to a suspended account. Provider plans enforce separate limits for managed sites,
-apps, databases, and database users. Continue with mailbox and alias limits tied
-to their ownership and provisioning operations.
+apps, databases, database users, mailboxes, and aliases. Continue with provider
+service management and extend the existing runtime controls one component at a time.
 [Account suspension](HOSTING_ACCOUNTS.md#suspend-or-reinstate-a-hosting-account) · [Retention and recovery](HOSTING_ACCOUNTS.md#terminate-with-data-retention-or-recover-an-account)
 
 Cache-worker packaging can proceed

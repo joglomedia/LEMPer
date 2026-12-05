@@ -99,6 +99,23 @@ are not supported. Aliases target a managed mailbox, which avoids forwarding
 loops. Authenticate with the full mailbox address. A mailbox may send as its
 own address or an alias targeting it; another account cannot impersonate it.
 
+### Assign mailboxes to hosting accounts
+
+Specify the hosting login when creating a mailbox or record the verified owner
+of an existing unassigned mailbox.
+
+```bash
+sudo lemperctl mail account add billing@example.com --hosting-user=customer
+sudo lemperctl mail account assign sales@example.net --hosting-user=customer
+sudo lemperctl hosting mail-usage customer
+```
+
+Assignment charges the mailbox and all aliases currently pointing to it.
+Adding or retargeting an alias checks the destination mailbox owner's plan.
+Mailboxes without a hosting owner stay under the provider's management and
+consume no hosting account's slots. An existing ownership assignment is tied to
+the recorded Linux login and UID. [Mail plan limits](HOSTING.md#limit-managed-mailboxes-and-aliases)
+
 Change a password with `sudo lemperctl mail account edit sales@example.net`.
 For automation, pass `--password-file /root/mail-password` to account add/edit.
 The file must be root-owned, regular, mode `0600`, and contain one password line

@@ -138,6 +138,23 @@ sudo lemperctl hosting release-db USER login customer_app_user --yes
 
 [Managed database commands and recovery](DATABASE.md#provision-managed-databases)
 
+## Limit managed mailboxes and aliases
+
+Use `--max-mailboxes` and `--max-aliases` on `lemperctl hosting plan put`, or set
+the two counts in **Hosting plans**. Zero leaves either count unlimited. Older
+plans use unlimited counts until accounts move to a plan with limits.
+
+Bind a mailbox when creating it with `mail account add --hosting-user=USER` or
+record the verified owner of an existing mailbox with `mail account assign`.
+All aliases that deliver to that mailbox count toward its owner's plan, including
+addresses on another hosted domain. Disabling mailbox login retains the mailbox
+and its aliases in the count. Retargeting an alias moves the slot to the new
+mailbox's owner after checking capacity.
+
+Use `sudo lemperctl hosting mail-usage USER` to see both counts. Mailbox ownership
+and routing publish in one mail generation. A failed publication keeps the
+previous configuration and its counts. [Mailbox ownership commands](MAIL.md#assign-mailboxes-to-hosting-accounts)
+
 ## Upgrade, downgrade and teardown
 
 ```bash
@@ -180,8 +197,8 @@ Do not manually delete an account or wipe quota metadata before detaching it.
 ## Scope
 
 Hosting packages currently limit disk, inodes, managed sites, apps, databases,
-and database users. CPU, RAM, bandwidth, database storage, and virtual-mailbox
-limits are outside their scope.
+database users, mailboxes, and aliases. CPU, RAM, bandwidth, database storage,
+and mailbox storage limits are outside their scope.
 Shared service-owned data
 (e.g. MariaDB files and virtual mailboxes) does not belong to the hosting UID.
 PHP temporary/session storage on another filesystem is outside this quota.

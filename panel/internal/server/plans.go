@@ -66,7 +66,8 @@ func (h *accessHandler) servePlans(w http.ResponseWriter, r *http.Request, backe
 			form, status = parseBoundedForm(w, r, []string{"csrf", "subject", "plan"}, false, true, accountjobs.MaxRequest)
 		} else {
 			form, status = parseBoundedForm(w, r, []string{"csrf", "action", "name", "subject", "revision", "request_id",
-				"disk_soft", "disk_hard", "inode_soft", "inode_hard", "max_sites", "max_apps", "max_databases", "max_db_users"}, false, true, accountjobs.MaxRequest)
+				"disk_soft", "disk_hard", "inode_soft", "inode_hard", "max_sites", "max_apps", "max_databases", "max_db_users",
+				"max_mailboxes", "max_aliases"}, false, true, accountjobs.MaxRequest)
 		}
 		if status != 0 {
 			requestError(w, status)
@@ -87,6 +88,7 @@ func (h *accessHandler) servePlans(w http.ResponseWriter, r *http.Request, backe
 				{"max_sites", &input.Limits.MaxSites},
 				{"max_apps", &input.Limits.MaxApps},
 				{"max_databases", &input.Limits.MaxDatabases}, {"max_db_users", &input.Limits.MaxDBUsers},
+				{"max_mailboxes", &input.Limits.MaxMailboxes}, {"max_aliases", &input.Limits.MaxAliases},
 			} {
 				raw := form.Get(limit.name)
 				n, err := strconv.ParseUint(raw, 10, 64)

@@ -368,6 +368,7 @@ function lemper_panel_account_plan() {
         lemper_hosting_plan_sites_fit "$login" "$uid" "$plan" || return "$?"
         lemper_hosting_plan_apps_fit "$login" "$uid" "$plan" || return "$?"
         lemper_hosting_plan_databases_fit "$login" "$uid" "$plan" || return "$?"
+        lemper_hosting_plan_mail_fit "$login" "$uid" "$plan" || return "$?"
         ((quota[0] <= limits[1] && quota[1] <= limits[3])) || return 4
         pending="1 $plan $uid $HOSTING_QUOTA_MOUNT $uuid $original $prior ${limits[*]} pending"
         if lemper_panel_host_exists "$backup"; then lemper_panel_host_file "$backup" 600 || return 4; fi

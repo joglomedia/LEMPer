@@ -18,6 +18,9 @@ setup() {
 mail_child='
  . "$REAL_BASE_DIR/lib/core/loader.sh"
  . "$REAL_BASE_DIR/lib/services/mail/store.sh"
+ . "$REAL_BASE_DIR/lib/services/hosting/plans.sh"
+ . "$REAL_BASE_DIR/lib/services/hosting/sites.sh"
+ . "$REAL_BASE_DIR/lib/services/hosting/mail.sh"
  . "$REAL_BASE_DIR/lib/runtime/mail/commands.sh"
  error() { printf "%s\n" "$*" >&2; }
  info() { printf "%s\n" "$*"; }
@@ -64,6 +67,48 @@ mail_child='
     [ "$(stat -c %a "$LEMPER_MAIL_ROOT/current/passwd")" = 640 ]
     [ "$(stat -c %a "$LEMPER_MAIL_ROOT/current/accounts")" = 600 ]
 }
+@test "mailbox and alias limits follow the destination owner and survive generation rollback" {
+    run bash -c "${mail_child}"'
+        [[ "$EUID" == 0 ]] || exit 77
+        export LEMPER_HOSTING_ROOT="$TEST_TMPDIR/hosting"
+        lemper_hosting_plan_put mail-plan 128 256 30 40 "" "" "" "" 1 1 || exit 1
+        lemper_hosting_plan_put mail-plan 128 256 30 40 || exit 1
+        [[ $(lemper_hosting_plan_read mail-plan resources) == "128 256 30 40 0 0 0 0 1 1 active" ]] || exit 1
+        daemon_uid=$(id -u daemon); bin_uid=$(id -u bin)
+        for owner in daemon bin; do
+            lemper_hosting_write "$LEMPER_HOSTING_ROOT/assignments/$owner.conf" \
+                "1 mail-plan $(id -u "$owner") /home 11111111-1111-1111-1111-111111111111 0 0 0 0 0 0 0 0 128 256 30 40 active" || exit 1
+        done
+        init_lemper_mail account assign alice@first.test --hosting-user daemon || exit 1
+        init_lemper_mail alias add team@second.test alice@first.test || exit 1
+        init_lemper_mail alias add first@first.test bob@second.test || exit 1
+        init_lemper_mail alias add second@first.test bob@second.test || exit 1
+        ! init_lemper_mail account assign bob@second.test --hosting-user bin || exit 1
+        init_lemper_mail alias delete second@first.test --yes || exit 1
+        init_lemper_mail account assign bob@second.test --hosting-user bin || exit 1
+        ! init_lemper_mail alias edit first@first.test alice@first.test || exit 1
+        init_lemper_mail account edit alice@first.test --disable || exit 1
+        ! init_lemper_mail account add overflow@first.test --hosting-user daemon --dry-run || exit 1
+        [[ $(lemper_hosting_mail_usage daemon "$daemon_uid") == "1 1" ]] || exit 1
+        [[ $(lemper_hosting_mail_usage bin "$bin_uid") == "1 1" ]] || exit 1
+        init_lemper_mail alias delete team@second.test --yes || exit 1
+        selected=$(readlink "$LEMPER_MAIL_ROOT/current")
+        lemper_mail_reload() { [[ $(readlink "$LEMPER_MAIL_ROOT/current") == "$selected" ]]; }
+        ! init_lemper_mail alias edit first@first.test alice@first.test || exit 1
+        [[ $(readlink "$LEMPER_MAIL_ROOT/current") == "$selected" ]] || exit 1
+        [[ $(lemper_hosting_mail_usage daemon "$daemon_uid") == "1 0" ]] || exit 1
+        lemper_mail_reload() { :; }
+        init_lemper_mail alias edit first@first.test alice@first.test || exit 1
+        [[ $(lemper_hosting_mail_usage daemon "$daemon_uid") == "1 1" ]] || exit 1
+        [[ $(lemper_hosting_mail_usage bin "$bin_uid") == "1 0" ]] || exit 1
+        ! init_lemper_mail account assign alice@first.test --hosting-user bin || exit 1
+        init_lemper_mail account delete bob@second.test --yes || exit 1
+        [[ $(lemper_hosting_mail_usage bin "$bin_uid") == "0 0" ]]
+    '
+    if [[ "$status" == 77 ]]; then skip "needs root in disposable Linux"; fi
+    [ "$status" -eq 0 ]
+}
+
 @test "passdb is private before its first verifier write under a permissive umask" {
     run bash -c "${mail_child}"'
         umask 022

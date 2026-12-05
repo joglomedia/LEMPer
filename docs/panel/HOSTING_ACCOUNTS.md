@@ -111,9 +111,13 @@ managed installations and mounts. Set **Managed database limit** and **Managed
 database user limit** separately for local MariaDB resources. Zero leaves that
 count unlimited. For each capped resource, the assignment review shows
 registrations and reservations.
+
+**Managed mailbox limit** and **Managed mail alias limit** cap the owned
+mailboxes and their assigned aliases. The review uses the selected mail
+configuration and shows the current counts.
 The destination limit must cover their combined count.
 
-[Managed site usage](../HOSTING.md#limit-managed-sites) · [Managed app usage](../HOSTING.md#limit-managed-apps) · [Managed database usage](../HOSTING.md#limit-managed-databases-and-database-users)
+[Managed site usage](../HOSTING.md#limit-managed-sites) · [Managed app usage](../HOSTING.md#limit-managed-apps) · [Managed database usage](../HOSTING.md#limit-managed-databases-and-database-users) · [Managed mail usage](../HOSTING.md#limit-managed-mailboxes-and-aliases)
 [Core plan commands](../HOSTING.md#create-a-plan-and-provision-an-account)
 
 ## Revoke panel access
