@@ -41,13 +41,14 @@ type Plan struct {
 }
 
 type Account struct {
-	Subject  string      `json:"subject"`
-	Login    string      `json:"login"`
-	Domain   string      `json:"domain"`
-	Plan     string      `json:"plan"`
-	State    string      `json:"state"`
-	Revision string      `json:"revision"`
-	Resume   *Submission `json:"resume,omitempty"`
+	Subject          string      `json:"subject"`
+	Login            string      `json:"login"`
+	Domain           string      `json:"domain"`
+	Plan             string      `json:"plan"`
+	State            string      `json:"state"`
+	Revision         string      `json:"revision"`
+	Resume           *Submission `json:"resume,omitempty"`
+	LifecyclePending bool        `json:"lifecycle_pending,omitempty"`
 }
 
 type Catalog struct {
@@ -75,11 +76,14 @@ func (c Catalog) ValidFor(actor string) bool {
 			return false
 		}
 		switch a.State {
-		case "active", "offboarded", "pending":
+		case "active", "offboarded", "pending", "suspended":
 		default:
 			return false
 		}
 		if a.Resume != nil && !a.validResume(actor) {
+			return false
+		}
+		if a.LifecyclePending && (a.State != "pending" || a.Resume != nil) {
 			return false
 		}
 		accounts[a.Subject] = true

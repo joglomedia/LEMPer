@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/hmac"
 	_ "embed"
 	"errors"
@@ -14,15 +15,18 @@ import (
 var accountSiteHTML string
 
 var accountSiteRoute = regexp.MustCompile(`^/accounts/site/([a-z][a-z0-9_-]{0,63})$`)
+var accountLifecycleRoute = regexp.MustCompile(`^/accounts/lifecycle/([a-z][a-z0-9_-]{0,63})$`)
 
 type accountSitePage struct {
-	Subject string
-	Site    *accountjobs.SiteStatus
-	Request *accountjobs.SiteRequest
-	CSRF    string
-	Reauth  bool
-	Saved   bool
-	Error   string
+	Subject   string
+	Site      *accountjobs.SiteStatus
+	Request   *accountjobs.SiteRequest
+	CSRF      string
+	Reauth    bool
+	Saved     bool
+	Error     string
+	Lifecycle bool
+	Path      string
 }
 
 func accountSiteCSRF(session, nonce string, input accountjobs.SiteRequest) string {
@@ -30,7 +34,7 @@ func accountSiteCSRF(session, nonce string, input accountjobs.SiteRequest) strin
 	return sessionActionCSRF(session, action, nonce)
 }
 
-func (h *accessHandler) serveAccountSite(w http.ResponseWriter, r *http.Request, backend accountjobs.SiteBackend, subject string) {
+func (h *accessHandler) serveAccountSite(w http.ResponseWriter, r *http.Request, execute func(context.Context, accountjobs.SiteRequest) (accountjobs.SiteStatus, error), subject string, lifecycle bool) {
 	post := r.Method == http.MethodPost
 	if !post && r.Method != http.MethodGet && r.Method != http.MethodHead {
 		setHeaders(w, "'self'")
@@ -59,13 +63,16 @@ func (h *accessHandler) serveAccountSite(w http.ResponseWriter, r *http.Request,
 		requestError(w, http.StatusForbidden)
 		return
 	}
-	view := accountSitePage{Subject: subject}
+	view := accountSitePage{Subject: subject, Lifecycle: lifecycle, Path: r.URL.Path}
 	if !fresh {
 		view.Reauth, view.CSRF = true, h.actionCSRF(w, r)
 		h.renderPage(w, http.StatusForbidden, "account-site", view)
 		return
 	}
 	input := accountjobs.SiteRequest{Actor: actor, Operation: "read", Subject: subject}
+	if lifecycle {
+		input.Operation = "review"
+	}
 	if post {
 		form, status := parseBoundedForm(w, r, []string{"csrf", "operation", "revision", "request_id"}, false, true, accountjobs.MaxRequest)
 		if status != 0 {
@@ -73,7 +80,7 @@ func (h *accessHandler) serveAccountSite(w http.ResponseWriter, r *http.Request,
 			return
 		}
 		input.Operation, input.Revision, input.RequestID = form.Get("operation"), form.Get("revision"), form.Get("request_id")
-		if input.Operation == "read" || !input.Valid() {
+		if input.RequestID == "" || (lifecycle && !input.ValidLifecycle()) || (!lifecycle && !input.Valid()) {
 			requestError(w, http.StatusBadRequest)
 			return
 		}
@@ -86,7 +93,7 @@ func (h *accessHandler) serveAccountSite(w http.ResponseWriter, r *http.Request,
 	if !setAdminWriteDeadline(w, accountjobs.ClientTimeout) {
 		return
 	}
-	site, err := backend.Site(r.Context(), input)
+	site, err := execute(r.Context(), input)
 	if current, currentFresh, sessionErr := h.store.AdminSession(session); sessionErr != nil || current != actor || !currentFresh || !h.enrolled(actor) {
 		requestError(w, http.StatusForbidden)
 		return
@@ -99,8 +106,14 @@ func (h *accessHandler) serveAccountSite(w http.ResponseWriter, r *http.Request,
 		switch {
 		case errors.Is(err, accountjobs.ErrConflict):
 			message = "This site changed after review, or its current configuration is outside the supported site setup. Reload the site status."
+			if lifecycle {
+				message = "The account or site changed, or a prerequisite could not be verified. Reload the review."
+			}
 		case errors.Is(err, accountjobs.ErrUnavailable):
 			message = "The panel could not confirm the site status. Reload the site status to check the operation."
+			if lifecycle {
+				message = "The panel could not confirm the account change. Reload the review to check its status."
+			}
 		}
 		view.Error = message
 		h.renderPage(w, status, "account-site", view)
@@ -115,12 +128,19 @@ func (h *accessHandler) serveAccountSite(w http.ResponseWriter, r *http.Request,
 		}
 	} else {
 		action := "pause"
-		if site.State == "paused" {
+		switch site.State {
+		case "paused":
 			action = "resume"
+		case "active":
+			action = "suspend"
+		case "suspended":
+			action = "reinstate"
 		}
 		view.Saved = post
-		view.Request = &accountjobs.SiteRequest{
-			Actor: actor, Subject: subject, Operation: action, Revision: site.Revision, RequestID: newAccountRequestID(),
+		if !lifecycle || !post {
+			view.Request = &accountjobs.SiteRequest{
+				Actor: actor, Subject: subject, Operation: action, Revision: site.Revision, RequestID: newAccountRequestID(),
+			}
 		}
 	}
 	if view.Request != nil {

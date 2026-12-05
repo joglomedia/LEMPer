@@ -54,6 +54,8 @@ root=$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P) || exit 1
     . "$root/lib/services/panel/account-ops-contact.sh" || exit 1
     # shellcheck source=lib/services/panel/account-ops-site.sh
     . "$root/lib/services/panel/account-ops-site.sh" || exit 1
+    # shellcheck source=lib/services/panel/account-ops-suspension.sh
+    . "$root/lib/services/panel/account-ops-suspension.sh" || exit 1
     # shellcheck source=lib/services/panel/service-nginx.sh
     . "$root/lib/services/panel/service-nginx.sh" || exit 1
     # shellcheck source=lib/services/panel/account-ops.sh

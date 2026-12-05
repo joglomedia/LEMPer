@@ -52,6 +52,12 @@ func (a commandAdapter) Site(ctx context.Context, input accountjobs.SiteRequest)
 	return result, err
 }
 
+func (a commandAdapter) Lifecycle(ctx context.Context, input accountjobs.SiteRequest) (accountjobs.SiteStatus, error) {
+	var result accountjobs.SiteStatus
+	err := a.run(ctx, applyTimeout, "lifecycle", input, &result)
+	return result, err
+}
+
 func (a commandAdapter) run(ctx context.Context, timeout time.Duration, action string, input, result any) error {
 	if a.installation == "" || gateway.ReadInstallation(gateway.InstallationPath) != a.installation {
 		return accountjobs.ErrDenied

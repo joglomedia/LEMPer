@@ -13,7 +13,7 @@ setup() {
     . "$base/lib/services/panel/stack-dashboard.sh"
     . "$base/lib/services/panel/account-host-site.sh"
     . "$base/lib/services/panel/service-nginx.sh"
-    for module in account-ops-authority account-ops-ledger account-ops-stages account-ops-plans account-ops-contact account-ops-site account-ops; do
+    for module in account-ops-authority account-ops-ledger account-ops-stages account-ops-plans account-ops-contact account-ops-site account-ops-suspension account-ops; do
         . "$base/lib/services/panel/$module.sh"
     done
     lemper_load_module services/panel/inventory
@@ -161,6 +161,7 @@ stub_account_operations() {
                 [[ ! -e "$tree/fail-issue" ]]
                 ;;
             disable)
+                [[ ! -e "$tree/fail-auth-disable" ]] || return 1
                 printf '%s\n' disable >> "$events"
                 printf '%s\n' disabled > "$tree/auth-$3"
                 ;;
@@ -178,6 +179,84 @@ site_job() {
     body=$(jq -cn --arg actor "${4:-$first_actor}" --arg operation "$1" --arg revision "${2:-}" \
         --arg request_id "${3:-}" '{$actor,$operation,$revision,$request_id,subject:"customer"}')
     lemper_panel_accounts_entry "$tree" "$lock" site <<< "$body"
+}
+
+lifecycle_job() {
+    local body
+    body=$(jq -cn --arg actor "${4:-$first_actor}" --arg operation "$1" --arg revision "${2:-}" \
+        --arg request_id "${3:-}" '{$actor,$operation,$revision,$request_id,subject:"customer"}')
+    lemper_panel_accounts_entry "$tree" "$lock" lifecycle <<< "$body"
+}
+
+@test "suspension withdraws access before site changes and reinstatement advances grants once" {
+    local proof restored enabled="$tree/etc/nginx/sites-enabled/customer.test.conf"
+    onboard >/dev/null
+    proof=$(lifecycle_job review | jq -er 'select(.state == "active" and .impact == "pause") | .revision')
+    touch "$tree/fail-auth-disable"
+    run lifecycle_job suspend "$proof" "$plan_id"
+    [ "$status" -eq 0 ]
+    jq -e '.state == "pending"' <<< "$output"
+    lemper_panel_publish_inventory "$tree"
+    [ ! -e "$current/tenant/customer.json" ]
+    [ -L "$enabled" ]
+    rm -- "$tree/fail-auth-disable"
+    touch "$tree/fail-reload-confirmation"
+    run lifecycle_job suspend "$proof" "$plan_id"
+    [ "$status" -eq 0 ]
+    jq -e '.state == "pending" and .retry.operation == "suspend"' <<< "$output"
+    jq -e 'all(.subjects[]; .id != "customer")' "$enrollment"
+    [ ! -e "$current/tenant/customer.json" ]
+    [ "$(cat "$tree/auth-customer")" = disabled ]
+    lemper_nginx_site_paused "$enabled"
+    run catalog
+    jq -e '.accounts[0].lifecycle_pending == true and (.accounts[0] | has("resume") | not)' <<< "$output"
+    run lifecycle_job suspend "$proof" "$plan_id" operator-02
+    [ "$status" -eq 4 ]
+    lemper_panel_publish_inventory "$tree"
+    [ ! -e "$current/tenant/customer.json" ]
+    rm -- "$tree/fail-reload-confirmation"
+    run lifecycle_job suspend "$proof" "$plan_id"
+    [ "$status" -eq 0 ]
+    jq -e '.state == "suspended"' <<< "$output"
+    jq '(.resources[] | select(.owner == "customer")).generation = 5' "$enrollment" > "$enrollment.next"
+    mv -T -- "$enrollment.next" "$enrollment"
+    restored=$(lifecycle_job review | jq -er 'select(.state == "suspended" and .impact == "restore") | .revision')
+    run lifecycle_job reinstate "$proof" "$offboard_id"
+    [ "$status" -eq 4 ]
+    touch "$tree/fail-enrollment"
+    run lifecycle_job reinstate "$restored" "$offboard_id"
+    [ "$status" -eq 0 ]
+    jq -e '.state == "pending" and .retry.operation == "reinstate"' <<< "$output"
+    [ -L "$enabled" ]
+    [ ! -e "$current/tenant/customer.json" ]
+    rm -- "$tree/fail-enrollment"
+    run lifecycle_job reinstate "$restored" "$offboard_id"
+    [ "$status" -eq 0 ]
+    jq -e '.state == "active"' <<< "$output"
+    run lifecycle_job reinstate "$restored" "$offboard_id"
+    [ "$status" -eq 0 ]
+    jq -e '.grants[0].generation == 6' "$current/tenant/customer.json"
+    [ "$(cat "$tree/auth-customer")" = disabled ]
+    [ -f "$current/tenant/independent.json" ]
+}
+
+@test "account reinstatement retains an independently paused primary site" {
+    local proof paused
+    onboard >/dev/null
+    paused=$(site_job read | jq -er .revision)
+    site_job pause "$paused" 44444444444444444444444444444444 >/dev/null
+    run lifecycle_job review '' '' independent
+    [ "$status" -eq 3 ]
+    proof=$(lifecycle_job review | jq -er 'select(.impact == "retain") | .revision')
+    run lifecycle_job suspend "$proof" "$plan_id"
+    [ "$status" -eq 0 ]
+    jq -e '.state == "suspended" and .impact == "retain"' <<< "$output"
+    proof=$(lifecycle_job review | jq -er 'select(.impact == "retain") | .revision')
+    run lifecycle_job reinstate "$proof" "$offboard_id"
+    [ "$status" -eq 0 ]
+    jq -e '.state == "active" and .impact == "retain"' <<< "$output"
+    lemper_nginx_site_paused "$tree/etc/nginx/sites-enabled/customer.test.conf"
+    [ "$(grep -c '^reload$' "$events")" -eq 1 ]
 }
 
 @test "managed site pause and resume fence replays and preserve data" {

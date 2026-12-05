@@ -143,3 +143,31 @@ retry the recorded request after Nginx is healthy. The panel confirms a new work
 generation before reporting the change complete. For host diagnostics, run
 `sudo nginx -t` and check `sudo systemctl status nginx`. If the site changed
 after review, reopen the page for a fresh review.
+
+## Suspend or reinstate a hosting account
+
+In **Hosting accounts**, select **Review suspension** or **Review reinstatement**
+and confirm with a fresh administrator MFA session. The review shows whether the
+primary site will change. A suspension pauses a standard managed HTTP site. A
+site already paused, independently disabled, or running a custom vhost retains
+its current delivery settings.
+
+Suspension withdraws tenant panel grants, ends sessions, and invalidates the
+password and outstanding invitations. The account keeps its Unix UID, plan, quota,
+files, databases and backups. Mail delivery, mailbox login, DNS, SSH, FTP and
+independent sites remain under their existing service controls.
+
+Reinstatement restores a site pause applied by suspension, verifies the current
+quota, and republishes current grants with incremented generations so old
+requests expire. The provider must issue fresh credentials with
+`sudo lemperctl panel recover tenant SUBJECT --output FILE`. If the account never
+received any credentials, use `sudo lemperctl panel invite SUBJECT --output FILE`.
+Share the resulting invitation privately. Explicit cache purge bindings that pin
+a previous grant generation need a fresh operator review before tenant purges resume.
+[Account recovery](ACCOUNT_ACCESS.md#change-a-password-sign-out-or-recover)
+
+If a change is interrupted, the initiating administrator can open **Review pending
+account change** and retry. During reinstatement the panel restores the managed site
+before it republishes tenant access. Edit grants using the protected provider
+workflow and leave the suspended subject out of the enrollment list until
+reinstatement completes.

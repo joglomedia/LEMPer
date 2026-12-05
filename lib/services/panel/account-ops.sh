@@ -96,7 +96,9 @@ function lemper_panel_accounts_catalog() {
         | {$plans, accounts:[.accounts | to_entries[] | select(.value.installation == $installation)
              | $requests[.value.pending] as $pending
              | {subject:.key} + (.value | {login,domain,plan,state,revision})
-             | if .state == "pending" and $pending.installation == $installation and $pending.operator == $operator
+             | if .state == "pending" and ($pending.input.operation == "suspend" or $pending.input.operation == "reinstate")
+               then .lifecycle_pending = true
+               elif .state == "pending" and $pending.installation == $installation and $pending.operator == $operator
                   and $pending.input.actor == $actor
                then .resume = ($pending.input | {actor,request_id,operation,subject,login,domain,plan,revision})
                else . end] | sort_by(.subject)}
@@ -216,13 +218,13 @@ function lemper_panel_accounts_entry() (
     # shellcheck disable=SC2034 # The receipt module reads this path.
     local state="$1/var/lib/lemper-panel-accounts" ledger_file="$1/var/lib/lemper-panel-accounts/ledger.json"
     local enrollment="$inputs/enrollments.json" bindings="$inputs/current-bindings.json"
-    [[ $# == 3 && "$EUID" == 0 && "$verb" =~ ^(catalog|apply|plans|contact|site)$ ]] || return 4
+    [[ $# == 3 && "$EUID" == 0 && "$verb" =~ ^(catalog|apply|plans|contact|site|lifecycle)$ ]] || return 4
     umask 077
     ulimit -c 0 || return 1
     case "$verb" in
         plans) request=$(lemper_panel_plans_request) || return "$?" ;;
         contact) request=$(lemper_panel_contacts_request) || return "$?" ;;
-        site) request=$(lemper_panel_managed_site_request) || return "$?" ;;
+        site|lifecycle) request=$(lemper_panel_managed_site_request "$verb") || return "$?" ;;
         *) request=$(lemper_panel_accounts_request "$verb") || return "$?" ;;
     esac
     actor=$(jq -er '.actor' <<< "$request") || return 4
@@ -252,5 +254,6 @@ function lemper_panel_accounts_entry() (
         plans) lemper_panel_plans_execute ;;
         contact) lemper_panel_contacts_execute ;;
         site) lemper_panel_managed_site_execute ;;
+        lifecycle) lemper_panel_lifecycle_execute ;;
     esac
 )

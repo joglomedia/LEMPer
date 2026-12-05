@@ -88,6 +88,10 @@ function lemper_panel_accounts_verify_target() {
     # Offboarding can finish a partially withdrawn publication. Enrollment
     # similarly permits either new source row to be absent before publication.
     if [[ "$operation" == offboard || "$phase" == enroll ]]; then return 0; fi
+    if [[ "$operation" == suspend || "$operation" == reinstate || "$operation" == review ]]; then
+        lemper_panel_lifecycle_binding "$uid" "$login" "$domain" "$public" "$site"
+        return "$?"
+    fi
     [[ "$verified" == true ]] || return 4
 }
 

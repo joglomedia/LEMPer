@@ -161,7 +161,13 @@ func (h *accessHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if sites, ok := h.accounts.(accountjobs.SiteBackend); h.role == Admin && ok {
 			if route := accountSiteRoute.FindStringSubmatch(path); route != nil {
-				h.serveAccountSite(w, r, sites, route[1])
+				h.serveAccountSite(w, r, sites.Site, route[1], false)
+				return
+			}
+		}
+		if lifecycle, ok := h.accounts.(accountjobs.LifecycleBackend); h.role == Admin && ok {
+			if route := accountLifecycleRoute.FindStringSubmatch(path); route != nil {
+				h.serveAccountSite(w, r, lifecycle.Lifecycle, route[1], true)
 				return
 			}
 		}

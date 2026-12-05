@@ -428,6 +428,54 @@ panel_onboarding_site_controls() (
     done
 )
 
+panel_onboarding_lifecycle() (
+    local marker=/etc/lemper/installed/nginx created=false uid
+    local path="/accounts/lifecycle/$panel_onboarding_subject" operation state selector field value generation http
+    local -a data
+    trap 'if [[ "$created" == true ]]; then rm -- "$marker"; fi' EXIT
+    if [[ ! -e "$marker" && ! -L "$marker" ]]; then
+        install -m 0600 /dev/null "$marker" || return 1
+        created=true
+    fi
+    uid=$(id -u "$panel_onboarding_login") || return 1
+    generation=$(jq -er '.grants[0].generation' "$panel_publication/tenant/$panel_onboarding_subject.json") || return 1
+    cp -- "$work/onboarding-active.cookies" "$work/before-suspension.cookies" || return 1
+    selector="//form[@action='$path']"
+    panel_onboarding_request 404 "$tenant_host" onboarding-active "$path" || return 1
+    for operation in suspend reinstate; do
+        panel_onboarding_request 200 "$admin_host" admin-session "$path" || return 1
+        [[ $(panel_onboarding_html "string($selector//input[@name='operation']/@value)") == "$operation" ]] || return 1
+        data=()
+        for field in csrf operation revision request_id; do
+            value=$(panel_onboarding_html "string($selector//input[@name='$field']/@value)") || return 1
+            printf '%s' "$value" >"$work/lifecycle-$field" || return 1
+            data+=(--data-urlencode "$field@$work/lifecycle-$field")
+        done
+        state=suspended http=503
+        if [[ "$operation" == reinstate ]]; then state=active http=200; fi
+        panel_onboarding_request 200 "$admin_host" admin-session "$path" \
+            --header "Origin: https://$admin_host" "${data[@]}" || return 1
+        [[ $(panel_onboarding_html "boolean(//section[@data-site-state='$state'])") == true ]] || return 1
+        panel_onboarding_website "$http" || return 1
+        panel_onboarding_quota "$uid" 16384 512 || return 1
+        site_survives || return 1
+        cp -- "$work/before-suspension.cookies" "$work/revoked-tenant.cookies" || return 1
+        panel_account_home "$tenant_host" revoked-tenant || return 1
+        panel_account_login deny "$tenant_host" old-tenant-credentials "$panel_onboarding_subject" onboarding-active || return 1
+        if [[ "$operation" == suspend ]]; then
+            "$panel_publisher" || return 1
+            [[ ! -e "$panel_publication/tenant/$panel_onboarding_subject.json" ]] || return 1
+        fi
+    done
+    jq -e --argjson generation "$generation" 'any(.grants[]; .generation == ($generation + 1))' \
+        "$panel_publication/tenant/$panel_onboarding_subject.json" >/dev/null || return 1
+    panel_account_issue_credentials tenant "$panel_onboarding_subject" reinstated recover tenant || return 1
+    openssl rand -hex 24 | tr -d '\n' > "$work/onboarding-active.password" || return 1
+    panel_account_redeem accept "$tenant_host" reinstated "$panel_onboarding_subject" reinstated onboarding-active || return 1
+    panel_account_login accept "$tenant_host" onboarding-active "$panel_onboarding_subject" onboarding-active || return 1
+    panel_account_home "$tenant_host" onboarding-active "$panel_onboarding_subject"
+)
+
 panel_onboarding_imap() (
     local expected="$1" incoming outgoing greeting
     trap mail_close EXIT

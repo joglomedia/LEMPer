@@ -98,9 +98,17 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	var execute func() (any, error)
 	switch r.URL.EscapedPath() {
-	case accountjobs.SitePath:
-		sites, ok := h.backend.(accountjobs.SiteBackend)
-		if !ok {
+	case accountjobs.SitePath, accountjobs.LifecyclePath:
+		lifecycle := r.URL.EscapedPath() == accountjobs.LifecyclePath
+		var operation func(context.Context, accountjobs.SiteRequest) (accountjobs.SiteStatus, error)
+		if lifecycle {
+			if b, ok := h.backend.(accountjobs.LifecycleBackend); ok {
+				operation = b.Lifecycle
+			}
+		} else if b, ok := h.backend.(accountjobs.SiteBackend); ok {
+			operation = b.Site
+		}
+		if operation == nil {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
@@ -113,12 +121,12 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			Actor: *fields["actor"], Operation: *fields["operation"], Subject: *fields["subject"],
 			Revision: *fields["revision"], RequestID: *fields["request_id"],
 		}
-		if !input.Valid() {
+		if (lifecycle && !input.ValidLifecycle()) || (!lifecycle && !input.Valid()) {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
 		execute = func() (any, error) {
-			result, err := sites.Site(ctx, input)
+			result, err := operation(ctx, input)
 			if err == nil && !result.ValidFor(input) {
 				err = accountjobs.ErrUnavailable
 			}

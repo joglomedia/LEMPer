@@ -20,16 +20,18 @@
 # shellcheck disable=SC2154
 
 function lemper_panel_managed_site_request() {
-    local body
+    local verb="${1:-site}" body
     body=$(head -c 2049 | jq -eRrs 'select(utf8bytelength <= 2048 and index("\u0000") == null)') || return 4
     jq -e --stream -s '[.[] | select(length == 2)] | length == 5' <<< "$body" >/dev/null || return 4
-    jq -cse '
+    jq -cse --arg verb "$verb" '
         def id: test("\\A[a-z][a-z0-9_-]{0,63}\\z");
         select(length == 1) | .[0]
         | select(type == "object" and keys == ["actor","operation","request_id","revision","subject"]
             and all(.[]; type == "string") and (.actor | id) and (.subject | id))
-        | select(if .operation == "read" then .request_id == "" and .revision == ""
-                 elif .operation == "pause" or .operation == "resume" then
+        | select(if (.operation == "read" and $verb == "site") or (.operation == "review" and $verb == "lifecycle")
+                 then .request_id == "" and .revision == ""
+                 elif ($verb == "site" and (.operation == "pause" or .operation == "resume"))
+                      or ($verb == "lifecycle" and (.operation == "suspend" or .operation == "reinstate")) then
                      (.request_id | test("\\A[a-f0-9]{32}\\z")) and (.revision | test("\\A[a-f0-9]{64}\\z"))
                  else false end)
     ' <<< "$body" || return 4

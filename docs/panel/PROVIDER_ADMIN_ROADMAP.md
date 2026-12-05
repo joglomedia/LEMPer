@@ -145,9 +145,11 @@ current account ledger and service adapters where they fit.
 | 5 | Add stack release and component update reviews, maintenance receipts and recovery. | Test successful update, failed health check, interrupted execution and recovery with the panel offline on the supported disposable host matrix. |
 | 6 | Add firewall status and typed policy reviews. Enable browser apply after proving out-of-band confirmation and automatic recovery. | A bad rule rolls back by timer with the panel stopped. IPv4, IPv6, a fresh SSH session and unrelated firewall tables remain covered by the acceptance fixture. |
 
-The administrator panel supports pause and resume for standard HTTP sites created by
-panel onboarding. Next, reuse the transition in provider account suspension and
-reinstatement. [Site availability controls](HOSTING_ACCOUNTS.md#pause-or-resume-an-http-site)
+The administrator panel supports reviewed suspension and reinstatement for managed
+hosting accounts. The workflow withdraws tenant grants and credential access and
+reuses site pause and resume for standard managed HTTP sites. Next, implement
+data-retaining termination and its recovery review.
+[Account suspension](HOSTING_ACCOUNTS.md#suspend-or-reinstate-a-hosting-account)
 
 Cache-worker packaging can proceed
 independently and remains a provider rollout gate. Continue the separate

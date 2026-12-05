@@ -126,6 +126,11 @@
                         {{if and $.SitesEnabled (eq .State "active") (not $.Reauth)}}
                             <p><a href="/accounts/site/{{.Subject}}">Manage site availability</a></p>
                         {{end}}
+                        {{if and $.LifecycleEnabled (not $.Reauth)}}
+                            {{if or (eq .State "active") (eq .State "suspended") .LifecyclePending}}
+                                <p><a href="/accounts/lifecycle/{{.Subject}}">{{if .LifecyclePending}}Review pending account change{{else if eq .State "suspended"}}Review reinstatement{{else}}Review suspension{{end}}</a></p>
+                            {{end}}
+                        {{end}}
                         {{if not $.Reauth}}
                             {{with .Resume}}
                                 <form method="post" action="/accounts/apply" data-account-operation="{{.Operation}}" data-account-subject="{{.Subject}}" data-account-retry>
