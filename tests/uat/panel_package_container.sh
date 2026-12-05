@@ -46,7 +46,6 @@ if [[ ${LEMPER_PANEL_UAT_QUOTA:-0} == 1 ]]; then
     truncate -s 128M "$quota_dir/ext4.img"
     quota_device=$(losetup --find --show --nooverlap "$quota_dir/ext4.img")
     [[ "$quota_device" =~ ^/dev/loop[0-9]+$ ]]
-    run_options+=(--device "$quota_device:/dev/lemper-panel-uat-quota:rw")
 fi
 # SELinux labeling on the disposable container blocks systemd from setting up
 # the nested mounts required by the panel units' Protect* directives.
@@ -78,7 +77,12 @@ if [[ "$ready" == false ]]; then
     exit 1
 fi
 if [[ -n "$quota_device" ]]; then
-    podman exec "$container" test -b /dev/lemper-panel-uat-quota
+    # Podman 4.9 in privileged mode exposes devices at their host paths.
+    # Give the test's dedicated loop device a stable name inside this fixture.
+    quota_numbers=$(stat -c '%t %T' -- "$quota_device")
+    read -r quota_major quota_minor <<<"$quota_numbers"
+    podman exec "$container" mknod -m 0600 /dev/lemper-panel-uat-quota b \
+        "$((16#$quota_major))" "$((16#$quota_minor))"
 fi
 uat_args=(--disposable)
 if [[ ${LEMPER_PANEL_UAT_ROLLBACK:-0} == 1 ]]; then uat_args+=(--rollback); fi

@@ -5,7 +5,7 @@
 panel_upgrade_stage() {
     local version source_tree
     read -r version </artifacts/core-version
-    [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+    [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$ ]]
     (cd /artifacts && sha256sum --strict --check core.sha256)
     cmp /artifacts/panel-release.pub "$pin"
     sha256sum "$binary" /etc/lemper/installed/panel /var/lib/lemper-panel-installation >"$work/prior.sha256"
