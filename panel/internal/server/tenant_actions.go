@@ -4,7 +4,6 @@ import "net/http"
 
 func (h *accessHandler) tenantActionSession(w http.ResponseWriter, r *http.Request, post bool) (session, subject string, ok bool) {
 	setHeaders(w, "'self'")
-	w.Header().Set("Referrer-Policy", "no-referrer")
 	if post && r.Method != http.MethodPost {
 		methodNotAllowed(w, "POST")
 		return "", "", false

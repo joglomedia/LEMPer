@@ -164,7 +164,18 @@ bound to the site's Unix UID. A root-owned manifest identifies the target. The w
 the job, and the fixed Bash adapter verifies the current site owner before applying a WordPress
 purge under the core lock. The worker verifies the new cache key at the site's loopback origin.
 The WordPress outbox, operator worker and retained-asset route operate independently of the
-panel web services. Browser purge actions remain on the roadmap. [Cache enrollment](FASTCGI_CACHE_HANDOFF.md)
+panel web services. An opt-in tenant socket accepts cache availability, purge and receipt
+requests for the worker's site. A protected sidecar grants each browser action independently.
+Jobs bind to the site, installation, subject and grant revision. The adapter rechecks current
+ownership under the core lock before each apply. [Cache enrollment](FASTCGI_CACHE_HANDOFF.md#hosting-panel-cache-controls)
+
+A separate tenant gateway applies cache enable and disable for eligible managed
+FastCGI sites. It checks provider policy, account and site bindings, vhost layout
+and capacity under the core lock. It records the request before changing Nginx
+or provisioning a worker. The gateway checks for a cache hit at the registered
+loopback origin after releasing the apply lock. It rechecks the applied configuration
+and authority before recording verification. An interrupted request can be resumed
+with the same ID. [Provider policy](FASTCGI_CACHE_HANDOFF.md#provider-setup-for-self-service)
 
 ### Admin and hosting-user service actions
 

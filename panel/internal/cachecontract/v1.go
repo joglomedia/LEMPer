@@ -3,6 +3,8 @@ package cachecontract
 
 import (
 	"bytes"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -54,6 +56,16 @@ var (
 	ambiguousEscape = regexp.MustCompile(`(?i)%(?:2f|5c|3f|23|25)`)
 	errRequest      = errors.New("invalid cache job submission")
 )
+
+// NewRequestID returns a random ID in the format used by cache jobs and requests.
+func NewRequestID() string {
+	var b [16]byte
+	rand.Read(b[:])
+	b[6] = b[6]&0x0f | 0x40
+	b[8] = b[8]&0x3f | 0x80
+	s := hex.EncodeToString(b[:])
+	return s[:8] + "-" + s[8:12] + "-" + s[12:16] + "-" + s[16:20] + "-" + s[20:]
+}
 
 // ValidPath checks an escaped local path without rewriting its bytes.
 func ValidPath(path string) bool {

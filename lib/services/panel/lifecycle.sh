@@ -121,7 +121,7 @@ function lemper_panel_units() {
     local unit fragment drop paths data state
     local patterns=('lemper-panel@*' 'lemper-panel-worker@*' 'lemper-panel-gateway.*' 'lemper-panel-accounts.*'
         'lemper-panel-apps.*' 'lemper-panel-tenant-tls.*' 'lemper-panel-mail.*' 'lemper-panel-dns.*' 'lemper-panel-dns-edit.*'
-        'lemper-panel-services.*')
+        'lemper-panel-services.*' 'lemper-panel-cache-control.*')
     # A successful search with no matching unit files returns status 1.
     data=$(systemctl list-unit-files --no-legend --no-pager "${patterns[@]}" 2>&1) ||
         [[ $? == 1 && -z "$data" ]] || return 1
@@ -141,7 +141,8 @@ function lemper_panel_units() {
             lemper-panel-apps.socket | lemper-panel-apps.service | lemper-panel-tenant-tls.socket | \
             lemper-panel-mail.socket | lemper-panel-mail.service | lemper-panel-dns.socket | lemper-panel-dns.service | \
             lemper-panel-dns-edit.socket | lemper-panel-dns-edit.service | \
-            lemper-panel-services.socket | lemper-panel-services.service)
+            lemper-panel-services.socket | lemper-panel-services.service | \
+            lemper-panel-cache-control.socket | lemper-panel-cache-control.service)
                 [[ -v "unit_set[$unit]" ]] || return 1 ;;
             lemper-panel-worker@?*.socket | lemper-panel-worker@?*.service)
                 unit_set["${unit%.*}.socket"]=1
@@ -302,7 +303,7 @@ function lemper_panel_lifecycle() (
     local committed=false units_changed=false units_reloaded=false reload_attempted=false accounts_changed=false
     local web_sockets=(lemper-panel@tenant.socket lemper-panel@admin.socket)
     local gateways=(lemper-panel-gateway lemper-panel-accounts lemper-panel-apps lemper-panel-tenant-tls
-        lemper-panel-mail lemper-panel-dns lemper-panel-dns-edit lemper-panel-services)
+        lemper-panel-mail lemper-panel-dns lemper-panel-dns-edit lemper-panel-services lemper-panel-cache-control)
     local gateway previous_units=() unit_files=()
     local -a template_options=()
     local templates=(
@@ -370,7 +371,8 @@ function lemper_panel_lifecycle() (
     for gateway in "${gateways[@]}"; do
         file="/run/$gateway/admin.sock"
         case "$gateway" in
-            lemper-panel-apps|lemper-panel-mail|lemper-panel-dns|lemper-panel-dns-edit) file="/run/$gateway/tenant.sock" ;;
+            lemper-panel-apps|lemper-panel-mail|lemper-panel-dns|lemper-panel-dns-edit|lemper-panel-cache-control)
+                file="/run/$gateway/tenant.sock" ;;
         esac
         if [[ "$gateway" == lemper-panel-tenant-tls ]]; then file=/run/lemper-panel-gateway/tenant.sock; fi
         lemper_directory_trusted "${file%/*}" || { error "Unsafe gateway socket directory."; return 1; }
@@ -382,7 +384,8 @@ function lemper_panel_lifecycle() (
         fi
     done
     for file in /var/lib/lemper-panel-jobs /var/lib/lemper-panel-accounts /var/lib/lemper-panel-apps \
-        /var/lib/lemper-panel-mail /var/lib/lemper-panel-dns-edit /var/lib/lemper-panel-services; do
+        /var/lib/lemper-panel-mail /var/lib/lemper-panel-dns-edit /var/lib/lemper-panel-services \
+        /var/lib/lemper-panel-cache-control; do
         [[ -e "$file" || -L "$file" ]] || continue
         if ! lemper_directory_trusted "$file" || [[ "$(stat -c '%u:%g:%a' -- "$file")" != 0:0:700 ]]; then
             error "Unsafe panel audit directory."

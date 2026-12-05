@@ -30,7 +30,7 @@ import (
 var indexHTML string
 
 var (
-	pages     = template.Must(template.New("index").Parse(indexHTML + hostingHTML + fileActionsHTML + stackHTML + tlsHTML + accountsHTML + appsHTML + mailHTML + dnsHTML + nginxHTML))
+	pages     = template.Must(template.New("index").Parse(indexHTML + hostingHTML + fileActionsHTML + stackHTML + tlsHTML + accountsHTML + appsHTML + mailHTML + dnsHTML + nginxHTML + cacheHTML))
 	subjectID = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,63}$`)
 )
 
@@ -41,6 +41,7 @@ const (
 
 type accessBackends struct {
 	hosting   Hosting
+	cache     CacheBackend
 	mail      mailjobs.Backend
 	dns       dnsjobs.Backend
 	dnsEditor dnsjobs.EditBackend
@@ -112,6 +113,10 @@ func (h *accessHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/password", "/logout":
 		post = true
 	default:
+		if route := cacheRoute.FindStringSubmatch(path); h.role == Tenant && h.cache != nil && route != nil {
+			h.serveCache(w, r, route)
+			return
+		}
 		if h.role == Tenant && h.dns != nil && (path == "/dns" || path == "/dns/check") {
 			h.serveDNS(w, r, path == "/dns/check")
 			return

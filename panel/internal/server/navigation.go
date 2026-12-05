@@ -50,6 +50,7 @@ func (h *accessHandler) navigation(name string, data any) panelNavigation {
 		add(filesURL != "", "files", "File manager", filesURL)
 		add(h.mail != nil, "mail", "Mailboxes", "/mail")
 		add(h.dns != nil, "dns", "DNS zones", "/dns")
+		add(h.cache != nil, "cache", "Site cache", "/cache")
 	}
 	add(h.tls != nil, "tls", "TLS certificates", "/tls")
 	add(true, "index", "Account", "/")

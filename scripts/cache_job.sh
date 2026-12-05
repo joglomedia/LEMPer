@@ -16,7 +16,7 @@
 # +-------------------------------------------------------------------------+
 
 [[ "${BASH_SOURCE[0]}" == "$0" ]] || return 0
-[[ "$EUID" == 0 && "$#" == 1 && "$1" =~ ^(authorize|prepare|invalidate)$ ]] || exit 3
+[[ "$EUID" == 0 && "$#" == 1 && "$1" =~ ^(authorize|prepare|invalidate|panel-authorize)$ ]] || exit 3
 set +x
 set -o pipefail
 umask 077
@@ -31,12 +31,32 @@ adapter_root=$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P) || exi
     lemper_load_module services/nginx/cache && lemper_load_module services/nginx/site || exit 1
     request=$(head -c 4097 | jq -Rers 'select(utf8bytelength <= 4096 and index("\u0000") == null)') || exit 3
     request=$(jq -ces --arg verb "$1" '
-        select(length == 1) | .[0] | select(type == "object" and all(.[]; type == "string"))
+        select(length == 1) | .[0] | select(type == "object") as $request
+        | if has("panel") then
+            select($verb != "authorize" and (.panel | keys == ["generation","operation","revision","subject"]
+                and all(.[]; type == "string") and (.generation | test("\\A[1-9][0-9]{0,9}\\z"))
+                and (.operation == "read" or .operation == "purge_url" or .operation == "purge_site")
+                and (.revision | test("\\A([a-f0-9]{64})?\\z")))
+                and ($verb == "panel-authorize" or
+                    (.panel.operation != "read" and (.panel.revision | length) == 64
+                     and ($verb == "prepare" or (.actor == "panel" and .operation == .panel.operation)))))
+            | del(.panel)
+          else select($verb != "panel-authorize" and .actor != "panel") end
+        | select(all(.[]; type == "string"))
         | select(if $verb != "invalidate" then keys == ["backend","binding","domain","site"]
             else ((keys - ["actor"]) == ["backend","baseline","binding","domain","epoch","operation","site"]
                   or (keys - ["actor"]) == ["backend","baseline","binding","domain","epoch","operation","path","site"])
-                 and ((has("actor") | not) or .actor == "wordpress") end)
+                 and ((has("actor") | not) or .actor == "wordpress" or .actor == "panel") end)
+        | $request
     ' <<< "$request") || exit 3
+    if jq -e 'has("panel")' <<< "$request" >/dev/null; then
+        for module in services/panel/publication services/panel/cache-authority services/panel/cache-control \
+            services/panel/lifecycle runtime/panel/commands; do
+            lemper_load_module "$module" || exit 1
+        done
+        lemper_with_lock lemper_panel_cache_job "$1" "$request" /etc/lemper/cache-operator
+        exit "$?"
+    fi
     if [[ "$1" == authorize ]]; then
         # Ownership records are published by atomic replacement. Admission and
         # status can read them while the operation lock is held by another job.

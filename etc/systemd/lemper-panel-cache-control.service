@@ -1,0 +1,25 @@
+[Unit]
+Description=LEMPer hosting cache management
+BindsTo=lemper-panel-cache-control.socket
+
+[Service]
+ExecStart=/usr/local/lib/lemper-panel/lemper-panel cache-control-gateway
+StateDirectory=lemper-panel-cache-control
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=read-only
+ProtectSystem=full
+ReadWritePaths=/etc/nginx -/etc/lemper/cache-operator /run/lemper
+InaccessiblePaths=-/root -/var/lib/lemper-panel-admin
+ProtectClock=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+IPAddressDeny=any
+IPAddressAllow=localhost
+LockPersonality=yes
+SystemCallArchitectures=native
+LimitCORE=0

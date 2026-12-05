@@ -162,7 +162,8 @@ Each enrolled vhost reserves a 2 MiB key zone with a 64 MiB disk target.
 Micro, small and larger hosts admit up to 4, 8 and 32 vhosts respectively.
 Temporarily disabled sites retain their reservation. Disabling dedicated
 caching or removing the vhost unloads its zone and retains the dedicated
-cache directory under `/var/cache/nginx/lemper-sites/`. Clean up retired
+cache directory under `/var/cache/lemper/nginx-sites/` for new zones. Existing
+vhosts retain the cache path declared in their configuration. Clean up retired
 directories separately after old workers exit. Nginx enforces `max_size`
 asynchronously. Legacy zones use their existing budgets.
 

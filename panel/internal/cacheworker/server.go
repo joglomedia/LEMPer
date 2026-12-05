@@ -117,6 +117,9 @@ func (h handler) submit(w http.ResponseWriter, r *http.Request) {
 
 func (h handler) status(w http.ResponseWriter, r *http.Request, id string) {
 	j, err := h.worker.journal.status(r.Context(), h.binding(), id)
+	if !h.wordpress && errors.Is(err, sql.ErrNoRows) {
+		j, err = h.worker.journal.panelStatus(r.Context(), h.binding(), id)
+	}
 	if !h.authorized(w, r.Context()) {
 		return
 	}

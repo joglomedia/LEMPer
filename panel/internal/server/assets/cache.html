@@ -1,0 +1,97 @@
+{{define "cache"}}
+{{$nav := .Navigation}}{{with .Content}}
+<!DOCTYPE html>
+<html lang="en">
+<head>{{template "head" "Site cache"}}</head>
+<body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <div class="panel-layout">
+        {{template "panel-navigation" $nav}}
+        <main id="main" class="hosting" tabindex="-1">
+            <h1>Site cache</h1>
+            {{if .List}}
+                <section class="card">
+                    <h2>Sites</h2>
+                    <ul class="resource-list">
+                        {{range .Sites}}<li><a href="/cache/{{.ID}}"><bdi>{{.Name}}</bdi></a></li>
+                        {{else}}<li>No sites are available to your account.</li>{{end}}
+                    </ul>
+                </section>
+            {{end}}
+            {{if .Site.ID}}
+                <p><a href="/cache">All sites</a>{{if not .Backend}} · <a href="/cache/{{.Site.ID}}"><bdi>{{.Site.Name}}</bdi> cache</a>{{end}}</p>
+                <h2><bdi>{{.Site.Name}}</bdi></h2>
+            {{end}}
+            {{if .Message}}<p class="error" role="alert">{{.Message}}</p>{{end}}
+            {{if .Notice}}<p class="notice" role="status">{{.Notice}}</p>{{end}}
+            {{if .Backend}}<p class="notice" role="status">{{.Backend}} cache is available.</p>{{end}}
+            {{with .Receipt}}
+                <section class="card">
+                    <h3>{{if eq .Operation "enable"}}Enable cache{{else}}Disable cache{{end}}</h3>
+                    <p role="status">
+                        {{if eq .Outcome "pending"}}The cache change is pending. Resume the same request to continue.
+                        {{else if eq .Outcome "verified"}}{{if eq .Operation "enable"}}Cache is enabled and verified.{{else}}Cache is disabled.{{end}}
+                        {{else if eq .Outcome "unverified"}}Cache is configured. LEMPer could not verify a cache hit on the selected public path.
+                        {{else}}The cache change failed. Review the site’s cache settings before trying again.{{end}}
+                    </p>
+                    <p>Job ID <code>{{.RequestID}}</code></p>
+                </section>
+            {{end}}
+            {{if .Change}}
+                {{$pending := and .Receipt (eq .Receipt.Outcome "pending")}}
+                {{with .Change}}
+                <section class="card">
+                    <h3>{{if $pending}}Resume cache change{{else if eq .Operation "enable"}}Enable cache{{else}}Disable cache{{end}}</h3>
+                    <form method="post" action="/cache/{{.Site}}/change">
+                        {{template "csrf" .}}
+                        <input type="hidden" name="operation" value="{{.Operation}}">
+                        <input type="hidden" name="revision" value="{{.Revision}}">
+                        <input type="hidden" name="request_id" value="{{.RequestID}}">
+                        {{if and (eq .Operation "enable") (not $pending)}}
+                            <label for="cache-verify-path">Public verification path</label>
+                            <input id="cache-verify-path" name="path" value="{{.Path}}" maxlength="2048" required aria-describedby="cache-verify-help">
+                            <small id="cache-verify-help">Use a public PHP page that shows the same content to anonymous visitors.</small>
+                        {{else}}
+                            <input type="hidden" name="path" value="{{.Path}}">
+                        {{end}}
+                        <button type="submit">{{if $pending}}Resume change{{else if eq .Operation "enable"}}Enable cache{{else}}Disable cache{{end}}</button>
+                    </form>
+                </section>
+                {{end}}
+            {{end}}
+            {{range .Forms}}
+                <section class="card">
+                    <h3>{{if eq .Operation "purge_url"}}Purge a URL{{else}}Purge the site cache{{end}}</h3>
+                    <form method="post" action="/cache/{{.Site}}/purge">
+                        {{template "csrf" .}}
+                        <input type="hidden" name="operation" value="{{.Operation}}">
+                        <input type="hidden" name="revision" value="{{.Revision}}">
+                        <input type="hidden" name="request_id" value="{{.RequestID}}">
+                        {{if eq .Operation "purge_url"}}
+                            <label for="cache-path">Site path</label>
+                            <input id="cache-path" name="path" maxlength="2048" required placeholder="/news/" value="{{.Path}}">
+                            <button type="submit">Purge URL</button>
+                        {{else}}
+                            <input type="hidden" name="path" value="">
+                            <p>Clear cached responses for this site.</p>
+                            <button type="submit">Purge site cache</button>
+                        {{end}}
+                    </form>
+                </section>
+            {{end}}
+            {{if .JobID}}
+                <section class="card">
+                    <h3>Purge job</h3>
+                    <p role="status">{{.JobState}}</p>
+                    <p>Job ID <code>{{.JobID}}</code></p>
+                    {{if or (eq .JobState "Queued") (eq .JobState "Running")}}
+                        <p><a href="/cache/{{.Site.ID}}/jobs/{{.JobID}}">Refresh job status</a></p>
+                    {{end}}
+                </section>
+            {{end}}
+        </main>
+    </div>
+</body>
+</html>
+{{end}}
+{{end}}

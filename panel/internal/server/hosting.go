@@ -92,13 +92,19 @@ func NewHostingDNSHandler(store *auth.Store, enrolled func(string) bool, hosting
 
 // NewHostingDNSEditHandler admits reviewed edits through the dedicated tenant gateway.
 func NewHostingDNSEditHandler(store *auth.Store, enrolled func(string) bool, hosting Hosting, apps appjobs.Backend, tls tlsjobs.Backend, mail mailjobs.Backend, dns dnsjobs.Backend, editor dnsjobs.EditBackend) (http.Handler, error) {
+	return NewHostingCacheHandler(store, enrolled, hosting, apps, tls, mail, dns, editor, nil)
+}
+
+// NewHostingCacheHandler adds per-site cache controls through the tenant-only
+// worker sockets. An unenrolled or stopped worker grants no browser control.
+func NewHostingCacheHandler(store *auth.Store, enrolled func(string) bool, hosting Hosting, apps appjobs.Backend, tls tlsjobs.Backend, mail mailjobs.Backend, dns dnsjobs.Backend, editor dnsjobs.EditBackend, cache CacheBackend) (http.Handler, error) {
 	if hosting == nil {
 		return nil, errors.New("hosting dashboard requires a backend")
 	}
 	if editor != nil && dns == nil {
 		return nil, errors.New("DNS editing requires a catalog")
 	}
-	return newAccessHandler(Tenant, store, enrolled, accessBackends{hosting: hosting, apps: apps, tls: tls, mail: mail, dns: dns, dnsEditor: editor})
+	return newAccessHandler(Tenant, store, enrolled, accessBackends{hosting: hosting, apps: apps, tls: tls, mail: mail, dns: dns, dnsEditor: editor, cache: cache})
 }
 
 const (

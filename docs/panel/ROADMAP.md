@@ -72,8 +72,10 @@ peak memory during concurrent transfers on the `micro` profile to set documented
 The core CLI provisions dedicated FastCGI and reverse-proxy zones. The Go worker journals
 operator jobs independently of the panel. An opt-in single-site WordPress MU plugin submits
 through a site-bound socket, and the installed fixture verifies cached HTML and retained stylesheets
-with the panel absent. Panel purge and status controls, automated cache packaging, and provider
-migration and rollback remain open.
+with the panel absent. The tenant panel provides URL purge, site purge and job status for
+operator-enrolled sites. Providers can also delegate enable and disable for managed FastCGI
+sites. The gateway provisions each site's worker and purge grants. Host-level worker
+package lifecycle and provider migration remain open.
 [Cache handoff](FASTCGI_CACHE_HANDOFF.md) · [Contract and fixture evidence](FASTCGI_CACHE_V1.md)
 
 ## 3. Writable file manager

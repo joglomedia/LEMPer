@@ -265,7 +265,9 @@ function lemper_nginx_cache_reload() {
 
 function lemper_nginx_cache_change() (
     local action="$1" domain="$2" requested="$3" root="${LEMPER_NGINX_DIR:-/etc/nginx}"
-    local base="${LEMPER_NGINX_CACHE_ROOT:-/var/cache/nginx/lemper-sites}" vhost enabled target
+    # The Nginx installer gives www-data ownership of /var/cache/nginx.
+    # Keep dedicated zones under a root-controlled parent.
+    local base="${LEMPER_NGINX_CACHE_ROOT:-/var/cache/lemper/nginx-sites}" vhost enabled target
     local state kind epoch generation="${4:-}" zone path work='' main_test='' published=false completed=false
     vhost="$root/sites-available/$domain.conf" enabled="$root/sites-enabled/$domain.conf"
     set -o pipefail
@@ -418,7 +420,7 @@ function lemper_nginx_operator_cache_job() {
         *) return 3 ;;
     esac
     if [[ "$current" == "$baseline" ]]; then
-        [[ "$actor" != wordpress ]] || lemper_nginx_wordpress_cache_rate || return 5
+        [[ -z "$actor" ]] || lemper_nginx_wordpress_cache_rate || return 5
         lemper_nginx_cache_change "$action" "$domain" "$path" "$epoch" >/dev/null || return 1
     elif awk -v pattern="$pattern" -v epoch="$epoch;" '
         /^# LEMPer begin cache keys$/ { inside=1 }
@@ -426,7 +428,7 @@ function lemper_nginx_operator_cache_job() {
         inside && NF == 2 && $1 == pattern && $2 == epoch { count++ }
         END { exit count != 1 }
     ' "$vhost"; then
-        [[ "$actor" != wordpress ]] || lemper_nginx_wordpress_cache_rate || return 5
+        [[ -z "$actor" ]] || lemper_nginx_wordpress_cache_rate || return 5
         lemper_nginx_cache_reload >/dev/null || return 1
     else
         return 4
@@ -447,7 +449,7 @@ function lemper_nginx_wordpress_cache_owner() {
 }
 
 # Paired with the host operation lock, this bounds reload attempts across all
-# WordPress sites. Operator requests retain their existing recovery path.
+# delegated sites. Operator requests retain their existing recovery path.
 function lemper_nginx_wordpress_cache_rate() (
     local directory="${LEMPER_OPERATION_LOCK%/*}" stamp previous=0 temp
     stamp="$directory/cache-wordpress-apply"

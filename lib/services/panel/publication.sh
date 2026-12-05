@@ -40,6 +40,11 @@ function lemper_panel_publication_installed() {
     templates+=(lemper-panel-dns-edit.socket lemper-panel-dns-edit.service)
     names+=(lemper-panel-services.socket lemper-panel-services.service)
     templates+=(lemper-panel-services.socket lemper-panel-services.service)
+    # The previous compatible panel has no cache control gateway.
+    if lemper_panel_publication_private_file "$marker" && grep -Fq '  lemper-panel-cache-control.socket' "$marker"; then
+        names+=(lemper-panel-cache-control.socket lemper-panel-cache-control.service)
+        templates+=(lemper-panel-cache-control.socket lemper-panel-cache-control.service)
+    fi
     local -A destination=(
         [lemper-panel]="$tree/usr/local/lib/lemper-panel/lemper-panel"
         [lemper-panel-tenant.conf]="$tree/etc/nginx/conf.d/lemper-panel-tenant.conf"

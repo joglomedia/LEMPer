@@ -7,6 +7,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"os"
@@ -103,15 +104,16 @@ func (h hostBackend) current() bool {
 }
 
 type command struct {
-	Site      string `json:"site"`
-	Binding   string `json:"binding"`
-	Domain    string `json:"domain"`
-	Backend   string `json:"backend"`
-	Operation string `json:"operation,omitempty"`
-	Path      string `json:"path,omitempty"`
-	Epoch     string `json:"epoch,omitempty"`
-	Baseline  string `json:"baseline,omitempty"`
-	Actor     string `json:"actor,omitempty"`
+	Site      string      `json:"site"`
+	Binding   string      `json:"binding"`
+	Domain    string      `json:"domain"`
+	Backend   string      `json:"backend"`
+	Operation string      `json:"operation,omitempty"`
+	Path      string      `json:"path,omitempty"`
+	Epoch     string      `json:"epoch,omitempty"`
+	Baseline  string      `json:"baseline,omitempty"`
+	Actor     string      `json:"actor,omitempty"`
+	Panel     *panelClaim `json:"panel,omitempty"`
 }
 
 func (h hostBackend) run(ctx context.Context, action string, j job) (string, error) {
@@ -123,10 +125,13 @@ func (h hostBackend) run(ctx context.Context, action string, j job) (string, err
 		return "", errors.New("cache adapter unavailable")
 	}
 	input := command{Site: h.Site, Binding: h.fingerprint, Domain: h.Domain, Backend: h.Backend}
+	input.Panel = claimFromJob(j)
 	if action == "invalidate" {
 		input.Operation, input.Path, input.Baseline = j.input.Operation, j.input.Path, j.baseline
 		input.Epoch = strings.ReplaceAll(j.id, "-", "")
-		if strings.HasSuffix(j.binding, wordpressSuffix) {
+		if input.Panel != nil {
+			input.Actor = "panel"
+		} else if strings.HasSuffix(j.binding, wordpressSuffix) {
 			input.Actor = "wordpress"
 		}
 	}
@@ -155,6 +160,10 @@ func (h hostBackend) run(ctx context.Context, action string, j job) (string, err
 
 func (h hostBackend) prepare(ctx context.Context) (string, error) {
 	return h.run(ctx, "prepare", job{})
+}
+
+func (h hostBackend) preparePanel(ctx context.Context, j job) (string, error) {
+	return h.run(ctx, "prepare", j)
 }
 
 func (h hostBackend) authorizeWordPress(ctx context.Context) error {
@@ -191,7 +200,22 @@ func Serve(listener net.Listener, site string) error {
 	defer j.close()
 	target := hostBackend{binding: b, file: file, fingerprint: fingerprint, client: warmClient(b.Port)}
 	defer target.client.CloseIdleConnections()
-	w := &worker{journal: j, target: target, binding: fingerprint, site: site, gen: b.Generation, wake: make(chan struct{}, 1)}
+	w := &worker{journal: j, target: target, panel: target, binding: fingerprint, site: site, gen: b.Generation, wake: make(chan struct{}, 1)}
+	var panelDone chan error
+	if _, err := os.Lstat(filepath.Join(bindingDir, site+".panel.json")); err == nil {
+		panel, uid, err := panelListener(site)
+		if err != nil {
+			log.Print("Cache panel listener unavailable")
+		} else {
+			defer panel.Close()
+			panelDone = make(chan error, 1)
+			go func() {
+				panelDone <- gateway.ServePeerHTTP(ctx, panel, uid, 5*time.Second, func(lifetime context.Context) http.Handler {
+					return panelHandler{worker: w, lifetime: lifetime}
+				})
+			}()
+		}
+	}
 	var wordpress net.Listener
 	if b.WordPress != nil {
 		wordpress, err = wordpressListener(site, *b.WordPress)
@@ -219,6 +243,9 @@ func Serve(listener net.Listener, site string) error {
 		return handler{worker: w, lifetime: lifetime}
 	})
 	stop()
+	if panelDone != nil && <-panelDone != nil {
+		log.Print("Cache panel listener stopped")
+	}
 	if wordpress != nil && <-wordpressDone != nil && httpErr == nil {
 		httpErr = errors.New("WordPress cache listener stopped")
 	}

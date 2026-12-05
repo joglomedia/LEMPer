@@ -88,6 +88,8 @@ func NewHandler(role Role) (http.Handler, error) {
 func setHeaders(w http.ResponseWriter, formAction string) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	// Browser form POSTs need their origin for sameOrigin. A no-referrer
+	// document can send a null Origin even on a same-origin navigation.
 	w.Header().Set("Referrer-Policy", "same-origin")
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action "+formAction+"; frame-ancestors 'none'")
 }

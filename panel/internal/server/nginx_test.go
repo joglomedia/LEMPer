@@ -105,7 +105,7 @@ func TestNginxReviewAccess(t *testing.T) {
 	requireResponse(t, page, 200, `src="/assets/lemper-logo.svg"`, `href="/stack"`, "Configuration validation", "Current health",
 		"first.test", "second.test", "other listeners and virtual hosts", `action="/services/nginx/reload"`, `name="totp"`)
 	requireMatchingHead(t, h, nginxPath, page, session)
-	if page.Header().Get("Cache-Control") != "no-store" || page.Header().Get("Referrer-Policy") != "no-referrer" ||
+	if page.Header().Get("Cache-Control") != "no-store" || page.Header().Get("Referrer-Policy") != "same-origin" ||
 		!strings.Contains(page.Header().Get("Content-Security-Policy"), "form-action 'self'") {
 		t.Fatal("review lacked private form headers")
 	}

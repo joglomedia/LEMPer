@@ -112,7 +112,6 @@ func (h *accessHandler) stackError(w http.ResponseWriter, status int) {
 
 func validAdminActionRequest(w http.ResponseWriter, r *http.Request, post bool) bool {
 	setHeaders(w, "'self'")
-	w.Header().Set("Referrer-Policy", "no-referrer")
 	if post && r.Method != http.MethodPost {
 		methodNotAllowed(w, "POST")
 		return false

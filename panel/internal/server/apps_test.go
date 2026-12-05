@@ -98,7 +98,7 @@ func TestAppsCatalogAndTenantRoutes(t *testing.T) {
 	if strings.Count(page.Body.String(), `<form`) != 1 || strings.Contains(page.Body.String(), `data-app-id="site-parent"`) {
 		t.Fatal("site metadata included an app switch form")
 	}
-	if page.Header().Get("Cache-Control") != "no-store" || page.Header().Get("Referrer-Policy") != "no-referrer" {
+	if page.Header().Get("Cache-Control") != "no-store" || page.Header().Get("Referrer-Policy") != "same-origin" {
 		t.Fatal("catalog did not set privacy headers")
 	}
 	catalogErr = fmt.Errorf("fixture /srv/other and /run/other.sock: %w", appjobs.ErrDenied)

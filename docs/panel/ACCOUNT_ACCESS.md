@@ -85,6 +85,16 @@ Uploads and saves need enough free disk space and inodes to stage the complete n
 The worker also limits concurrent transfers. If the browser loses its connection, reopen
 the folder and check the file before retrying. [Operator setup](PACKAGING.md#give-a-customer-writable-file-access)
 
+## Manage site caching
+
+Open **Site cache** and select the site. Eligible FastCGI sites show **Enable cache**
+or **Disable cache**. Select a stable public PHP page when enabling so the panel can
+verify a cache hit. Once enabled, use **Purge URL** for a single page or **Purge site
+cache** when several pages need to refresh. If a change was interrupted, open the site
+and use **Resume change**. The site view tells you when your provider needs to enable
+the feature or review the site configuration.
+[Cache controls and provider setup](FASTCGI_CACHE_HANDOFF.md#hosting-panel-cache-controls)
+
 ## Change a password, sign out or recover
 
 The signed-in account page has a password-change form and a sign-out button. Changing the password
