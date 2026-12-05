@@ -21,8 +21,11 @@
                         <dt>Proposed disk limits</dt><dd>{{.Destination.Limits.DiskSoft}} soft, {{.Destination.Limits.DiskHard}} hard KiB</dd>
                         <dt>Inodes used</dt><dd>{{.InodesUsed}}</dd>
                         <dt>Proposed inode limits</dt><dd>{{.Destination.Limits.InodeSoft}} soft, {{.Destination.Limits.InodeHard}} hard</dd>
+                        {{if .Destination.Limits.MaxSites}}
+                            <dt>Managed sites</dt><dd>{{.SitesRegistered}} registered, {{.SitesReserved}} reserved, {{.Destination.Limits.MaxSites}} allowed</dd>
+                        {{end}}
                     </dl>
-                    {{if not $.Request}}<p class="error">Current usage exceeds the proposed hard limits. Choose a larger plan or free space first.</p>{{end}}
+                    {{if not $.Request}}<p class="error">Current usage exceeds the proposed hard limits. Choose a larger plan or reduce usage first.</p>{{end}}
                     <p><a href="/accounts">Back to hosting accounts</a></p>
                 </section>
             {{end}}
@@ -66,6 +69,7 @@
                         <dt>Assignments</dt><dd>{{if .Referenced}}Referenced{{else}}None{{end}}</dd>
                         <dt>Disk limits</dt><dd>{{.Limits.DiskSoft}} soft, {{.Limits.DiskHard}} hard KiB</dd>
                         <dt>Inode limits</dt><dd>{{.Limits.InodeSoft}} soft, {{.Limits.InodeHard}} hard</dd>
+                        <dt>Managed sites</dt><dd>{{if .Limits.MaxSites}}{{.Limits.MaxSites}}{{else}}Unlimited{{end}}</dd>
                     </dl>
                     {{if and $.Fresh (not .Retired) (not .Referenced)}}
                         <details>
@@ -124,6 +128,7 @@
     <input type="hidden" name="disk_hard" value="0">
     <input type="hidden" name="inode_soft" value="0">
     <input type="hidden" name="inode_hard" value="0">
+    <input type="hidden" name="max_sites" value="0">
 {{end}}
 
 {{define "plan-limit-fields"}}
@@ -131,4 +136,6 @@
     <label>Disk hard limit (KiB) <input name="disk_hard" type="number" value="{{with .}}{{.DiskHard}}{{end}}" min="1" max="999999999999" required></label>
     <label>Inode soft limit <input name="inode_soft" type="number" value="{{if .}}{{.InodeSoft}}{{else}}0{{end}}" min="0" max="999999999999" required></label>
     <label>Inode hard limit <input name="inode_hard" type="number" value="{{with .}}{{.InodeHard}}{{end}}" min="1" max="999999999999" required></label>
+    <label>Managed site limit <input name="max_sites" type="number" value="{{if .}}{{.MaxSites}}{{else}}0{{end}}" min="0" max="999999" required></label>
+    <p>Use zero for unlimited managed sites.</p>
 {{end}}

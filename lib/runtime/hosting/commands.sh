@@ -19,12 +19,14 @@ function lemper_hosting_help() {
     cat <<'HELP'
 Usage: lemperctl hosting <command> [options]
   check                                   Check quota-ready ext4 filesystem.
-  plan put NAME --disk-soft=1G --disk-hard=2G --files-soft=50000 --files-hard=60000
+  plan put NAME --disk-soft=1G --disk-hard=2G --files-soft=50000 --files-hard=60000 [--max-sites=3]
   plan list                               Show assignable plans (disk sizes in KiB).
   plan retire NAME --yes                  Stop new assignments to a plan.
   plan delete NAME --yes                  Delete an unassigned plan.
   assign USER --plan=NAME                  Assign/upgrade a managed account.
   status                                  Show actual usage and limits.
+  site-usage USER                         Show managed site use and outstanding reservations.
+  release-site USER DOMAIN --yes           Release a reservation without a vhost.
   detach USER --yes                        Restore original limits, retain data.
   recover USER --yes                       Restore baseline after interruption.
 All mutations support --dry-run. Quotas must already be enabled by the administrator.
@@ -33,13 +35,13 @@ HELP
 }
 function lemper_hosting_command() {
     local action="${1:-help}" sub="" name="" plan="" disk_soft="" disk_hard="" file_soft="" file_hard=""
-    local yes=false DRYRUN="${DRYRUN:-false}" root file row
+    local yes=false DRYRUN="${DRYRUN:-false}" root file row max_sites="" domain=""
     [[ $# == 0 ]] || shift
     if [[ "$action" == plan ]]; then
         sub="${1:-list}"
         [[ $# == 0 ]] || shift
     fi
-    lemper_parse_args hv 'help,version,disk-soft:,disk-hard:,files-soft:,files-hard:,plan:,yes,dry-run' "$@" || return 1
+    lemper_parse_args hv 'help,version,disk-soft:,disk-hard:,files-soft:,files-hard:,max-sites:,plan:,yes,dry-run' "$@" || return 1
     set -- "${LEMPER_PARSED_ARGS[@]}"
     while [[ $# -gt 0 ]]; do
         case "$1" in
@@ -67,6 +69,11 @@ function lemper_hosting_command() {
                 file_hard="$2"
                 shift 2
                 ;;
+            --max-sites)
+                max_sites="$2"
+                [[ -n "$max_sites" ]] || return 1
+                shift 2
+                ;;
             --plan)
                 plan="$2"
                 shift 2
@@ -86,7 +93,12 @@ function lemper_hosting_command() {
             *) return 1 ;;
         esac
     done
-    [[ $# -le 1 ]] || return 1
+    if [[ "$action" == release-site ]]; then
+        [[ $# == 2 ]] || return 1
+        domain="$2"
+    else
+        [[ $# -le 1 ]] || return 1
+    fi
     name="${1:-}"
     case "$action" in
         help | -h | --help)
@@ -100,6 +112,7 @@ function lemper_hosting_command() {
     esac
     lemper_load_module services/hosting/quota || return 1
     lemper_load_module services/hosting/plans || return 1
+    [[ -z "$max_sites" || ( "$action" == plan && "$sub" == put ) ]] || return 1
     case "$action" in
         check)
             [[ -z "$name$plan$disk_soft$disk_hard$file_soft$file_hard" ]] || return 1
@@ -109,12 +122,26 @@ function lemper_hosting_command() {
             [[ -z "$name$plan$disk_soft$disk_hard$file_soft$file_hard" ]] || return 1
             lemper_hosting_status
             ;;
+        site-usage|release-site)
+            [[ -n "$name" && -z "$plan$disk_soft$disk_hard$file_soft$file_hard" ]] || return 1
+            lemper_load_module services/hosting/sites || return 1
+            if [[ "$action" == release-site ]]; then
+                [[ "$yes" == true ]] || { error "Releasing a site reservation requires --yes."; return 1; }
+                lemper_with_lock lemper_hosting_site_finish "$name" "$domain" release
+            else
+                is_valid_username "$name" || return 1
+                local uid usage
+                uid=$(id -u -- "$name") &&
+                    usage=$(lemper_with_lock lemper_hosting_site_usage "$name" "$uid" true) || return 1
+                printf 'REGISTERED RESERVED\n%s\n' "$usage"
+            fi
+            ;;
         plan)
             [[ -z "$plan" ]] || return 1
             case "$sub" in
                 put)
                     disk_soft=$(lemper_hosting_size "$disk_soft") && disk_hard=$(lemper_hosting_size "$disk_hard") || return 1
-                    lemper_with_lock lemper_hosting_plan_put "$name" "$disk_soft" "$disk_hard" "$file_soft" "$file_hard"
+                    lemper_with_lock lemper_hosting_plan_put "$name" "$disk_soft" "$disk_hard" "$file_soft" "$file_hard" "$max_sites"
                     ;;
                 retire|delete)
                     [[ "$yes" == true && -z "$disk_soft$disk_hard$file_soft$file_hard" ]] || {
@@ -131,11 +158,11 @@ function lemper_hosting_command() {
                     [[ -z "$name$disk_soft$disk_hard$file_soft$file_hard" ]] || return 1
                     root=$(lemper_hosting_root) || return 1
                     [[ ! -L "$root/plans" ]] || return 1
-                    echo 'PLAN SOFT_KIB HARD_KIB SOFT_FILES HARD_FILES'
+                    echo 'PLAN SOFT_KIB HARD_KIB SOFT_FILES HARD_FILES MAX_SITES'
                     for file in "$root"/plans/*.conf; do
                         [[ -e "$file" ]] || continue
                         name=$(basename "$file" .conf)
-                        row=$(lemper_hosting_plan_read "$name" state) || return 1
+                        row=$(lemper_hosting_plan_read "$name" policy) || return 1
                         [[ "$row" == *' active' ]] || continue
                         row="${row% active}"
                         printf '%s %s\n' "$name" "$row"

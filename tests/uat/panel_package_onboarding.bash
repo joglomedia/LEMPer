@@ -80,8 +80,8 @@ panel_onboarding_quota_fixture() {
     # The gateway was activated before this test mounted a new /home. Start its
     # next request in a fresh systemd mount namespace, as on a mounted host.
     systemctl stop lemper-panel-accounts.service
-    lemperctl hosting plan put uat-starter --disk-soft=0 --disk-hard=1M --files-soft=0 --files-hard=128
-    lemperctl hosting plan put uat-larger --disk-soft=0 --disk-hard=16M --files-soft=0 --files-hard=512
+    lemperctl hosting plan put uat-starter --disk-soft=0 --disk-hard=1M --files-soft=0 --files-hard=128 --max-sites=1
+    lemperctl hosting plan put uat-larger --disk-soft=0 --disk-hard=16M --files-soft=0 --files-hard=512 --max-sites=1
     site_survives
     cmp -- "$work/second-payload" "$second_site_root/second.txt"
 }
@@ -157,7 +157,7 @@ panel_onboarding_plan_review() {
     fi
     [[ $(panel_onboarding_html "count($apply)") == 1 ]] || return 1
     install -d -m 0700 "$values" || return 1
-    for field in csrf action name subject revision request_id disk_soft disk_hard inode_soft inode_hard; do
+    for field in csrf action name subject revision request_id disk_soft disk_hard inode_soft inode_hard max_sites; do
         panel_onboarding_html "string($apply//input[@name='$field']/@value)" | tr -d '\n' >"$values/$field" || return 1
     done
     [[ -s "$values/csrf" && $(<"$values/request_id") =~ ^[0-9a-f]{32}$ ]]
@@ -165,7 +165,7 @@ panel_onboarding_plan_review() {
 
 panel_onboarding_assign_reviewed() {
     local expected="$1" label="$2" values="$work/onboarding-$2" field data=()
-    for field in csrf action name subject revision request_id disk_soft disk_hard inode_soft inode_hard; do
+    for field in csrf action name subject revision request_id disk_soft disk_hard inode_soft inode_hard max_sites; do
         [[ -s "$values/$field" ]] || return 1
         data+=(--data-urlencode "$field@$values/$field")
     done
@@ -345,6 +345,13 @@ panel_onboarding_tenant_and_plan() {
     mv -T -- "$enrollment.next" "$enrollment"
     "$panel_publisher"
     panel_onboarding_plan_review enlarge uat-larger
+    [[ $(panel_onboarding_html 'boolean(//dd[contains(., "1 registered, 0 reserved, 1 allowed")])') == true ]]
+    if lemperctl site create extra.panel-uat.test --runtime-user="$panel_onboarding_login" >"$work/site-limit" 2>&1; then
+        return 1
+    fi
+    grep -Fq 'Managed site limit reached' "$work/site-limit"
+    [[ ! -e /etc/nginx/sites-available/extra.panel-uat.test.conf ]]
+    [[ $(lemperctl hosting site-usage "$panel_onboarding_login") == $'REGISTERED RESERVED\n1 0' ]]
     # Save an independent request against the same revision for the stale check.
     panel_onboarding_plan_review stale-plan uat-starter
     panel_onboarding_assign_reviewed 200 enlarge

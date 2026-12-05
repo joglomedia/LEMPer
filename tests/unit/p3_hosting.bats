@@ -58,6 +58,43 @@ hosting_child='
     '
     [ "$status" -eq 0 ]
 }
+
+@test "site ceilings count paused registrations and durable reservations once" {
+    run bash -c "$hosting_child"'
+        [[ $EUID == 0 ]] || exit 77
+        lemper_load_module services/hosting/sites || exit 1
+        LEMPER_NGINX_DIR="$TEST_TMPDIR/nginx"
+        LEMPER_SITE_STATE_DIR="$TEST_TMPDIR/sites"
+        mkdir -m 0700 -p "$LEMPER_NGINX_DIR/sites-available" "$LEMPER_SITE_STATE_DIR" || exit 1
+        id() { if [[ "$*" == "-u -- alice" ]]; then echo 1001; else command id "$@"; fi; }
+        lemper_hosting_plan_put small 128 256 30 40 2 || exit 1
+        lemper_hosting_plan_put tiny 128 256 30 40 1 || exit 1
+        lemper_hosting_assign alice small || exit 1
+        lemper_hosting_plan_retire small || exit 1
+        [[ $(lemper_hosting_plan_read small policy) == "128 256 30 40 2 retired" ]] || exit 1
+        lemper_hosting_site_admit alice first.test create || exit 1
+        lemper_hosting_site_admit alice first.test create || exit 1
+        [[ $(lemper_hosting_site_usage alice 1001) == "0 1" ]] || exit 1
+        printf "OWNER_MARKER=lemper-site-v1\nDOMAIN=first.test\nOWNER=alice\n" > "$LEMPER_SITE_STATE_DIR/first.test.conf"
+        chmod 0600 "$LEMPER_SITE_STATE_DIR/first.test.conf"
+        touch "$LEMPER_NGINX_DIR/sites-available/first.test.conf"
+        [[ $(lemper_hosting_site_usage alice 1001) == "1 0" ]] || exit 1
+        ! lemper_hosting_site_finish alice first.test release || exit 1
+        lemper_hosting_site_finish alice first.test committed || exit 1
+        lemper_hosting_site_admit alice second.test create || exit 1
+        ! lemper_hosting_site_admit alice third.test create || exit 1
+        ! lemper_hosting_assign alice tiny || exit 1
+        ! lemper_hosting_site_admit nobody second.test create || exit 1
+        lemper_hosting_site_finish alice second.test release || exit 1
+        DRYRUN=true lemper_hosting_site_admit alice third.test create || exit 1
+        [[ $(lemper_hosting_site_usage alice 1001) == "1 0" ]] || exit 1
+        lemper_hosting_assign alice tiny || exit 1
+        ! lemper_hosting_site_admit alice third.test adopt || exit 1
+        [[ $(lemper_hosting_site_usage alice 1001) == "1 0" ]]
+    '
+    if [[ "$status" == 77 ]]; then skip "needs root in disposable Linux"; fi
+    [ "$status" -eq 0 ]
+}
 @test "hosting dry-run neither creates plans nor changes live quotas" {
     run bash -c "$hosting_child"'
         DRYRUN=true lemper_hosting_plan_put tiny 1 100 1 10 || exit 1

@@ -313,6 +313,8 @@ function lemper_panel_account_plan() {
     tree=$(lemper_panel_host_tree) || return 1
     # shellcheck disable=SC2034 # Read by the core hosting identity helper.
     local LEMPER_HOSTING_ROOT="$tree/etc/lemper/hosting" LEMPER_HOSTING_ACCOUNT_ROOT="$tree/etc/lemper/accounts"
+    # shellcheck disable=SC2034 # Read by the shared site capacity driver.
+    local LEMPER_SITE_STATE_DIR="$tree/etc/lemper/sites" LEMPER_NGINX_DIR="$tree/etc/nginx"
     local HOSTING_QUOTA_MOUNT
     lemper_panel_host_managed "$tree" "$login" "$uid" >/dev/null || return $?
     row=$(lemper_panel_host_plan_limits "$plan") || return $?
@@ -355,6 +357,7 @@ function lemper_panel_account_plan() {
         original="${LEMPER_HOSTING_STATE[*]:5:4}"
     fi
     if [[ -z "${pending:-}" ]]; then
+        lemper_hosting_plan_sites_fit "$login" "$uid" "$plan" || return "$?"
         ((quota[0] <= limits[1] && quota[1] <= limits[3])) || return 4
         pending="1 $plan $uid $HOSTING_QUOTA_MOUNT $uuid $original $prior ${limits[*]} pending"
         if lemper_panel_host_exists "$backup"; then lemper_panel_host_file "$backup" 600 || return 4; fi

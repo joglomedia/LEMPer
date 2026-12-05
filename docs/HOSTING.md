@@ -57,6 +57,27 @@ Existing accounts require a LEMPer provisioning record, a non-system UID, and a
 home on the selected filesystem. Ordinary `account` without `--plan` retains its
 existing behavior and does not enforce hosting limits.
 
+## Limit managed sites
+
+Set `--max-sites=3` on `lemperctl hosting plan put` or use **Managed site limit**
+in **Hosting plans**. Zero means unlimited, and existing plans start unlimited.
+An assigned plan is immutable. Set a new limit on a replacement plan and review
+the reassignment against current use.
+
+CLI site creation and adoption and administrator panel onboarding share the
+limit for each assigned Linux account. Use lowercase hostnames of up to 250
+characters. An owned Nginx registration counts while live, paused or disabled.
+Unregistering the vhost releases a completed registration's slot. Bring legacy
+sites into the managed count with `lemperctl site adopt`. App mounts, aliases
+and independently configured virtual hosts use their own management paths.
+
+Check use and outstanding hostnames with `sudo lemperctl hosting site-usage USER`.
+An interrupted creation holds its slot. If a compatible vhost exists, reconcile
+its ownership with `lemperctl site adopt` or unregister it. After verifying that
+the hostname has no Nginx registration, release the reservation with
+`sudo lemperctl hosting release-site USER DOMAIN --yes`. A failed reservation
+counts toward both new provisioning and a plan downgrade.
+
 ## Upgrade, downgrade and teardown
 
 ```bash

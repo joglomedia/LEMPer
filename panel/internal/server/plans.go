@@ -66,7 +66,7 @@ func (h *accessHandler) servePlans(w http.ResponseWriter, r *http.Request, backe
 			form, status = parseBoundedForm(w, r, []string{"csrf", "subject", "plan"}, false, true, accountjobs.MaxRequest)
 		} else {
 			form, status = parseBoundedForm(w, r, []string{"csrf", "action", "name", "subject", "revision", "request_id",
-				"disk_soft", "disk_hard", "inode_soft", "inode_hard"}, false, true, accountjobs.MaxRequest)
+				"disk_soft", "disk_hard", "inode_soft", "inode_hard", "max_sites"}, false, true, accountjobs.MaxRequest)
 		}
 		if status != 0 {
 			requestError(w, status)
@@ -84,6 +84,7 @@ func (h *accessHandler) servePlans(w http.ResponseWriter, r *http.Request, backe
 			}{
 				{"disk_soft", &input.Limits.DiskSoft}, {"disk_hard", &input.Limits.DiskHard},
 				{"inode_soft", &input.Limits.InodeSoft}, {"inode_hard", &input.Limits.InodeHard},
+				{"max_sites", &input.Limits.MaxSites},
 			} {
 				raw := form.Get(limit.name)
 				n, err := strconv.ParseUint(raw, 10, 64)
@@ -140,8 +141,7 @@ func (h *accessHandler) servePlans(w http.ResponseWriter, r *http.Request, backe
 		view.Plans, view.CSRF = result.Plans, h.actionCSRF(w, r)
 	case "review":
 		view.Review = result.Review
-		if result.Review.DiskUsed <= result.Review.Destination.Limits.DiskHard &&
-			result.Review.InodesUsed <= result.Review.Destination.Limits.InodeHard {
+		if result.Review.Fits() {
 			input.Action, input.Revision, input.RequestID = "assign", result.Review.Revision, newAccountRequestID()
 			view.Request, view.CSRF = &input, planAssignmentToken(session, h.actionCSRF(w, r), input)
 		}

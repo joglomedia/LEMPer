@@ -106,6 +106,10 @@ as counts. A soft limit of zero turns off its threshold.
 
 The page and `lemperctl hosting` share the same protected quota plan records.
 The current controls enforce disk and inode quotas on the configured filesystem.
+Set **Managed site limit** to cap the number of site registrations per account.
+For a capped destination, the assignment review shows registered sites and
+outstanding reservations and blocks assignments below that combined count.
+[Managed site counts and reservation recovery](../HOSTING.md#limit-managed-sites)
 [Core plan commands](../HOSTING.md#create-a-plan-and-provision-an-account)
 
 ## Revoke panel access

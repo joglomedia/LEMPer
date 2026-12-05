@@ -129,6 +129,8 @@ function lemper_site_create_execute() {
     local domain="$1" owner="$2" webroot="$3" php="$4" skeleton="$5" ssl="$6" type="$7"
     shift 7
     lemper_nginx_site_exists "$domain" && { error "Site already exists."; return 1; }
+    lemper_load_module services/hosting/plans && lemper_load_module services/hosting/sites || return 1
+    lemper_hosting_site_admit "$owner" "$domain" create || return "$?"
     lemper_exec install -d -m 0755 "${LEMPER_NGINX_DIR:-/etc/nginx}/site-apps" || return 1
     lemper_legacy_site_create "$@" || return 1
     [[ "$skeleton" != true ]] || lemper_site_application_check_files "$type" "$webroot" || return 1
@@ -142,7 +144,8 @@ function lemper_site_create_execute() {
     local actual
     actual=$(lemper_nginx_site_webroots "${LEMPER_NGINX_DIR:-/etc/nginx}/sites-available/$domain.conf")
     [[ -z "$actual" ]] || webroot="$actual"
-    lemper_site_record "$domain" "$owner" "$webroot" "php@$php" "$skeleton"
+    lemper_site_record "$domain" "$owner" "$webroot" "php@$php" "$skeleton" &&
+        lemper_hosting_site_finish "$owner" "$domain" committed
 }
 
 function lemper_site_change() {
@@ -337,7 +340,18 @@ function lemper_site_adopt() {
         read -rp "Assert ownership of $domain, $webroot and its recorded application database? [y/N]: " answer || return 1
         [[ "$answer" == y || "$answer" == Y ]] || return 1
     fi
-    lemper_with_lock lemper_site_record "$domain" "$owner" "$webroot" "$runtime" true
+    lemper_with_lock lemper_site_adopt_execute "$domain" "$owner" "$webroot" "$runtime"
+}
+
+function lemper_site_adopt_execute() {
+    local domain="$1" owner="$2" webroot="$3" runtime="$4" actual
+    actual=$(lemper_nginx_site_webroots "${LEMPER_NGINX_DIR:-/etc/nginx}/sites-available/$domain.conf") &&
+        [[ -n "$actual" && "$(realpath -m -- "$actual")" == "$webroot" && "$(safe_webroot "$webroot" "$owner")" == "$webroot" ]] ||
+        return 1
+    lemper_load_module services/hosting/plans && lemper_load_module services/hosting/sites &&
+        lemper_hosting_site_admit "$owner" "$domain" adopt &&
+        lemper_site_record "$domain" "$owner" "$webroot" "$runtime" true &&
+        lemper_hosting_site_finish "$owner" "$domain" committed
 }
 
 function init_lemper_site() {
