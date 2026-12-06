@@ -94,3 +94,38 @@ func TestSubmissionAndResult(t *testing.T) {
 		}
 	}
 }
+
+func TestKnotBootReviewAndResult(t *testing.T) {
+	review := Review{
+		Service: "dns", Action: "disable", Generation: 2, Validation: "valid", Revision: strings.Repeat("a", 64),
+		Health: "active", Boot: "enabled", Sites: []string{}, Version: "3.2.6-1", Source: "knot",
+		Ownership: "verified", ObservedAt: "2026-11-29T00:00:00Z",
+	}
+	if !review.Valid() {
+		t.Fatal("valid boot review rejected")
+	}
+	for _, change := range []func(*Review){
+		func(r *Review) { r.Boot = "" },
+		func(r *Review) { r.Boot = "enabled-runtime" },
+		func(r *Review) { r.Sites = []string{"example.test"} },
+		func(r *Review) { r.Pending = true },
+	} {
+		got := review
+		change(&got)
+		if got.Valid() {
+			t.Errorf("accepted an actionable review with an ineligible state: %+v", got)
+		}
+	}
+	review.Action, review.Boot, review.Health, review.Sites = "enable", "disabled", "stopped", []string{"example.test"}
+	if !review.Valid() {
+		t.Fatal("enabling a stopped Knot service with published zones must be reviewable")
+	}
+	result := Result{Service: "dns", Action: "enable", State: "enabled", Health: "stopped", Boot: "enabled", RequestID: strings.Repeat("b", 64)}
+	if !result.Valid() {
+		t.Fatal("confirmed activation preserving the stopped state rejected")
+	}
+	result.Boot = "disabled"
+	if result.Valid() {
+		t.Fatal("accepted a confirmed activation with the wrong boot state")
+	}
+}

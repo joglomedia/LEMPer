@@ -127,7 +127,7 @@ type ComponentOperation struct {
 }
 
 func ComponentOperations() []ComponentOperation {
-	return []ComponentOperation{{"dns", "reload"}, {"dns", "start"}, {"dns", "restart"}, {"dns", "stop"}}
+	return []ComponentOperation{{"dns", "reload"}, {"dns", "start"}, {"dns", "restart"}, {"dns", "stop"}, {"dns", "enable"}, {"dns", "disable"}}
 }
 
 func (o ComponentOperation) Valid() bool {
@@ -166,7 +166,7 @@ func (o ComponentOperation) AdapterVerb(review bool) string {
 	return prefix + string(o.Action)
 }
 
-func (o ComponentOperation) eligible(health string, zones int) bool {
+func (o ComponentOperation) eligible(health, boot string, zones int) bool {
 	switch o.Action {
 	case "start":
 		return health == "stopped"
@@ -174,6 +174,10 @@ func (o ComponentOperation) eligible(health string, zones int) bool {
 		return health == "active" && zones == 0
 	case "reload", "restart":
 		return health == "active"
+	case "enable":
+		return boot == "disabled" && (health == "active" || health == "stopped")
+	case "disable":
+		return zones == 0 && boot == "enabled" && (health == "active" || health == "stopped")
 	}
 	return false
 }
@@ -256,7 +260,10 @@ func (r Review) Valid() bool {
 	}
 	operation := ComponentOperation{r.Service, r.Action}
 	if operation.Valid() {
-		if _, err := time.Parse(time.RFC3339, r.ObservedAt); err != nil || r.Boot != "" {
+		if _, err := time.Parse(time.RFC3339, r.ObservedAt); err != nil {
+			return false
+		}
+		if (r.Boot != "" || operation.Action == "enable" || operation.Action == "disable") && !validBoot(r.Boot) {
 			return false
 		}
 		switch r.Ownership {
@@ -269,7 +276,7 @@ func (r Review) Valid() bool {
 		default:
 			return false
 		}
-		if !r.Pending && r.Ownership == "verified" && operation.eligible(r.Health, len(r.Sites)) {
+		if !r.Pending && r.Ownership == "verified" && operation.eligible(r.Health, r.Boot, len(r.Sites)) {
 			return (r.Validation == "valid" && token.MatchString(r.Revision)) ||
 				((r.Validation == "invalid" || r.Validation == "unchecked") && r.Revision == "")
 		}
@@ -321,6 +328,12 @@ func validHealth(health string) bool {
 	return health == "active" || health == "stopped" || health == "failed" || health == "unknown" || health == "absent"
 }
 
+func (r Result) validBootResult() bool {
+	wanted := string(r.Action) + "d"
+	return (r.State == "unconfirmed" && (r.Boot == "" || validBoot(r.Boot))) ||
+		(r.State == wanted && r.Boot == wanted && (r.Health == "active" || r.Health == "stopped"))
+}
+
 func (r Result) Valid() bool {
 	if !token.MatchString(r.RequestID) || !validHealth(r.Health) {
 		return false
@@ -329,8 +342,8 @@ func (r Result) Valid() bool {
 		state := string(o.Action) + "ed"
 		health := "active"
 		switch o.Action {
-		case "reload":
-			state = "reloaded"
+		case "enable", "disable":
+			return r.validBootResult()
 		case "stop":
 			state, health = "stopped", "stopped"
 		}
@@ -345,9 +358,7 @@ func (r Result) Valid() bool {
 			return false
 		}
 		if r.Action == PHPEnable || r.Action == PHPDisable {
-			wanted := string(r.Action) + "d"
-			return (r.State == "unconfirmed" && (r.Boot == "" || validBoot(r.Boot))) ||
-				(r.State == wanted && r.Boot == wanted && (r.Health == "active" || r.Health == "stopped"))
+			return r.validBootResult()
 		}
 		wanted := "started"
 		if r.Action == PHPRestart {

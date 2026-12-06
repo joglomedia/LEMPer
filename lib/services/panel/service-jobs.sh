@@ -62,6 +62,21 @@ function lemper_panel_service_package_files() (
     done
 )
 
+# The service manager writes native activation links. Invoking systemctl's
+# SysV compatibility helper would require additional gateway write access.
+function lemper_panel_service_set_boot() {
+    local action="$1" unit="$2"
+    local -a manager=(/usr/bin/busctl --system --timeout=5s call org.freedesktop.systemd1
+        /org/freedesktop/systemd1 org.freedesktop.systemd1.Manager)
+    case "$unit" in knot.service|php8.[2-5]-fpm.service) ;; *) return 1 ;; esac
+    case "$action" in
+        enable) lemper_exec "${manager[@]}" EnableUnitFiles asbb 1 "$unit" false false || return 1 ;;
+        disable) lemper_exec "${manager[@]}" DisableUnitFiles asb 1 "$unit" false || return 1 ;;
+        *) return 1 ;;
+    esac
+    lemper_exec "${manager[@]}" Reload
+}
+
 function lemper_panel_service_state_dir() {
     local directory="$1"
     lemper_directory_trusted "${directory%/*}" && [[ "$(stat -c '%u:%g:%a' -- "${directory%/*}")" == 0:0:700 ]] ||
@@ -102,7 +117,8 @@ function lemper_panel_service_acknowledge() {
         def valid_outcome($success): $success != null and (.outcome == "unconfirmed" or .outcome == $success);
         length == 1 and (.[0] | (del(.action) | keys) == ["generation","login","outcome","request_id","revision","stack","subject","uid"]
             and (if $service == "nginx" then (has("action") | not) and valid_outcome("reloaded")
-                 elif $service == "dns" then valid_outcome({start:"started",stop:"stopped",restart:"restarted",reload:"reloaded"}[.action])
+                 elif $service == "dns" then valid_outcome({start:"started",stop:"stopped",restart:"restarted",reload:"reloaded",
+                     enable:"enabled",disable:"disabled"}[.action])
                  elif has("action") then valid_outcome({restart:"restarted",enable:"enabled",disable:"disabled"}[.action])
                  else valid_outcome("started") end)
             and .request_id == $id
@@ -125,16 +141,12 @@ function lemper_panel_service_replay() {
     previous=$(jq -ces 'select(length == 1) | .[0] | select(type == "object")' "$receipt") || return 1
     jq -e --argjson claim "$claim" 'del(.outcome) == $claim' <<< "$previous" >/dev/null || return 4
     outcome=$(jq -er --arg success "$success" '.outcome | select(. == $success or . == "unconfirmed")' <<< "$previous") || return 1
-    if [[ "$service" == php8[2-5] ]]; then
+    if [[ "$service" == dns || "$service" == php8[2-5] ]]; then
         case "$success" in
-            started|restarted) [[ "$current_health" == active ]] || outcome=unconfirmed ;;
+            started|restarted|reloaded) [[ "$current_health" == active ]] || outcome=unconfirmed ;;
+            stopped) [[ "$current_health" == stopped ]] || outcome=unconfirmed ;;
             enabled|disabled)
                 if [[ "$boot" != "$success" || ! "$current_health" =~ ^(active|stopped)$ ]]; then outcome=unconfirmed; fi ;;
-        esac
-    fi
-    if [[ "$service" == dns ]]; then
-        case "$success:$current_health" in started:active|restarted:active|reloaded:active|stopped:stopped) ;;
-            *) outcome=unconfirmed ;;
         esac
     fi
     lemper_panel_service_result "$request_id" "$outcome" "$current_health" "$service" "$action" "$boot"
@@ -217,7 +229,7 @@ function lemper_panel_service_job() (
         php8[245]-*) php_service="${verb%%-*}"; verb="php-${verb#*-}" ;;
         *) return 3 ;;
     esac
-    [[ "$verb" =~ ^(review|reload|php-review|php-(review-)?(start|restart|enable|disable)|dns-(review-)?(start|stop|restart|reload))$ ]] || return 3
+    [[ "$verb" =~ ^(review|reload|php-review|php-(review-)?(start|restart|enable|disable)|dns-(review-)?(start|stop|restart|reload|enable|disable))$ ]] || return 3
     request=$(lemper_panel_service_request "$verb") || return "$?"
     lemper_lock_path "$lock" && exec {fd}>>"$lock" || return 1
     flock -n -E 5 "$fd" || { [[ $? == 5 ]] && return 5; return 1; }

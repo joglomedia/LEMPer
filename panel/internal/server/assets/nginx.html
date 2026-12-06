@@ -57,6 +57,8 @@
                     {{else if $.Component}}
                         {{if eq $.Action "restart"}}<p>Restarting can briefly interrupt authoritative DNS responses for these zones.</p>{{end}}
                         {{if eq $.Action "stop"}}<p>Stopping is available when Knot has no published zones.</p>{{end}}
+                        {{if eq $.Action "enable"}}<p>Knot will start at boot. Its current running state stays the same.</p>{{end}}
+                        {{if eq $.Action "disable"}}<p>Disabling automatic startup requires an empty published zone set. Knot’s current running state stays the same.</p>{{end}}
                         {{if .Pending}}<p class="error">An earlier operation needs reconciliation on the host.</p>
                         {{else if eq .Validation "invalid"}}<p class="error">Fix the Knot configuration and review again.</p>
                         {{else if not .Revision}}<p>This operation is unavailable for the current service or publication state.</p>{{end}}
@@ -80,7 +82,7 @@
             {{end}}
             {{if .Reauth}}
                 <section class="card" aria-labelledby="reauth-title">
-                    <h2 id="reauth-title">{{if .PHP}}Sign in again to manage PHP-FPM{{else}}Sign in again to reload{{end}}</h2>
+                    <h2 id="reauth-title">{{if .PHP}}Sign in again to manage PHP-FPM{{else if .Component}}Sign in again to manage {{.Title}}{{else}}Sign in again to reload{{end}}</h2>
                     <p>Submit the request within ten minutes of signing in, using a new authenticator code.</p>
                     {{template "logout" .}}
                 </section>

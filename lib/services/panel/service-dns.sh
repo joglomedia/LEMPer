@@ -18,7 +18,7 @@
 
 function lemper_panel_dns_service_unit() {
     timeout -k 1s 3s /usr/bin/systemctl show --all --no-pager \
-        -p Id,LoadState,ActiveState,SubState,MainPID,FragmentPath,DropInPaths,NeedDaemonReload,InvocationID knot.service
+        -p Id,LoadState,ActiveState,SubState,MainPID,UnitFileState,FragmentPath,DropInPaths,NeedDaemonReload,InvocationID knot.service
 }
 
 function lemper_panel_dns_service_package() {
@@ -35,6 +35,7 @@ function lemper_panel_dns_service_change() {
     [[ -z "$tree" ]] || return 1
     case "$action" in
         reload) lemper_panel_dns_service_control reload ;;
+        enable|disable) lemper_panel_service_set_boot "$action" knot.service ;;
         start|restart|stop) lemper_exec timeout -k 1s 20s /usr/bin/systemctl "$action" knot.service ;;
         *) return 1 ;;
     esac
@@ -150,14 +151,34 @@ function lemper_panel_dns_service_confirm() {
     done < "$scratch/dns-serials"
 }
 
+function lemper_panel_dns_service_confirm_boot() {
+    local success="$1" health="$2" pid="$3" invocation="$4"
+    local -A live=()
+    lemper_panel_dns_service_props live &&
+        [[ "${live[Id]:-}:${live[LoadState]:-}:${live[NeedDaemonReload]:-}" == knot.service:loaded:no &&
+        "${live[UnitFileState]:-}" == "$success" && "${live[MainPID]:-}" == "$pid" ]] || return 1
+    case "$health" in
+        active) [[ "${live[ActiveState]:-}:${live[SubState]:-}" == active:running &&
+            "${live[InvocationID]:-}" == "$invocation" ]] ;;
+        stopped) [[ "${live[ActiveState]:-}:${live[SubState]:-}" == inactive:dead ]] ;;
+        *) return 1 ;;
+    esac
+}
+
 function lemper_panel_dns_service_locked() {
     local tree="$1" verb="$2" request="$3" scratch="$4" action review=false success subject policy generation
     local status version source ownership=absent health=absent validation=unchecked revision='' pending=false rc=0
     local zones directory request_id claim observed outcome result_health candidate
+    local boot=unknown result_boot='' boot_action=false stable=false eligible=false confirmed=false
     local -A unit=()
     action="${verb#dns-}"
     if [[ "$action" == review-* ]]; then review=true; action="${action#review-}"; fi
-    case "$action" in start|restart|reload) success="${action}ed" ;; stop) success=stopped ;; *) return 3 ;; esac
+    case "$action" in
+        start|restart|reload) success="${action}ed" ;;
+        stop) success=stopped ;;
+        enable|disable) success="${action}d"; boot_action=true ;;
+        *) return 3 ;;
+    esac
     subject=$(jq -er .subject <<< "$request") &&
         policy=$(lemper_panel_service_authority "$tree" "$subject" "service.dns.$action") || return 3
     generation=$(jq -er .generation <<< "$policy") || return 1
@@ -168,6 +189,9 @@ function lemper_panel_dns_service_locked() {
         lemper_panel_dns_service_props unit || unit=()
         case "${unit[ActiveState]:-}:${unit[SubState]:-}" in
             active:running) health=active ;; inactive:dead) health=stopped ;; failed:*) health=failed ;;
+        esac
+        case "${unit[UnitFileState]:-}" in
+            enabled|enabled-runtime|disabled|static|masked) boot="${unit[UnitFileState]}" ;;
         esac
         if lemper_panel_root_file "$tree/etc/lemper/installed/dns"; then
             ownership=managed
@@ -181,27 +205,32 @@ function lemper_panel_dns_service_locked() {
     lemper_panel_dns_service_zones "$tree" > "$scratch/dns-domains" || return 1
     zones=$(jq -Rsc 'split("\n") | map(select(length>0))' "$scratch/dns-domains") || return 1
     directory="$tree/var/lib/lemper-panel-services/$LEMPER_PANEL_INSTALLATION/dns"
+    if [[ "$boot_action" == true ]]; then result_boot="$boot"; fi
     if [[ "$review" == false ]]; then
         [[ "$generation" == "$(jq -er .generation <<< "$request")" ]] || return 4
         lemper_panel_service_state_dir "${directory%/*}" && lemper_panel_service_state_dir "$directory" || return 1
         request_id=$(jq -er .request_id <<< "$request") &&
             claim=$(jq -c --argjson policy "$policy" --arg action "$action" '. + ($policy | {login,uid,stack:.id}) + {$action}' <<< "$request") ||
             return 1
-        lemper_panel_service_replay "$directory/$request_id.json" "$claim" "$request_id" "$health" dns "$success" "$action" || rc=$?
+        lemper_panel_service_replay "$directory/$request_id.json" "$claim" "$request_id" "$health" dns "$success" "$action" "$result_boot" || rc=$?
         [[ "$rc" == 2 ]] || return "$rc"
     fi
     if [[ -e "$directory/pending" || -L "$directory/pending" ]]; then pending=true; fi
-    if [[ "$ownership" == verified && "$pending" == false ]] && {
-        [[ "$action:$health" == start:stopped && "${unit[MainPID]:-}" == 0 ]] ||
-        [[ "$health" == active && "${unit[MainPID]:-}" =~ ^[1-9][0-9]*$ && "${unit[InvocationID]:-}" =~ ^[0-9a-f]{32}$ &&
-            ( "$action" == reload || "$action" == restart || ( "$action" == stop && "$zones" == '[]' ) ) ]];
-    }; then
+    if [[ "$health" == active && "${unit[MainPID]:-}" =~ ^[1-9][0-9]*$ &&
+        "${unit[InvocationID]:-}" =~ ^[0-9a-f]{32}$ ]] ||
+        [[ "$health" == stopped && "${unit[MainPID]:-}" == 0 ]]; then stable=true; fi
+    case "$action:$health:$boot" in
+        start:stopped:*|restart:active:*|reload:active:*|enable:*:disabled) eligible=true ;;
+        stop:active:*|disable:*:enabled)
+            if [[ "$zones" == '[]' ]]; then eligible=true; fi ;;
+    esac
+    if [[ "$ownership" == verified && "$pending" == false && "$stable" == true && "$eligible" == true ]]; then
         rc=0
         candidate=$(lemper_panel_dns_service_config "$tree" "$scratch") || rc=$?
         case "$rc" in
             0)
                 revision=$(printf '%s\0' "$LEMPER_PANEL_INSTALLATION" "$policy" "$action" "$version" "$health" \
-                    "${unit[InvocationID]:-}" "${unit[MainPID]:-}" "$candidate" | sha256sum) || return 1
+                    "${unit[InvocationID]:-}" "${unit[MainPID]:-}" "$candidate" "$result_boot" | sha256sum) || return 1
                 revision="${revision%% *}" validation=valid ;;
             3) ;;
             4) validation=invalid ;;
@@ -212,20 +241,29 @@ function lemper_panel_dns_service_locked() {
         observed=$(date -u +'%Y-%m-%dT%H:%M:%SZ') || return 1
         jq -nc --argjson generation "$generation" --arg health "$health" --arg revision "$revision" \
             --arg validation "$validation" --argjson sites "$zones" --arg version "$version" --arg source "$source" \
-            --arg ownership "$ownership" --argjson pending "$pending" --arg observed_at "$observed" --arg action "$action" \
-            '{service:"dns",$generation,$revision,$validation,$health,$sites,$version,$source,$ownership,$pending,$observed_at,$action}'
+            --arg ownership "$ownership" --arg boot "$boot" --argjson pending "$pending" --arg observed_at "$observed" --arg action "$action" \
+            '{service:"dns",$generation,$revision,$validation,$health,$sites,$version,$source,$ownership,$pending,$observed_at,$action,$boot}'
         return
     fi
     [[ -n "$revision" && "$revision" == "$(jq -er .revision <<< "$request")" ]] || return 4
     lemper_panel_service_note "$directory/$request_id.json" "$(jq -c '. + {outcome:"unconfirmed"}' <<< "$claim")" &&
         lemper_panel_service_note "$directory/pending" "$request_id" || return 1
     outcome=unconfirmed result_health=unknown
-    if lemper_panel_dns_service_change "$tree" "$action" >/dev/null 2>&1 &&
-        lemper_panel_dns_service_confirm "$action" "${unit[InvocationID]:-}" "$scratch"; then
-        outcome="$success" result_health=active
-        if [[ "$action" == stop ]]; then result_health=stopped; fi
+    result_boot=''
+    if lemper_panel_dns_service_change "$tree" "$action" >/dev/null 2>&1; then
+        if [[ "$boot_action" == true ]]; then
+            if lemper_panel_dns_service_confirm_boot "$success" "$health" "${unit[MainPID]}" "${unit[InvocationID]:-}"; then
+                confirmed=true result_health="$health" result_boot="$success"
+            fi
+        elif lemper_panel_dns_service_confirm "$action" "${unit[InvocationID]:-}" "$scratch"; then
+            confirmed=true result_health=active
+            if [[ "$action" == stop ]]; then result_health=stopped; fi
+        fi
+    fi
+    if [[ "$confirmed" == true ]]; then
+        outcome="$success"
         lemper_panel_service_note "$directory/$request_id.json" "$(jq -c --arg outcome "$outcome" '. + {$outcome}' <<< "$claim")" &&
             lemper_exec rm -- "$directory/pending" && lemper_exec sync -- "$directory" || return 1
     fi
-    lemper_panel_service_result "$request_id" "$outcome" "$result_health" dns "$action"
+    lemper_panel_service_result "$request_id" "$outcome" "$result_health" dns "$action" "$result_boot"
 }

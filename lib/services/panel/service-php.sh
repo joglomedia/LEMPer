@@ -120,18 +120,7 @@ function lemper_panel_php_change() {
         start) lemper_exec timeout -k 1s 8s /usr/bin/systemctl start "$unit" ;;
         restart)
             lemper_exec timeout -k 1s 15s /usr/bin/systemctl restart "$unit" ;;
-        enable|disable)
-            # The manager writes native systemd links on the host. The
-            # systemctl CLI also invokes a local SysV compatibility script,
-            # which would require granting this gateway filesystem writes.
-            local -a manager=(/usr/bin/busctl --system --timeout=5s call org.freedesktop.systemd1
-                /org/freedesktop/systemd1 org.freedesktop.systemd1.Manager)
-            if [[ "$action" == enable ]]; then
-                lemper_exec "${manager[@]}" EnableUnitFiles asbb 1 "$unit" false false || return 1
-            else
-                lemper_exec "${manager[@]}" DisableUnitFiles asb 1 "$unit" false || return 1
-            fi
-            lemper_exec "${manager[@]}" Reload ;;
+        enable|disable) lemper_panel_service_set_boot "$action" "$unit" ;;
         *) return 1 ;;
     esac
 }

@@ -127,13 +127,16 @@ retains the audit receipt and works with the panel offline.
 
 In the administrator's local stack grant, keep `health.read` and add the
 operations the administrator needs from `service.dns.start`,
-`service.dns.stop`, `service.dns.restart` and `service.dns.reload`.
+`service.dns.stop`, `service.dns.restart`, `service.dns.reload`,
+`service.dns.enable` and `service.dns.disable`.
 Advance the grant generation and republish inventory. Open the desired action
 on the **dns** row in **Stack overview**.
 
 The review identifies the published zones and verifies the LEMPer-managed
-Knot unit, current configuration and committed zone revisions. Stop requires
-an empty published zone set. Resolve a pending zone publication through the
+Knot unit, current configuration, boot activation and committed zone revisions.
+Stopping and disabling at boot require an empty published zone set. When changing
+boot activation, the panel verifies the persistent systemd setting and preserves
+the current running or stopped state. Resolve a pending zone publication through the
 DNS CLI before running other service actions. Restart can briefly interrupt
 authoritative answers. After start, restart or reload, the panel verifies Knot
 status, UDP and TCP listeners, and the committed SOA serial of each published
@@ -145,6 +148,7 @@ the pending request. The CLI acknowledgement retains the receipt.
 
 ```bash
 sudo lemperctl stack status dns
+sudo systemctl is-enabled knot.service
 sudo lemperctl dns check example.test 127.0.0.1
 sudo lemperctl panel acknowledge-dns REQUEST_ID
 ```
@@ -156,7 +160,7 @@ sudo lemperctl panel acknowledge-dns REQUEST_ID
 | Nginx | Review and reload. |
 | PHP-FPM | Review and start, restart, enable at boot or disable at boot, per branch. |
 | MariaDB, PostgreSQL, MongoDB, Redis, Valkey, Memcached | Inventory. |
-| Knot DNS | Review and start, stop an empty instance, restart or reload. DNS records use a separate panel workflow. |
+| Knot DNS | Review and start, restart, reload or enable at boot. Stop and disable at boot require an empty zone set. DNS records use a separate panel workflow. |
 | Mailer, Pure-FTPd, vsftpd, Certbot | Inventory for service lifecycle. Mailbox and certificate features use their own panel workflows. |
 | CrowdSec, Fail2ban, ModSecurity, nftables, Monit | Inventory. |
 | Bun, ImageMagick, Restic, quota, LEMPer tools, panel | Inventory. |

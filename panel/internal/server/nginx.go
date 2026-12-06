@@ -88,7 +88,11 @@ func componentServiceLinks(d *inventory.AdminDashboard, component string) []pane
 	for _, o := range servicejobs.ComponentOperations() {
 		if o.Component == component && slices.Contains(d.ServiceActions, o.Grant()) {
 			action := string(o.Action)
-			links = append(links, panelLink{action, strings.ToUpper(action[:1]) + action[1:], componentServicePath(o)})
+			label := strings.ToUpper(action[:1]) + action[1:]
+			if o.Action == "enable" || o.Action == "disable" {
+				label += " at boot"
+			}
+			links = append(links, panelLink{action, label, componentServicePath(o)})
 		}
 	}
 	return links

@@ -228,15 +228,15 @@ replace_json() {
     lemper_panel_dns_service_change() { printf '%s\n' "$2" >> "$tree/signals"; }
     lemper_panel_dns_service_confirm() { [[ ! -e "$tree/fail" ]]; }
     lemper_panel_dns_service_unit() {
-        printf '%s\n' Id=knot.service LoadState=loaded NeedDaemonReload=no MainPID=30 \
+        printf '%s\n' Id=knot.service LoadState=loaded NeedDaemonReload=no MainPID=30 UnitFileState=enabled \
             ActiveState=active SubState=running InvocationID=00000000000000000000000000000001 \
             FragmentPath=/lib/systemd/system/knot.service DropInPaths=/etc/systemd/system/knot.service.d/lemper.conf
     }
     review='{"subject":"oncall"}'
     run job dns-review-reload "$review"
     [[ "$status" == 3 ]]
-    replace_json "$inputs/enrollments.json" '.resources[0].actions += ["service.dns.reload","service.dns.stop"]'
-    replace_json "$snapshot" '.grants[0].actions += ["service.dns.reload","service.dns.stop"]'
+    replace_json "$inputs/enrollments.json" '.resources[0].actions += ["service.dns.reload","service.dns.stop","service.dns.disable"]'
+    replace_json "$snapshot" '.grants[0].actions += ["service.dns.reload","service.dns.stop","service.dns.disable"]'
     stop_review=$(job dns-review-stop "$review")
     jq -e '.validation == "valid" and .sites == []' <<< "$stop_review"
 
@@ -250,6 +250,9 @@ replace_json() {
     run job dns-review-stop "$review"
     [[ "$status" == 0 ]]
     jq -e '.revision == "" and .sites == ["fixture.example"]' <<< "$output"
+    run job dns-review-disable "$review"
+    [[ "$status" == 0 ]]
+    jq -e '.revision == "" and .boot == "enabled" and .sites == ["fixture.example"]' <<< "$output"
     submission=$(jq -c --arg request_id "$request_id" '{subject:"oncall",$request_id,generation,revision}' <<< "$stop_review")
     run job dns-stop "$submission"
     [[ "$status" == 4 && ! -s "$tree/signals" ]]
@@ -271,6 +274,62 @@ replace_json() {
     lemper_panel_service_acknowledge "$tree" "$request_id" dns
     run job dns-review-reload "$review"
     jq -e '.pending == false and .validation == "valid"' <<< "$output"
+}
+
+@test "Knot boot reviews pin the boot state and confirm that the running invocation stays the same" {
+    local dns="$tree/etc/knot/lemper" preview='{"subject":"oncall"}' revision disable enable next_id
+    install -d "$dns/published"
+    touch "$tree/etc/lemper/installed/dns"
+    printf 'server:\n    listen: 127.0.0.1@53\ninclude: "/etc/knot/lemper/published/*.conf"\n' > "$dns/knot.conf"
+    printf 'enabled\n' > "$tree/boot"
+    printf '%032d\n' 1 > "$tree/invocation"
+
+    lemper_panel_dns_service_package() { printf 'install ok installed\t3.2.6-1\tknot\n'; }
+    lemper_panel_dns_service_verified() { :; }
+    lemper_panel_dns_service_validate() { :; }
+    lemper_panel_dns_service_unit() {
+        printf '%s\n' Id=knot.service LoadState=loaded NeedDaemonReload=no MainPID=30 \
+            ActiveState=active SubState=running "InvocationID=$(< "$tree/invocation")" "UnitFileState=$(< "$tree/boot")" \
+            FragmentPath=/lib/systemd/system/knot.service DropInPaths=/etc/systemd/system/knot.service.d/lemper.conf
+    }
+    lemper_panel_dns_service_change() {
+        printf '%s\n' "$2" >> "$tree/signals"
+        printf '%sd\n' "$2" > "$tree/boot"
+        if [[ -e "$tree/fail" ]]; then printf '%032d\n' 2 > "$tree/invocation"; fi
+    }
+
+    run job dns-review-disable "$preview"
+    [[ "$status" == 3 ]]
+    replace_json "$inputs/enrollments.json" '.resources[0].actions += ["service.dns.enable","service.dns.disable"]'
+    replace_json "$snapshot" '.grants[0].actions += ["service.dns.enable","service.dns.disable"]'
+    run job dns-review-disable "$preview"
+    [[ "$status" == 0 ]]
+    revision=$(jq -er 'select(.boot == "enabled" and .validation == "valid") | .revision' <<< "$output")
+    disable=$(jq -nc --arg request_id "$request_id" --arg revision "$revision" '{subject:"oncall",$request_id,generation:7,$revision}')
+    printf 'enabled-runtime\n' > "$tree/boot"
+    run job dns-disable "$disable"
+    [[ "$status" == 4 && ! -s "$tree/signals" ]]
+    printf 'enabled\n' > "$tree/boot"
+    run job dns-disable "$disable"
+    [[ "$status" == 0 ]]
+    jq -e '.action == "disable" and .state == "disabled" and .boot == "disabled" and .health == "active"' <<< "$output"
+    run job dns-disable "$disable"
+    [[ "$status" == 0 && "$(wc -l < "$tree/signals")" == 1 ]]
+
+    next_id=$(printf '%064d' 42)
+    run job dns-review-enable "$preview"
+    revision=$(jq -er 'select(.boot == "disabled" and .validation == "valid") | .revision' <<< "$output")
+    enable=$(jq -nc --arg request_id "$next_id" --arg revision "$revision" '{subject:"oncall",$request_id,generation:7,$revision}')
+    touch "$tree/fail"
+    run job dns-enable "$enable"
+    [[ "$status" == 0 ]]
+    jq -e '.action == "enable" and .state == "unconfirmed"' <<< "$output"
+    run job dns-review-disable "$preview"
+    jq -e '.pending and .revision == ""' <<< "$output"
+    lemper_panel_service_acknowledge "$tree" "$next_id" dns
+    run job dns-enable "$enable"
+    [[ "$status" == 0 && "$(wc -l < "$tree/signals")" == 2 ]]
+    jq -e '.state == "unconfirmed" and .boot == "enabled"' <<< "$output"
 }
 
 @test "review covers a sorted set of enabled registered sites and never returns native output" {
