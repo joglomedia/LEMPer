@@ -100,7 +100,7 @@ func object(data []byte, fields map[string]any) error {
 var phpServiceGrant = regexp.MustCompile(`^service\.php8[2-5]\.(start|restart|enable|disable)$`)
 
 var allowed = map[string][]string{
-	"stack":     {"health.read", "service.nginx.reload"},
+	"stack":     {"health.read", "service.nginx.reload", "service.dns.reload", "service.dns.start", "service.dns.restart", "service.dns.stop"},
 	"site":      {"site.read", "site.database.read", "site.backup.read", "site.app.deploy", "files.list", "files.download", "files.write"},
 	"app":       {"app.read", "app.runtime.switch", "files.list", "files.download"},
 	"directory": {"files.list", "files.download"},

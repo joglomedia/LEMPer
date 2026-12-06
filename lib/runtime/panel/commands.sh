@@ -26,6 +26,7 @@ function lemper_panel_command_help() {
         '       lemperctl panel migration retire' \
         '       lemperctl panel {checkpoint|restore-checkpoint} NAME' \
         '       lemperctl panel acknowledge-nginx REQUEST_ID' \
+        '       lemperctl panel acknowledge-dns REQUEST_ID' \
         '       lemperctl panel acknowledge-php-fpm REQUEST_ID [--php-version VERSION]' \
         '         After verifying the service, release the pending operation and retain its audit record.'
 }
@@ -79,8 +80,9 @@ function lemper_panel_command() (
             done
             lemper_with_lock lemper_panel_migration_command "$@"
             return ;;
-        acknowledge-nginx | acknowledge-php-fpm)
+        acknowledge-nginx | acknowledge-php-fpm | acknowledge-dns)
             local service=nginx description='Nginx reload'
+            if [[ "$action" == acknowledge-dns ]]; then service=dns; description='Knot DNS operation'; fi
             if [[ "$action" == acknowledge-php-fpm ]]; then
                 local branch=8.3
                 if [[ $# == 3 && "$2" == --php-version && "$3" =~ ^8[.][2-5]$ ]]; then

@@ -46,6 +46,24 @@ func (a commandAdapter) PHPSubmit(ctx context.Context, service servicejobs.PHPSe
 	return result, err
 }
 
+func (a commandAdapter) ComponentReview(ctx context.Context, o servicejobs.ComponentOperation, subject string) (servicejobs.Review, error) {
+	if !o.Valid() {
+		return servicejobs.Review{}, servicejobs.ErrDenied
+	}
+	var result servicejobs.Review
+	err := a.run(ctx, reviewTimeout, o.AdapterVerb(true), servicejobs.ReviewRequest{Subject: subject}, &result)
+	return result, err
+}
+
+func (a commandAdapter) ComponentSubmit(ctx context.Context, o servicejobs.ComponentOperation, input servicejobs.Submission) (servicejobs.Result, error) {
+	if !o.Valid() {
+		return servicejobs.Result{}, servicejobs.ErrDenied
+	}
+	var result servicejobs.Result
+	err := a.run(ctx, reloadTimeout, o.AdapterVerb(false), input, &result)
+	return result, err
+}
+
 func (a commandAdapter) run(ctx context.Context, timeout time.Duration, action string, input, result any) error {
 	if a.installation == "" || gateway.ReadInstallation(gateway.InstallationPath) != a.installation {
 		return servicejobs.ErrDenied

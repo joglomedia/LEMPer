@@ -59,7 +59,7 @@ type stackComponent struct {
 	Actions   []panelLink
 }
 
-func stackComponents(d *inventory.AdminDashboard, nginx bool, phpLinks []panelLink) []stackComponent {
+func stackComponents(d *inventory.AdminDashboard, nginx bool, phpLinks []panelLink, components bool) []stackComponent {
 	observed := make(map[string]inventory.AdminComponent, len(d.Components))
 	for _, unit := range d.Components {
 		observed[unit.Name] = unit
@@ -77,6 +77,10 @@ func stackComponents(d *inventory.AdminDashboard, nginx bool, phpLinks []panelLi
 			}
 		case "php":
 			row.Actions = phpLinks
+		default:
+			if components {
+				row.Actions = componentServiceLinks(d, entry.Name)
+			}
 		}
 		rows = append(rows, row)
 	}
@@ -136,10 +140,11 @@ func (h *accessHandler) serveStack(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	_, components := h.services.(servicejobs.ComponentBackend)
 	showNginx := h.services != nil && dashboard.CanReloadNginx
 	h.renderPage(w, http.StatusOK, "stack", stackPage{
 		Dashboard: dashboard, Observed: observed.UTC().Format("2006-01-02 15:04:05 UTC"),
-		ShowNginx: showNginx, PHPLinks: phpLinks, Catalog: stackComponents(dashboard, showNginx, phpLinks),
+		ShowNginx: showNginx, PHPLinks: phpLinks, Catalog: stackComponents(dashboard, showNginx, phpLinks, components),
 	})
 }
 

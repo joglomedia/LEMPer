@@ -5,6 +5,11 @@
 {{if eq .Action "restart"}}{{$button = printf "Restart %s" $title}}{{end}}
 {{if eq .Action "enable"}}{{$button = printf "Enable %s at boot" $title}}{{end}}
 {{if eq .Action "disable"}}{{$button = printf "Disable %s at boot" $title}}{{end}}
+{{if .Component}}
+    {{if eq .Action "reload"}}{{$button = printf "Reload %s" $title}}{{end}}
+    {{if eq .Action "start"}}{{$button = printf "Start %s" $title}}{{end}}
+    {{if eq .Action "stop"}}{{$button = printf "Stop %s" $title}}{{end}}
+{{end}}
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -17,7 +22,7 @@
         <main id="main" class="services" tabindex="-1">
             <h1>{{$title}}</h1>
             {{if gt (len .Actions) 1}}
-                <nav aria-label="PHP-FPM operations">
+                <nav aria-label="{{$title}} operations">
                     <ul class="aliases">{{range .Actions}}<li><a href="{{.URL}}"{{if eq .ID (printf "%s" $.Action)}} aria-current="page"{{end}}>{{.Label}}</a></li>{{end}}</ul>
                 </nav>
             {{end}}
@@ -28,18 +33,18 @@
                     <dl class="facts well">
                         <dt>Configuration validation</dt><dd><span class="status-badge" data-state="{{.Validation}}">{{if eq .Validation "valid"}}Valid{{else if eq .Validation "invalid"}}Invalid{{else}}Not checked{{end}}</span></dd>
                         <dt>Current health</dt><dd><span class="status-badge" data-state="{{.Health}}">{{template "stack-component-state" .Health}}</span></dd>
-                        {{if $.PHP}}
+                        {{if or $.PHP $.Component}}
                             {{if .Version}}<dt>Installed version</dt><dd>{{.Version}}</dd><dt>Source package</dt><dd>{{.Source}}</dd>{{end}}
-                            <dt>Boot activation</dt><dd>{{.Boot}}</dd>
-                            <dt>Management</dt><dd>{{if eq .Ownership "verified"}}LEMPer-managed, stock unit{{else if eq .Ownership "managed"}}LEMPer-managed, custom or unverified unit{{else if eq .Ownership "absent"}}Absent{{else}}Externally managed{{end}}</dd>
+                            {{if .Boot}}<dt>Boot activation</dt><dd>{{.Boot}}</dd>{{end}}
+                            <dt>Management</dt><dd>{{if eq .Ownership "verified"}}LEMPer-managed, verified unit{{else if eq .Ownership "managed"}}LEMPer-managed, custom or unverified unit{{else if eq .Ownership "absent"}}Absent{{else}}Externally managed{{end}}</dd>
                             <dt>Observed</dt><dd><time datetime="{{.ObservedAt}}">{{.ObservedAt}}</time></dd>
                         {{end}}
                     </dl>
-                    <h3>Affected registered sites</h3>
+                    <h3>{{if $.Component}}Published DNS zones{{else}}Affected registered sites{{end}}</h3>
                     {{if .Sites}}
                         <ul class="aliases well">{{range .Sites}}<li><bdi>{{.}}</bdi></li>{{end}}</ul>
                     {{else}}
-                        <p>No enabled, registered sites were found.</p>
+                        <p>{{if $.Component}}No published DNS zones were found.{{else}}No enabled, registered sites were found.{{end}}</p>
                     {{end}}
                     {{if $.PHP}}
                         {{if eq $.Action "restart"}}<p>Restarting replaces the PHP-FPM process. PHP requests across its pools may be interrupted.</p>
@@ -49,6 +54,12 @@
                         {{if .Pending}}<p class="error">An earlier PHP-FPM operation needs reconciliation on the host.</p>
                         {{else if eq .Validation "invalid"}}<p class="error">Fix the PHP-FPM configuration and review this operation again.</p>
                         {{else if not .Revision}}<p>This operation is unavailable for the current service and boot state.</p>{{end}}
+                    {{else if $.Component}}
+                        {{if eq $.Action "restart"}}<p>Restarting can briefly interrupt authoritative DNS responses for these zones.</p>{{end}}
+                        {{if eq $.Action "stop"}}<p>Stopping is available when Knot has no published zones.</p>{{end}}
+                        {{if .Pending}}<p class="error">An earlier operation needs reconciliation on the host.</p>
+                        {{else if eq .Validation "invalid"}}<p class="error">Fix the Knot configuration and review again.</p>
+                        {{else if not .Revision}}<p>This operation is unavailable for the current service or publication state.</p>{{end}}
                     {{else}}
                         <p>A reload applies to the entire Nginx instance, including other listeners and virtual hosts.</p>
                         {{if eq .Validation "invalid"}}<p class="error">Fix the configuration and review it again before reloading.</p>{{end}}
@@ -75,7 +86,7 @@
                 </section>
             {{end}}
             {{with .Result}}
-                <section class="card" id="{{if $.PHP}}php-fpm{{else}}nginx{{end}}-result" data-state="{{.State}}" data-health="{{.Health}}" aria-labelledby="result-title">
+                <section class="card" id="{{if $.PHP}}php-fpm{{else if $.Component}}{{$.Component}}{{else}}nginx{{end}}-result" data-state="{{.State}}" data-health="{{.Health}}" aria-labelledby="result-title">
                     {{if eq .State "started"}}
                         <h2 id="result-title">{{$title}} started</h2>
                     {{else if eq .State "restarted"}}
@@ -85,7 +96,12 @@
                     {{else if eq .State "disabled"}}
                         <h2 id="result-title">{{$title}} disabled at boot</h2>
                     {{else if eq .State "reloaded"}}
-                        <h2 id="result-title">Nginx reloaded</h2>
+                        <h2 id="result-title">{{if $.Component}}{{$title}}{{else}}Nginx{{end}} reloaded</h2>
+                    {{else if eq .State "stopped"}}
+                        <h2 id="result-title">{{$title}} stopped</h2>
+                    {{else if $.Component}}
+                        <h2 id="result-title">Operation unconfirmed</h2>
+                        <p>Check the service on the host before acknowledging this request.</p>
                     {{else if $.PHP}}
                         <h2 id="result-title">Operation unconfirmed</h2>
                         <p>Check PHP-FPM on the host before acknowledging this request.</p>

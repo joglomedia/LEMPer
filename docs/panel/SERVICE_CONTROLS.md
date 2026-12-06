@@ -123,6 +123,32 @@ sudo lemperctl panel acknowledge-php-fpm REQUEST_ID --php-version 8.4
 The CLI defaults to PHP 8.3 when `--php-version` is omitted. Acknowledgement
 retains the audit receipt and works with the panel offline.
 
+## Manage Knot DNS
+
+In the administrator's local stack grant, keep `health.read` and add the
+operations the administrator needs from `service.dns.start`,
+`service.dns.stop`, `service.dns.restart` and `service.dns.reload`.
+Advance the grant generation and republish inventory. Open the desired action
+on the **dns** row in **Stack overview**.
+
+The review identifies the published zones and verifies the LEMPer-managed
+Knot unit, current configuration and committed zone revisions. Stop requires
+an empty published zone set. Resolve a pending zone publication through the
+DNS CLI before running other service actions. Restart can briefly interrupt
+authoritative answers. After start, restart or reload, the panel verifies Knot
+status, UDP and TCP listeners, and the committed SOA serial of each published
+zone on the local listener. Verify secondaries separately where applicable.
+
+An unconfirmed action leaves a private receipt and blocks further browser
+actions for Knot. Check the unit and served zones on the host before clearing
+the pending request. The CLI acknowledgement retains the receipt.
+
+```bash
+sudo lemperctl stack status dns
+sudo lemperctl dns check example.test 127.0.0.1
+sudo lemperctl panel acknowledge-dns REQUEST_ID
+```
+
 ## Component lifecycle coverage
 
 | Stack components | Panel actions |
@@ -130,7 +156,8 @@ retains the audit receipt and works with the panel offline.
 | Nginx | Review and reload. |
 | PHP-FPM | Review and start, restart, enable at boot or disable at boot, per branch. |
 | MariaDB, PostgreSQL, MongoDB, Redis, Valkey, Memcached | Inventory. |
-| Mailer, Knot DNS, Pure-FTPd, vsftpd, Certbot | Inventory for service lifecycle. Mailbox, DNS record and certificate features use their own panel workflows. |
+| Knot DNS | Review and start, stop an empty instance, restart or reload. DNS records use a separate panel workflow. |
+| Mailer, Pure-FTPd, vsftpd, Certbot | Inventory for service lifecycle. Mailbox and certificate features use their own panel workflows. |
 | CrowdSec, Fail2ban, ModSecurity, nftables, Monit | Inventory. |
 | Bun, ImageMagick, Restic, quota, LEMPer tools, panel | Inventory. |
 

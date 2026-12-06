@@ -14,7 +14,7 @@ setup() {
     # shellcheck source=lib/core/execution.sh
     . "$base/lib/core/execution.sh"
     local module
-    for module in lifecycle publication inventory site-status service-authority service-config service-nginx service-php service-jobs; do
+    for module in lifecycle publication inventory site-status service-authority service-config service-nginx service-php service-dns service-jobs; do
         lemper_load_module "services/panel/$module"
     done
     tree="$BATS_TEST_TMPDIR/host"
@@ -214,6 +214,63 @@ form() {
 replace_json() {
     local file="$1" filter="$2"
     jq "$filter" "$file" > "$file.next" && cat "$file.next" > "$file" && rm -- "$file.next"
+}
+
+@test "Knot lifecycle binds the selected action to the committed zone set and fences uncertain operations" {
+    local dns="$tree/etc/knot/lemper" domain=fixture.example zone hash review revision submission stop_review
+    zone="$dns/zones/$domain"
+    install -d "$dns/published" "$zone"
+    touch "$tree/etc/lemper/installed/dns"
+    printf 'server:\n    listen: 127.0.0.1@53\ninclude: "/etc/knot/lemper/published/*.conf"\n' > "$dns/knot.conf"
+    lemper_panel_dns_service_package() { printf 'install ok installed\t3.2.6-1\tknot\n'; }
+    lemper_panel_dns_service_verified() { :; }
+    lemper_panel_dns_service_validate() { :; }
+    lemper_panel_dns_service_change() { printf '%s\n' "$2" >> "$tree/signals"; }
+    lemper_panel_dns_service_confirm() { [[ ! -e "$tree/fail" ]]; }
+    lemper_panel_dns_service_unit() {
+        printf '%s\n' Id=knot.service LoadState=loaded NeedDaemonReload=no MainPID=30 \
+            ActiveState=active SubState=running InvocationID=00000000000000000000000000000001 \
+            FragmentPath=/lib/systemd/system/knot.service DropInPaths=/etc/systemd/system/knot.service.d/lemper.conf
+    }
+    review='{"subject":"oncall"}'
+    run job dns-review-reload "$review"
+    [[ "$status" == 3 ]]
+    replace_json "$inputs/enrollments.json" '.resources[0].actions += ["service.dns.reload","service.dns.stop"]'
+    replace_json "$snapshot" '.grants[0].actions += ["service.dns.reload","service.dns.stop"]'
+    stop_review=$(job dns-review-stop "$review")
+    jq -e '.validation == "valid" and .sites == []' <<< "$stop_review"
+
+    printf '%s. 60 IN SOA ns.%s. admin.%s. 42 60 60 60 60\n' "$domain" "$domain" "$domain" > "$zone/content"
+    hash=$(sha256sum "$zone/content")
+    hash="${hash%% *}"
+    mv -- "$zone/content" "$zone/$hash.zone"
+    printf '%s\n' "$hash" > "$zone/committed"
+    printf 'zone:\n  - domain: %s\n    file: "/etc/knot/lemper/zones/%s/%s.zone"\n' "$domain" "$domain" "$hash" \
+        > "$dns/published/$domain.conf"
+    run job dns-review-stop "$review"
+    [[ "$status" == 0 ]]
+    jq -e '.revision == "" and .sites == ["fixture.example"]' <<< "$output"
+    submission=$(jq -c --arg request_id "$request_id" '{subject:"oncall",$request_id,generation,revision}' <<< "$stop_review")
+    run job dns-stop "$submission"
+    [[ "$status" == 4 && ! -s "$tree/signals" ]]
+
+    run job dns-review-reload "$review"
+    [[ "$status" == 0 ]]
+    revision=$(jq -er '.revision | select(length == 64)' <<< "$output")
+    submission=$(jq -nc --arg request_id "$request_id" --arg revision "$revision" '{subject:"oncall",$request_id,generation:7,$revision}')
+    touch "$zone/pending"
+    run job dns-reload "$submission"
+    [[ "$status" == 4 && ! -s "$tree/signals" ]]
+    rm "$zone/pending"
+    touch "$tree/fail"
+    run job dns-reload "$submission"
+    [[ "$status" == 0 ]]
+    jq -e '.service == "dns" and .action == "reload" and .state == "unconfirmed"' <<< "$output"
+    run job dns-reload "$submission"
+    [[ "$status" == 0 && "$(wc -l < "$tree/signals")" == 1 ]]
+    lemper_panel_service_acknowledge "$tree" "$request_id" dns
+    run job dns-review-reload "$review"
+    jq -e '.pending == false and .validation == "valid"' <<< "$output"
 }
 
 @test "review covers a sorted set of enabled registered sites and never returns native output" {

@@ -29,27 +29,11 @@ function lemper_panel_php_unit() {
         -p Id,LoadState,ActiveState,SubState,MainPID,UnitFileState,FragmentPath,DropInPaths,NeedDaemonReload,InvocationID "php$branch-fpm.service"
 }
 
-function lemper_panel_php_vendor() (
-    set -o pipefail
-    local tree="$1" fragment="$2" branch="$3" digest file relative alternate
-    local manifest="$1/var/lib/dpkg/info/php$branch-fpm.md5sums" binary="$1/usr/sbin/php-fpm$branch"
-    lemper_panel_root_file "$manifest" && lemper_panel_root_file "$binary" && [[ -x "$binary" ]] &&
-        lemper_panel_root_file "$fragment" || return 1
-    for file in "$binary" "$fragment"; do
-        relative="${file#"$tree/"}"
-        alternate=''
-        # Debian packages can list the unit under lib/ on a merged-/usr host.
-        # Accept that name only when it resolves to the exact loaded fragment.
-        case "$relative" in
-            usr/lib/systemd/system/*) alternate="${relative#usr/}" ;;
-            lib/systemd/system/*) alternate="usr/$relative" ;;
-        esac
-        if [[ -n "$alternate" && "$(realpath -e -- "$tree/$alternate")" != "$file" ]]; then alternate=''; fi
-        digest=$(awk -v path="$relative" -v alias="$alternate" \
-            '$2 == path || (alias != "" && $2 == alias) {print $1}' "$manifest") || return 1
-        [[ "$digest" =~ ^[a-f0-9]{32}$ && "$(md5sum < "$file")" == "$digest  -" ]] || return 1
-    done
-)
+function lemper_panel_php_vendor() {
+    local tree="$1" fragment="$2" branch="$3" binary="$1/usr/sbin/php-fpm$3"
+    [[ -x "$binary" ]] && lemper_panel_service_package_files "$tree" \
+        "$tree/var/lib/dpkg/info/php$branch-fpm.md5sums" "$binary" "$fragment"
+}
 
 function lemper_panel_php_config() (
     set -o pipefail

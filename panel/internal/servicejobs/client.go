@@ -86,3 +86,17 @@ func (c *client) call(ctx context.Context, path string, input, output any) error
 		return ErrUnavailable
 	}
 }
+
+func (c *client) ComponentReview(ctx context.Context, operation ComponentOperation, subject string) (Review, error) {
+	if !operation.Valid() {
+		return Review{}, ErrDenied
+	}
+	return c.review(ctx, operation.GatewayPath(true), operation.Component, operation.Action, subject)
+}
+
+func (c *client) ComponentSubmit(ctx context.Context, operation ComponentOperation, input Submission) (Result, error) {
+	if !operation.Valid() {
+		return Result{}, ErrDenied
+	}
+	return c.submit(ctx, operation.GatewayPath(false), operation.Component, operation.Action, input)
+}

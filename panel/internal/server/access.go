@@ -142,12 +142,18 @@ func (h *accessHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if h.role == Admin && h.services != nil && (path == "/services/nginx" || path == "/services/nginx/reload") {
-			h.serveService(w, r, path == "/services/nginx/reload", "", "")
+			h.serveService(w, r, path == "/services/nginx/reload", "", "", servicejobs.ComponentOperation{})
 			return
 		}
 		if h.role == Admin && h.services != nil {
+			for _, operation := range servicejobs.ComponentOperations() {
+				if path == componentServicePath(operation) {
+					h.serveService(w, r, r.Method == http.MethodPost, "", "", operation)
+					return
+				}
+			}
 			if service, action, post := phpServiceRoute(path, r.Method); service.Valid() {
-				h.serveService(w, r, post, service, action)
+				h.serveService(w, r, post, service, action, servicejobs.ComponentOperation{})
 				return
 			}
 		}

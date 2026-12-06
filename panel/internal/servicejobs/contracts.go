@@ -37,7 +37,9 @@ type ReviewRequest struct {
 	Subject string `json:"subject"`
 }
 
-type PHPAction string
+type Action string
+
+type PHPAction = Action
 
 const (
 	PHPStart   PHPAction = "start"
@@ -118,22 +120,85 @@ func (s PHPService) AdapterVerb(a PHPAction, review bool) string {
 	return prefix + string(a)
 }
 
+// ComponentOperation identifies a reviewed operation registered by the panel.
+type ComponentOperation struct {
+	Component string
+	Action    Action
+}
+
+func ComponentOperations() []ComponentOperation {
+	return []ComponentOperation{{"dns", "reload"}, {"dns", "start"}, {"dns", "restart"}, {"dns", "stop"}}
+}
+
+func (o ComponentOperation) Valid() bool {
+	for _, registered := range ComponentOperations() {
+		if o == registered {
+			return true
+		}
+	}
+	return false
+}
+
+func (o ComponentOperation) Grant() string { return "service." + o.Component + "." + string(o.Action) }
+
+func (o ComponentOperation) GatewayPath(review bool) string {
+	path := "/v1/components/" + o.Component + "/" + string(o.Action)
+	if review {
+		return path + "/review"
+	}
+	return path
+}
+
+func ComponentGatewayOperation(path string, review bool) ComponentOperation {
+	for _, o := range ComponentOperations() {
+		if path == o.GatewayPath(review) {
+			return o
+		}
+	}
+	return ComponentOperation{}
+}
+
+func (o ComponentOperation) AdapterVerb(review bool) string {
+	prefix := o.Component + "-"
+	if review {
+		prefix += "review-"
+	}
+	return prefix + string(o.Action)
+}
+
+func (o ComponentOperation) eligible(health string, zones int) bool {
+	switch o.Action {
+	case "start":
+		return health == "stopped"
+	case "stop":
+		return health == "active" && zones == 0
+	case "reload", "restart":
+		return health == "active"
+	}
+	return false
+}
+
+type ComponentBackend interface {
+	ComponentReview(context.Context, ComponentOperation, string) (Review, error)
+	ComponentSubmit(context.Context, ComponentOperation, Submission) (Result, error)
+}
+
 func (r ReviewRequest) Valid() bool { return identifier.MatchString(r.Subject) }
 
 type Review struct {
-	Service    string    `json:"service"`
-	Generation int32     `json:"generation"`
-	Revision   string    `json:"revision"`
-	Validation string    `json:"validation"`
-	Health     string    `json:"health"`
-	Sites      []string  `json:"sites"`
-	Version    string    `json:"version,omitempty"`
-	Source     string    `json:"source,omitempty"`
-	Boot       string    `json:"boot,omitempty"`
-	Ownership  string    `json:"ownership,omitempty"`
-	Pending    bool      `json:"pending,omitempty"`
-	ObservedAt string    `json:"observed_at,omitempty"`
-	Action     PHPAction `json:"action,omitempty"`
+	Service    string   `json:"service"`
+	Generation int32    `json:"generation"`
+	Revision   string   `json:"revision"`
+	Validation string   `json:"validation"`
+	Health     string   `json:"health"`
+	Sites      []string `json:"sites"`
+	Version    string   `json:"version,omitempty"`
+	Source     string   `json:"source,omitempty"`
+	Boot       string   `json:"boot,omitempty"`
+	Ownership  string   `json:"ownership,omitempty"`
+	Pending    bool     `json:"pending,omitempty"`
+	ObservedAt string   `json:"observed_at,omitempty"`
+	Action     Action   `json:"action,omitempty"`
 }
 
 // An invalid configuration has an explicit empty revision. A missing or null
@@ -189,6 +254,27 @@ func (r Review) Valid() bool {
 		}
 		return r.Validation == "unchecked" && r.Revision == ""
 	}
+	operation := ComponentOperation{r.Service, r.Action}
+	if operation.Valid() {
+		if _, err := time.Parse(time.RFC3339, r.ObservedAt); err != nil || r.Boot != "" {
+			return false
+		}
+		switch r.Ownership {
+		case "absent":
+			return r.Health == "absent" && r.Version == "" && r.Source == "" && r.Validation == "unchecked" && r.Revision == ""
+		case "verified", "managed", "external":
+			if r.Health == "absent" || !packageVersion.MatchString(r.Version) || !packageSource.MatchString(r.Source) {
+				return false
+			}
+		default:
+			return false
+		}
+		if !r.Pending && r.Ownership == "verified" && operation.eligible(r.Health, len(r.Sites)) {
+			return (r.Validation == "valid" && token.MatchString(r.Revision)) ||
+				((r.Validation == "invalid" || r.Validation == "unchecked") && r.Revision == "")
+		}
+		return r.Validation == "unchecked" && r.Revision == ""
+	}
 	if r.Service != "nginx" || r.Action != "" || r.Health == "absent" || r.Version != "" || r.Source != "" || r.Boot != "" || r.Ownership != "" || r.Pending || r.ObservedAt != "" {
 		return false
 	}
@@ -238,6 +324,17 @@ func validHealth(health string) bool {
 func (r Result) Valid() bool {
 	if !token.MatchString(r.RequestID) || !validHealth(r.Health) {
 		return false
+	}
+	if o := (ComponentOperation{r.Service, r.Action}); o.Valid() {
+		state := string(o.Action) + "ed"
+		health := "active"
+		switch o.Action {
+		case "reload":
+			state = "reloaded"
+		case "stop":
+			state, health = "stopped", "stopped"
+		}
+		return r.Boot == "" && (r.State == "unconfirmed" || (r.State == state && r.Health == health))
 	}
 	switch r.Service {
 	case "nginx":

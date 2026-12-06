@@ -31,8 +31,8 @@ func (h *accessHandler) navigation(name string, data any) panelNavigation {
 	case stackPage:
 		showNginx = view.ShowNginx
 	case nginxPage:
-		showNginx = !view.PHP.Valid() && !view.Denied
-		if view.PHP.Valid() {
+		showNginx = !view.PHP.Valid() && view.Component == "" && !view.Denied
+		if view.PHP.Valid() || view.Component != "" {
 			nav.Active = "stack"
 		}
 	case accountSitePage:

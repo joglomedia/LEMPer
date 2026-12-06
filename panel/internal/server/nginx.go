@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/joglomedia/LEMPer/panel/internal/inventory"
 	"github.com/joglomedia/LEMPer/panel/internal/servicejobs"
@@ -20,18 +21,21 @@ import (
 var nginxHTML string
 
 type nginxPage struct {
-	PHP       servicejobs.PHPService
-	PostURL   string
-	Title     string
-	Action    servicejobs.PHPAction
-	Actions   []panelLink
-	Review    *servicejobs.Review
-	Result    *servicejobs.Result
-	CSRF      string
-	RequestID string
-	Message   string
-	Reauth    bool
-	Denied    bool
+	PHP        servicejobs.PHPService
+	Component  string
+	Grant      string
+	WireAction servicejobs.Action
+	PostURL    string
+	Title      string
+	Action     servicejobs.PHPAction
+	Actions    []panelLink
+	Review     *servicejobs.Review
+	Result     *servicejobs.Result
+	CSRF       string
+	RequestID  string
+	Message    string
+	Reauth     bool
+	Denied     bool
 }
 
 func phpRoutes(service servicejobs.PHPService, action servicejobs.PHPAction) (review, submit string) {
@@ -75,16 +79,37 @@ func phpServiceRoute(path, method string) (servicejobs.PHPService, servicejobs.P
 	return "", "", false
 }
 
-func servicePage(php servicejobs.PHPService, action servicejobs.PHPAction) nginxPage {
-	view := nginxPage{PHP: php, Action: action, Title: "Nginx configuration", PostURL: "/services/nginx/reload"}
+func componentServicePath(o servicejobs.ComponentOperation) string {
+	return "/services/" + o.Component + "/" + string(o.Action)
+}
+
+func componentServiceLinks(d *inventory.AdminDashboard, component string) []panelLink {
+	var links []panelLink
+	for _, o := range servicejobs.ComponentOperations() {
+		if o.Component == component && slices.Contains(d.ServiceActions, o.Grant()) {
+			action := string(o.Action)
+			links = append(links, panelLink{action, strings.ToUpper(action[:1]) + action[1:], componentServicePath(o)})
+		}
+	}
+	return links
+}
+
+func servicePage(php servicejobs.PHPService, action servicejobs.PHPAction, component servicejobs.ComponentOperation) nginxPage {
+	view := nginxPage{PHP: php, Action: action, Title: "Nginx configuration", PostURL: "/services/nginx/reload", Grant: "service.nginx.reload"}
 	if php.Valid() {
 		view.Title = "PHP " + php.Branch() + " FPM"
+		view.Grant, view.WireAction = php.Grant(action), action.WireAction()
 		_, view.PostURL = phpRoutes(php, action)
+	}
+	if component.Valid() {
+		view.Component, view.Title, view.Action = component.Component, "Knot DNS", component.Action
+		view.Grant, view.WireAction, view.PostURL = component.Grant(), component.Action, componentServicePath(component)
 	}
 	return view
 }
 
-func (h *accessHandler) serveService(w http.ResponseWriter, r *http.Request, post bool, php servicejobs.PHPService, action servicejobs.PHPAction) {
+func (h *accessHandler) serveService(w http.ResponseWriter, r *http.Request, post bool, php servicejobs.PHPService, action servicejobs.PHPAction, operation servicejobs.ComponentOperation) {
+	view := servicePage(php, action, operation)
 	service, review, submit := "nginx", h.services.Review, h.services.Reload
 	if php.Valid() {
 		backend, ok := h.services.(servicejobs.PHPBackend)
@@ -98,6 +123,19 @@ func (h *accessHandler) serveService(w http.ResponseWriter, r *http.Request, pos
 		}
 		submit = func(ctx context.Context, input servicejobs.Submission) (servicejobs.Result, error) {
 			return backend.PHPSubmit(ctx, php, action, input)
+		}
+	} else if operation.Valid() {
+		backend, ok := h.services.(servicejobs.ComponentBackend)
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		service = operation.Component
+		review = func(ctx context.Context, subject string) (servicejobs.Review, error) {
+			return backend.ComponentReview(ctx, operation, subject)
+		}
+		submit = func(ctx context.Context, input servicejobs.Submission) (servicejobs.Result, error) {
+			return backend.ComponentSubmit(ctx, operation, input)
 		}
 	}
 	if !validAdminActionRequest(w, r, post) {
@@ -132,25 +170,25 @@ func (h *accessHandler) serveService(w http.ResponseWriter, r *http.Request, pos
 		return
 	}
 	attempt.succeeded()
-	dashboard, err := h.serviceGrant(subject, php, action)
+	dashboard, err := h.serviceGrant(subject, view.Grant)
 	if err != nil {
-		h.serviceError(w, err, false, php, action)
+		h.serviceError(w, err, false, view)
 		return
 	}
 	generation := dashboard.Generation
 	if post {
-		h.submitService(w, r, session, subject, service, generation, fresh, form, submit, php, action)
+		h.submitService(w, r, session, subject, service, generation, fresh, form, submit, view)
 		return
 	}
 	if !setAdminWriteDeadline(w, servicejobs.ReviewTimeout) {
 		return
 	}
 	observation, err := review(r.Context(), subject)
-	if err == nil && (observation.Service != service || observation.Action != action.WireAction() || !observation.Valid()) {
+	if err == nil && (observation.Service != service || observation.Action != view.WireAction || !observation.Valid()) {
 		err = servicejobs.ErrUnavailable
 	}
 	if err != nil {
-		h.serviceError(w, err, false, php, action)
+		h.serviceError(w, err, false, view)
 		return
 	}
 	// The validation call can outlast a session or an inventory publication.
@@ -159,19 +197,20 @@ func (h *accessHandler) serveService(w http.ResponseWriter, r *http.Request, pos
 		adminActionSignIn(w, r, false)
 		return
 	}
-	dashboard, err = h.serviceGrant(subject, php, action)
+	dashboard, err = h.serviceGrant(subject, view.Grant)
 	if err != nil {
-		h.serviceError(w, err, false, php, action)
+		h.serviceError(w, err, false, view)
 		return
 	}
 	if observation.Generation != generation || generation != dashboard.Generation {
-		h.serviceError(w, servicejobs.ErrConflict, false, php, action)
+		h.serviceError(w, servicejobs.ErrConflict, false, view)
 		return
 	}
-	view := servicePage(php, action)
 	view.Review = &observation
 	if php.Valid() {
 		view.Actions = phpServiceLinks(dashboard, php)
+	} else if operation.Valid() {
+		view.Actions = componentServiceLinks(dashboard, operation.Component)
 	}
 	if observation.Revision != "" {
 		nonce := h.actionCSRF(w, r)
@@ -179,7 +218,7 @@ func (h *accessHandler) serveService(w http.ResponseWriter, r *http.Request, pos
 			var raw [32]byte
 			rand.Read(raw[:])
 			view.RequestID = hex.EncodeToString(raw[:])
-			view.CSRF = serviceReviewCSRF(session, nonce, php, action, generation, observation.Revision, view.RequestID)
+			view.CSRF = serviceReviewCSRF(session, nonce, view.Grant, generation, observation.Revision, view.RequestID)
 		} else {
 			view.Reauth, view.CSRF = true, nonce
 		}
@@ -187,7 +226,7 @@ func (h *accessHandler) serveService(w http.ResponseWriter, r *http.Request, pos
 	h.renderPage(w, http.StatusOK, "nginx", view)
 }
 
-func (h *accessHandler) serviceGrant(subject string, php servicejobs.PHPService, action servicejobs.PHPAction) (*inventory.AdminDashboard, error) {
+func (h *accessHandler) serviceGrant(subject, grant string) (*inventory.AdminDashboard, error) {
 	if !h.enrolled(subject) {
 		return nil, servicejobs.ErrDenied
 	}
@@ -198,25 +237,22 @@ func (h *accessHandler) serviceGrant(subject string, php servicejobs.PHPService,
 	if err != nil || dashboard == nil || dashboard.Subject != subject || dashboard.Generation < 1 {
 		return nil, servicejobs.ErrUnavailable
 	}
-	if (php.Valid() && !slices.Contains(dashboard.ServiceActions, php.Grant(action))) || (!php.Valid() && !dashboard.CanReloadNginx) {
+	if (grant == "service.nginx.reload" && !dashboard.CanReloadNginx) ||
+		(grant != "service.nginx.reload" && !slices.Contains(dashboard.ServiceActions, grant)) {
 		return nil, servicejobs.ErrDenied
 	}
 	return dashboard, nil
 }
 
 // Bind the service, review and request ID to both the admin session and CSRF cookie.
-func serviceReviewCSRF(session, nonce string, php servicejobs.PHPService, action servicejobs.PHPAction, generation int32, revision, id string) string {
-	scope := "service.nginx.reload:"
-	if php.Valid() {
-		scope = php.Grant(action) + ":"
-	}
+func serviceReviewCSRF(session, nonce, grant string, generation int32, revision, id string) string {
+	scope := grant + ":"
 	scope += strconv.FormatInt(int64(generation), 10) + ":" + revision + ":" + id
 	return sessionActionCSRF(session, scope, nonce)
 }
 
 func (h *accessHandler) submitService(w http.ResponseWriter, r *http.Request, session, subject, service string, currentGeneration int32,
-	fresh bool, form url.Values, submit func(context.Context, servicejobs.Submission) (servicejobs.Result, error), php servicejobs.PHPService, action servicejobs.PHPAction) {
-	view := servicePage(php, action)
+	fresh bool, form url.Values, submit func(context.Context, servicejobs.Submission) (servicejobs.Result, error), view nginxPage) {
 	generation, ok := parseTLSGeneration(form.Get("generation"))
 	input := servicejobs.Submission{Subject: subject, Generation: generation, Revision: form.Get("revision"), RequestID: form.Get("request_id")}
 	if !ok || !input.Valid() {
@@ -224,13 +260,13 @@ func (h *accessHandler) submitService(w http.ResponseWriter, r *http.Request, se
 		return
 	}
 	nonce := h.csrfToken(r)
-	csrf := serviceReviewCSRF(session, nonce, php, action, generation, input.Revision, input.RequestID)
+	csrf := serviceReviewCSRF(session, nonce, view.Grant, generation, input.Revision, input.RequestID)
 	if nonce == "" || !hmac.Equal([]byte(csrf), []byte(form.Get("csrf"))) {
 		requestError(w, http.StatusForbidden)
 		return
 	}
 	if currentGeneration != generation {
-		h.serviceError(w, servicejobs.ErrConflict, true, php, action)
+		h.serviceError(w, servicejobs.ErrConflict, true, view)
 		return
 	}
 	if !fresh {
@@ -247,11 +283,11 @@ func (h *accessHandler) submitService(w http.ResponseWriter, r *http.Request, se
 		return
 	}
 	result, err := submit(r.Context(), input)
-	if err == nil && (result.Service != service || result.Action != action.WireAction() || !result.ValidFor(input)) {
+	if err == nil && (result.Service != service || result.Action != view.WireAction || !result.ValidFor(input)) {
 		err = servicejobs.ErrUnavailable
 	}
 	if err != nil {
-		h.serviceError(w, err, true, php, action)
+		h.serviceError(w, err, true, view)
 		return
 	}
 	status := http.StatusOK
@@ -262,10 +298,9 @@ func (h *accessHandler) submitService(w http.ResponseWriter, r *http.Request, se
 	h.renderPage(w, status, "nginx", view)
 }
 
-func (h *accessHandler) serviceError(w http.ResponseWriter, err error, submitted bool, php servicejobs.PHPService, action servicejobs.PHPAction) {
-	view := servicePage(php, action)
+func (h *accessHandler) serviceError(w http.ResponseWriter, err error, submitted bool, view nginxPage) {
 	status := http.StatusServiceUnavailable
-	if php.Valid() {
+	if view.PHP.Valid() || view.Component != "" {
 		message := "The " + view.Title + " review is temporarily unavailable."
 		switch {
 		case errors.Is(err, servicejobs.ErrDenied):
