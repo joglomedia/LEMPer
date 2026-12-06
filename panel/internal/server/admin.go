@@ -49,7 +49,38 @@ type stackPage struct {
 	Observed  string
 	Error     string
 	ShowNginx bool
-	ShowPHP   bool
+	Catalog   []stackComponent
+	PHPLinks  []panelLink
+}
+
+type stackComponent struct {
+	inventory.AdminCatalogEntry
+	Instances []inventory.AdminComponent
+	Actions   []panelLink
+}
+
+func stackComponents(d *inventory.AdminDashboard, nginx bool, phpLinks []panelLink) []stackComponent {
+	observed := make(map[string]inventory.AdminComponent, len(d.Components))
+	for _, unit := range d.Components {
+		observed[unit.Name] = unit
+	}
+	rows := make([]stackComponent, 0, len(d.Catalog))
+	for _, entry := range d.Catalog {
+		row := stackComponent{AdminCatalogEntry: entry}
+		for _, name := range entry.Units {
+			row.Instances = append(row.Instances, observed[name])
+		}
+		switch entry.Name {
+		case "nginx":
+			if nginx {
+				row.Actions = []panelLink{{"nginx", "Review reload", "/services/nginx"}}
+			}
+		case "php":
+			row.Actions = phpLinks
+		}
+		rows = append(rows, row)
+	}
+	return rows
 }
 
 func (h *accessHandler) serveStack(w http.ResponseWriter, r *http.Request) {
@@ -97,11 +128,18 @@ func (h *accessHandler) serveStack(w http.ResponseWriter, r *http.Request) {
 		h.stackError(w, http.StatusServiceUnavailable)
 		return
 	}
-	_, php := h.services.(servicejobs.PHPBackend)
+	var phpLinks []panelLink
+	if _, php := h.services.(servicejobs.PHPBackend); php {
+		for _, service := range servicejobs.PHPServices() {
+			if links := phpServiceLinks(dashboard, service); len(links) > 0 {
+				phpLinks = append(phpLinks, panelLink{string(service), "PHP " + service.Branch() + " FPM", links[0].URL})
+			}
+		}
+	}
+	showNginx := h.services != nil && dashboard.CanReloadNginx
 	h.renderPage(w, http.StatusOK, "stack", stackPage{
 		Dashboard: dashboard, Observed: observed.UTC().Format("2006-01-02 15:04:05 UTC"),
-		ShowNginx: h.services != nil && dashboard.CanReloadNginx,
-		ShowPHP:   php && dashboard.CanStartPHP,
+		ShowNginx: showNginx, PHPLinks: phpLinks, Catalog: stackComponents(dashboard, showNginx, phpLinks),
 	})
 }
 

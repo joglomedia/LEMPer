@@ -142,12 +142,14 @@ func (h *accessHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if h.role == Admin && h.services != nil && (path == "/services/nginx" || path == "/services/nginx/reload") {
-			h.serveService(w, r, path == "/services/nginx/reload", false)
+			h.serveService(w, r, path == "/services/nginx/reload", "", "")
 			return
 		}
-		if h.role == Admin && h.services != nil && (path == "/services/php-fpm" || path == "/services/php-fpm/start") {
-			h.serveService(w, r, path == "/services/php-fpm/start", true)
-			return
+		if h.role == Admin && h.services != nil {
+			if service, action, post := phpServiceRoute(path, r.Method); service.Valid() {
+				h.serveService(w, r, post, service, action)
+				return
+			}
 		}
 		if h.tls != nil && tlsRoute(path) {
 			h.serveTLS(w, r, path)

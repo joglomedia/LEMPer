@@ -293,7 +293,7 @@ record_site_backup() {
 }
 
 lemper_php_inventory() {
-    [[ "$1" == fpm ]] && printf '8.4\nbad*.service\n'
+    printf '8.4\nbad*.service\n'
 }
 
 lemper_component_present() {
@@ -416,7 +416,7 @@ systemctl() {
     (
         umask 077
         mkdir "$accounts"
-        touch "$tree/etc/memcached_memcache.conf"
+        touch "$tree/etc/memcached_memcache.conf" "$tree/etc/lemper/installed/php-8.4"
         printf 'PASSWORD=private-fixture-value\n' > "$accounts/daemon.conf"
         touch "$accounts/nobody.conf" "$accounts/missinguser.conf" "$accounts/Bad+Username.conf"
     )
@@ -426,8 +426,13 @@ systemctl() {
     edit_json "$enrollment" '.resources += [{id:"stale-site", kind:"site", key:"stale.example",
         owner:"person-alice", root:"/private/claimed/root", generation:1, actions:["site.read"]}]'
     lemper_panel_publish_inventory "$tree"
-    jq -e '
-        (keys == ["accounts","components","generation","observed_at","sites","stack","subject","version"]) and
+    jq -e --argjson registry "$(lemper_component_ids | jq -Rsc 'split("\n") | map(select(length > 0)) | sort')" '
+        ([.catalog[].name] == $registry) and
+        (.catalog | INDEX(.name) |
+         .php == {name:"php",installation:"installed",ownership:"managed",units:["php8.3-fpm","php8.4-fpm","php8.5-fpm"]} and
+         .bun == {name:"bun",installation:"absent",ownership:"unmarked",units:[]} and
+         .restic == {name:"restic",installation:"installed",ownership:"unmarked",units:["restic"]}) and
+        (keys == ["accounts","catalog","components","generation","observed_at","sites","stack","subject","version"]) and
         (.observed_at | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$")) and
         .accounts == [{login:"daemon", state:"verified"}, {login:"missinguser", state:"unverified"},
                       {login:"nobody", state:"unenrolled"}] and

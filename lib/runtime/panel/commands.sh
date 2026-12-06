@@ -26,8 +26,8 @@ function lemper_panel_command_help() {
         '       lemperctl panel migration retire' \
         '       lemperctl panel {checkpoint|restore-checkpoint} NAME' \
         '       lemperctl panel acknowledge-nginx REQUEST_ID' \
-        '       lemperctl panel acknowledge-php-fpm REQUEST_ID' \
-        '         After verifying the served configuration, release the pending reload and retain its audit record.'
+        '       lemperctl panel acknowledge-php-fpm REQUEST_ID [--php-version VERSION]' \
+        '         After verifying the service, release the pending operation and retain its audit record.'
 }
 
 function lemper_panel_command() (
@@ -81,7 +81,15 @@ function lemper_panel_command() (
             return ;;
         acknowledge-nginx | acknowledge-php-fpm)
             local service=nginx description='Nginx reload'
-            if [[ "$action" == acknowledge-php-fpm ]]; then service=php83; description='PHP 8.3 FPM start'; fi
+            if [[ "$action" == acknowledge-php-fpm ]]; then
+                local branch=8.3
+                if [[ $# == 3 && "$2" == --php-version && "$3" =~ ^8[.][2-5]$ ]]; then
+                    branch="$3"
+                    set -- "$1"
+                fi
+                service="php${branch/./}"
+                description="PHP $branch FPM operation"
+            fi
             [[ $# == 1 && "$1" =~ ^[0-9a-f]{64}$ ]] || { lemper_panel_command_help >&2; return 2; }
             [[ "$EUID" == 0 ]] || { error "Acknowledging a service request requires root."; return 1; }
             if [[ "${DRYRUN:-false}" == true ]]; then

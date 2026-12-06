@@ -44,3 +44,22 @@ func TestAdminDashboardRequiresUnambiguousRedactedObservations(t *testing.T) {
 		})
 	}
 }
+
+func TestStackCatalogRequiresUniqueRegisteredObservations(t *testing.T) {
+	const doc = `{"version":1,"subject":"provider","stack":"stack-host","generation":3,"observed_at":"2026-11-29T05:06:07Z","components":[{"name":"php8.4-fpm","state":"active"}],"catalog":[{"name":"php","installation":"installed","ownership":"managed","units":["php8.4-fpm"]},{"name":"dns","installation":"absent","ownership":"unmarked","units":[]}],"accounts":[],"sites":[]}`
+	d, err := ParseAdminDashboard([]byte(doc), "provider")
+	if err != nil || len(d.Catalog) != 2 || d.Catalog[0].Units[0] != "php8.4-fpm" {
+		t.Fatal("valid catalog rejected")
+	}
+	for _, tc := range []struct{ old, bad string }{
+		{`"units":["php8.4-fpm"]`, `"units":["other.service"]`},
+		{`"units":["php8.4-fpm"]`, `"units":[]`},
+		{`"units":[]`, `"units":["php8.4-fpm"]`},
+		{`"name":"dns"`, `"name":"php"`},
+		{`"ownership":"unmarked"`, `"ownership":"other"`},
+	} {
+		if _, err := ParseAdminDashboard([]byte(strings.Replace(doc, tc.old, tc.bad, 1)), "provider"); err == nil {
+			t.Errorf("accepted invalid catalog change %s", tc.bad)
+		}
+	}
+}

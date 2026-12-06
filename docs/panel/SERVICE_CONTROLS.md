@@ -1,4 +1,13 @@
-# Review and reload Nginx from the administrator panel
+# Administrator service controls
+
+Open **Stack overview** to see every component registered with LEMPer Stack,
+including optional components that have no installation evidence on this host.
+The catalog shows detected installations, systemd observations and LEMPer
+provisioning markers. Listed components can have distribution, architecture or
+package-source requirements. The administrator sees only the panel controls
+granted to that account. [Core service lifecycle](../CLI.md#service-lifecycle)
+
+## Review and reload Nginx
 
 An operator with the local stack's `service.nginx.reload` grant can validate the
 current Nginx configuration, review which registered sites share the instance and
@@ -76,32 +85,55 @@ or failed service shows **Not checked** for configuration validation.
 Use the host CLI for instances with systemd drop-ins, a different configuration
 root or includes outside those directories. [Core service lifecycle](../CLI.md#service-lifecycle)
 
-## Review and start PHP 8.3 FPM
+## Manage PHP-FPM instances
 
-Add `service.php83.start` to the administrator's local stack grant alongside
-`health.read`, advance the grant generation, and republish inventory. The grant
-can coexist with Nginx reload. From **Stack overview**, open **PHP 8.3 FPM** to
-see the installed version, source package, boot activation, running state,
-management status, observation time, and enabled registered sites with known
-references to this instance. Other workloads can share these pools.
+The panel supports PHP-FPM 8.2, 8.3, 8.4 and 8.5. Each branch has its own
+service grants and review. For example, add `service.php84.start` to grant
+startup for PHP 8.4. Keep `health.read`, advance the local stack grant generation,
+and republish inventory after changing the grant.
 
-The start form requires a stopped instance with the LEMPer PHP 8.3 ownership
-marker, the stock packaged unit and binary, supported Unix pool listeners, and
-a passing native configuration test. A fresh administrator session and an unused
-authenticator code authorize exactly the reviewed start. The result confirms that
-systemd reports the unit running and its configured sockets are listening.
-Boot activation can be inspected on the same page.
+| Grant suffix | Operation and verification |
+|---|---|
+| `.start` | Start a stopped instance after native validation. Verify the running process and configured Unix listeners. |
+| `.restart` | Restart a running instance after native validation. Verify a new systemd invocation and listening Unix sockets. Requests across the instance's pools can be interrupted. |
+| `.enable` | Enable a disabled instance at boot after native validation. Verify persistent activation and preserve the current running state. |
+| `.disable` | Disable an enabled instance at boot. Verify persistent deactivation and preserve the current running state. |
 
-If the start is unconfirmed, inspect the host and verify the affected application
-before acknowledging the exact request ID. The pending receipt prevents duplicate
-starts and survives browser disconnection. Recovery works with the panel offline.
+In **Stack overview**, open a PHP-FPM branch from the PHP component row.
+The review shows its installed version, package source, runtime and boot
+state, and registered sites with known references. Other workloads can share
+its pools. Actions require the branch-specific LEMPer marker, the stock
+packaged unit and binary, and a fresh administrator session with an unused
+authenticator code. Start and restart also require supported Unix listeners.
+Changes to the reviewed configuration, unit state or grant can invalidate the
+request.
+
+An unconfirmed operation fences further changes to that branch. Check running
+applications and pool sockets after start or restart, or inspect persistent
+boot activation after enable or disable. Acknowledge the exact request ID from
+the host after reconciling it. For example, for PHP 8.4:
 
 ```bash
-sudo lemperctl stack status php --php-version=8.3
-sudo php-fpm8.3 -t
-sudo lemperctl stack start php --php-version=8.3
-sudo lemperctl panel acknowledge-php-fpm REQUEST_ID
+sudo lemperctl stack status php --php-version=8.4
+sudo php-fpm8.4 -t
+sudo systemctl is-enabled php8.4-fpm.service
+sudo lemperctl panel acknowledge-php-fpm REQUEST_ID --php-version 8.4
 ```
 
-The acknowledgement clears the pending request and retains the audit receipt.
-This control was exercised with the Ubuntu 24.04 stock package.
+The CLI defaults to PHP 8.3 when `--php-version` is omitted. Acknowledgement
+retains the audit receipt and works with the panel offline.
+
+## Component lifecycle coverage
+
+| Stack components | Panel actions |
+|---|---|
+| Nginx | Review and reload. |
+| PHP-FPM | Review and start, restart, enable at boot or disable at boot, per branch. |
+| MariaDB, PostgreSQL, MongoDB, Redis, Valkey, Memcached | Inventory. |
+| Mailer, Knot DNS, Pure-FTPd, vsftpd, Certbot | Inventory for service lifecycle. Mailbox, DNS record and certificate features use their own panel workflows. |
+| CrowdSec, Fail2ban, ModSecurity, nftables, Monit | Inventory. |
+| Bun, ImageMagick, Restic, quota, LEMPer tools, panel | Inventory. |
+
+Package installation, update and removal still use the host CLI. The provider
+roadmap tracks browser actions and recovery for each class of component.
+[Provider administration roadmap](PROVIDER_ADMIN_ROADMAP.md#services-and-stack-updates)

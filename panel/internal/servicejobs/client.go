@@ -20,14 +20,17 @@ func NewClient() Backend {
 }
 
 func (c *client) Review(ctx context.Context, subject string) (Review, error) {
-	return c.review(ctx, ReviewPath, "nginx", subject)
+	return c.review(ctx, ReviewPath, "nginx", "", subject)
 }
 
-func (c *client) PHPReview(ctx context.Context, subject string) (Review, error) {
-	return c.review(ctx, PHPReviewPath, "php83", subject)
+func (c *client) PHPReview(ctx context.Context, service PHPService, action PHPAction, subject string) (Review, error) {
+	if !service.Valid() || !action.Valid() {
+		return Review{}, ErrDenied
+	}
+	return c.review(ctx, service.GatewayPath(action, true), string(service), action.WireAction(), subject)
 }
 
-func (c *client) review(ctx context.Context, path, service, subject string) (Review, error) {
+func (c *client) review(ctx context.Context, path, service string, action PHPAction, subject string) (Review, error) {
 	input := ReviewRequest{Subject: subject}
 	if !input.Valid() {
 		return Review{}, ErrDenied
@@ -38,21 +41,24 @@ func (c *client) review(ctx context.Context, path, service, subject string) (Rev
 	if err := c.call(ctx, path, input, &result); err != nil {
 		return Review{}, err
 	}
-	if result.Service != service || !result.Valid() {
+	if result.Service != service || result.Action != action || !result.Valid() {
 		return Review{}, ErrUnavailable
 	}
 	return result, nil
 }
 
 func (c *client) Reload(ctx context.Context, input Submission) (Result, error) {
-	return c.submit(ctx, ReloadPath, "nginx", input)
+	return c.submit(ctx, ReloadPath, "nginx", "", input)
 }
 
-func (c *client) PHPStart(ctx context.Context, input Submission) (Result, error) {
-	return c.submit(ctx, PHPStartPath, "php83", input)
+func (c *client) PHPSubmit(ctx context.Context, service PHPService, action PHPAction, input Submission) (Result, error) {
+	if !service.Valid() || !action.Valid() {
+		return Result{}, ErrDenied
+	}
+	return c.submit(ctx, service.GatewayPath(action, false), string(service), action.WireAction(), input)
 }
 
-func (c *client) submit(ctx context.Context, path, service string, input Submission) (Result, error) {
+func (c *client) submit(ctx context.Context, path, service string, action PHPAction, input Submission) (Result, error) {
 	if !input.Valid() {
 		return Result{}, ErrConflict
 	}
@@ -60,7 +66,7 @@ func (c *client) submit(ctx context.Context, path, service string, input Submiss
 	if err := c.call(ctx, path, input, &result); err != nil {
 		return Result{}, err
 	}
-	if result.Service != service || !result.ValidFor(input) {
+	if result.Service != service || result.Action != action || !result.ValidFor(input) {
 		return Result{}, ErrUnavailable
 	}
 	return result, nil

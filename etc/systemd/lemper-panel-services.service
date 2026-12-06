@@ -15,7 +15,7 @@ ProtectSystem=strict
 ProtectHome=read-only
 # Nginx opens its logs, caches and PID file during configuration validation.
 ReadWritePaths=/run/lemper -/var/log/nginx -/var/lib/nginx -/var/cache/nginx -/run/nginx.pid
-ReadWritePaths=-/var/log/php8.3-fpm.log
+ReadWritePaths=-/var/log/php8.2-fpm.log -/var/log/php8.3-fpm.log -/var/log/php8.4-fpm.log -/var/log/php8.5-fpm.log
 InaccessiblePaths=-/root -/var/lib/lemper-panel-admin -/var/lib/lemper-panel-tenant -/var/lib/lemper-panel-accounts -/var/lib/lemper-panel-jobs
 ProtectKernelTunables=yes
 ProtectKernelModules=yes

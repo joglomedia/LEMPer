@@ -37,13 +37,24 @@ type phpServiceBackend struct {
 	starts    []servicejobs.Submission
 }
 
-func (b *phpServiceBackend) PHPReview(context.Context, string) (servicejobs.Review, error) {
+func (b *phpServiceBackend) PHPReview(_ context.Context, _ servicejobs.PHPService, _ servicejobs.PHPAction, _ string) (servicejobs.Review, error) {
 	return b.phpReview, nil
 }
 
-func (b *phpServiceBackend) PHPStart(_ context.Context, input servicejobs.Submission) (servicejobs.Result, error) {
+func (b *phpServiceBackend) PHPSubmit(_ context.Context, service servicejobs.PHPService, action servicejobs.PHPAction, input servicejobs.Submission) (servicejobs.Result, error) {
 	b.starts = append(b.starts, input)
-	return servicejobs.Result{Service: "php83", State: "started", Health: "active", RequestID: input.RequestID}, nil
+	result := servicejobs.Result{Service: string(service), Action: action.WireAction(), Health: "active", RequestID: input.RequestID}
+	switch action {
+	case servicejobs.PHPStart:
+		result.State = "started"
+	case servicejobs.PHPRestart:
+		result.State = "restarted"
+	case servicejobs.PHPEnable:
+		result.State, result.Boot = "enabled", "enabled"
+	case servicejobs.PHPDisable:
+		result.State, result.Boot = "disabled", "disabled"
+	}
+	return result, nil
 }
 
 func TestPHPStartUsesItsOwnGrantAndReview(t *testing.T) {
@@ -76,7 +87,7 @@ func TestPHPStartUsesItsOwnGrantAndReview(t *testing.T) {
 		}
 		session := &http.Cookie{Name: "__Host-lemper-admin-session", Value: token}
 		requireResponse(t, getAccess(h, reviewPath, session), 403)
-		dashboard.CanStartPHP = true
+		dashboard.ServiceActions = []string{"service.php83.start", "service.php84.start"}
 		requireResponse(t, getAccess(h, "/stack", session), 200, `href="/services/php-fpm"`)
 		page := getAccess(h, reviewPath, session)
 		requireResponse(t, page, 200, "8.3.6-0ubuntu1", "first.test", "Boot activation", `action="/services/php-fpm/start"`)
@@ -85,10 +96,42 @@ func TestPHPStartUsesItsOwnGrantAndReview(t *testing.T) {
 		time.Sleep(time.Minute)
 		form.Set("totp", code())
 		requireResponse(t, sendAccess(h, formRequest(nginxReload, form.Encode()), session, csrf), 403)
+		requireResponse(t, getAccess(h, "/services/php-fpm/8.4/start", session, csrf), 503)
+		requireResponse(t, sendAccess(h, formRequest("/services/php-fpm/8.4/start", form.Encode()), session, csrf), 403)
+		requireResponse(t, getAccess(h, "/services/php-fpm/8.1/start", session, csrf), 404)
 		requireResponse(t, sendAccess(h, formRequest(startPath, form.Encode()), session, csrf), 200, "PHP 8.3 FPM started")
 		if len(b.starts) != 1 || len(b.reloads) != 0 || b.starts[0].Subject != operatorID {
 			t.Fatal("the browser request reached the wrong service or actor")
 		}
+		b.phpReview.Service = "php84"
+		const start84 = "/services/php-fpm/8.4/start"
+		page = getAccess(h, start84, session, csrf)
+		requireResponse(t, page, 200, "PHP 8.4 FPM", `action="/services/php-fpm/8.4/start"`)
+		form = dnsFields(t, page, start84)
+		time.Sleep(time.Minute)
+		form.Set("totp", code())
+		requireResponse(t, sendAccess(h, formRequest(start84, form.Encode()), session, csrf), 200, "PHP 8.4 FPM started")
+		b.phpReview.Service = "php83"
+		const restartPath, enablePath, disablePath = "/services/php-fpm/restart", "/services/php-fpm/enable", "/services/php-fpm/disable"
+		requireResponse(t, getAccess(h, restartPath, session), 403)
+		dashboard.ServiceActions = []string{"service.php83.restart", "service.php83.enable", "service.php83.disable"}
+		requireResponse(t, getAccess(h, "/stack", session), 200, `href="/services/php-fpm/restart"`)
+		b.phpReview.Action, b.phpReview.Health = servicejobs.PHPRestart, "active"
+		page = getAccess(h, restartPath, session, csrf)
+		requireResponse(t, page, 200, "PHP requests across its pools may be interrupted", `action="/services/php-fpm/restart"`)
+		form = dnsFields(t, page, restartPath)
+		time.Sleep(time.Minute)
+		form.Set("totp", code())
+		requireResponse(t, sendAccess(h, formRequest(disablePath, form.Encode()), session, csrf), 403)
+		requireResponse(t, sendAccess(h, formRequest(restartPath, form.Encode()), session, csrf), 200, "PHP 8.3 FPM restarted")
+		b.phpReview.Action, b.phpReview.Validation = servicejobs.PHPDisable, "unchecked"
+		page = getAccess(h, disablePath, session, csrf)
+		requireResponse(t, page, 200, "current running state stays the same", `action="/services/php-fpm/disable"`)
+		form = dnsFields(t, page, disablePath)
+		time.Sleep(time.Minute)
+		form.Set("totp", code())
+		requireResponse(t, sendAccess(h, formRequest(enablePath, form.Encode()), session, csrf), 403)
+		requireResponse(t, sendAccess(h, formRequest(disablePath, form.Encode()), session, csrf), 200, "PHP 8.3 FPM disabled at boot")
 	})
 }
 

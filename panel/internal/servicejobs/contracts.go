@@ -1,4 +1,4 @@
-// Package servicejobs defines the administrator's Nginx configuration review and reload.
+// Package servicejobs defines reviewed administrator controls for local services.
 package servicejobs
 
 import (
@@ -37,21 +37,103 @@ type ReviewRequest struct {
 	Subject string `json:"subject"`
 }
 
+type PHPAction string
+
+const (
+	PHPStart   PHPAction = "start"
+	PHPRestart PHPAction = "restart"
+	PHPEnable  PHPAction = "enable"
+	PHPDisable PHPAction = "disable"
+)
+
+func (a PHPAction) Valid() bool {
+	return a == PHPStart || a == PHPRestart || a == PHPEnable || a == PHPDisable
+}
+
+// Start predates the action field and retains its original JSON shape and routes.
+func (a PHPAction) WireAction() PHPAction {
+	if a == PHPStart {
+		return ""
+	}
+	return a
+}
+
+// PHPService limits requests to the LEMPer-supported PHP-FPM branches.
+type PHPService string
+
+func PHPServices() []PHPService { return []PHPService{"php82", "php83", "php84", "php85"} }
+
+func (s PHPService) Valid() bool {
+	return s == "php82" || s == "php83" || s == "php84" || s == "php85"
+}
+
+func (s PHPService) Branch() string {
+	if !s.Valid() {
+		return ""
+	}
+	return "8." + string(s[4:])
+}
+
+func (s PHPService) Grant(a PHPAction) string { return "service." + string(s) + "." + string(a) }
+
+func (s PHPService) GatewayPath(a PHPAction, review bool) string {
+	if !s.Valid() || !a.Valid() {
+		return ""
+	}
+	prefix := "/v1/" + string(s) + "/"
+	if review {
+		if a == PHPStart && s == "php83" {
+			return PHPReviewPath
+		}
+		return prefix + string(a) + "/review"
+	}
+	return prefix + string(a)
+}
+
+func PHPGatewayAction(path string, review bool) (PHPService, PHPAction) {
+	for _, service := range PHPServices() {
+		for _, action := range [...]PHPAction{PHPStart, PHPRestart, PHPEnable, PHPDisable} {
+			if path == service.GatewayPath(action, review) {
+				return service, action
+			}
+		}
+	}
+	return "", ""
+}
+
+func (s PHPService) AdapterVerb(a PHPAction, review bool) string {
+	if !s.Valid() || !a.Valid() {
+		return ""
+	}
+	prefix := string(s) + "-"
+	if s == "php83" {
+		prefix = "php-"
+		if review && a == PHPStart {
+			return "php-review"
+		}
+	}
+	if review {
+		prefix += "review-"
+	}
+	return prefix + string(a)
+}
+
 func (r ReviewRequest) Valid() bool { return identifier.MatchString(r.Subject) }
 
 type Review struct {
-	Service    string   `json:"service"`
-	Generation int32    `json:"generation"`
-	Revision   string   `json:"revision"`
-	Validation string   `json:"validation"`
-	Health     string   `json:"health"`
-	Sites      []string `json:"sites"`
-	Version    string   `json:"version,omitempty"`
-	Source     string   `json:"source,omitempty"`
-	Boot       string   `json:"boot,omitempty"`
-	Ownership  string   `json:"ownership,omitempty"`
-	Pending    bool     `json:"pending,omitempty"`
-	ObservedAt string   `json:"observed_at,omitempty"`
+	Service    string    `json:"service"`
+	Generation int32     `json:"generation"`
+	Revision   string    `json:"revision"`
+	Validation string    `json:"validation"`
+	Health     string    `json:"health"`
+	Sites      []string  `json:"sites"`
+	Version    string    `json:"version,omitempty"`
+	Source     string    `json:"source,omitempty"`
+	Boot       string    `json:"boot,omitempty"`
+	Ownership  string    `json:"ownership,omitempty"`
+	Pending    bool      `json:"pending,omitempty"`
+	ObservedAt string    `json:"observed_at,omitempty"`
+	Action     PHPAction `json:"action,omitempty"`
 }
 
 // An invalid configuration has an explicit empty revision. A missing or null
@@ -74,13 +156,13 @@ func (r Review) Valid() bool {
 	if r.Generation < 1 || !validHealth(r.Health) || r.Sites == nil || len(r.Sites) > MaxSites {
 		return false
 	}
-	if r.Service == "php83" {
-		if _, err := time.Parse(time.RFC3339, r.ObservedAt); err != nil {
+	for i, site := range r.Sites {
+		if len(site) > 253 || !domain.MatchString(site) || (i > 0 && r.Sites[i-1] >= site) {
 			return false
 		}
-		switch r.Boot {
-		case "enabled", "enabled-runtime", "disabled", "static", "masked", "unknown":
-		default:
+	}
+	if PHPService(r.Service).Valid() {
+		if _, err := time.Parse(time.RFC3339, r.ObservedAt); err != nil || !validPHPWireAction(r.Action) || !validBoot(r.Boot) {
 			return false
 		}
 		switch r.Ownership {
@@ -93,19 +175,22 @@ func (r Review) Valid() bool {
 		default:
 			return false
 		}
-		if r.Health == "stopped" && r.Ownership == "verified" && !r.Pending {
+		stable := r.Health == "active" || r.Health == "stopped"
+		eligible := (r.Action == "" && r.Health == "stopped") ||
+			(r.Action == PHPRestart && r.Health == "active") ||
+			(r.Action == PHPEnable && stable && r.Boot == "disabled") ||
+			(r.Action == PHPDisable && stable && r.Boot == "enabled")
+		if eligible && r.Ownership == "verified" && !r.Pending {
+			if r.Action == PHPDisable {
+				return r.Validation == "unchecked" && (r.Revision == "" || token.MatchString(r.Revision))
+			}
 			return (r.Validation == "valid" && token.MatchString(r.Revision)) ||
 				((r.Validation == "invalid" || r.Validation == "unchecked") && r.Revision == "")
 		}
 		return r.Validation == "unchecked" && r.Revision == ""
 	}
-	if r.Service != "nginx" || r.Health == "absent" || r.Version != "" || r.Source != "" || r.Boot != "" || r.Ownership != "" || r.Pending || r.ObservedAt != "" {
+	if r.Service != "nginx" || r.Action != "" || r.Health == "absent" || r.Version != "" || r.Source != "" || r.Boot != "" || r.Ownership != "" || r.Pending || r.ObservedAt != "" {
 		return false
-	}
-	for i, site := range r.Sites {
-		if len(site) > 253 || !domain.MatchString(site) || (i > 0 && r.Sites[i-1] >= site) {
-			return false
-		}
 	}
 	if r.Health != "active" {
 		return r.Validation == "unchecked" && r.Revision == ""
@@ -126,10 +211,24 @@ func (s Submission) Valid() bool {
 }
 
 type Result struct {
-	Service   string `json:"service"`
-	RequestID string `json:"request_id"`
-	State     string `json:"state"`
-	Health    string `json:"health"`
+	Service   string    `json:"service"`
+	RequestID string    `json:"request_id"`
+	State     string    `json:"state"`
+	Health    string    `json:"health"`
+	Action    PHPAction `json:"action,omitempty"`
+	Boot      string    `json:"boot,omitempty"`
+}
+
+func validPHPWireAction(action PHPAction) bool {
+	return action == "" || action == PHPRestart || action == PHPEnable || action == PHPDisable
+}
+
+func validBoot(boot string) bool {
+	switch boot {
+	case "enabled", "enabled-runtime", "disabled", "static", "masked", "unknown":
+		return true
+	}
+	return false
 }
 
 func validHealth(health string) bool {
@@ -142,9 +241,22 @@ func (r Result) Valid() bool {
 	}
 	switch r.Service {
 	case "nginx":
-		return r.Health != "absent" && (r.State == "unconfirmed" || (r.State == "reloaded" && r.Health == "active"))
-	case "php83":
-		return r.State == "unconfirmed" || (r.State == "started" && r.Health == "active")
+		return r.Action == "" && r.Boot == "" && r.Health != "absent" &&
+			(r.State == "unconfirmed" || (r.State == "reloaded" && r.Health == "active"))
+	case "php82", "php83", "php84", "php85":
+		if !validPHPWireAction(r.Action) {
+			return false
+		}
+		if r.Action == PHPEnable || r.Action == PHPDisable {
+			wanted := string(r.Action) + "d"
+			return (r.State == "unconfirmed" && (r.Boot == "" || validBoot(r.Boot))) ||
+				(r.State == wanted && r.Boot == wanted && (r.Health == "active" || r.Health == "stopped"))
+		}
+		wanted := "started"
+		if r.Action == PHPRestart {
+			wanted = "restarted"
+		}
+		return r.Boot == "" && (r.State == "unconfirmed" || (r.State == wanted && r.Health == "active"))
 	}
 	return false
 }
@@ -159,6 +271,6 @@ type Backend interface {
 }
 
 type PHPBackend interface {
-	PHPReview(context.Context, string) (Review, error)
-	PHPStart(context.Context, Submission) (Result, error)
+	PHPReview(context.Context, PHPService, PHPAction, string) (Review, error)
+	PHPSubmit(context.Context, PHPService, PHPAction, Submission) (Result, error)
 }

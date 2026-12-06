@@ -1,4 +1,4 @@
-// Package servicegateway serves reviewed Nginx reloads on the administrator Unix socket.
+// Package servicegateway serves reviewed service controls on the administrator Unix socket.
 package servicegateway
 
 import (
@@ -69,48 +69,57 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var execute func() (any, error)
-	switch r.URL.EscapedPath() {
-	case servicejobs.ReviewPath, servicejobs.PHPReviewPath:
+	path := r.URL.EscapedPath()
+	reviewService, reviewAction := servicejobs.PHPGatewayAction(path, true)
+	submitService, submitAction := servicejobs.PHPGatewayAction(path, false)
+	switch {
+	case path == servicejobs.ReviewPath || reviewAction.Valid():
 		var input servicejobs.ReviewRequest
 		if !gateway.ReadJSON(w, r, &input, servicejobs.MaxRequest) || !input.Valid() {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
 		review, service := h.backend.Review, "nginx"
-		if r.URL.EscapedPath() == servicejobs.PHPReviewPath {
+		if reviewAction.Valid() {
 			php, ok := h.backend.(servicejobs.PHPBackend)
 			if !ok {
 				w.WriteHeader(http.StatusNotFound)
 				return
 			}
-			review, service = php.PHPReview, "php83"
+			review = func(ctx context.Context, subject string) (servicejobs.Review, error) {
+				return php.PHPReview(ctx, reviewService, reviewAction, subject)
+			}
+			service = string(reviewService)
 		}
 		execute = func() (any, error) {
 			result, err := review(r.Context(), input.Subject)
-			if err == nil && (result.Service != service || !result.Valid()) {
+			if err == nil && (result.Service != service || result.Action != reviewAction.WireAction() || !result.Valid()) {
 				err = servicejobs.ErrUnavailable
 			}
 			return result, err
 		}
-	case servicejobs.ReloadPath, servicejobs.PHPStartPath:
+	case path == servicejobs.ReloadPath || submitAction.Valid():
 		var input servicejobs.Submission
 		if !gateway.ReadJSON(w, r, &input, servicejobs.MaxRequest) || !input.Valid() {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
 		submit, service := h.backend.Reload, "nginx"
-		if r.URL.EscapedPath() == servicejobs.PHPStartPath {
+		if submitAction.Valid() {
 			php, ok := h.backend.(servicejobs.PHPBackend)
 			if !ok {
 				w.WriteHeader(http.StatusNotFound)
 				return
 			}
-			submit, service = php.PHPStart, "php83"
+			submit = func(ctx context.Context, input servicejobs.Submission) (servicejobs.Result, error) {
+				return php.PHPSubmit(ctx, submitService, submitAction, input)
+			}
+			service = string(submitService)
 		}
 		execute = func() (any, error) {
-			// Let the adapter finish recording an admitted reload on browser disconnect.
+			// Let the adapter finish recording an admitted operation on browser disconnect.
 			result, err := submit(h.lifetime, input)
-			if err == nil && (result.Service != service || !result.ValidFor(input)) {
+			if err == nil && (result.Service != service || result.Action != submitAction.WireAction() || !result.ValidFor(input)) {
 				err = servicejobs.ErrUnavailable
 			}
 			return result, err

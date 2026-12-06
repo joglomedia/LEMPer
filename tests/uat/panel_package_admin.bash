@@ -29,12 +29,17 @@ panel_admin_expect_snapshot() {
         $(stat -c '%u:%g:%a:%h' -- "$admin_dashboard") == "0:$(id -g lemper-panel-admin):640:1" ]]
     jq -e --arg subject "$admin_subject" --arg stack "$admin_stack" \
         --argjson generation "$admin_stack_generation" '
-        keys == ["accounts","components","generation","observed_at","sites","stack","subject","version"]
+        keys == ["accounts","catalog","components","generation","observed_at","sites","stack","subject","version"]
         and .version == 1 and .subject == $subject and .stack == $stack and .generation == $generation
         and (.observed_at | test("\\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\\z"))
         and (.components | type == "array" and all(.[]; keys == ["name","state"]
             and (.name | test("\\A[a-z][a-z0-9_.@-]{0,63}\\z"))
             and (.state | IN("active","stopped","failed","absent","unknown","installed"))))
+        and (.catalog | type == "array" and length > 0 and all(.[]; keys == ["installation","name","ownership","units"]
+            and (.name | test("\\A[a-z][a-z0-9_-]{0,63}\\z"))
+            and (.installation | IN("installed","absent","unknown"))
+            and (.ownership | IN("managed","unmarked"))
+            and (.units | type == "array")))
         and (.accounts | type == "array" and all(.[]; keys == ["login","state"]
             and (.login | test("\\A[a-z_][a-z0-9_-]{0,31}\\z"))
             and (.state | IN("verified","unenrolled","unverified"))))
@@ -61,6 +66,13 @@ panel_admin_expect_row() {
         row="${row}[td[1][normalize-space(.)='$3']]"
     fi
     panel_admin_expect_xpath "$row" "$name ($state)"
+}
+
+panel_admin_expect_service() {
+    local name="$1" state="$2" instance
+    instance="//table[contains(@class,'stack-catalog-table')]//td/div"
+    panel_admin_expect_xpath "${instance}[bdi[normalize-space(.)='$name'] and span[normalize-space(.)='$state']]" \
+        "$name ($state)"
 }
 
 panel_admin_expect_observed_at() {
@@ -153,7 +165,7 @@ panel_admin_health() {
     jq -e 'any(.components[]; .name == "nginx" and .state == "stopped")' "$admin_dashboard" >/dev/null
     stopped=$(jq -er '.observed_at' "$admin_dashboard")
     panel_admin_expect_status 200 "$admin_host" admin-session /stack
-    panel_admin_expect_row nginx Stopped
+    panel_admin_expect_service nginx Stopped
     panel_admin_expect_observed_at "$stopped"
 
     # A restart does not refresh the snapshot. Give the next publication a distinct UTC second.
@@ -182,9 +194,11 @@ panel_admin_health() {
     panel_admin_expect_xpath '//main//a[@href="/stack" and normalize-space(.)!=""]' 'account navigation'
     panel_admin_expect_status 200 "$admin_host" admin-session /stack
     panel_admin_expect_observed_at "$active"
-    panel_admin_expect_row nginx Active
+    panel_admin_expect_service nginx Active
+    panel_admin_expect_xpath "//table[contains(@class,'stack-catalog-table')]//tr[th[normalize-space(.)='bun']]" \
+        'registered optional component'
     local component
-    for component in knot postfix dovecot; do panel_admin_expect_row "$component" Absent; done
+    for component in knot postfix dovecot; do panel_admin_expect_service "$component" Absent; done
     panel_admin_expect_row "$fixture_user" Verified
     panel_admin_expect_row "$second_fixture_user" Verified
     panel_admin_expect_row "$unenrolled_login" 'No panel enrollment'
@@ -218,7 +232,7 @@ panel_admin_companion_recovery() {
     "$panel_publisher"
     panel_admin_expect_snapshot
     panel_admin_expect_status 200 "$admin_host" admin-session /stack
-    panel_admin_expect_row nginx Active
+    panel_admin_expect_service nginx Active
 }
 
 panel_admin_isolation() {

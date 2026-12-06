@@ -17,13 +17,30 @@
                 <p class="page-intro">Local host · Last observed <time datetime="{{.Dashboard.ObservedAt}}">{{.Observed}}</time></p>
                 <p class="page-intro">Health and ownership reflect the last inventory publication. Republish inventory from the command line to refresh this view.</p>
                 <dl class="stack-summary" aria-label="Inventory totals">
-                    <div class="well"><dt>Components</dt><dd>{{len .Dashboard.Components}}</dd></div>
+                    <div class="well"><dt>Components</dt><dd>{{if .Catalog}}{{len .Catalog}}{{else}}{{len .Dashboard.Components}}{{end}}</dd></div>
                     <div class="well"><dt>Managed sites</dt><dd>{{len .Dashboard.Sites}}</dd></div>
                     <div class="well"><dt>Managed accounts</dt><dd>{{len .Dashboard.Accounts}}</dd></div>
                 </dl>
                 <div class="stack-overview">
-                    <section class="card" aria-labelledby="components">
+                    <section class="card{{if .Catalog}} stack-catalog{{end}}" aria-labelledby="components">
                         <h2 id="components">Services and components</h2>
+                        {{if .Catalog}}
+                            <p>The catalog lists commands supported by LEMPer. Installation status reflects this host’s inventory.</p>
+                            <table class="stack-table stack-catalog-table" aria-labelledby="components">
+                                <thead><tr><th scope="col">Component</th><th scope="col">Installation</th><th scope="col">Observed instances</th><th scope="col">Panel controls</th></tr></thead>
+                                <tbody>
+                                    {{range .Catalog}}
+                                        <tr>
+                                            <th scope="row"><bdi>{{.Name}}</bdi></th>
+                                            <td><span class="status-badge" data-state="{{.Installation}}">{{template "stack-component-state" .Installation}}</span>{{if eq .Ownership "managed"}}<br>LEMPer marker present{{end}}</td>
+                                            <td>{{with .Instances}}{{range .}}<div><bdi>{{.Name}}</bdi> <span class="status-badge" data-state="{{.State}}">{{template "stack-component-state" .State}}</span></div>{{end}}{{else}}—{{end}}</td>
+                                            <td>{{with .Actions}}<ul class="aliases">{{range .}}<li><a href="{{.URL}}">{{.Label}}</a></li>{{end}}</ul>{{else}}—{{end}}</td>
+                                        </tr>
+                                    {{end}}
+                                </tbody>
+                            </table>
+                        {{else}}
+                        {{with .PHPLinks}}<ul class="aliases">{{range .}}<li><a href="{{.URL}}">{{.Label}}</a></li>{{end}}</ul>{{end}}
                         {{if .Dashboard.Components}}
                             <table class="stack-table" aria-labelledby="components">
                                 <thead><tr><th scope="col">Component</th><th scope="col">State</th></tr></thead>
@@ -35,6 +52,7 @@
                             </table>
                         {{else}}
                             <p>No components were reported.</p>
+                        {{end}}
                         {{end}}
                     </section>
                     <div>

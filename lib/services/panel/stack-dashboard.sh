@@ -69,17 +69,24 @@ function lemper_panel_stack_php() {
     if (("${#php_units[@]}" == 0)); then
         state=unknown
         [[ "$discovery" != true ]] || state=absent
-        printf 'php\t%s\n' "$state"
+        printf 'php\t%s\tphp\n' "$state"
         return
     fi
     for unit in "${!php_units[@]}"; do
         state=$(lemper_panel_stack_unit_state "$unit") || state=unknown
-        printf '%s\t%s\n' "$unit" "$state" || return 1
+        printf '%s\t%s\tphp\n' "$unit" "$state" || return 1
     done
 }
 
+function lemper_panel_stack_modsec_present() {
+    local connector
+    # shellcheck disable=SC2016 # dpkg-query expands its own format fields.
+    connector=$(dpkg-query -W -f='${db:Status-Status}' libnginx-mod-http-modsecurity 2>/dev/null) &&
+        [[ "$connector" == installed ]]
+}
+
 function lemper_panel_stack_components() {
-    local tree="$1" ids component units unit state _installer _remover _options connector
+    local tree="$1" ids component units unit state _installer _remover _options
     local -a unit_list=()
     ids=$(lemper_component_ids) || return 1
     while IFS= read -r component; do
@@ -90,14 +97,13 @@ function lemper_panel_stack_components() {
             memcached) units+=,memcached@memcache,memcached@www-data ;;
             modsec)
                 # Its stack command controls nginx. Package evidence is about the connector itself.
-                if connector=$(dpkg-query -W -f='${db:Status-Status}' libnginx-mod-http-modsecurity 2>/dev/null) &&
-                    [[ "$connector" == installed ]]; then
-                    printf 'modsec\tinstalled\n' || return 1
+                if lemper_panel_stack_modsec_present; then
+                    printf 'modsec\tinstalled\tmodsec\n' || return 1
                 fi
                 continue ;;
         esac
         if [[ "$units" == - ]]; then
-            if lemper_component_present "$component"; then printf '%s\tinstalled\n' "$component" || return 1; fi
+            if lemper_component_present "$component"; then printf '%s\tinstalled\t%s\n' "$component" "$component" || return 1; fi
             continue
         fi
         IFS=, read -r -a unit_list <<< "$units"
@@ -117,8 +123,39 @@ function lemper_panel_stack_components() {
                         lemper_component_present "$component" || continue ;;
                 esac
             fi
-            printf '%s\t%s\n' "$unit" "${state:-unknown}" || return 1
+            printf '%s\t%s\t%s\n' "$unit" "${state:-unknown}" "$component" || return 1
         done
+    done <<< "$ids"
+}
+
+function lemper_panel_stack_catalog() {
+    local tree="$1" observed="$2" ids component row state marker branch versions installation ownership
+    local -A present=() unknown=() php_managed=()
+    while IFS=$'\t' read -r row state component; do
+        case "$state" in active|stopped|failed|installed) present[$component]=1 ;; unknown) unknown[$component]=1 ;; esac
+        if [[ "$component" == php && "$row" =~ ^php([0-9]+[.][0-9]+)-fpm$ && "$state" != absent ]]; then
+            branch="${BASH_REMATCH[1]}"
+            if lemper_panel_root_file "$tree/etc/lemper/installed/php-$branch"; then php_managed[$branch]=1; fi
+        fi
+    done < "$observed"
+    ids=$(lemper_component_ids) || return 1
+    while IFS= read -r component; do
+        installation=absent ownership=unmarked
+        marker="$tree/etc/lemper/installed/$component"
+        case "$component" in
+            php)
+                # The family can exist with CLI packages only. A legacy family
+                # marker does not establish ownership of any particular branch.
+                versions=$(lemper_php_inventory all) || return 1
+                if [[ -n "$versions" ]]; then present[$component]=1; fi
+                if (( ${#php_managed[@]} > 0 )); then ownership=managed; fi ;;
+            modsec) if lemper_panel_stack_modsec_present; then present[$component]=1; fi ;;
+            *) if lemper_component_present "$component"; then present[$component]=1; fi ;;
+        esac
+        if [[ "$component" != php ]] && lemper_panel_root_file "$marker"; then ownership=managed; fi
+        if [[ -n "${present[$component]:-}" ]]; then installation=installed
+        elif [[ -n "${unknown[$component]:-}" ]]; then installation=unknown; fi
+        printf '%s\t%s\t%s\n' "$component" "$installation" "$ownership" || return 1
     done <<< "$ids"
 }
 
@@ -184,12 +221,13 @@ function lemper_panel_stack_sites() (
 function lemper_panel_stack_collect() {
     local tree="$1" stage="$2" enrollment="$3" observed_at
     lemper_panel_stack_components "$tree" > "$stage/stack-components" &&
+        lemper_panel_stack_catalog "$tree" "$stage/stack-components" > "$stage/stack-catalog" &&
         lemper_panel_stack_accounts "$tree" "$stage" > "$stage/stack-accounts" &&
         lemper_panel_stack_sites "$tree" "$stage" "$enrollment" > "$stage/stack-sites" || return 1
     observed_at=$(LC_ALL=C date -u '+%Y-%m-%dT%H:%M:%SZ') &&
         [[ "$observed_at" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || return 1
     jq -ne --arg observed_at "$observed_at" --rawfile components "$stage/stack-components" \
-        --rawfile accounts "$stage/stack-accounts" --rawfile sites "$stage/stack-sites" \
+        --rawfile catalog "$stage/stack-catalog" --rawfile accounts "$stage/stack-accounts" --rawfile sites "$stage/stack-sites" \
         --slurpfile en "$enrollment" --slurpfile bound "$stage/bindings" --slurpfile live "$stage/observations" '
         def rows: split("\n")[] | select(length > 0) | split("\t");
         def sites_by_domain: INDEX(.[] | select(.kind == "site"); .key);
@@ -198,8 +236,12 @@ function lemper_panel_stack_collect() {
         | ($en[0].resources | sites_by_domain) as $approved_sites
         | ($bound[0].resources | sites_by_domain) as $bound_sites
         | ($live[0].resources | sites_by_domain) as $current_sites
+        | ([$components | rows | {name:.[0], state:.[1], component:.[2]}] | sort_by(.name)) as $units
+        | ($units | group_by(.component) | INDEX(.[]; .[0].component)) as $by_component
         | {observed_at:$observed_at,
-           components:[$components | rows | {name:.[0], state:.[1]}] | sort_by(.name),
+           components:[$units[] | del(.component)],
+           catalog:[$catalog | rows | .[0] as $name
+             | {name:$name, installation:.[1], ownership:.[2], units:[$by_component[$name][]? | .name]}] | sort_by(.name),
            accounts:[$accounts | rows | .[0] as $login | .[1] as $uid | $hosting[$login] as $account
              | {login:$login, state:
                 (if $uid == "" then "unverified"

@@ -76,10 +76,24 @@ appear for diagnosis while LEMPer-managed operations require provisioning eviden
 | Install and update | Show component, version, verified source, affected resources, prerequisite changes and maintenance impact. Reuse the fixed core drivers with protected configuration and a per-component health and recovery contract. |
 | Remove or uninstall | Review references, which units and packages will be removed, and what data and configuration will be retained. Block removal while dependencies or ownership are ambiguous. Destructive cleanup has its own action. |
 
-The panel supports reviewed Nginx reload and PHP 8.3 FPM startup with registered
-site references and offline recovery. Extend PHP-FPM runtime actions before adding
-mail, DNS, databases and optional components with their own postconditions.
-Package install, update and removal need separate component reviews.
+Stack overview now lists every component registered in LEMPer Stack. It shows
+observed installations, ownership markers, and granted panel controls. The panel
+supports reviewed Nginx reload and PHP-FPM 8.2–8.5 start, restart and boot
+activation, with branch-specific site references and offline recovery.
+[Current coverage](SERVICE_CONTROLS.md#component-lifecycle-coverage)
+
+Close the remaining lifecycle gaps in this order:
+
+1. Add native runtime reviews and health checks for Knot, data and cache services,
+   FTP, mail and protection services. Add separate dependency checks for stopping
+   or disabling a service that hosted workloads use.
+2. Add a host-local package runner that can finish when the panel disconnects.
+   Reuse the registered drivers and typed, per-component inputs for installation,
+   update and removal. Show platform availability, retained data and recovery.
+3. Add controls for components without a long-running service, such as Bun,
+   ImageMagick, Restic, quota and ModSecurity. Use the component's actual install,
+   update, configuration or removal contract.
+
 Review any operation that could interrupt the panel or
 remote administration, and require an independent host recovery path for changes that
 can bring down the management endpoint. [CLI service lifecycle](../CLI.md#service-lifecycle)
@@ -150,9 +164,8 @@ current account ledger and service adapters where they fit.
 The administrator panel supports reviewed suspension, reinstatement, retained-data
 termination and recovery for managed hosting accounts. Recovery restores registrations
 to a suspended account. Provider plans enforce separate limits for managed sites,
-apps, databases, database users, mailboxes, and aliases. The first PHP-FPM control
-can review and start a stopped instance. Continue with reviewed PHP-FPM restart
-and boot activation before adding package maintenance.
+apps, databases, database users, mailboxes, and aliases. Component lifecycle parity
+continues in [Services and stack updates](#services-and-stack-updates).
 [Account suspension](HOSTING_ACCOUNTS.md#suspend-or-reinstate-a-hosting-account) · [Retention and recovery](HOSTING_ACCOUNTS.md#terminate-with-data-retention-or-recover-an-account)
 
 Cache-worker packaging can proceed

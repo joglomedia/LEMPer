@@ -330,6 +330,9 @@ button:disabled { cursor: wait; opacity: 0.65; }
 .trash-items li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 16px; padding: 12px 0; border-bottom: 1px solid var(--divider); }
 .trash-items form { margin: 0; }
 .stack-table th:first-child { width: 44%; }
+.stack-catalog { grid-column: 1 / -1; }
+.stack-catalog-table th:first-child { width: 20%; }
+.stack-catalog-table .aliases { margin: 0; }
 .stack-summary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 20px 0 0; }
 .stack-summary > div { margin: 0; padding: 14px 16px; }
 .stack-summary dt { color: var(--muted); font-size: 0.8125rem; }

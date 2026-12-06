@@ -69,10 +69,11 @@ setup() {
     printf 'fixture unit\n' > "$fragment"
     printf '#!/bin/sh\nexit 0\n' > "$tree/usr/sbin/php-fpm8.3"
     chmod 0755 "$tree/usr/sbin/php-fpm8.3"
-    (cd "$tree" && md5sum usr/sbin/php-fpm8.3 usr/lib/systemd/system/php8.3-fpm.service > var/lib/dpkg/info/php8.3-fpm.md5sums)
+    ln -s usr/lib "$tree/lib"
+    (cd "$tree" && md5sum usr/sbin/php-fpm8.3 lib/systemd/system/php8.3-fpm.service > var/lib/dpkg/info/php8.3-fpm.md5sums)
     printf 'fastcgi_pass unix:/run/php/php8.3-fpm.sock;\n' > "$nginx_dir/sites-available/alpha.example.conf"
-    lemper_panel_php83_package() { printf 'install ok installed\t8.3.6-0ubuntu1\tphp8.3\n'; }
-    lemper_panel_php83_unit() {
+    lemper_panel_php_package() { printf 'install ok installed\t8.3.6-0ubuntu1\tphp8.3\n'; }
+    lemper_panel_php_unit() {
         printf 'Id=php8.3-fpm.service\nLoadState=loaded\nUnitFileState=enabled\n'
         printf 'FragmentPath=/usr/lib/systemd/system/php8.3-fpm.service\nDropInPaths=\nNeedDaemonReload=no\n'
         if [[ -s "$tree/signals" ]]; then
@@ -81,9 +82,9 @@ setup() {
             printf 'ActiveState=inactive\nSubState=dead\nMainPID=0\n'
         fi
     }
-    lemper_panel_php83_validate() { :; }
-    lemper_panel_php83_start() { echo start >> "$tree/signals"; }
-    lemper_panel_php83_confirm() { :; }
+    lemper_panel_php_validate() { :; }
+    lemper_panel_php_change() { [[ "$2" == start ]] && echo start >> "$tree/signals"; }
+    lemper_panel_php_confirm() { :; }
     run job php-review '{"subject":"oncall"}'
     [[ "$status" == 3 ]]
     replace_json "$inputs/enrollments.json" '.resources[0].actions += ["service.php83.start"]'
@@ -106,7 +107,7 @@ setup() {
     local next_id
     next_id=$(printf '%064d' 3)
     submission=$(jq -c --arg id "$next_id" '.request_id = $id' <<< "$submission")
-    lemper_panel_php83_start() { echo uncertain >> "$tree/signals"; return 1; }
+    lemper_panel_php_change() { echo uncertain >> "$tree/signals"; return 1; }
     run job php-start "$submission"
     [[ "$status" == 0 ]]
     jq -e '.state == "unconfirmed"' <<< "$output"
@@ -115,6 +116,63 @@ setup() {
     lemper_panel_service_acknowledge "$tree" "$next_id" php83
     run job php-start "$submission"
     [[ "$status" == 0 && "$(wc -l < "$tree/signals")" == 1 ]]
+}
+
+@test "PHP 8.4 boot changes preserve its invocation and use a branch-specific recovery fence" {
+    local fragment="$tree/usr/lib/systemd/system/php8.4-fpm.service" reply revision enable disable restart
+    install -d "${fragment%/*}"
+    touch "$fragment" "$tree/etc/lemper/installed/php-8.4"
+    printf 'enabled\n' > "$tree/boot"
+    lemper_panel_service_authority() {
+        [[ "$3" =~ ^service[.]php84[.](restart|enable|disable)$ ]] || return 3
+        printf '{"id":"actual-stack-72","generation":7,"login":"daemon","uid":1}\n'
+    }
+    lemper_panel_php_vendor() { :; }
+    lemper_panel_php_config() { printf 'supported-config\n'; }
+    lemper_panel_php_package() { [[ "$1" == 8.4 ]] || return 1; printf 'install ok installed\t8.4.1-1\tphp8.4\n'; }
+    lemper_panel_php_unit() {
+        [[ "$1" == 8.4 ]] || return 1
+        printf 'Id=php8.4-fpm.service\nLoadState=loaded\nUnitFileState=%s\n' "$(< "$tree/boot")"
+        printf 'FragmentPath=/usr/lib/systemd/system/php8.4-fpm.service\nDropInPaths=\nNeedDaemonReload=no\n'
+        printf 'ActiveState=active\nSubState=running\nMainPID=50\nInvocationID=%032d\n' "${fixture_invocation:-1}"
+    }
+    lemper_panel_php_change() {
+        [[ "$3" == 8.4 ]] || return 1
+        printf '%s\n' "$2" >> "$tree/signals"
+        case "$2" in
+            disable|enable) printf '%sd\n' "$2" > "$tree/boot" ;;
+        esac
+    }
+    lemper_panel_php_confirm() { [[ "$2" == 00000000000000000000000000000001 ]] && return 1; }
+    php_form() {
+        reply=$(job "php84-review-$1" '{"subject":"oncall"}') || return 1
+        revision=$(jq -er '.revision | select(length == 64)' <<< "$reply") || return 1
+        jq -nc --arg revision "$revision" --arg request_id "$(printf '%064d' "$2")" \
+            '{subject:"oncall",generation:7,$revision,$request_id}'
+    }
+    run job php-review-disable '{"subject":"oncall"}'
+    [[ "$status" == 3 ]]
+    disable=$(php_form disable 1)
+    run job php84-enable "$disable"
+    [[ "$status" == 4 && ! -s "$tree/signals" ]]
+    run job php84-disable "$disable"
+    [[ "$status" == 0 ]]
+    jq -e '.action == "disable" and .state == "disabled" and .health == "active" and .boot == "disabled"' <<< "$output"
+    enable=$(php_form enable 2)
+    restart=$(php_form restart 3)
+    run job php84-restart "$restart"
+    [[ "$status" == 0 ]]
+    jq -e '.action == "restart" and .state == "unconfirmed"' <<< "$output"
+    run job php84-enable "$enable"
+    [[ "$status" == 4 && "$(< "$tree/boot")" == disabled ]]
+    run lemper_panel_service_acknowledge "$tree" "$(printf '%064d' 3)" php83
+    [[ "$status" != 0 ]]
+    lemper_panel_service_acknowledge "$tree" "$(printf '%064d' 3)" php84
+    run job php84-enable "$enable"
+    [[ "$status" == 0 ]]
+    jq -e '.action == "enable" and .state == "enabled" and .health == "active" and .boot == "enabled"' <<< "$output"
+    run job php84-enable "$enable"
+    [[ "$status" == 0 && "$(wc -l < "$tree/signals")" == 3 ]]
 }
 
 fixture_site() {

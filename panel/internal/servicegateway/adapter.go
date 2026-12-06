@@ -28,15 +28,21 @@ func (a commandAdapter) Reload(ctx context.Context, input servicejobs.Submission
 	return result, err
 }
 
-func (a commandAdapter) PHPReview(ctx context.Context, subject string) (servicejobs.Review, error) {
+func (a commandAdapter) PHPReview(ctx context.Context, service servicejobs.PHPService, action servicejobs.PHPAction, subject string) (servicejobs.Review, error) {
+	if !service.Valid() || !action.Valid() {
+		return servicejobs.Review{}, servicejobs.ErrDenied
+	}
 	var result servicejobs.Review
-	err := a.run(ctx, reviewTimeout, "php-review", servicejobs.ReviewRequest{Subject: subject}, &result)
+	err := a.run(ctx, reviewTimeout, service.AdapterVerb(action, true), servicejobs.ReviewRequest{Subject: subject}, &result)
 	return result, err
 }
 
-func (a commandAdapter) PHPStart(ctx context.Context, input servicejobs.Submission) (servicejobs.Result, error) {
+func (a commandAdapter) PHPSubmit(ctx context.Context, service servicejobs.PHPService, action servicejobs.PHPAction, input servicejobs.Submission) (servicejobs.Result, error) {
+	if !service.Valid() || !action.Valid() {
+		return servicejobs.Result{}, servicejobs.ErrDenied
+	}
 	var result servicejobs.Result
-	err := a.run(ctx, reloadTimeout, "php-start", input, &result)
+	err := a.run(ctx, reloadTimeout, service.AdapterVerb(action, false), input, &result)
 	return result, err
 }
 

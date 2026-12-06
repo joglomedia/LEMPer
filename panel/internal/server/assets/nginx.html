@@ -1,7 +1,10 @@
 {{define "nginx"}}
 {{$nav := .Navigation}}{{with .Content}}{{$ := .}}
-{{$title := "Nginx configuration"}}{{$action := "/services/nginx/reload"}}{{$button := "Reload Nginx"}}
-{{if .PHP}}{{$title = "PHP 8.3 FPM"}}{{$action = "/services/php-fpm/start"}}{{$button = "Start PHP 8.3 FPM"}}{{end}}
+{{$title := .Title}}{{$button := "Reload Nginx"}}
+{{if .PHP}}{{$button = printf "Start %s" $title}}{{end}}
+{{if eq .Action "restart"}}{{$button = printf "Restart %s" $title}}{{end}}
+{{if eq .Action "enable"}}{{$button = printf "Enable %s at boot" $title}}{{end}}
+{{if eq .Action "disable"}}{{$button = printf "Disable %s at boot" $title}}{{end}}
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -13,6 +16,11 @@
         {{template "panel-navigation" $nav}}
         <main id="main" class="services" tabindex="-1">
             <h1>{{$title}}</h1>
+            {{if gt (len .Actions) 1}}
+                <nav aria-label="PHP-FPM operations">
+                    <ul class="aliases">{{range .Actions}}<li><a href="{{.URL}}"{{if eq .ID (printf "%s" $.Action)}} aria-current="page"{{end}}>{{.Label}}</a></li>{{end}}</ul>
+                </nav>
+            {{end}}
             {{if .Message}}<p class="error" role="alert">{{.Message}}</p>{{end}}
             {{with .Review}}
                 <section class="card" id="nginx-review" data-validation="{{.Validation}}" data-health="{{.Health}}" aria-labelledby="review-title">
@@ -34,17 +42,20 @@
                         <p>No enabled, registered sites were found.</p>
                     {{end}}
                     {{if $.PHP}}
-                        <p>Starting PHP-FPM makes its configured pools available to every application using this instance.</p>
-                        {{if .Pending}}<p class="error">An earlier start needs reconciliation on the host.</p>
-                        {{else if eq .Validation "invalid"}}<p class="error">Fix the PHP-FPM configuration and review it again before starting.</p>
-                        {{else if and (eq .Health "stopped") (eq .Validation "unchecked")}}<p>Startup requires a LEMPer-managed stock unit and supported PHP-FPM configuration.</p>{{end}}
+                        {{if eq $.Action "restart"}}<p>Restarting replaces the PHP-FPM process. PHP requests across its pools may be interrupted.</p>
+                        {{else if eq $.Action "enable"}}<p>PHP-FPM will be scheduled to start at boot. Its current running state stays the same.</p>
+                        {{else if eq $.Action "disable"}}<p>PHP-FPM will be removed from automatic startup at boot. Its current running state stays the same.</p>
+                        {{else}}<p>Starting PHP-FPM makes its configured pools available to every application using this instance.</p>{{end}}
+                        {{if .Pending}}<p class="error">An earlier PHP-FPM operation needs reconciliation on the host.</p>
+                        {{else if eq .Validation "invalid"}}<p class="error">Fix the PHP-FPM configuration and review this operation again.</p>
+                        {{else if not .Revision}}<p>This operation is unavailable for the current service and boot state.</p>{{end}}
                     {{else}}
                         <p>A reload applies to the entire Nginx instance, including other listeners and virtual hosts.</p>
                         {{if eq .Validation "invalid"}}<p class="error">Fix the configuration and review it again before reloading.</p>{{end}}
                         {{if ne .Health "active"}}<p class="error">Reload requires an active Nginx service.</p>{{end}}
                     {{end}}
                     {{if $.RequestID}}
-                        <form method="post" action="{{$action}}">
+                        <form method="post" action="{{$.PostURL}}">
                             {{template "csrf" $}}
                             <input type="hidden" name="generation" value="{{.Generation}}">
                             <input type="hidden" name="revision" value="{{.Revision}}">
@@ -58,7 +69,7 @@
             {{end}}
             {{if .Reauth}}
                 <section class="card" aria-labelledby="reauth-title">
-                    <h2 id="reauth-title">{{if .PHP}}Sign in again to start PHP-FPM{{else}}Sign in again to reload{{end}}</h2>
+                    <h2 id="reauth-title">{{if .PHP}}Sign in again to manage PHP-FPM{{else}}Sign in again to reload{{end}}</h2>
                     <p>Submit the request within ten minutes of signing in, using a new authenticator code.</p>
                     {{template "logout" .}}
                 </section>
@@ -66,11 +77,17 @@
             {{with .Result}}
                 <section class="card" id="{{if $.PHP}}php-fpm{{else}}nginx{{end}}-result" data-state="{{.State}}" data-health="{{.Health}}" aria-labelledby="result-title">
                     {{if eq .State "started"}}
-                        <h2 id="result-title">PHP 8.3 FPM started</h2>
+                        <h2 id="result-title">{{$title}} started</h2>
+                    {{else if eq .State "restarted"}}
+                        <h2 id="result-title">{{$title}} restarted</h2>
+                    {{else if eq .State "enabled"}}
+                        <h2 id="result-title">{{$title}} enabled at boot</h2>
+                    {{else if eq .State "disabled"}}
+                        <h2 id="result-title">{{$title}} disabled at boot</h2>
                     {{else if eq .State "reloaded"}}
                         <h2 id="result-title">Nginx reloaded</h2>
                     {{else if $.PHP}}
-                        <h2 id="result-title">Start unconfirmed</h2>
+                        <h2 id="result-title">Operation unconfirmed</h2>
                         <p>Check PHP-FPM on the host before acknowledging this request.</p>
                     {{else}}
                         <h2 id="result-title">Reload unconfirmed</h2>
@@ -78,6 +95,7 @@
                     {{end}}
                     <dl class="facts">
                         <dt>Health after the request</dt><dd>{{template "stack-component-state" .Health}}</dd>
+                        {{if .Boot}}<dt>Boot activation after the request</dt><dd>{{.Boot}}</dd>{{end}}
                         <dt>Request ID</dt><dd><code>{{.RequestID}}</code></dd>
                     </dl>
                 </section>

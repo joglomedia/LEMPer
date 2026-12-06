@@ -172,14 +172,18 @@ discards the result.
 
 | List | Published evidence |
 |---|---|
+| `catalog` | Every canonical Stack component ID, its installation evidence, LEMPer marker evidence, and references into `components`. Older publications can omit this list. |
 | `components` | Unit or component name and observed state. A loaded inactive unit is `stopped`. Systemd can also report `active` or `failed`. A missing unit is `absent`. An inconclusive probe is `unknown`. A detected component without a service can be `installed`. |
 | `accounts` | Managed logins from the names of core account records. The publisher checks their file metadata and live Unix identities. It never needs the passwords in those files. |
 | `sites` | Domains from site records, Nginx registration or lifecycle claims, plus an ownership state and the verified Unix owner when available. |
 
 The overview always includes Nginx, MariaDB, PHP-FPM discovery, Knot, Postfix and Dovecot.
-It also lists detected components from the core registry, including configured Memcached
-instances and the two panel sockets. A host with no local DNS or mail still gets explicit
-`absent` rows for the corresponding units.
+The catalog uses the core registry to include optional components as well. Its installation
+state is `installed`, `absent` or `unknown`. Ownership records `managed` when a LEMPer
+marker is observed and `unmarked` otherwise. For PHP, a managed component means a marker was
+observed for at least one instance. Each action independently verifies its own target.
+The component observations include configured Memcached instances and the two panel sockets.
+A host with no local DNS or mail still gets explicit `absent` rows for those units.
 
 A verified enrollment agrees with current identity and ownership evidence. **No panel enrollment**
 means the core resource is observable without a current panel grant. **Unverified** flags
@@ -200,7 +204,7 @@ are labels. The consumer resolves by ID.
 
 | Kind | v1 actions |
 |---|---|
-| stack (operator only) | `health.read`, `service.nginx.reload`, `service.php83.start`. Service actions require `health.read` and a supported, locally managed instance. |
+| stack (operator only) | `health.read`, `service.nginx.reload`, `service.php82.*` through `service.php85.*` with an explicit `start`, `restart`, `enable` or `disable` suffix. Service actions require `health.read` and a supported, locally managed instance. |
 | site | `site.read`, `site.database.read`, `site.backup.read`, `files.list`, `files.download`, `files.write` |
 | app | `app.read`, `app.runtime.switch`, `files.list`, `files.download` |
 | directory | `files.list`, `files.download` |
