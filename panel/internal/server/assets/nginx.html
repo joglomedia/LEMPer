@@ -1,16 +1,18 @@
 {{define "nginx"}}
 {{$nav := .Navigation}}{{with .Content}}{{$ := .}}
+{{$title := "Nginx configuration"}}{{$action := "/services/nginx/reload"}}{{$button := "Reload Nginx"}}
+{{if .PHP}}{{$title = "PHP 8.3 FPM"}}{{$action = "/services/php-fpm/start"}}{{$button = "Start PHP 8.3 FPM"}}{{end}}
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    {{template "head" "Nginx configuration"}}
+    {{template "head" $title}}
 </head>
 <body>
     <a class="skip-link" href="#main">Skip to content</a>
     <div class="panel-layout{{if not $nav.Visible}} panel-layout-public{{end}}">
         {{template "panel-navigation" $nav}}
         <main id="main" class="services" tabindex="-1">
-            <h1>Nginx configuration</h1>
+            <h1>{{$title}}</h1>
             {{if .Message}}<p class="error" role="alert">{{.Message}}</p>{{end}}
             {{with .Review}}
                 <section class="card" id="nginx-review" data-validation="{{.Validation}}" data-health="{{.Health}}" aria-labelledby="review-title">
@@ -18,6 +20,12 @@
                     <dl class="facts well">
                         <dt>Configuration validation</dt><dd><span class="status-badge" data-state="{{.Validation}}">{{if eq .Validation "valid"}}Valid{{else if eq .Validation "invalid"}}Invalid{{else}}Not checked{{end}}</span></dd>
                         <dt>Current health</dt><dd><span class="status-badge" data-state="{{.Health}}">{{template "stack-component-state" .Health}}</span></dd>
+                        {{if $.PHP}}
+                            {{if .Version}}<dt>Installed version</dt><dd>{{.Version}}</dd><dt>Source package</dt><dd>{{.Source}}</dd>{{end}}
+                            <dt>Boot activation</dt><dd>{{.Boot}}</dd>
+                            <dt>Management</dt><dd>{{if eq .Ownership "verified"}}LEMPer-managed, stock unit{{else if eq .Ownership "managed"}}LEMPer-managed, custom or unverified unit{{else if eq .Ownership "absent"}}Absent{{else}}Externally managed{{end}}</dd>
+                            <dt>Observed</dt><dd><time datetime="{{.ObservedAt}}">{{.ObservedAt}}</time></dd>
+                        {{end}}
                     </dl>
                     <h3>Affected registered sites</h3>
                     {{if .Sites}}
@@ -25,33 +33,45 @@
                     {{else}}
                         <p>No enabled, registered sites were found.</p>
                     {{end}}
-                    <p>A reload applies to the entire Nginx instance, including other listeners and virtual hosts.</p>
-                    {{if eq .Validation "invalid"}}<p class="error">Fix the configuration and review it again before reloading.</p>{{end}}
-                    {{if ne .Health "active"}}<p class="error">Reload requires an active Nginx service.</p>{{end}}
+                    {{if $.PHP}}
+                        <p>Starting PHP-FPM makes its configured pools available to every application using this instance.</p>
+                        {{if .Pending}}<p class="error">An earlier start needs reconciliation on the host.</p>
+                        {{else if eq .Validation "invalid"}}<p class="error">Fix the PHP-FPM configuration and review it again before starting.</p>
+                        {{else if and (eq .Health "stopped") (eq .Validation "unchecked")}}<p>Startup requires a LEMPer-managed stock unit and supported PHP-FPM configuration.</p>{{end}}
+                    {{else}}
+                        <p>A reload applies to the entire Nginx instance, including other listeners and virtual hosts.</p>
+                        {{if eq .Validation "invalid"}}<p class="error">Fix the configuration and review it again before reloading.</p>{{end}}
+                        {{if ne .Health "active"}}<p class="error">Reload requires an active Nginx service.</p>{{end}}
+                    {{end}}
                     {{if $.RequestID}}
-                        <form method="post" action="/services/nginx/reload">
+                        <form method="post" action="{{$action}}">
                             {{template "csrf" $}}
                             <input type="hidden" name="generation" value="{{.Generation}}">
                             <input type="hidden" name="revision" value="{{.Revision}}">
                             <input type="hidden" name="request_id" value="{{$.RequestID}}">
                             <label for="totp">New authenticator code</label>
                             <input id="totp" name="totp" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
-                            <button type="submit">Reload Nginx</button>
+                            <button type="submit">{{$button}}</button>
                         </form>
                     {{end}}
                 </section>
             {{end}}
             {{if .Reauth}}
                 <section class="card" aria-labelledby="reauth-title">
-                    <h2 id="reauth-title">Sign in again to reload</h2>
-                    <p>Submit the reload within ten minutes of signing in, using a new authenticator code.</p>
+                    <h2 id="reauth-title">{{if .PHP}}Sign in again to start PHP-FPM{{else}}Sign in again to reload{{end}}</h2>
+                    <p>Submit the request within ten minutes of signing in, using a new authenticator code.</p>
                     {{template "logout" .}}
                 </section>
             {{end}}
             {{with .Result}}
-                <section class="card" id="nginx-result" data-state="{{.State}}" data-health="{{.Health}}" aria-labelledby="result-title">
-                    {{if eq .State "reloaded"}}
+                <section class="card" id="{{if $.PHP}}php-fpm{{else}}nginx{{end}}-result" data-state="{{.State}}" data-health="{{.Health}}" aria-labelledby="result-title">
+                    {{if eq .State "started"}}
+                        <h2 id="result-title">PHP 8.3 FPM started</h2>
+                    {{else if eq .State "reloaded"}}
                         <h2 id="result-title">Nginx reloaded</h2>
+                    {{else if $.PHP}}
+                        <h2 id="result-title">Start unconfirmed</h2>
+                        <p>Check PHP-FPM on the host before acknowledging this request.</p>
                     {{else}}
                         <h2 id="result-title">Reload unconfirmed</h2>
                         <p>Check Nginx health before submitting another request.</p>

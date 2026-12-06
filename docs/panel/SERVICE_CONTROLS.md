@@ -75,3 +75,33 @@ or failed service shows **Not checked** for configuration validation.
 
 Use the host CLI for instances with systemd drop-ins, a different configuration
 root or includes outside those directories. [Core service lifecycle](../CLI.md#service-lifecycle)
+
+## Review and start PHP 8.3 FPM
+
+Add `service.php83.start` to the administrator's local stack grant alongside
+`health.read`, advance the grant generation, and republish inventory. The grant
+can coexist with Nginx reload. From **Stack overview**, open **PHP 8.3 FPM** to
+see the installed version, source package, boot activation, running state,
+management status, observation time, and enabled registered sites with known
+references to this instance. Other workloads can share these pools.
+
+The start form requires a stopped instance with the LEMPer PHP 8.3 ownership
+marker, the stock packaged unit and binary, supported Unix pool listeners, and
+a passing native configuration test. A fresh administrator session and an unused
+authenticator code authorize exactly the reviewed start. The result confirms that
+systemd reports the unit running and its configured sockets are listening.
+Boot activation can be inspected on the same page.
+
+If the start is unconfirmed, inspect the host and verify the affected application
+before acknowledging the exact request ID. The pending receipt prevents duplicate
+starts and survives browser disconnection. Recovery works with the panel offline.
+
+```bash
+sudo lemperctl stack status php --php-version=8.3
+sudo php-fpm8.3 -t
+sudo lemperctl stack start php --php-version=8.3
+sudo lemperctl panel acknowledge-php-fpm REQUEST_ID
+```
+
+The acknowledgement clears the pending request and retains the audit receipt.
+This control was exercised with the Ubuntu 24.04 stock package.

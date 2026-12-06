@@ -28,6 +28,18 @@ func (a commandAdapter) Reload(ctx context.Context, input servicejobs.Submission
 	return result, err
 }
 
+func (a commandAdapter) PHPReview(ctx context.Context, subject string) (servicejobs.Review, error) {
+	var result servicejobs.Review
+	err := a.run(ctx, reviewTimeout, "php-review", servicejobs.ReviewRequest{Subject: subject}, &result)
+	return result, err
+}
+
+func (a commandAdapter) PHPStart(ctx context.Context, input servicejobs.Submission) (servicejobs.Result, error) {
+	var result servicejobs.Result
+	err := a.run(ctx, reloadTimeout, "php-start", input, &result)
+	return result, err
+}
+
 func (a commandAdapter) run(ctx context.Context, timeout time.Duration, action string, input, result any) error {
 	if a.installation == "" || gateway.ReadInstallation(gateway.InstallationPath) != a.installation {
 		return servicejobs.ErrDenied

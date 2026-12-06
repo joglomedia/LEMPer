@@ -76,10 +76,11 @@ appear for diagnosis while LEMPer-managed operations require provisioning eviden
 | Install and update | Show component, version, verified source, affected resources, prerequisite changes and maintenance impact. Reuse the fixed core drivers with protected configuration and a per-component health and recovery contract. |
 | Remove or uninstall | Review references, which units and packages will be removed, and what data and configuration will be retained. Block removal while dependencies or ownership are ambiguous. Destructive cleanup has its own action. |
 
-Start with existing Nginx reload and a single PHP-FPM version with registered site
-dependencies. Add mail, DNS, databases and other optional components as each proves its
-operations and postconditions. A component can support status and reload before it
-supports update or removal. Review any operation that could interrupt the panel or
+The panel supports reviewed Nginx reload and PHP 8.3 FPM startup with registered
+site references and offline recovery. Extend PHP-FPM runtime actions before adding
+mail, DNS, databases and optional components with their own postconditions.
+Package install, update and removal need separate component reviews.
+Review any operation that could interrupt the panel or
 remote administration, and require an independent host recovery path for changes that
 can bring down the management endpoint. [CLI service lifecycle](../CLI.md#service-lifecycle)
 
@@ -149,8 +150,9 @@ current account ledger and service adapters where they fit.
 The administrator panel supports reviewed suspension, reinstatement, retained-data
 termination and recovery for managed hosting accounts. Recovery restores registrations
 to a suspended account. Provider plans enforce separate limits for managed sites,
-apps, databases, database users, mailboxes, and aliases. Continue with provider
-service management and extend the existing runtime controls one component at a time.
+apps, databases, database users, mailboxes, and aliases. The first PHP-FPM control
+can review and start a stopped instance. Continue with reviewed PHP-FPM restart
+and boot activation before adding package maintenance.
 [Account suspension](HOSTING_ACCOUNTS.md#suspend-or-reinstate-a-hosting-account) · [Retention and recovery](HOSTING_ACCOUNTS.md#terminate-with-data-retention-or-recover-an-account)
 
 Cache-worker packaging can proceed

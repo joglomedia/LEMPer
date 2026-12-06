@@ -70,29 +70,47 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	var execute func() (any, error)
 	switch r.URL.EscapedPath() {
-	case servicejobs.ReviewPath:
+	case servicejobs.ReviewPath, servicejobs.PHPReviewPath:
 		var input servicejobs.ReviewRequest
 		if !gateway.ReadJSON(w, r, &input, servicejobs.MaxRequest) || !input.Valid() {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
+		review, service := h.backend.Review, "nginx"
+		if r.URL.EscapedPath() == servicejobs.PHPReviewPath {
+			php, ok := h.backend.(servicejobs.PHPBackend)
+			if !ok {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			review, service = php.PHPReview, "php83"
+		}
 		execute = func() (any, error) {
-			result, err := h.backend.Review(r.Context(), input.Subject)
-			if err == nil && !result.Valid() {
+			result, err := review(r.Context(), input.Subject)
+			if err == nil && (result.Service != service || !result.Valid()) {
 				err = servicejobs.ErrUnavailable
 			}
 			return result, err
 		}
-	case servicejobs.ReloadPath:
+	case servicejobs.ReloadPath, servicejobs.PHPStartPath:
 		var input servicejobs.Submission
 		if !gateway.ReadJSON(w, r, &input, servicejobs.MaxRequest) || !input.Valid() {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
+		submit, service := h.backend.Reload, "nginx"
+		if r.URL.EscapedPath() == servicejobs.PHPStartPath {
+			php, ok := h.backend.(servicejobs.PHPBackend)
+			if !ok {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			submit, service = php.PHPStart, "php83"
+		}
 		execute = func() (any, error) {
 			// Let the adapter finish recording an admitted reload on browser disconnect.
-			result, err := h.backend.Reload(h.lifetime, input)
-			if err == nil && !result.ValidFor(input) {
+			result, err := submit(h.lifetime, input)
+			if err == nil && (result.Service != service || !result.ValidFor(input)) {
 				err = servicejobs.ErrUnavailable
 			}
 			return result, err

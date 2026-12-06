@@ -26,6 +26,7 @@ function lemper_panel_command_help() {
         '       lemperctl panel migration retire' \
         '       lemperctl panel {checkpoint|restore-checkpoint} NAME' \
         '       lemperctl panel acknowledge-nginx REQUEST_ID' \
+        '       lemperctl panel acknowledge-php-fpm REQUEST_ID' \
         '         After verifying the served configuration, release the pending reload and retain its audit record.'
 }
 
@@ -78,20 +79,22 @@ function lemper_panel_command() (
             done
             lemper_with_lock lemper_panel_migration_command "$@"
             return ;;
-        acknowledge-nginx)
+        acknowledge-nginx | acknowledge-php-fpm)
+            local service=nginx description='Nginx reload'
+            if [[ "$action" == acknowledge-php-fpm ]]; then service=php83; description='PHP 8.3 FPM start'; fi
             [[ $# == 1 && "$1" =~ ^[0-9a-f]{64}$ ]] || { lemper_panel_command_help >&2; return 2; }
-            [[ "$EUID" == 0 ]] || { error "Acknowledging an Nginx reload requires root."; return 1; }
+            [[ "$EUID" == 0 ]] || { error "Acknowledging a service request requires root."; return 1; }
             if [[ "${DRYRUN:-false}" == true ]]; then
-                info "Would acknowledge the pending Nginx reload."
+                info "Would acknowledge the pending $description."
                 return 0
             fi
             lemper_load_module services/panel/lifecycle && lemper_load_module services/panel/publication &&
                 lemper_load_module services/panel/site-status && lemper_load_module services/panel/service-jobs || return 1
-            lemper_with_lock lemper_panel_service_acknowledge '' "$1" || {
+            lemper_with_lock lemper_panel_service_acknowledge '' "$1" "$service" || {
                 error "Could not acknowledge this request. Check the installation, pending ID and private receipt."
                 return 1
             }
-            info "Acknowledged the pending Nginx reload."
+            info "Acknowledged the pending $description."
             return ;;
         bootstrap-admin) operation=issue; role="admin" ;;
         invite) operation=issue; role=tenant ;;

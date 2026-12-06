@@ -31,6 +31,67 @@ type nginxBackend struct {
 	reloads   []servicejobs.Submission
 }
 
+type phpServiceBackend struct {
+	*nginxBackend
+	phpReview servicejobs.Review
+	starts    []servicejobs.Submission
+}
+
+func (b *phpServiceBackend) PHPReview(context.Context, string) (servicejobs.Review, error) {
+	return b.phpReview, nil
+}
+
+func (b *phpServiceBackend) PHPStart(_ context.Context, input servicejobs.Submission) (servicejobs.Result, error) {
+	b.starts = append(b.starts, input)
+	return servicejobs.Result{Service: "php83", State: "started", Health: "active", RequestID: input.RequestID}, nil
+}
+
+func TestPHPStartUsesItsOwnGrantAndReview(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const reviewPath, startPath = "/services/php-fpm", "/services/php-fpm/start"
+		store := openStore(t, filepath.Join(t.TempDir(), "admin.db"), Admin)
+		_, dashboard, nginx := nginxFixture(t, store)
+		b := &phpServiceBackend{nginxBackend: nginx, phpReview: servicejobs.Review{
+			Service: "php83", Generation: 4, Revision: strings.Repeat("d", 64), Validation: "valid", Health: "stopped",
+			Sites: []string{"first.test"}, Version: "8.3.6-0ubuntu1", Source: "php8.3", Boot: "enabled",
+			Ownership: "verified", ObservedAt: observedAt,
+		}}
+		h, err := NewAdminServicesHandler(store, func(s string) bool { return s == operatorID },
+			func(string) (*inventory.AdminDashboard, error) { return dashboard, nil }, nil, nil, b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		invite, secret, err := store.Issue(operatorID, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		code := func() string { return authenticatorCode(t, secret, time.Now().Unix()/30) }
+		if err := store.Redeem(operatorID, invite, firstPassword, code()); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Minute)
+		token, err := store.Login(operatorID, firstPassword, code())
+		if err != nil {
+			t.Fatal(err)
+		}
+		session := &http.Cookie{Name: "__Host-lemper-admin-session", Value: token}
+		requireResponse(t, getAccess(h, reviewPath, session), 403)
+		dashboard.CanStartPHP = true
+		requireResponse(t, getAccess(h, "/stack", session), 200, `href="/services/php-fpm"`)
+		page := getAccess(h, reviewPath, session)
+		requireResponse(t, page, 200, "8.3.6-0ubuntu1", "first.test", "Boot activation", `action="/services/php-fpm/start"`)
+		form := dnsFields(t, page, startPath)
+		csrf := responseCookie(t, page, Admin, "csrf")
+		time.Sleep(time.Minute)
+		form.Set("totp", code())
+		requireResponse(t, sendAccess(h, formRequest(nginxReload, form.Encode()), session, csrf), 403)
+		requireResponse(t, sendAccess(h, formRequest(startPath, form.Encode()), session, csrf), 200, "PHP 8.3 FPM started")
+		if len(b.starts) != 1 || len(b.reloads) != 0 || b.starts[0].Subject != operatorID {
+			t.Fatal("the browser request reached the wrong service or actor")
+		}
+	})
+}
+
 func (b *nginxBackend) Review(_ context.Context, subject string) (servicejobs.Review, error) {
 	b.readBy = append(b.readBy, subject)
 	return b.review, b.reviewErr

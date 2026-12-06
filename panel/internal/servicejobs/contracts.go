@@ -6,12 +6,15 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"regexp"
+	"time"
 )
 
 const (
 	GatewaySocket = "/run/lemper-panel-services/admin.sock"
 	ReviewPath    = "/v1/nginx/review"
 	ReloadPath    = "/v1/nginx/reload"
+	PHPReviewPath = "/v1/php83/review"
+	PHPStartPath  = "/v1/php83/start"
 	MaxRequest    = 2048
 	MaxResponse   = 128 << 10
 	MaxSites      = 256
@@ -23,9 +26,11 @@ var (
 	ErrBusy        = errors.New("another operation is running")
 	ErrUnavailable = errors.New("service controls unavailable")
 
-	identifier = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,63}$`)
-	token      = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	domain     = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$`)
+	identifier     = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,63}$`)
+	token          = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	domain         = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$`)
+	packageVersion = regexp.MustCompile(`^[a-zA-Z0-9.+:~_-]{1,96}$`)
+	packageSource  = regexp.MustCompile(`^[a-z0-9.+-]{1,48}$`)
 )
 
 type ReviewRequest struct {
@@ -41,6 +46,12 @@ type Review struct {
 	Validation string   `json:"validation"`
 	Health     string   `json:"health"`
 	Sites      []string `json:"sites"`
+	Version    string   `json:"version,omitempty"`
+	Source     string   `json:"source,omitempty"`
+	Boot       string   `json:"boot,omitempty"`
+	Ownership  string   `json:"ownership,omitempty"`
+	Pending    bool     `json:"pending,omitempty"`
+	ObservedAt string   `json:"observed_at,omitempty"`
 }
 
 // An invalid configuration has an explicit empty revision. A missing or null
@@ -60,7 +71,35 @@ func (r *Review) UnmarshalJSON(data []byte) error {
 }
 
 func (r Review) Valid() bool {
-	if r.Service != "nginx" || r.Generation < 1 || !validHealth(r.Health) || r.Sites == nil || len(r.Sites) > MaxSites {
+	if r.Generation < 1 || !validHealth(r.Health) || r.Sites == nil || len(r.Sites) > MaxSites {
+		return false
+	}
+	if r.Service == "php83" {
+		if _, err := time.Parse(time.RFC3339, r.ObservedAt); err != nil {
+			return false
+		}
+		switch r.Boot {
+		case "enabled", "enabled-runtime", "disabled", "static", "masked", "unknown":
+		default:
+			return false
+		}
+		switch r.Ownership {
+		case "absent":
+			return r.Version == "" && r.Source == "" && r.Health == "absent" && r.Validation == "unchecked" && r.Revision == ""
+		case "managed", "external", "verified":
+			if !packageVersion.MatchString(r.Version) || !packageSource.MatchString(r.Source) || r.Health == "absent" {
+				return false
+			}
+		default:
+			return false
+		}
+		if r.Health == "stopped" && r.Ownership == "verified" && !r.Pending {
+			return (r.Validation == "valid" && token.MatchString(r.Revision)) ||
+				((r.Validation == "invalid" || r.Validation == "unchecked") && r.Revision == "")
+		}
+		return r.Validation == "unchecked" && r.Revision == ""
+	}
+	if r.Service != "nginx" || r.Health == "absent" || r.Version != "" || r.Source != "" || r.Boot != "" || r.Ownership != "" || r.Pending || r.ObservedAt != "" {
 		return false
 	}
 	for i, site := range r.Sites {
@@ -94,12 +133,20 @@ type Result struct {
 }
 
 func validHealth(health string) bool {
-	return health == "active" || health == "stopped" || health == "failed" || health == "unknown"
+	return health == "active" || health == "stopped" || health == "failed" || health == "unknown" || health == "absent"
 }
 
 func (r Result) Valid() bool {
-	return r.Service == "nginx" && token.MatchString(r.RequestID) && validHealth(r.Health) &&
-		(r.State == "unconfirmed" || (r.State == "reloaded" && r.Health == "active"))
+	if !token.MatchString(r.RequestID) || !validHealth(r.Health) {
+		return false
+	}
+	switch r.Service {
+	case "nginx":
+		return r.Health != "absent" && (r.State == "unconfirmed" || (r.State == "reloaded" && r.Health == "active"))
+	case "php83":
+		return r.State == "unconfirmed" || (r.State == "started" && r.Health == "active")
+	}
+	return false
 }
 
 func (r Result) ValidFor(s Submission) bool {
@@ -109,4 +156,9 @@ func (r Result) ValidFor(s Submission) bool {
 type Backend interface {
 	Review(context.Context, string) (Review, error)
 	Reload(context.Context, Submission) (Result, error)
+}
+
+type PHPBackend interface {
+	PHPReview(context.Context, string) (Review, error)
+	PHPStart(context.Context, Submission) (Result, error)
 }

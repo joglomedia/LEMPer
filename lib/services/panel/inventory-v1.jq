@@ -47,7 +47,7 @@ def validate_inputs($en; $obs):
      and ($en.resources | distinct_by(.id) and distinct_by([.kind, .key])
           and all(.[]; (.id | id) and (.key | display_name) and (.generation | positive_generation) and (.actions | type == "array")
                   and (if .kind == "mailbox" then (.key | address) else true end)
-                  and (if (.actions | index("service.nginx.reload")) != null then
+                  and (if (.actions | any(. == "service.nginx.reload" or . == "service.php83.start")) then
                          .kind == "stack" and .key == "localhost" and (.actions | index("health.read") != null)
                        else true end)
                   and (if (.actions | any(. == "site.database.read" or . == "site.backup.read" or . == "site.app.deploy")) then
@@ -73,7 +73,7 @@ def validate_inputs($en; $obs):
   then . else error("invalid or ambiguous inventory inputs") end;
 
 def permitted($kind):
-  {stack:["health.read","service.nginx.reload"], site:["site.read","files.list","files.download","files.write","site.database.read","site.backup.read","site.app.deploy"],
+  {stack:["health.read","service.nginx.reload","service.php83.start"], site:["site.read","files.list","files.download","files.write","site.database.read","site.backup.read","site.app.deploy"],
    app:["app.read","app.runtime.switch","files.list","files.download"], directory:["files.list","files.download"],
    mailbox:["mailbox.read","mailbox.password.rotate"], zone:["zone.read","zone.edit"]}[$kind];
 

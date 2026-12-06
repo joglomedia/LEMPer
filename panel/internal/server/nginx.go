@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/rand"
 	_ "embed"
@@ -17,6 +18,7 @@ import (
 var nginxHTML string
 
 type nginxPage struct {
+	PHP       bool
 	Review    *servicejobs.Review
 	Result    *servicejobs.Result
 	CSRF      string
@@ -26,7 +28,16 @@ type nginxPage struct {
 	Denied    bool
 }
 
-func (h *accessHandler) serveNginx(w http.ResponseWriter, r *http.Request, post bool) {
+func (h *accessHandler) serveService(w http.ResponseWriter, r *http.Request, post, php bool) {
+	service, review, submit := "nginx", h.services.Review, h.services.Reload
+	if php {
+		backend, ok := h.services.(servicejobs.PHPBackend)
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		service, review, submit = "php83", backend.PHPReview, backend.PHPStart
+	}
 	if !validAdminActionRequest(w, r, post) {
 		return
 	}
@@ -59,24 +70,24 @@ func (h *accessHandler) serveNginx(w http.ResponseWriter, r *http.Request, post 
 		return
 	}
 	attempt.succeeded()
-	generation, err := h.nginxGrant(subject)
+	generation, err := h.serviceGrant(subject, php)
 	if err != nil {
-		h.nginxError(w, err, false)
+		h.serviceError(w, err, false, php)
 		return
 	}
 	if post {
-		h.reloadNginx(w, r, session, subject, generation, fresh, form)
+		h.submitService(w, r, session, subject, service, generation, fresh, form, submit, php)
 		return
 	}
 	if !setAdminWriteDeadline(w, servicejobs.ReviewTimeout) {
 		return
 	}
-	review, err := h.services.Review(r.Context(), subject)
-	if err == nil && !review.Valid() {
+	observation, err := review(r.Context(), subject)
+	if err == nil && (observation.Service != service || !observation.Valid()) {
 		err = servicejobs.ErrUnavailable
 	}
 	if err != nil {
-		h.nginxError(w, err, false)
+		h.serviceError(w, err, false, php)
 		return
 	}
 	// The validation call can outlast a session or an inventory publication.
@@ -85,23 +96,23 @@ func (h *accessHandler) serveNginx(w http.ResponseWriter, r *http.Request, post 
 		adminActionSignIn(w, r, false)
 		return
 	}
-	currentGeneration, err := h.nginxGrant(subject)
+	currentGeneration, err := h.serviceGrant(subject, php)
 	if err != nil {
-		h.nginxError(w, err, false)
+		h.serviceError(w, err, false, php)
 		return
 	}
-	if review.Generation != generation || generation != currentGeneration {
-		h.nginxError(w, servicejobs.ErrConflict, false)
+	if observation.Generation != generation || generation != currentGeneration {
+		h.serviceError(w, servicejobs.ErrConflict, false, php)
 		return
 	}
-	view := nginxPage{Review: &review}
-	if review.Validation == "valid" && review.Health == "active" {
+	view := nginxPage{PHP: php, Review: &observation}
+	if observation.Validation == "valid" {
 		nonce := h.actionCSRF(w, r)
 		if fresh {
 			var raw [32]byte
 			rand.Read(raw[:])
 			view.RequestID = hex.EncodeToString(raw[:])
-			view.CSRF = nginxReviewCSRF(session, nonce, generation, review.Revision, view.RequestID)
+			view.CSRF = serviceReviewCSRF(session, nonce, service, generation, observation.Revision, view.RequestID)
 		} else {
 			view.Reauth, view.CSRF = true, nonce
 		}
@@ -109,7 +120,7 @@ func (h *accessHandler) serveNginx(w http.ResponseWriter, r *http.Request, post 
 	h.renderPage(w, http.StatusOK, "nginx", view)
 }
 
-func (h *accessHandler) nginxGrant(subject string) (int32, error) {
+func (h *accessHandler) serviceGrant(subject string, php bool) (int32, error) {
 	if !h.enrolled(subject) {
 		return 0, servicejobs.ErrDenied
 	}
@@ -120,19 +131,24 @@ func (h *accessHandler) nginxGrant(subject string) (int32, error) {
 	if err != nil || dashboard == nil || dashboard.Subject != subject || dashboard.Generation < 1 {
 		return 0, servicejobs.ErrUnavailable
 	}
-	if !dashboard.CanReloadNginx {
+	if (php && !dashboard.CanStartPHP) || (!php && !dashboard.CanReloadNginx) {
 		return 0, servicejobs.ErrDenied
 	}
 	return dashboard.Generation, nil
 }
 
-// Bind the submitted review and request ID to both the admin session and CSRF cookie.
-func nginxReviewCSRF(session, nonce string, generation int32, revision, id string) string {
-	action := "service.nginx.reload:" + strconv.FormatInt(int64(generation), 10) + ":" + revision + ":" + id
+// Bind the service, review and request ID to both the admin session and CSRF cookie.
+func serviceReviewCSRF(session, nonce, service string, generation int32, revision, id string) string {
+	action := "service.nginx.reload:"
+	if service == "php83" {
+		action = "service.php83.start:"
+	}
+	action += strconv.FormatInt(int64(generation), 10) + ":" + revision + ":" + id
 	return sessionActionCSRF(session, action, nonce)
 }
 
-func (h *accessHandler) reloadNginx(w http.ResponseWriter, r *http.Request, session, subject string, currentGeneration int32, fresh bool, form url.Values) {
+func (h *accessHandler) submitService(w http.ResponseWriter, r *http.Request, session, subject, service string, currentGeneration int32,
+	fresh bool, form url.Values, submit func(context.Context, servicejobs.Submission) (servicejobs.Result, error), php bool) {
 	generation, ok := parseTLSGeneration(form.Get("generation"))
 	input := servicejobs.Submission{Subject: subject, Generation: generation, Revision: form.Get("revision"), RequestID: form.Get("request_id")}
 	if !ok || !input.Valid() {
@@ -140,43 +156,58 @@ func (h *accessHandler) reloadNginx(w http.ResponseWriter, r *http.Request, sess
 		return
 	}
 	nonce := h.csrfToken(r)
-	csrf := nginxReviewCSRF(session, nonce, generation, input.Revision, input.RequestID)
+	csrf := serviceReviewCSRF(session, nonce, service, generation, input.Revision, input.RequestID)
 	if nonce == "" || !hmac.Equal([]byte(csrf), []byte(form.Get("csrf"))) {
 		requestError(w, http.StatusForbidden)
 		return
 	}
 	if currentGeneration != generation {
-		h.nginxError(w, servicejobs.ErrConflict, true)
+		h.serviceError(w, servicejobs.ErrConflict, true, php)
 		return
 	}
 	if !fresh {
-		h.renderPage(w, http.StatusForbidden, "nginx", nginxPage{Reauth: true, CSRF: nonce})
+		h.renderPage(w, http.StatusForbidden, "nginx", nginxPage{PHP: php, Reauth: true, CSRF: nonce})
 		return
 	}
 	if h.store.ConfirmAdminTOTP(session, form.Get("totp")) != nil {
-		h.renderPage(w, http.StatusForbidden, "nginx", nginxPage{Message: "The authenticator code could not be verified. Review Nginx again and enter a new code."})
+		h.renderPage(w, http.StatusForbidden, "nginx", nginxPage{PHP: php, Message: "The authenticator code could not be verified. Review the service again and enter a new code."})
 		return
 	}
 	if !setAdminWriteDeadline(w, servicejobs.ClientTimeout) {
 		return
 	}
-	result, err := h.services.Reload(r.Context(), input)
-	if err == nil && !result.ValidFor(input) {
+	result, err := submit(r.Context(), input)
+	if err == nil && (result.Service != service || !result.ValidFor(input)) {
 		err = servicejobs.ErrUnavailable
 	}
 	if err != nil {
-		h.nginxError(w, err, true)
+		h.serviceError(w, err, true, php)
 		return
 	}
 	status := http.StatusOK
 	if result.State == "unconfirmed" {
 		status = http.StatusServiceUnavailable
 	}
-	h.renderPage(w, status, "nginx", nginxPage{Result: &result})
+	h.renderPage(w, status, "nginx", nginxPage{PHP: php, Result: &result})
 }
 
-func (h *accessHandler) nginxError(w http.ResponseWriter, err error, submitted bool) {
+func (h *accessHandler) serviceError(w http.ResponseWriter, err error, submitted, php bool) {
 	status := http.StatusServiceUnavailable
+	if php {
+		message := "The PHP 8.3 FPM review is temporarily unavailable."
+		switch {
+		case errors.Is(err, servicejobs.ErrDenied):
+			status, message = http.StatusForbidden, "PHP 8.3 FPM controls are unavailable for this account."
+		case errors.Is(err, servicejobs.ErrConflict):
+			status, message = http.StatusConflict, "This review is stale. Review the current PHP 8.3 FPM configuration and state."
+		case errors.Is(err, servicejobs.ErrBusy):
+			message = "Another server operation is running. Review the service again after it finishes."
+		case submitted:
+			message = "The panel could not confirm the start. Check PHP 8.3 FPM on the host."
+		}
+		h.renderPage(w, status, "nginx", nginxPage{PHP: true, Message: message, Denied: status == http.StatusForbidden})
+		return
+	}
 	message := "The Nginx configuration review is temporarily unavailable."
 	switch {
 	case errors.Is(err, servicejobs.ErrDenied):

@@ -14,7 +14,7 @@ setup() {
     # shellcheck source=lib/core/execution.sh
     . "$base/lib/core/execution.sh"
     local module
-    for module in lifecycle publication inventory site-status service-authority service-config service-nginx service-jobs; do
+    for module in lifecycle publication inventory site-status service-authority service-config service-nginx service-php service-jobs; do
         lemper_load_module "services/panel/$module"
     done
     tree="$BATS_TEST_TMPDIR/host"
@@ -58,6 +58,63 @@ setup() {
     # Only external observations and the installed package receipt are replaced.
     lemper_panel_publication_installed() { [[ "$1" == "$tree" && ! -e "$tree/uninstalled" ]]; }
     lemper_panel_publication_gid() { [[ "$1" == admin ]] && echo 22001; }
+}
+
+@test "PHP 8.3 start requires current authority, stock package files and a fresh review" {
+    local php="$tree/etc/php/8.3" fragment="$tree/usr/lib/systemd/system/php8.3-fpm.service" revision submission
+    install -d "$php/fpm/"{pool.d,conf.d} "$php/mods-available" "$tree/usr/sbin" "${fragment%/*}" "$tree/var/lib/dpkg/info"
+    printf 'include=/etc/php/8.3/fpm/pool.d/*.conf\n' > "$php/fpm/php-fpm.conf"
+    printf '[www]\nlisten = /run/php/php8.3-fpm.sock\n' > "$php/fpm/pool.d/www.conf"
+    touch "$php/fpm/php.ini" "$tree/etc/lemper/installed/php-8.3"
+    printf 'fixture unit\n' > "$fragment"
+    printf '#!/bin/sh\nexit 0\n' > "$tree/usr/sbin/php-fpm8.3"
+    chmod 0755 "$tree/usr/sbin/php-fpm8.3"
+    (cd "$tree" && md5sum usr/sbin/php-fpm8.3 usr/lib/systemd/system/php8.3-fpm.service > var/lib/dpkg/info/php8.3-fpm.md5sums)
+    printf 'fastcgi_pass unix:/run/php/php8.3-fpm.sock;\n' > "$nginx_dir/sites-available/alpha.example.conf"
+    lemper_panel_php83_package() { printf 'install ok installed\t8.3.6-0ubuntu1\tphp8.3\n'; }
+    lemper_panel_php83_unit() {
+        printf 'Id=php8.3-fpm.service\nLoadState=loaded\nUnitFileState=enabled\n'
+        printf 'FragmentPath=/usr/lib/systemd/system/php8.3-fpm.service\nDropInPaths=\nNeedDaemonReload=no\n'
+        if [[ -s "$tree/signals" ]]; then
+            printf 'ActiveState=active\nSubState=running\nMainPID=50\n'
+        else
+            printf 'ActiveState=inactive\nSubState=dead\nMainPID=0\n'
+        fi
+    }
+    lemper_panel_php83_validate() { :; }
+    lemper_panel_php83_start() { echo start >> "$tree/signals"; }
+    lemper_panel_php83_confirm() { :; }
+    run job php-review '{"subject":"oncall"}'
+    [[ "$status" == 3 ]]
+    replace_json "$inputs/enrollments.json" '.resources[0].actions += ["service.php83.start"]'
+    replace_json "$snapshot" '.grants[0].actions += ["service.php83.start"]'
+    run job php-review '{"subject":"oncall"}'
+    [[ "$status" == 0 ]]
+    jq -e '.health == "stopped" and .ownership == "verified" and .validation == "valid" and .sites == ["alpha.example"]' <<< "$output"
+    revision=$(jq -er .revision <<< "$output")
+    submission=$(jq -nc --arg revision "$revision" --arg request_id "$request_id" '{subject:"oncall",generation:7,$revision,$request_id}')
+    printf 'edited\n' >> "$fragment"
+    run job php-start "$submission"
+    [[ "$status" == 4 && ! -s "$tree/signals" ]]
+    printf 'fixture unit\n' > "$fragment"
+    run job php-start "$submission"
+    [[ "$status" == 0 ]]
+    jq -e '.service == "php83" and .state == "started" and .health == "active"' <<< "$output"
+    run job php-start "$submission"
+    [[ "$status" == 0 && "$(wc -l < "$tree/signals")" == 1 ]]
+    : > "$tree/signals"
+    local next_id
+    next_id=$(printf '%064d' 3)
+    submission=$(jq -c --arg id "$next_id" '.request_id = $id' <<< "$submission")
+    lemper_panel_php83_start() { echo uncertain >> "$tree/signals"; return 1; }
+    run job php-start "$submission"
+    [[ "$status" == 0 ]]
+    jq -e '.state == "unconfirmed"' <<< "$output"
+    run job php-review '{"subject":"oncall"}'
+    jq -e '.pending == true and .revision == ""' <<< "$output"
+    lemper_panel_service_acknowledge "$tree" "$next_id" php83
+    run job php-start "$submission"
+    [[ "$status" == 0 && "$(wc -l < "$tree/signals")" == 1 ]]
 }
 
 fixture_site() {

@@ -15,7 +15,7 @@ type panelLink struct {
 
 func (h *accessHandler) navigation(name string, data any) panelNavigation {
 	nav := panelNavigation{Visible: true, Role: "Hosting", Active: name}
-	filesURL, showNginx := "", false
+	filesURL, showNginx, showPHP := "", false, false
 	showApps := h.apps != nil
 	switch view := data.(type) {
 	case page:
@@ -30,8 +30,12 @@ func (h *accessHandler) navigation(name string, data any) panelNavigation {
 		filesURL, nav.Active = view.FilesURL, "files"
 	case stackPage:
 		showNginx = view.ShowNginx
+		showPHP = view.ShowPHP
 	case nginxPage:
-		showNginx = !view.Denied
+		showNginx, showPHP = !view.PHP && !view.Denied, view.PHP && !view.Denied
+		if showPHP {
+			nav.Active = "php-fpm"
+		}
 	case accountSitePage:
 		nav.Active = "accounts"
 	case tlsPage:
@@ -50,6 +54,7 @@ func (h *accessHandler) navigation(name string, data any) panelNavigation {
 		_, plans := h.accounts.(accountjobs.PlansBackend)
 		add(plans, "plans", "Hosting plans", "/plans")
 		add(showNginx, "nginx", "Nginx configuration", "/services/nginx")
+		add(showPHP, "php-fpm", "PHP 8.3 FPM", "/services/php-fpm")
 	} else {
 		add(h.hosting != nil, "hosting", "Sites and directories", "/sites")
 		add(showApps, "apps", "Web apps", "/apps")

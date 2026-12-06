@@ -49,6 +49,7 @@ type stackPage struct {
 	Observed  string
 	Error     string
 	ShowNginx bool
+	ShowPHP   bool
 }
 
 func (h *accessHandler) serveStack(w http.ResponseWriter, r *http.Request) {
@@ -96,9 +97,11 @@ func (h *accessHandler) serveStack(w http.ResponseWriter, r *http.Request) {
 		h.stackError(w, http.StatusServiceUnavailable)
 		return
 	}
+	_, php := h.services.(servicejobs.PHPBackend)
 	h.renderPage(w, http.StatusOK, "stack", stackPage{
 		Dashboard: dashboard, Observed: observed.UTC().Format("2006-01-02 15:04:05 UTC"),
 		ShowNginx: h.services != nil && dashboard.CanReloadNginx,
+		ShowPHP:   php && dashboard.CanStartPHP,
 	})
 }
 

@@ -20,6 +20,14 @@ func NewClient() Backend {
 }
 
 func (c *client) Review(ctx context.Context, subject string) (Review, error) {
+	return c.review(ctx, ReviewPath, "nginx", subject)
+}
+
+func (c *client) PHPReview(ctx context.Context, subject string) (Review, error) {
+	return c.review(ctx, PHPReviewPath, "php83", subject)
+}
+
+func (c *client) review(ctx context.Context, path, service, subject string) (Review, error) {
 	input := ReviewRequest{Subject: subject}
 	if !input.Valid() {
 		return Review{}, ErrDenied
@@ -27,24 +35,32 @@ func (c *client) Review(ctx context.Context, subject string) (Review, error) {
 	ctx, cancel := context.WithTimeout(ctx, ReviewTimeout)
 	defer cancel()
 	var result Review
-	if err := c.call(ctx, ReviewPath, input, &result); err != nil {
+	if err := c.call(ctx, path, input, &result); err != nil {
 		return Review{}, err
 	}
-	if !result.Valid() {
+	if result.Service != service || !result.Valid() {
 		return Review{}, ErrUnavailable
 	}
 	return result, nil
 }
 
 func (c *client) Reload(ctx context.Context, input Submission) (Result, error) {
+	return c.submit(ctx, ReloadPath, "nginx", input)
+}
+
+func (c *client) PHPStart(ctx context.Context, input Submission) (Result, error) {
+	return c.submit(ctx, PHPStartPath, "php83", input)
+}
+
+func (c *client) submit(ctx context.Context, path, service string, input Submission) (Result, error) {
 	if !input.Valid() {
 		return Result{}, ErrConflict
 	}
 	var result Result
-	if err := c.call(ctx, ReloadPath, input, &result); err != nil {
+	if err := c.call(ctx, path, input, &result); err != nil {
 		return Result{}, err
 	}
-	if !result.ValidFor(input) {
+	if result.Service != service || !result.ValidFor(input) {
 		return Result{}, ErrUnavailable
 	}
 	return result, nil

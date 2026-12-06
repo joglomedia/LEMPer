@@ -19,7 +19,7 @@
 # admin grants. Both must still agree with independent current bindings and NSS.
 function lemper_panel_service_authority() (
     set -o pipefail
-    local tree="$1" subject="$2" inputs="$1/etc/lemper/panel" store="$1/run/lemper-panel-inventory/current"
+    local tree="$1" subject="$2" action="${3:-service.nginx.reload}" inputs="$1/etc/lemper/panel" store="$1/run/lemper-panel-inventory/current"
     local identity="$store/account-operators/$subject.json" snapshot="$store/admin/$subject.json" file login uid gid
     local installation="${LEMPER_PANEL_INSTALLATION:-}" observations grant current
     [[ "$installation" =~ ^[0-9a-f]{64}$ ]] && current=$(lemper_panel_site_installation "$tree") &&
@@ -39,11 +39,12 @@ function lemper_panel_service_authority() (
     IFS=$'\t' read -r login uid < <(jq -er '.identities[0] | [.login,.uid] | @tsv' <<< "$observations") &&
         lemper_panel_publication_account "$login" "$uid" >/dev/null || return 3
     grant=$(lemper_panel_inventory "$inputs/enrollments.json" <(printf '%s' "$observations") "$subject" |
-        jq -ce --arg subject "$subject" --slurpfile published "$snapshot" '
+        jq -ce --arg subject "$subject" --arg action "$action" --slurpfile published "$snapshot" '
             def stack: select(.version == 1 and .subject == $subject and .role == "operator")
                 | [.grants[] | select(.kind == "stack" and .name == "localhost")]
                 | select(length == 1) | .[0]
-                | select((.actions|sort) == ["health.read","service.nginx.reload"]) | {id,generation};
+                | select((.actions | index("health.read")) != null and (.actions | index($action)) != null)
+                | {id,generation};
             stack as $live | select(($published|length) == 1 and ($published[0] | stack) == $live) | $live'
     ) || return 3
     jq -ncS --argjson grant "$grant" --arg subject "$subject" --arg login "$login" --argjson uid "$uid" \
