@@ -23,7 +23,7 @@ var nginxHTML string
 type nginxPage struct {
 	PHP           servicejobs.PHPService
 	Component     string
-	CacheEndpoint string
+	LocalEndpoint string
 	Grant         string
 	WireAction    servicejobs.Action
 	PostURL       string
@@ -118,11 +118,14 @@ func servicePage(php servicejobs.PHPService, action servicejobs.PHPAction, compo
 			view.Title = "Knot DNS"
 		case "redis", "valkey":
 			view.Title = strings.ToUpper(component.Component[:1]) + component.Component[1:]
-			view.CacheEndpoint = "127.0.0.1:6379"
+			view.LocalEndpoint = "127.0.0.1:6379"
 		case "memcached-memcache", "memcached-www-data":
 			instance := component.MemcachedInstance()
 			view.Title = "Memcached (" + instance + ")"
-			view.CacheEndpoint = "/run/lemper-memcached-" + instance + "/memcached.sock"
+			view.LocalEndpoint = "/run/lemper-memcached-" + instance + "/memcached.sock"
+		case "mariadb":
+			view.Title = "MariaDB"
+			view.LocalEndpoint = "/run/mysqld/mysqld.sock"
 		}
 		view.Grant, view.WireAction, view.PostURL = component.Grant(), component.Action, componentServicePath(component)
 	}

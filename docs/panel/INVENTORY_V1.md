@@ -204,7 +204,7 @@ are labels. The consumer resolves by ID.
 
 | Kind | v1 actions |
 |---|---|
-| stack (operator only) | `health.read`, `service.nginx.reload`, `service.dns.start`, `service.dns.stop`, `service.dns.restart`, `service.dns.reload`, `service.dns.enable`, `service.dns.disable`, `service.redis.start`, `service.redis.restart`, `service.valkey.start`, `service.valkey.restart`, `service.memcached-memcache.start`, `service.memcached-memcache.restart`, `service.memcached-www-data.start`, `service.memcached-www-data.restart`, and `service.php82.*` through `service.php85.*` with an explicit `start`, `restart`, `enable` or `disable` suffix. Service actions require `health.read` and a supported, locally managed instance. |
+| stack (operator only) | `health.read`, `service.nginx.reload`, `service.dns.start`, `service.dns.stop`, `service.dns.restart`, `service.dns.reload`, `service.dns.enable`, `service.dns.disable`, `service.redis.start`, `service.redis.restart`, `service.valkey.start`, `service.valkey.restart`, `service.memcached-memcache.start`, `service.memcached-memcache.restart`, `service.memcached-www-data.start`, `service.memcached-www-data.restart`, `service.mariadb.start`, `service.mariadb.restart`, and `service.php82.*` through `service.php85.*` with an explicit `start`, `restart`, `enable` or `disable` suffix. Service actions require `health.read` and a supported, locally managed instance. |
 | site | `site.read`, `site.database.read`, `site.backup.read`, `files.list`, `files.download`, `files.write` |
 | app | `app.read`, `app.runtime.switch`, `files.list`, `files.download` |
 | directory | `files.list`, `files.download` |

@@ -132,6 +132,7 @@ func ComponentOperations() []ComponentOperation {
 		{"redis", "start"}, {"redis", "restart"}, {"valkey", "start"}, {"valkey", "restart"},
 		{"memcached-memcache", "start"}, {"memcached-memcache", "restart"},
 		{"memcached-www-data", "start"}, {"memcached-www-data", "restart"},
+		{"mariadb", "start"}, {"mariadb", "restart"},
 	}
 }
 

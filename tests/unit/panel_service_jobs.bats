@@ -14,7 +14,7 @@ setup() {
     # shellcheck source=lib/core/execution.sh
     . "$base/lib/core/execution.sh"
     local module
-    for module in lifecycle publication inventory site-status service-authority service-config service-nginx service-php service-dns service-cache service-memcached service-jobs; do
+    for module in lifecycle publication inventory site-status service-authority service-config service-nginx service-php service-dns service-cache service-memcached service-mariadb service-runtime service-jobs; do
         lemper_load_module "services/panel/$module"
     done
     tree="$BATS_TEST_TMPDIR/host"
@@ -343,16 +343,16 @@ replace_json() {
     stat() {
         if [[ "$*" == "-c %G:%a -- $config" ]]; then echo redis:640; else command stat "$@"; fi
     }
-    lemper_panel_cache_service_package() { printf 'install ok installed\t7.2.0-1\t%s\n' "${1%-server}"; }
+    lemper_panel_runtime_service_package() { printf 'install ok installed\t7.2.0-1\t%s\n' "${1%-server}"; }
     lemper_panel_cache_service_proof() { :; }
-    lemper_panel_cache_service_unit() {
+    lemper_panel_runtime_service_unit() {
         local invocation=1 pid=10
         if [[ -s "$tree/signals" ]]; then invocation=2 pid=20; fi
         printf '%s\n' "Id=$1" LoadState=loaded NeedDaemonReload=no "MainPID=$pid" UnitFileState=enabled \
             ActiveState=active SubState=running "InvocationID=$(printf '%032d' "$invocation")" \
             "FragmentPath=/lib/systemd/system/$1" DropInPaths=
     }
-    lemper_panel_cache_service_change() { printf '%s:%s\n' "$2" "$3" >> "$tree/signals"; }
+    lemper_panel_runtime_service_change() { printf '%s:%s\n' "$2" "$3" >> "$tree/signals"; }
     lemper_panel_cache_service_probe() { [[ "$1:$2:$3" == "redis:20:$auth" ]]; }
 
     run job redis-review-restart "$preview"
@@ -392,8 +392,8 @@ replace_json() {
         cp "$base/etc/systemd/memcached-runtime.conf" "$drop/10-lemper-endpoints.conf"
         cp "$base/etc/memcached/$instance.conf" "$tree/etc/memcached_$instance.conf"
     done
-    lemper_panel_cache_service_package() { [[ "$1" == memcached ]] && printf 'install ok installed\t1.6.24-1\tmemcached\n'; }
-    lemper_panel_cache_service_unit() {
+    lemper_panel_runtime_service_package() { [[ "$1" == memcached ]] && printf 'install ok installed\t1.6.24-1\tmemcached\n'; }
+    lemper_panel_runtime_service_unit() {
         local instance="${1#*@}" state=inactive sub=dead pid=0 invocation=0
         instance="${instance%.service}"
         if grep -Fxq "memcached-$instance:start" "$tree/signals"; then state=active sub=running pid=15 invocation=1; fi
@@ -402,7 +402,7 @@ replace_json() {
             'FragmentPath=/etc/systemd/system/memcached@.service' \
             "DropInPaths=/etc/systemd/system/$1.d/10-lemper-endpoints.conf"
     }
-    lemper_panel_cache_service_change() { printf '%s:%s\n' "$2" "$3" >> "$tree/signals"; }
+    lemper_panel_runtime_service_change() { printf '%s:%s\n' "$2" "$3" >> "$tree/signals"; }
     lemper_panel_memcached_service_probe() { [[ "$1:$2" == www-data:15 ]]; }
 
     replace_json "$inputs/enrollments.json" '.resources[0].actions += ["service.memcached-memcache.start","service.memcached-www-data.start"]'
@@ -450,6 +450,145 @@ replace_json() {
         run review
         [[ "$status" == 0 && ! -e "$tree/tested" ]]
         jq -e --arg health "$inactive" '.health == $health and .validation == "unchecked" and .revision == ""' <<< "$output"
+    done
+}
+
+function mariadb_fixture() {
+    local mysql="$tree/etc/mysql" unit=usr/lib/systemd/system/mariadb.service path
+    install -d "$mysql/mariadb.conf.d" "$tree/etc/alternatives" "$tree/var/lib/"{mysql,dpkg/info} \
+        "$tree/${unit%/*}" "$tree/usr/"{bin,sbin}
+    ln -s usr/lib "$tree/lib"
+    ln -s /etc/alternatives/my.cnf "$mysql/my.cnf"
+    ln -s /etc/mysql/mariadb.cnf "$tree/etc/alternatives/my.cnf"
+    printf '[client-server]\nsocket=/run/mysqld/mysqld.sock\n!includedir /etc/mysql/mariadb.conf.d/\n' > "$mysql/mariadb.cnf"
+    printf '[mariadbd]\nbind-address=127.0.0.1\n' > "$mysql/mariadb.conf.d/50-server.cnf"
+    printf '%s\n' '--socket=/run/mysqld/mysqld.sock' '--bind-address=127.0.0.1' > "$tree/mariadb-options"
+    printf '[Service]\nUser=mysql\n' > "$tree/$unit"
+    for path in usr/bin/{galera_recovery,my_print_defaults} usr/sbin/mariadbd etc/mysql/debian-start; do
+        printf '#!/bin/bash\nexit 0\n' > "$tree/$path"
+        chmod 0755 "$tree/$path"
+    done
+    (
+        cd "$tree" || return 1
+        md5sum "lib/systemd/system/${unit##*/}" usr/bin/galera_recovery > var/lib/dpkg/info/mariadb-server.md5sums
+        md5sum usr/sbin/mariadbd > var/lib/dpkg/info/mariadb-server-core.md5sums
+        md5sum usr/bin/my_print_defaults > var/lib/dpkg/info/mariadb-client-core.md5sums
+    )
+    lemper_panel_mariadb_service_options() { cat "$tree/mariadb-options"; }
+    lemper_panel_mariadb_service_environment() { :; }
+    lemper_panel_runtime_service_package() {
+        local version=1:10.11.19-0+deb12u1
+        if [[ "$1" == mariadb-client-core && -e "$tree/outdated-parser" ]]; then version=1:10.11.18-0+deb12u1; fi
+        printf 'install ok installed\t%s\tmariadb\n' "$version"
+    }
+    lemper_panel_runtime_service_unit() {
+        local invocation pid=0 active=inactive sub=dead
+        invocation=$(wc -l < "$tree/signals")
+        if ((invocation > 0)); then pid=$((47 + invocation)) active=active sub=running; fi
+        printf '%s\n' "Id=$1" LoadState=loaded NeedDaemonReload=no "MainPID=$pid" UnitFileState=enabled \
+            "ActiveState=$active" "SubState=$sub" "InvocationID=$(printf '%032d' "$invocation")" \
+            "FragmentPath=/lib/systemd/system/$1" DropInPaths=
+    }
+    lemper_panel_runtime_service_change() {
+        [[ "$2" == mariadb ]] && printf '%s\n' "$3" >> "$tree/signals"
+    }
+    lemper_panel_mariadb_service_probe() { [[ "$1" == 48 ]]; }
+}
+
+@test "MariaDB requires a current review of the packaged local instance and fences a failed readiness check" {
+    mariadb_fixture
+    local preview='{"subject":"oncall"}' revision submission
+    local unit="$tree/usr/lib/systemd/system/mariadb.service" tuning="$tree/etc/mysql/mariadb.conf.d/99-tuning.cnf"
+    run job mariadb-review-start "$preview"
+    [[ "$status" == 3 ]]
+    local grants='["service.mariadb.start","service.mariadb.restart"]'
+    replace_json "$inputs/enrollments.json" ".resources[0].actions += $grants"
+    replace_json "$snapshot" ".grants[0].actions += $grants"
+    run job mariadb-review-start "$preview"
+    [[ "$status" == 0 ]]
+    jq -e '.ownership == "external" and .revision == ""' <<< "$output"
+
+    touch "$tree/etc/lemper/installed/mariadb"
+    cp "$unit" "$unit.original"
+    printf 'changed\n' >> "$unit"
+    run job mariadb-review-start "$preview"
+    [[ "$status" == 0 ]]
+    jq -e '.ownership == "managed" and .revision == ""' <<< "$output"
+    mv "$unit.original" "$unit"
+    touch "$tree/outdated-parser"
+    run job mariadb-review-start "$preview"
+    [[ "$status" == 0 ]]
+    jq -e '.ownership == "managed" and .revision == ""' <<< "$output"
+    rm "$tree/outdated-parser"
+
+    run job mariadb-review-start "$preview"
+    [[ "$status" == 0 ]]
+    jq -e '.service == "mariadb" and .action == "start" and .health == "stopped" and .validation == "valid"' <<< "$output"
+    revision=$(jq -er .revision <<< "$output")
+    submission=$(jq -nc --arg revision "$revision" --arg request_id "$request_id" '{subject:"oncall",generation:7,$revision,$request_id}')
+    printf '[mariadbd]\nmax_connections=100\n' > "$tuning"
+    run job mariadb-start "$submission"
+    [[ "$status" == 4 && ! -s "$tree/signals" ]]
+    rm "$tuning"
+    run job mariadb-start "$submission"
+    [[ "$status" == 0 ]]
+    jq -e '.service == "mariadb" and .state == "started" and .health == "active"' <<< "$output"
+    run job mariadb-start "$submission"
+    [[ "$status" == 0 && $(wc -l < "$tree/signals") == 1 ]]
+
+    run job mariadb-review-restart "$preview"
+    [[ "$status" == 0 ]]
+    revision=$(jq -er '.revision | select(length == 64)' <<< "$output")
+    request_id=$(printf '%064d' 3)
+    submission=$(jq -nc --arg revision "$revision" --arg request_id "$request_id" '{subject:"oncall",generation:7,$revision,$request_id}')
+    run job mariadb-restart "$submission"
+    [[ "$status" == 0 && $(wc -l < "$tree/signals") == 2 ]]
+    jq -e '.state == "unconfirmed"' <<< "$output"
+    run job mariadb-review-restart "$preview"
+    [[ "$status" == 0 ]]
+    jq -e '.pending and .revision == ""' <<< "$output"
+    run lemper_panel_service_acknowledge "$tree" "$request_id" mariadb
+    [[ "$status" == 0 && ! -e "$state/$LEMPER_PANEL_INSTALLATION/mariadb/pending" ]]
+    run job mariadb-restart "$submission"
+    [[ "$status" == 0 && $(wc -l < "$tree/signals") == 2 ]]
+    jq -e '.state == "unconfirmed"' <<< "$output"
+}
+
+@test "MariaDB rejects writable options, extra includes and replicated profiles" {
+    mariadb_fixture
+    local conf="$tree/etc/mysql/mariadb.conf.d" legacy
+    legacy="$conf/.lemper-inline-mariabackup.cnf"
+    printf '[mariabackup]\npassword="synthetic-backup-secret"\n' > "$legacy"
+    chmod 0600 "$legacy"
+    touch "$tree/var/lib/mysql/multi-master.info"
+    printf '!include /etc/mysql/mariadb.conf.d/.lemper-inline-mariabackup.cnf\n' >> "$tree/etc/mysql/mariadb.cnf"
+    run lemper_panel_mariadb_service_config "$tree"
+    [[ "$status" == 0 && "$output" =~ ^[a-f0-9]{64}$ ]]
+    local stamp="$output"
+    printf '[mariabackup]\npassword="rotated-synthetic-backup-secret"\n' > "$legacy"
+    run lemper_panel_mariadb_service_config "$tree"
+    [[ "$status" == 0 && "$output" =~ ^[a-f0-9]{64}$ && "$output" != "$stamp" ]]
+
+    chmod 0664 "$conf/50-server.cnf"
+    run lemper_panel_mariadb_service_config "$tree"
+    [[ "$status" != 0 && -z "$output" ]]
+    chmod 0644 "$conf/50-server.cnf"
+    printf '!include /etc/mysql/debian.cnf\n' > "$conf/99-extra.cnf"
+    run lemper_panel_mariadb_service_config "$tree"
+    [[ "$status" != 0 && -z "$output" ]]
+    rm "$conf/99-extra.cnf"
+
+    printf 'fixture-channel\n' > "$tree/var/lib/mysql/multi-master.info"
+    run lemper_panel_mariadb_service_config "$tree"
+    [[ "$status" != 0 && -z "$output" ]]
+    rm "$tree/var/lib/mysql/multi-master.info"
+    local option
+    for option in '--wsrep_on=ON' '--relay-log-info-file=replica.info' '--bind-address=0.0.0.0' '--socket=/tmp/mysql.sock'; do
+        cp "$tree/mariadb-options" "$tree/mariadb-options.original"
+        printf '%s\n' "$option" >> "$tree/mariadb-options"
+        run lemper_panel_mariadb_service_config "$tree"
+        [[ "$status" != 0 && -z "$output" ]]
+        mv "$tree/mariadb-options.original" "$tree/mariadb-options"
     done
 }
 

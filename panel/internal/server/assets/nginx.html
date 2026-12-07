@@ -27,12 +27,12 @@
                 </nav>
             {{end}}
             {{if .Message}}<p class="error" role="alert">{{.Message}}</p>{{end}}
-            {{$cache := .CacheEndpoint}}
+            {{$endpoint := .LocalEndpoint}}
             {{with .Review}}
                 <section class="card" id="nginx-review" data-validation="{{.Validation}}" data-health="{{.Health}}" aria-labelledby="review-title">
-                    <h2 id="review-title">{{if $cache}}Service review{{else}}Configuration review{{end}}</h2>
+                    <h2 id="review-title">{{if $endpoint}}Service review{{else}}Configuration review{{end}}</h2>
                     <dl class="facts well">
-                        <dt>{{if $cache}}Managed configuration checks{{else}}Configuration validation{{end}}</dt><dd><span class="status-badge" data-state="{{.Validation}}">{{if eq .Validation "valid"}}Valid{{else if eq .Validation "invalid"}}Invalid{{else}}Not checked{{end}}</span></dd>
+                        <dt>{{if $endpoint}}Managed configuration checks{{else}}Configuration validation{{end}}</dt><dd><span class="status-badge" data-state="{{.Validation}}">{{if eq .Validation "valid"}}Valid{{else if eq .Validation "invalid"}}Invalid{{else}}Not checked{{end}}</span></dd>
                         <dt>Current health</dt><dd><span class="status-badge" data-state="{{.Health}}">{{template "stack-component-state" .Health}}</span></dd>
                         {{if or $.PHP $.Component}}
                             {{if .Version}}<dt>Installed version</dt><dd>{{.Version}}</dd><dt>Source package</dt><dd>{{.Source}}</dd>{{end}}
@@ -41,8 +41,8 @@
                             <dt>Observed</dt><dd><time datetime="{{.ObservedAt}}">{{.ObservedAt}}</time></dd>
                         {{end}}
                     </dl>
-                    {{if $cache}}
-                        <p>Supported endpoint <code>{{$cache}}</code></p>
+                    {{if $endpoint}}
+                        <p>Supported endpoint <code>{{$endpoint}}</code></p>
                     {{else}}
                     <h3>{{if $.Component}}Published DNS zones{{else}}Affected registered sites{{end}}</h3>
                     {{if .Sites}}
@@ -59,10 +59,13 @@
                         {{if .Pending}}<p class="error">An earlier PHP-FPM operation needs reconciliation on the host.</p>
                         {{else if eq .Validation "invalid"}}<p class="error">Fix the PHP-FPM configuration and review this operation again.</p>
                         {{else if not .Revision}}<p>This operation is unavailable for the current service and boot state.</p>{{end}}
-                    {{else if $cache}}
-                        {{if eq $.Action "restart"}}<p>Restarting disconnects cache clients. Applications may experience cache misses after reconnecting.</p>{{end}}
+                    {{else if $endpoint}}
+                        {{if eq $.Component "mariadb"}}
+                            {{if eq $.Action "restart"}}<p>Restarting disconnects clients across this MariaDB instance. Sites, mail services, and jobs that use its databases may be interrupted.</p>
+                            {{else}}<p>Starting MariaDB makes its databases available to applications connected to this instance.</p>{{end}}
+                        {{else if eq $.Action "restart"}}<p>Restarting disconnects cache clients. Applications may experience cache misses after reconnecting.</p>{{end}}
                         {{if .Pending}}<p class="error">An earlier operation needs reconciliation on the host.</p>
-                        {{else if eq .Validation "invalid"}}<p>Review the managed endpoint settings on the host.</p>
+                        {{else if eq .Validation "invalid"}}<p>{{if eq $.Component "mariadb"}}Check the local standalone MariaDB configuration on the host.{{else}}Review the managed endpoint settings on the host.{{end}}</p>
                         {{else if not .Revision}}<p>This operation requires a supported managed package and service state.</p>{{end}}
                     {{else if $.Component}}
                         {{if eq $.Action "restart"}}<p>Restarting can briefly interrupt authoritative DNS responses for these zones.</p>{{end}}

@@ -203,6 +203,34 @@ sudo systemctl status memcached@memcache.service
 sudo lemperctl panel acknowledge-cache memcached-memcache REQUEST_ID
 ```
 
+## Start or restart MariaDB
+
+Grant `service.mariadb.start` or `service.mariadb.restart` alongside `health.read`,
+advance the stack grant generation, then republish inventory. Open the
+**mariadb** row in **Stack overview** and review the action. **Start** requires a
+stopped unit. **Restart** requires a running unit and interrupts connections
+across the instance, including hosting sites, jobs and mail services that use
+these databases. Submit with a fresh sign-in and a new authenticator code.
+
+The controls support a LEMPer-managed package unit with a standalone profile,
+the standard `/var/lib/mysql` data directory, a loopback bind address, and the
+`/run/mysqld/mysqld.sock` socket. The review checks the packaged unit and reads
+root-controlled server options with MariaDB's option reader. The panel
+rechecks the configuration at submission. After the operation, it matches
+the socket peer to the new systemd main process and reads the MariaDB
+greeting without database credentials. Custom units, socket activation,
+clustered or replicated deployments, and package operations use the host CLI.
+
+A systemd job can still be running when the panel reports an unconfirmed request.
+Check the unit, its journal, and affected applications on the host before
+acknowledging the request.
+
+```bash
+sudo systemctl status mariadb.service
+sudo journalctl -u mariadb.service -n 50 --no-pager
+sudo lemperctl panel acknowledge-mariadb REQUEST_ID
+```
+
 ## Component lifecycle coverage
 
 | Stack components | Panel actions |
@@ -211,7 +239,8 @@ sudo lemperctl panel acknowledge-cache memcached-memcache REQUEST_ID
 | PHP-FPM | Review and start, restart, enable at boot or disable at boot, per branch. |
 | Redis and Valkey | Review and start or restart managed standalone packages. |
 | Memcached | Review and start or restart either managed Unix-socket instance. |
-| MariaDB, PostgreSQL, MongoDB | Inventory. |
+| MariaDB | Review and start or restart a managed standalone package. |
+| PostgreSQL, MongoDB | Inventory. |
 | Knot DNS | Review and start, restart, reload or enable at boot. Stop and disable at boot require an empty zone set. DNS records use a separate panel workflow. |
 | Mailer, Pure-FTPd, vsftpd, Certbot | Inventory for service lifecycle. Mailbox and certificate features use their own panel workflows. |
 | CrowdSec, Fail2ban, ModSecurity, nftables, Monit | Inventory. |

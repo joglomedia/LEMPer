@@ -115,7 +115,7 @@ function lemper_panel_service_acknowledge() {
     [[ "$EUID" == 0 && "$id" =~ ^[0-9a-f]{64}$ && "${DRYRUN:-false}" != true ]] &&
         lemper_panel_publication_installed "$tree" && installation=$(lemper_panel_site_installation "$tree") || return 1
     dir="$state/$installation"
-    case "$service" in nginx) ;; dns|redis|valkey|memcached-memcache|memcached-www-data|php8[2-5]) dir+="/$service" ;; *) return 1 ;; esac
+    case "$service" in nginx) ;; dns|redis|valkey|mariadb|memcached-memcache|memcached-www-data|php8[2-5]) dir+="/$service" ;; *) return 1 ;; esac
     for file in "$state" "$dir"; do
         lemper_directory_trusted "$file" && [[ "$(stat -c '%u:%g:%a' -- "$file")" == 0:0:700 ]] || return 1
     done
@@ -131,7 +131,7 @@ function lemper_panel_service_acknowledge() {
             and (if $service == "nginx" then (has("action") | not) and valid_outcome("reloaded")
                  elif $service == "dns" then valid_outcome({start:"started",stop:"stopped",restart:"restarted",reload:"reloaded",
                      enable:"enabled",disable:"disabled"}[.action])
-                 elif ($service | IN("redis","valkey","memcached-memcache","memcached-www-data")) then
+                 elif ($service | IN("redis","valkey","mariadb","memcached-memcache","memcached-www-data")) then
                      valid_outcome({start:"started",restart:"restarted"}[.action])
                  elif has("action") then valid_outcome({restart:"restarted",enable:"enabled",disable:"disabled"}[.action])
                  else valid_outcome("started") end)
@@ -238,14 +238,14 @@ function lemper_panel_service_job() (
     local tree="$1" lock="$2" verb="$3" store="$1/run/lemper-panel-inventory" request fd inventory_fd scratch php_service
     [[ $# == 3 && "$EUID" == 0 && "${DRYRUN:-false}" != true ]] || return 3
     case "$verb" in
-        review|reload|dns-*|redis-*|valkey-*|memcached-*) ;;
+        review|reload|dns-*|redis-*|valkey-*|mariadb-*|memcached-*) ;;
         php-*) php_service=php83 ;;
         php8[245]-*) php_service="${verb%%-*}"; verb="php-${verb#*-}" ;;
         *) return 3 ;;
     esac
     local existing='review|reload|php-review|php-(review-)?(start|restart|enable|disable)|dns-(review-)?(start|stop|restart|reload|enable|disable)'
-    local cache='(redis|valkey|memcached-memcache|memcached-www-data)-(review-)?(start|restart)'
-    [[ "$verb" =~ ^($existing|$cache)$ ]] || return 3
+    local runtime='(redis|valkey|mariadb|memcached-memcache|memcached-www-data)-(review-)?(start|restart)'
+    [[ "$verb" =~ ^($existing|$runtime)$ ]] || return 3
     request=$(lemper_panel_service_request "$verb") || return "$?"
     lemper_lock_path "$lock" && exec {fd}>>"$lock" || return 1
     flock -n -E 5 "$fd" || { [[ $? == 5 ]] && return 5; return 1; }
@@ -254,7 +254,7 @@ function lemper_panel_service_job() (
     scratch=$(lemper_exec mktemp -d /tmp/.lemper-service.XXXXXXXX) || return 1
     trap 'rm -rf -- "$scratch"' EXIT
     case "$verb" in
-        redis-*|valkey-*|memcached-*) lemper_panel_cache_service_locked "$tree" "$verb" "$request" ;;
+        redis-*|valkey-*|mariadb-*|memcached-*) lemper_panel_runtime_service_locked "$tree" "$verb" "$request" ;;
         dns-*) lemper_panel_dns_service_locked "$tree" "$verb" "$request" "$scratch" ;;
         php-*) lemper_panel_php_locked "$tree" "$verb" "$request" "$scratch" "$php_service" ;;
         *) lemper_panel_service_locked "$tree" "$verb" "$request" "$scratch" ;;
