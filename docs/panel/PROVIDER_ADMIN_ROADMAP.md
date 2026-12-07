@@ -81,13 +81,14 @@ observed installations, ownership markers, and granted panel controls. The panel
 supports reviewed Nginx reload and PHP-FPM 8.2–8.5 start, restart and boot
 activation, with branch-specific site references and offline recovery. Knot
 DNS supports reviewed start, restart, reload and boot activation. Stop and
-boot deactivation require an empty published zone set.
+boot deactivation require an empty published zone set. Redis and Valkey
+support reviewed start and restart for managed standalone packages.
 [Current coverage](SERVICE_CONTROLS.md#component-lifecycle-coverage)
 
 Close the remaining lifecycle gaps in this order:
 
-1. Add native runtime reviews and health checks for data, cache, FTP, mail and
-   protection services. Add dependency checks for stopping or disabling a
+1. Extend native runtime reviews and health checks to Memcached, database,
+   FTP, mail and protection services. Add dependency checks for stopping or disabling a
    service that hosted workloads use.
 2. Add a host-local package runner that can finish when the panel disconnects.
    Reuse the registered drivers and typed, per-component inputs for installation,

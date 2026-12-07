@@ -27,11 +27,12 @@
                 </nav>
             {{end}}
             {{if .Message}}<p class="error" role="alert">{{.Message}}</p>{{end}}
+            {{$cache := or (eq .Component "redis") (eq .Component "valkey")}}
             {{with .Review}}
                 <section class="card" id="nginx-review" data-validation="{{.Validation}}" data-health="{{.Health}}" aria-labelledby="review-title">
-                    <h2 id="review-title">Configuration review</h2>
+                    <h2 id="review-title">{{if $cache}}Service review{{else}}Configuration review{{end}}</h2>
                     <dl class="facts well">
-                        <dt>Configuration validation</dt><dd><span class="status-badge" data-state="{{.Validation}}">{{if eq .Validation "valid"}}Valid{{else if eq .Validation "invalid"}}Invalid{{else}}Not checked{{end}}</span></dd>
+                        <dt>{{if $cache}}Managed configuration checks{{else}}Configuration validation{{end}}</dt><dd><span class="status-badge" data-state="{{.Validation}}">{{if eq .Validation "valid"}}Valid{{else if eq .Validation "invalid"}}Invalid{{else}}Not checked{{end}}</span></dd>
                         <dt>Current health</dt><dd><span class="status-badge" data-state="{{.Health}}">{{template "stack-component-state" .Health}}</span></dd>
                         {{if or $.PHP $.Component}}
                             {{if .Version}}<dt>Installed version</dt><dd>{{.Version}}</dd><dt>Source package</dt><dd>{{.Source}}</dd>{{end}}
@@ -40,11 +41,15 @@
                             <dt>Observed</dt><dd><time datetime="{{.ObservedAt}}">{{.ObservedAt}}</time></dd>
                         {{end}}
                     </dl>
+                    {{if $cache}}
+                        <p>Managed listener <code>127.0.0.1:6379</code></p>
+                    {{else}}
                     <h3>{{if $.Component}}Published DNS zones{{else}}Affected registered sites{{end}}</h3>
                     {{if .Sites}}
                         <ul class="aliases well">{{range .Sites}}<li><bdi>{{.}}</bdi></li>{{end}}</ul>
                     {{else}}
                         <p>{{if $.Component}}No published DNS zones were found.{{else}}No enabled, registered sites were found.{{end}}</p>
+                    {{end}}
                     {{end}}
                     {{if $.PHP}}
                         {{if eq $.Action "restart"}}<p>Restarting replaces the PHP-FPM process. PHP requests across its pools may be interrupted.</p>
@@ -54,6 +59,11 @@
                         {{if .Pending}}<p class="error">An earlier PHP-FPM operation needs reconciliation on the host.</p>
                         {{else if eq .Validation "invalid"}}<p class="error">Fix the PHP-FPM configuration and review this operation again.</p>
                         {{else if not .Revision}}<p>This operation is unavailable for the current service and boot state.</p>{{end}}
+                    {{else if $cache}}
+                        {{if eq $.Action "restart"}}<p>Restarting disconnects cache clients. Applications may experience cache misses after reconnecting.</p>{{end}}
+                        {{if .Pending}}<p class="error">An earlier operation needs reconciliation on the host.</p>
+                        {{else if eq .Validation "invalid"}}<p>Review the managed loopback and authentication settings on the host.</p>
+                        {{else if not .Revision}}<p>This operation requires a supported managed package and service state.</p>{{end}}
                     {{else if $.Component}}
                         {{if eq $.Action "restart"}}<p>Restarting can briefly interrupt authoritative DNS responses for these zones.</p>{{end}}
                         {{if eq $.Action "stop"}}<p>Stopping is available when Knot has no published zones.</p>{{end}}

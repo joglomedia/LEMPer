@@ -21,13 +21,13 @@ function lemper_panel_service_request() {
     # Reject repeated fields and non-decimal number spellings before jq normalizes them.
     jq -Rse 'gsub("\"(?:[^\"\\\\]|\\\\.)*\"";"S") | test("\\A(?:[S{}:,\\x20\\t\\r\\n]|\\b[1-9][0-9]{0,9}\\b)*\\z")' \
         <<< "$raw" >/dev/null && jq --stream -es --arg verb "$verb" '
-        [.[] | select(length == 2)] | length == (if $verb == "review" or ($verb | test("^(php|dns)-review")) then 1 else 4 end)
+        [.[] | select(length == 2)] | length == (if $verb == "review" or ($verb | test("^(php|dns|redis|valkey)-review")) then 1 else 4 end)
     ' <<< "$raw" >/dev/null || return 3
     jq -cesS --arg verb "$verb" '
         def digest: type == "string" and test("\\A[0-9a-f]{64}\\z");
         select(length == 1) | .[0] | select(type == "object" and
             (.subject | type == "string" and test("\\A[a-z][a-z0-9_-]{0,63}\\z")))
-        | select(if $verb == "review" or ($verb | test("^(php|dns)-review")) then keys == ["subject"]
+        | select(if $verb == "review" or ($verb | test("^(php|dns|redis|valkey)-review")) then keys == ["subject"]
             else keys == ["generation","request_id","revision","subject"] and (.request_id|digest) and (.revision|digest)
                 and (.generation|type == "number" and floor == . and . > 0 and . <= 2147483647) end)
     ' <<< "$raw" || return 3
@@ -38,6 +38,17 @@ function lemper_panel_service_result() {
         --arg action "${5:-}" --arg boot "${6:-}" \
         '{$service,$request_id,$state,$health} + (if $action == "" then {} else {$action} end)
           + (if $boot == "" then {} else {$boot} end)'
+}
+
+function lemper_panel_service_props() {
+    local -n out="$1"
+    local data="$2" key value
+    out=()
+    while IFS='=' read -r key value; do
+        [[ "$key" =~ ^[A-Za-z]+$ && ! "${out[$key]+set}" ]] || return 1
+        # shellcheck disable=SC2004 # Callers supply associative arrays.
+        out[$key]="$value"
+    done <<< "$data"
 }
 
 function lemper_panel_service_package_files() (
@@ -103,7 +114,7 @@ function lemper_panel_service_acknowledge() {
     [[ "$EUID" == 0 && "$id" =~ ^[0-9a-f]{64}$ && "${DRYRUN:-false}" != true ]] &&
         lemper_panel_publication_installed "$tree" && installation=$(lemper_panel_site_installation "$tree") || return 1
     dir="$state/$installation"
-    case "$service" in nginx) ;; dns|php8[2-5]) dir+="/$service" ;; *) return 1 ;; esac
+    case "$service" in nginx) ;; dns|redis|valkey|php8[2-5]) dir+="/$service" ;; *) return 1 ;; esac
     for file in "$state" "$dir"; do
         lemper_directory_trusted "$file" && [[ "$(stat -c '%u:%g:%a' -- "$file")" == 0:0:700 ]] || return 1
     done
@@ -119,6 +130,7 @@ function lemper_panel_service_acknowledge() {
             and (if $service == "nginx" then (has("action") | not) and valid_outcome("reloaded")
                  elif $service == "dns" then valid_outcome({start:"started",stop:"stopped",restart:"restarted",reload:"reloaded",
                      enable:"enabled",disable:"disabled"}[.action])
+                 elif $service == "redis" or $service == "valkey" then valid_outcome({start:"started",restart:"restarted"}[.action])
                  elif has("action") then valid_outcome({restart:"restarted",enable:"enabled",disable:"disabled"}[.action])
                  else valid_outcome("started") end)
             and .request_id == $id
@@ -141,7 +153,7 @@ function lemper_panel_service_replay() {
     previous=$(jq -ces 'select(length == 1) | .[0] | select(type == "object")' "$receipt") || return 1
     jq -e --argjson claim "$claim" 'del(.outcome) == $claim' <<< "$previous" >/dev/null || return 4
     outcome=$(jq -er --arg success "$success" '.outcome | select(. == $success or . == "unconfirmed")' <<< "$previous") || return 1
-    if [[ "$service" == dns || "$service" == php8[2-5] ]]; then
+    if [[ "$service" == dns || "$service" == redis || "$service" == valkey || "$service" == php8[2-5] ]]; then
         case "$success" in
             started|restarted|reloaded) [[ "$current_health" == active ]] || outcome=unconfirmed ;;
             stopped) [[ "$current_health" == stopped ]] || outcome=unconfirmed ;;
@@ -224,12 +236,12 @@ function lemper_panel_service_job() (
     local tree="$1" lock="$2" verb="$3" store="$1/run/lemper-panel-inventory" request fd inventory_fd scratch php_service
     [[ $# == 3 && "$EUID" == 0 && "${DRYRUN:-false}" != true ]] || return 3
     case "$verb" in
-        review|reload|dns-*) ;;
+        review|reload|dns-*|redis-*|valkey-*) ;;
         php-*) php_service=php83 ;;
         php8[245]-*) php_service="${verb%%-*}"; verb="php-${verb#*-}" ;;
         *) return 3 ;;
     esac
-    [[ "$verb" =~ ^(review|reload|php-review|php-(review-)?(start|restart|enable|disable)|dns-(review-)?(start|stop|restart|reload|enable|disable))$ ]] || return 3
+    [[ "$verb" =~ ^(review|reload|php-review|php-(review-)?(start|restart|enable|disable)|dns-(review-)?(start|stop|restart|reload|enable|disable)|(redis|valkey)-(review-)?(start|restart))$ ]] || return 3
     request=$(lemper_panel_service_request "$verb") || return "$?"
     lemper_lock_path "$lock" && exec {fd}>>"$lock" || return 1
     flock -n -E 5 "$fd" || { [[ $? == 5 ]] && return 5; return 1; }
@@ -238,6 +250,7 @@ function lemper_panel_service_job() (
     scratch=$(lemper_exec mktemp -d /tmp/.lemper-service.XXXXXXXX) || return 1
     trap 'rm -rf -- "$scratch"' EXIT
     case "$verb" in
+        redis-*|valkey-*) lemper_panel_cache_service_locked "$tree" "$verb" "$request" ;;
         dns-*) lemper_panel_dns_service_locked "$tree" "$verb" "$request" "$scratch" ;;
         php-*) lemper_panel_php_locked "$tree" "$verb" "$request" "$scratch" "$php_service" ;;
         *) lemper_panel_service_locked "$tree" "$verb" "$request" "$scratch" ;;

@@ -106,7 +106,15 @@ func servicePage(php servicejobs.PHPService, action servicejobs.PHPAction, compo
 		_, view.PostURL = phpRoutes(php, action)
 	}
 	if component.Valid() {
-		view.Component, view.Title, view.Action = component.Component, "Knot DNS", component.Action
+		view.Component, view.Action = component.Component, component.Action
+		switch component.Component {
+		case "dns":
+			view.Title = "Knot DNS"
+		case "redis":
+			view.Title = "Redis"
+		case "valkey":
+			view.Title = "Valkey"
+		}
 		view.Grant, view.WireAction, view.PostURL = component.Grant(), component.Action, componentServicePath(component)
 	}
 	return view

@@ -42,15 +42,9 @@ function lemper_panel_dns_service_change() {
 }
 
 function lemper_panel_dns_service_props() {
-    local -n out="$1"
-    local data key value
-    out=()
+    local data
     data=$(lemper_panel_dns_service_unit) || return 1
-    while IFS='=' read -r key value; do
-        [[ "$key" =~ ^[A-Za-z]+$ && ! "${out[$key]+set}" ]] || return 1
-        # shellcheck disable=SC2004 # Both callers pass associative arrays.
-        out[$key]="$value"
-    done <<< "$data"
+    lemper_panel_service_props "$1" "$data"
 }
 
 function lemper_panel_dns_service_verified() {

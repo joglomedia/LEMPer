@@ -127,7 +127,10 @@ type ComponentOperation struct {
 }
 
 func ComponentOperations() []ComponentOperation {
-	return []ComponentOperation{{"dns", "reload"}, {"dns", "start"}, {"dns", "restart"}, {"dns", "stop"}, {"dns", "enable"}, {"dns", "disable"}}
+	return []ComponentOperation{
+		{"dns", "reload"}, {"dns", "start"}, {"dns", "restart"}, {"dns", "stop"}, {"dns", "enable"}, {"dns", "disable"},
+		{"redis", "start"}, {"redis", "restart"}, {"valkey", "start"}, {"valkey", "restart"},
+	}
 }
 
 func (o ComponentOperation) Valid() bool {
@@ -260,6 +263,9 @@ func (r Review) Valid() bool {
 	}
 	operation := ComponentOperation{r.Service, r.Action}
 	if operation.Valid() {
+		if (operation.Component == "redis" || operation.Component == "valkey") && len(r.Sites) != 0 {
+			return false
+		}
 		if _, err := time.Parse(time.RFC3339, r.ObservedAt); err != nil {
 			return false
 		}

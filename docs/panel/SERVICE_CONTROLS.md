@@ -153,13 +153,40 @@ sudo lemperctl dns check example.test 127.0.0.1
 sudo lemperctl panel acknowledge-dns REQUEST_ID
 ```
 
+## Start or restart Redis and Valkey
+
+For Redis, grant `service.redis.start` or `service.redis.restart`. For Valkey,
+use `service.valkey.start` or `service.valkey.restart`. Keep `health.read`,
+advance the local stack grant generation, and republish inventory. The controls
+appear on the corresponding row in **Stack overview**.
+
+The review checks the LEMPer marker, package-provided systemd unit and tools,
+and LEMPer’s managed standalone configuration on local port 6379. Configuration
+checks cover the loopback listener and configured authentication policy. After
+start or restart, the panel checks the local cache protocol and verifies that
+the responding process matches the new systemd invocation. Restart disconnects
+cache clients and can cause cache misses.
+
+An unconfirmed request blocks further panel actions for that backend. Inspect
+the service and its client connections before clearing the hold.
+
+```bash
+sudo lemperctl stack status redis
+sudo lemperctl panel acknowledge-cache redis REQUEST_ID
+```
+
+Use `valkey` in both commands for Valkey. Custom units, source builds, ACL
+configurations and cluster deployments use the host CLI.
+[Data service authentication](../DATA_SERVICE_AUTH.md)
+
 ## Component lifecycle coverage
 
 | Stack components | Panel actions |
 |---|---|
 | Nginx | Review and reload. |
 | PHP-FPM | Review and start, restart, enable at boot or disable at boot, per branch. |
-| MariaDB, PostgreSQL, MongoDB, Redis, Valkey, Memcached | Inventory. |
+| Redis and Valkey | Review and start or restart managed standalone packages. |
+| MariaDB, PostgreSQL, MongoDB, Memcached | Inventory. |
 | Knot DNS | Review and start, restart, reload or enable at boot. Stop and disable at boot require an empty zone set. DNS records use a separate panel workflow. |
 | Mailer, Pure-FTPd, vsftpd, Certbot | Inventory for service lifecycle. Mailbox and certificate features use their own panel workflows. |
 | CrowdSec, Fail2ban, ModSecurity, nftables, Monit | Inventory. |

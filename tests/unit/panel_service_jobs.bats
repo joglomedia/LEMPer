@@ -14,7 +14,7 @@ setup() {
     # shellcheck source=lib/core/execution.sh
     . "$base/lib/core/execution.sh"
     local module
-    for module in lifecycle publication inventory site-status service-authority service-config service-nginx service-php service-dns service-jobs; do
+    for module in lifecycle publication inventory site-status service-authority service-config service-nginx service-php service-dns service-cache service-jobs; do
         lemper_load_module "services/panel/$module"
     done
     tree="$BATS_TEST_TMPDIR/host"
@@ -330,6 +330,51 @@ replace_json() {
     run job dns-enable "$enable"
     [[ "$status" == 0 && "$(wc -l < "$tree/signals")" == 2 ]]
     jq -e '.state == "unconfirmed" and .boot == "enabled"' <<< "$output"
+}
+
+@test "managed cache review binds the backend, pins protected settings, and verifies the replacement process" {
+    local backend=redis config="$tree/etc/redis/redis.conf" auth=fixture-password-only preview='{"subject":"oncall"}'
+    local request revision
+    install -d "${config%/*}"
+    touch "$tree/etc/lemper/installed/redis" "$tree/etc/lemper/installed/valkey"
+    printf '%s\n' 'bind 127.0.0.1 -::1' 'protected-mode yes' 'port 6379' '# BEGIN LEMPer cache configuration' \
+        "requirepass $auth" '# END LEMPer cache configuration' > "$config"
+    chmod 0640 "$config"
+    stat() {
+        if [[ "$*" == "-c %G:%a -- $config" ]]; then echo redis:640; else command stat "$@"; fi
+    }
+    lemper_panel_cache_service_package() { printf 'install ok installed\t7.2.0-1\t%s\n' "$1"; }
+    lemper_panel_cache_service_proof() { :; }
+    lemper_panel_cache_service_unit() {
+        local invocation=1 pid=10
+        if [[ -s "$tree/signals" ]]; then invocation=2 pid=20; fi
+        printf '%s\n' "Id=$1-server.service" LoadState=loaded NeedDaemonReload=no "MainPID=$pid" UnitFileState=enabled \
+            ActiveState=active SubState=running "InvocationID=$(printf '%032d' "$invocation")" \
+            "FragmentPath=/lib/systemd/system/$1-server.service" DropInPaths=
+    }
+    lemper_panel_cache_service_change() { printf '%s:%s\n' "$2" "$3" >> "$tree/signals"; }
+    lemper_panel_cache_service_probe() { [[ "$1:$2:$3" == "redis:20:$auth" ]]; }
+
+    run job redis-review-restart "$preview"
+    [[ "$status" == 3 ]]
+    replace_json "$inputs/enrollments.json" '.resources[0].actions += ["service.redis.restart","service.valkey.restart"]'
+    replace_json "$snapshot" '.grants[0].actions += ["service.redis.restart","service.valkey.restart"]'
+    run job redis-review-restart "$preview"
+    [[ "$status" == 0 && "$output" != *"$auth"* ]]
+    revision=$(jq -er 'select(.service == "redis" and .validation == "valid") | .revision' <<< "$output")
+    request=$(jq -nc --arg request_id "$request_id" --arg revision "$revision" '{subject:"oncall",$request_id,generation:7,$revision}')
+    run job valkey-restart "$request"
+    [[ "$status" == 4 && ! -s "$tree/signals" ]]
+    cp "$config" "$config.original"
+    printf 'include /etc/redis/extra.conf\n' >> "$config"
+    run job redis-restart "$request"
+    [[ "$status" == 4 && ! -s "$tree/signals" ]]
+    cat "$config.original" > "$config"
+    run job redis-restart "$request"
+    [[ "$status" == 0 && "$output" != *"$auth"* && "$(< "$tree/signals")" == "$backend:restart" ]]
+    jq -e '.action == "restart" and .state == "restarted" and .health == "active"' <<< "$output"
+    run job redis-restart "$request"
+    [[ "$status" == 0 && "$(wc -l < "$tree/signals")" == 1 ]]
 }
 
 @test "review covers a sorted set of enabled registered sites and never returns native output" {
