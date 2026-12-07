@@ -26,7 +26,7 @@ function lemper_panel_command_help() {
         '       lemperctl panel migration retire' \
         '       lemperctl panel {checkpoint|restore-checkpoint} NAME' \
         '       lemperctl panel acknowledge-nginx REQUEST_ID' \
-        '       lemperctl panel acknowledge-cache {redis|valkey} REQUEST_ID' \
+        '       lemperctl panel acknowledge-cache {redis|valkey|memcached-memcache|memcached-www-data} REQUEST_ID' \
         '       lemperctl panel acknowledge-dns REQUEST_ID' \
         '       lemperctl panel acknowledge-php-fpm REQUEST_ID [--php-version VERSION]' \
         '         After verifying the service, release the pending operation and retain its audit record.'
@@ -84,7 +84,7 @@ function lemper_panel_command() (
         acknowledge-nginx | acknowledge-php-fpm | acknowledge-dns | acknowledge-cache)
             local service=nginx description='Nginx reload'
             if [[ "$action" == acknowledge-cache ]]; then
-                [[ $# == 2 && "$1" =~ ^(redis|valkey)$ ]] || { lemper_panel_command_help >&2; return 2; }
+                [[ $# == 2 && "$1" =~ ^(redis|valkey|memcached-memcache|memcached-www-data)$ ]] || { lemper_panel_command_help >&2; return 2; }
                 service="$1" description="$1 service operation"
                 shift
             fi

@@ -74,7 +74,7 @@ def validate_inputs($en; $obs):
 
 def permitted($kind):
   {stack:(["health.read","service.nginx.reload","service.dns.reload","service.dns.start","service.dns.restart","service.dns.stop","service.dns.enable","service.dns.disable"] +
-          [("redis","valkey") as $cache | ("start","restart") | "service.\($cache).\(.)"] +
+          [("redis","valkey","memcached-memcache","memcached-www-data") as $cache | ("start","restart") | "service.\($cache).\(.)"] +
           [range(2;6) as $minor | ("start","restart","enable","disable") | "service.php8\($minor).\(.)"]),
    site:["site.read","files.list","files.download","files.write","site.database.read","site.backup.read","site.app.deploy"],
    app:["app.read","app.runtime.switch","files.list","files.download"], directory:["files.list","files.download"],

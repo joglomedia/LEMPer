@@ -14,7 +14,7 @@ setup() {
     # shellcheck source=lib/core/execution.sh
     . "$base/lib/core/execution.sh"
     local module
-    for module in lifecycle publication inventory site-status service-authority service-config service-nginx service-php service-dns service-cache service-jobs; do
+    for module in lifecycle publication inventory site-status service-authority service-config service-nginx service-php service-dns service-cache service-memcached service-jobs; do
         lemper_load_module "services/panel/$module"
     done
     tree="$BATS_TEST_TMPDIR/host"
@@ -343,14 +343,14 @@ replace_json() {
     stat() {
         if [[ "$*" == "-c %G:%a -- $config" ]]; then echo redis:640; else command stat "$@"; fi
     }
-    lemper_panel_cache_service_package() { printf 'install ok installed\t7.2.0-1\t%s\n' "$1"; }
+    lemper_panel_cache_service_package() { printf 'install ok installed\t7.2.0-1\t%s\n' "${1%-server}"; }
     lemper_panel_cache_service_proof() { :; }
     lemper_panel_cache_service_unit() {
         local invocation=1 pid=10
         if [[ -s "$tree/signals" ]]; then invocation=2 pid=20; fi
-        printf '%s\n' "Id=$1-server.service" LoadState=loaded NeedDaemonReload=no "MainPID=$pid" UnitFileState=enabled \
+        printf '%s\n' "Id=$1" LoadState=loaded NeedDaemonReload=no "MainPID=$pid" UnitFileState=enabled \
             ActiveState=active SubState=running "InvocationID=$(printf '%032d' "$invocation")" \
-            "FragmentPath=/lib/systemd/system/$1-server.service" DropInPaths=
+            "FragmentPath=/lib/systemd/system/$1" DropInPaths=
     }
     lemper_panel_cache_service_change() { printf '%s:%s\n' "$2" "$3" >> "$tree/signals"; }
     lemper_panel_cache_service_probe() { [[ "$1:$2:$3" == "redis:20:$auth" ]]; }
@@ -375,6 +375,62 @@ replace_json() {
     jq -e '.action == "restart" and .state == "restarted" and .health == "active"' <<< "$output"
     run job redis-restart "$request"
     [[ "$status" == 0 && "$(wc -l < "$tree/signals")" == 1 ]]
+}
+
+@test "Memcached actions bind a managed socket profile and receipt to one exact instance" {
+    local preview='{"subject":"oncall"}' instance reply revision request drop
+    local state_root="$state/$LEMPER_PANEL_INSTALLATION"
+    install -d "$tree/usr/bin" "$tree/usr/local/lib/lemper/memcached" "$tree/var/lib/dpkg/info" "$tree/etc/systemd/system"
+    printf 'packaged fixture\n' > "$tree/usr/bin/memcached"
+    (cd "$tree" && md5sum usr/bin/memcached > var/lib/dpkg/info/memcached.md5sums)
+    cp "$base/etc/systemd/memcached@.service" "$tree/etc/systemd/system/"
+    cp "$base/share/memcached/scripts/"{systemd-memcached-wrapper,config.bash} "$tree/usr/local/lib/lemper/memcached/"
+    touch "$tree/etc/lemper/installed/memcached"
+    for instance in memcache www-data; do
+        drop="$tree/etc/systemd/system/memcached@$instance.service.d"
+        install -d "$drop"
+        cp "$base/etc/systemd/memcached-runtime.conf" "$drop/10-lemper-endpoints.conf"
+        cp "$base/etc/memcached/$instance.conf" "$tree/etc/memcached_$instance.conf"
+    done
+    lemper_panel_cache_service_package() { [[ "$1" == memcached ]] && printf 'install ok installed\t1.6.24-1\tmemcached\n'; }
+    lemper_panel_cache_service_unit() {
+        local instance="${1#*@}" state=inactive sub=dead pid=0 invocation=0
+        instance="${instance%.service}"
+        if grep -Fxq "memcached-$instance:start" "$tree/signals"; then state=active sub=running pid=15 invocation=1; fi
+        printf '%s\n' "Id=$1" LoadState=loaded NeedDaemonReload=no "MainPID=$pid" UnitFileState=enabled \
+            "ActiveState=$state" "SubState=$sub" "InvocationID=$(printf '%032d' "$invocation")" \
+            'FragmentPath=/etc/systemd/system/memcached@.service' \
+            "DropInPaths=/etc/systemd/system/$1.d/10-lemper-endpoints.conf"
+    }
+    lemper_panel_cache_service_change() { printf '%s:%s\n' "$2" "$3" >> "$tree/signals"; }
+    lemper_panel_memcached_service_probe() { [[ "$1:$2" == www-data:15 ]]; }
+
+    replace_json "$inputs/enrollments.json" '.resources[0].actions += ["service.memcached-memcache.start","service.memcached-www-data.start"]'
+    replace_json "$snapshot" '.grants[0].actions += ["service.memcached-memcache.start","service.memcached-www-data.start"]'
+    reply=$(job memcached-memcache-review-start "$preview")
+    revision=$(jq -er 'select(.service == "memcached-memcache" and .validation == "valid") | .revision' <<< "$reply")
+    request=$(jq -nc --arg request_id "$request_id" --arg revision "$revision" '{subject:"oncall",generation:7,$revision,$request_id}')
+    run job memcached-www-data-start "$request"
+    [[ "$status" == 4 && ! -s "$tree/signals" ]]
+    printf '%s\n' '-p 11211' >> "$tree/etc/memcached_memcache.conf"
+    run job memcached-memcache-start "$request"
+    [[ "$status" == 4 && ! -s "$tree/signals" ]]
+    cp "$base/etc/memcached/memcache.conf" "$tree/etc/memcached_memcache.conf"
+    run job memcached-memcache-start "$request"
+    [[ "$status" == 0 && "$(< "$tree/signals")" == memcached-memcache:start ]]
+    jq -e '.service == "memcached-memcache" and .state == "unconfirmed"' <<< "$output"
+    [[ -f "$state_root/memcached-memcache/pending" ]]
+    run lemper_panel_service_acknowledge "$tree" "$request_id" memcached-www-data
+    [[ "$status" != 0 ]]
+
+    reply=$(job memcached-www-data-review-start "$preview")
+    revision=$(jq -er 'select(.service == "memcached-www-data" and .pending == false and .validation == "valid") | .revision' <<< "$reply")
+    request=$(jq -c --arg revision "$revision" '.revision = $revision' <<< "$request")
+    run job memcached-www-data-start "$request"
+    [[ "$status" == 0 ]]
+    jq -e '.service == "memcached-www-data" and .state == "started" and .health == "active"' <<< "$output"
+    lemper_panel_service_acknowledge "$tree" "$request_id" memcached-memcache
+    [[ ! -e "$state_root/memcached-memcache/pending" && -f "$state_root/memcached-memcache/$request_id.json" ]]
 }
 
 @test "review covers a sorted set of enabled registered sites and never returns native output" {

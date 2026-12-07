@@ -130,6 +130,8 @@ func ComponentOperations() []ComponentOperation {
 	return []ComponentOperation{
 		{"dns", "reload"}, {"dns", "start"}, {"dns", "restart"}, {"dns", "stop"}, {"dns", "enable"}, {"dns", "disable"},
 		{"redis", "start"}, {"redis", "restart"}, {"valkey", "start"}, {"valkey", "restart"},
+		{"memcached-memcache", "start"}, {"memcached-memcache", "restart"},
+		{"memcached-www-data", "start"}, {"memcached-www-data", "restart"},
 	}
 }
 
@@ -140,6 +142,16 @@ func (o ComponentOperation) Valid() bool {
 		}
 	}
 	return false
+}
+
+func (o ComponentOperation) MemcachedInstance() string {
+	switch o.Component {
+	case "memcached-memcache":
+		return "memcache"
+	case "memcached-www-data":
+		return "www-data"
+	}
+	return ""
 }
 
 func (o ComponentOperation) Grant() string { return "service." + o.Component + "." + string(o.Action) }
@@ -263,7 +275,7 @@ func (r Review) Valid() bool {
 	}
 	operation := ComponentOperation{r.Service, r.Action}
 	if operation.Valid() {
-		if (operation.Component == "redis" || operation.Component == "valkey") && len(r.Sites) != 0 {
+		if operation.Component != "dns" && len(r.Sites) != 0 {
 			return false
 		}
 		if _, err := time.Parse(time.RFC3339, r.ObservedAt); err != nil {

@@ -27,7 +27,7 @@
                 </nav>
             {{end}}
             {{if .Message}}<p class="error" role="alert">{{.Message}}</p>{{end}}
-            {{$cache := or (eq .Component "redis") (eq .Component "valkey")}}
+            {{$cache := .CacheEndpoint}}
             {{with .Review}}
                 <section class="card" id="nginx-review" data-validation="{{.Validation}}" data-health="{{.Health}}" aria-labelledby="review-title">
                     <h2 id="review-title">{{if $cache}}Service review{{else}}Configuration review{{end}}</h2>
@@ -42,7 +42,7 @@
                         {{end}}
                     </dl>
                     {{if $cache}}
-                        <p>Managed listener <code>127.0.0.1:6379</code></p>
+                        <p>Supported endpoint <code>{{$cache}}</code></p>
                     {{else}}
                     <h3>{{if $.Component}}Published DNS zones{{else}}Affected registered sites{{end}}</h3>
                     {{if .Sites}}
@@ -62,7 +62,7 @@
                     {{else if $cache}}
                         {{if eq $.Action "restart"}}<p>Restarting disconnects cache clients. Applications may experience cache misses after reconnecting.</p>{{end}}
                         {{if .Pending}}<p class="error">An earlier operation needs reconciliation on the host.</p>
-                        {{else if eq .Validation "invalid"}}<p>Review the managed loopback and authentication settings on the host.</p>
+                        {{else if eq .Validation "invalid"}}<p>Review the managed endpoint settings on the host.</p>
                         {{else if not .Revision}}<p>This operation requires a supported managed package and service state.</p>{{end}}
                     {{else if $.Component}}
                         {{if eq $.Action "restart"}}<p>Restarting can briefly interrupt authoritative DNS responses for these zones.</p>{{end}}

@@ -101,7 +101,9 @@ var phpServiceGrant = regexp.MustCompile(`^service\.php8[2-5]\.(start|restart|en
 
 var allowed = map[string][]string{
 	"stack": {"health.read", "service.nginx.reload", "service.dns.reload", "service.dns.start", "service.dns.restart", "service.dns.stop", "service.dns.enable", "service.dns.disable",
-		"service.redis.start", "service.redis.restart", "service.valkey.start", "service.valkey.restart"},
+		"service.redis.start", "service.redis.restart", "service.valkey.start", "service.valkey.restart",
+		"service.memcached-memcache.start", "service.memcached-memcache.restart",
+		"service.memcached-www-data.start", "service.memcached-www-data.restart"},
 	"site":      {"site.read", "site.database.read", "site.backup.read", "site.app.deploy", "files.list", "files.download", "files.write"},
 	"app":       {"app.read", "app.runtime.switch", "files.list", "files.download"},
 	"directory": {"files.list", "files.download"},

@@ -179,6 +179,30 @@ Use `valkey` in both commands for Valkey. Custom units, source builds, ACL
 configurations and cluster deployments use the host CLI.
 [Data service authentication](../DATA_SERVICE_AUTH.md)
 
+## Start or restart a Memcached instance
+
+The **memcached** row in **Stack overview** exposes separate actions for the
+`memcache` and `www-data` service accounts. Grant `start` or `restart` for the
+required target using `service.memcached-memcache` or
+`service.memcached-www-data` as the grant prefix. Keep `health.read`, advance
+the local stack grant generation, and republish inventory.
+
+The controls require the managed Debian or Ubuntu package with LEMPer’s
+foreground service and private Unix socket for that instance. The adapter
+checks socket ownership and mode, then matches the PID returned by Memcached
+to the new systemd invocation. Restart clears the selected instance’s cache.
+The SASL TCP profile, source builds, and custom service units use the host CLI.
+
+Update older managed instances through the documented endpoint migration after
+preparing their clients. Check the exact instance before clearing an unconfirmed
+request. Substitute `www-data` when recovering the web administration instance.
+[Memcached endpoint migration](../FEATURES.md#optional-services)
+
+```bash
+sudo systemctl status memcached@memcache.service
+sudo lemperctl panel acknowledge-cache memcached-memcache REQUEST_ID
+```
+
 ## Component lifecycle coverage
 
 | Stack components | Panel actions |
@@ -186,7 +210,8 @@ configurations and cluster deployments use the host CLI.
 | Nginx | Review and reload. |
 | PHP-FPM | Review and start, restart, enable at boot or disable at boot, per branch. |
 | Redis and Valkey | Review and start or restart managed standalone packages. |
-| MariaDB, PostgreSQL, MongoDB, Memcached | Inventory. |
+| Memcached | Review and start or restart either managed Unix-socket instance. |
+| MariaDB, PostgreSQL, MongoDB | Inventory. |
 | Knot DNS | Review and start, restart, reload or enable at boot. Stop and disable at boot require an empty zone set. DNS records use a separate panel workflow. |
 | Mailer, Pure-FTPd, vsftpd, Certbot | Inventory for service lifecycle. Mailbox and certificate features use their own panel workflows. |
 | CrowdSec, Fail2ban, ModSecurity, nftables, Monit | Inventory. |

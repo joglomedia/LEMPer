@@ -21,21 +21,22 @@ import (
 var nginxHTML string
 
 type nginxPage struct {
-	PHP        servicejobs.PHPService
-	Component  string
-	Grant      string
-	WireAction servicejobs.Action
-	PostURL    string
-	Title      string
-	Action     servicejobs.PHPAction
-	Actions    []panelLink
-	Review     *servicejobs.Review
-	Result     *servicejobs.Result
-	CSRF       string
-	RequestID  string
-	Message    string
-	Reauth     bool
-	Denied     bool
+	PHP           servicejobs.PHPService
+	Component     string
+	CacheEndpoint string
+	Grant         string
+	WireAction    servicejobs.Action
+	PostURL       string
+	Title         string
+	Action        servicejobs.PHPAction
+	Actions       []panelLink
+	Review        *servicejobs.Review
+	Result        *servicejobs.Result
+	CSRF          string
+	RequestID     string
+	Message       string
+	Reauth        bool
+	Denied        bool
 }
 
 func phpRoutes(service servicejobs.PHPService, action servicejobs.PHPAction) (review, submit string) {
@@ -86,11 +87,16 @@ func componentServicePath(o servicejobs.ComponentOperation) string {
 func componentServiceLinks(d *inventory.AdminDashboard, component string) []panelLink {
 	var links []panelLink
 	for _, o := range servicejobs.ComponentOperations() {
-		if o.Component == component && slices.Contains(d.ServiceActions, o.Grant()) {
+		instance := o.MemcachedInstance()
+		if (o.Component == component || (component == "memcached" && instance != "")) &&
+			slices.Contains(d.ServiceActions, o.Grant()) {
 			action := string(o.Action)
 			label := strings.ToUpper(action[:1]) + action[1:]
 			if o.Action == "enable" || o.Action == "disable" {
 				label += " at boot"
+			}
+			if component == "memcached" {
+				label += " " + instance
 			}
 			links = append(links, panelLink{action, label, componentServicePath(o)})
 		}
@@ -110,10 +116,13 @@ func servicePage(php servicejobs.PHPService, action servicejobs.PHPAction, compo
 		switch component.Component {
 		case "dns":
 			view.Title = "Knot DNS"
-		case "redis":
-			view.Title = "Redis"
-		case "valkey":
-			view.Title = "Valkey"
+		case "redis", "valkey":
+			view.Title = strings.ToUpper(component.Component[:1]) + component.Component[1:]
+			view.CacheEndpoint = "127.0.0.1:6379"
+		case "memcached-memcache", "memcached-www-data":
+			instance := component.MemcachedInstance()
+			view.Title = "Memcached (" + instance + ")"
+			view.CacheEndpoint = "/run/lemper-memcached-" + instance + "/memcached.sock"
 		}
 		view.Grant, view.WireAction, view.PostURL = component.Grant(), component.Action, componentServicePath(component)
 	}
