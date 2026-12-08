@@ -3,6 +3,7 @@ module github.com/joglomedia/LEMPer/panel
 go 1.27.4
 
 require (
+	go.mongodb.org/mongo-driver/v2 v2.10.1
 	golang.org/x/sys v0.49.0
 	modernc.org/sqlite v1.63.0
 )

@@ -129,6 +129,9 @@ func servicePage(php servicejobs.PHPService, action servicejobs.PHPAction, compo
 		case "postgres":
 			view.Title = "PostgreSQL"
 			view.LocalEndpoint = "/run/postgresql"
+		case "mongodb":
+			view.Title = "MongoDB"
+			view.LocalEndpoint = "127.0.0.1:27017"
 		}
 		view.Grant, view.WireAction, view.PostURL = component.Grant(), component.Action, componentServicePath(component)
 	}

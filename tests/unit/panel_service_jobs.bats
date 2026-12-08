@@ -15,7 +15,7 @@ setup() {
     . "$base/lib/core/execution.sh"
     local module
     for module in lifecycle publication inventory site-status service-authority service-config service-nginx service-php \
-        service-dns service-cache service-memcached service-mariadb service-postgres service-runtime service-jobs; do
+        service-dns service-cache service-memcached service-mariadb service-postgres service-mongodb service-runtime service-jobs; do
         lemper_load_module "services/panel/$module"
     done
     tree="$BATS_TEST_TMPDIR/host"
@@ -744,6 +744,122 @@ OPTIONS
     printf "listen_addresses = '*'\n" >> "$cluster_data/postgresql.auto.conf"
     run lemper_panel_postgres_service_config "$tree" 16 "$BATS_TEST_TMPDIR"
     [[ "$status" != 0 && -z "$output" ]]
+}
+
+function mongodb_fixture() {
+    local unit=usr/lib/systemd/system/mongod.service storage="$tree/var/lib/mongodb" digest
+    local dropin="$tree/etc/systemd/system/mongod.service.d/90-lemper-security.conf"
+    local enrollment="$tree/var/lib/lemper/mongodb"
+    install -d "$tree/${unit%/*}" "$tree/usr/bin" "$tree/var/lib/dpkg/info" "$tree/sys/fs/cgroup" \
+        "${dropin%/*}" "$storage"
+    install -d -m 0700 "$enrollment"
+    ln -s usr/lib "$tree/lib"
+    printf '[Service]\nUser=mongodb\n' > "$tree/$unit"
+    printf '#!/bin/bash\nexit 0\n' > "$tree/usr/bin/mongod"
+    cp "$tree/usr/bin/mongod" "$tree/usr/bin/ss"
+    chmod 0755 "$tree/usr/bin/"{mongod,ss}
+    touch "$tree/sys/fs/cgroup/cgroup.controllers"
+    printf 'storage:\n  dbPath: /var/lib/mongodb\n' > "$tree/etc/mongod.conf"
+    digest=$(md5sum < "$tree/etc/mongod.conf")
+    printf ' /etc/mongod.conf %s\n' "${digest%% *}" > "$tree/mongodb-conffiles"
+    (
+        cd "$tree" || return 1
+        md5sum lib/systemd/system/mongod.service usr/bin/mongod > var/lib/dpkg/info/mongodb-org-server.md5sums
+    )
+    lemper_load_module services/mongodb/install
+    lemper_mongodb_security_unit_contents normal > "$dropin"
+    stat() {
+        if [[ "$*" == "-c %U:%a -- $tree/var/lib/mongodb" ]]; then
+            printf '%s\n' mongodb:750
+        else
+            command stat "$@"
+        fi
+    }
+    lemper_panel_mongodb_service_conffiles() { cat "$tree/mongodb-conffiles"; }
+    lemper_panel_mongodb_service_environment() { [[ ! -e "$tree/manager-overrides" ]]; }
+    lemper_panel_runtime_service_package() {
+        [[ "$1" == mongodb-org-server ]] && printf 'install ok installed\t8.0.38\tmongodb-org\n'
+    }
+    lemper_panel_runtime_service_unit() {
+        [[ "$1" == mongod.service ]] || return 1
+        local invocation pid=0 active=inactive sub=dead
+        invocation=$(wc -l < "$tree/signals")
+        if ((invocation > 0)); then pid=$((90 + invocation)) active=active sub=running; fi
+        printf '%s\n' "Id=$1" LoadState=loaded NeedDaemonReload=no "MainPID=$pid" UnitFileState=enabled \
+            "ActiveState=$active" "SubState=$sub" "InvocationID=$(printf '%032d' "$invocation")" \
+            FragmentPath=/lib/systemd/system/mongod.service \
+            DropInPaths=/etc/systemd/system/mongod.service.d/90-lemper-security.conf
+    }
+    lemper_panel_runtime_service_change() {
+        [[ "$2" == mongodb ]] && printf '%s\n' "$3" >> "$tree/signals"
+    }
+    lemper_panel_mongodb_service_probe() { [[ "$1" == 91 ]]; }
+}
+
+@test "MongoDB requires completed secure enrollment and package defaults, and fences unconfirmed operations" {
+    mongodb_fixture
+    local preview='{"subject":"oncall"}' grants='["service.mongodb.start","service.mongodb.restart"]' revision submission
+    local enrollment="$tree/var/lib/lemper/mongodb" storage="$tree/var/lib/mongodb"
+    local dropin="$tree/etc/systemd/system/mongod.service.d/90-lemper-security.conf"
+    run job mongodb-review-start "$preview"
+    [[ "$status" == 3 ]]
+    replace_json "$inputs/enrollments.json" ".resources[0].actions += $grants"
+    replace_json "$snapshot" ".grants[0].actions += $grants"
+    run job mongodb-review-start "$preview"
+    [[ "$status" == 0 ]]
+    jq -e '.ownership == "external" and .revision == ""' <<< "$output"
+
+    install -m 0600 /dev/null "$enrollment/configured"
+    touch "$enrollment/pending"
+    run job mongodb-review-start "$preview"
+    [[ "$status" == 0 ]]
+    jq -e '.ownership == "managed" and .revision == ""' <<< "$output"
+    rm "$enrollment/pending"
+    lemper_mongodb_security_unit_contents bootstrap > "$dropin"
+    run job mongodb-review-start "$preview"
+    [[ "$status" == 0 ]]
+    jq -e '.ownership == "managed" and .revision == ""' <<< "$output"
+    lemper_mongodb_security_unit_contents normal > "$dropin"
+
+    run job mongodb-review-start "$preview"
+    [[ "$status" == 0 ]]
+    jq -e '.service == "mongodb" and .ownership == "verified" and .health == "stopped" and .validation == "valid"' <<< "$output"
+    revision=$(jq -er .revision <<< "$output")
+    submission=$(jq -nc --arg revision "$revision" --arg request_id "$request_id" '{subject:"oncall",generation:7,$revision,$request_id}')
+    cp "$tree/etc/mongod.conf" "$tree/mongod.conf.saved"
+    printf 'replication:\n  replSetName: demo\n' >> "$tree/etc/mongod.conf"
+    run job mongodb-review-start "$preview"
+    [[ "$status" == 0 ]]
+    jq -e '.validation == "invalid" and .revision == ""' <<< "$output"
+    run job mongodb-start "$submission"
+    [[ "$status" == 4 && ! -s "$tree/signals" ]]
+    mv "$tree/mongod.conf.saved" "$tree/etc/mongod.conf"
+    mv "$storage" "$storage.saved"
+    mkdir "$storage"
+    run job mongodb-start "$submission"
+    [[ "$status" == 4 && ! -s "$tree/signals" ]]
+    rmdir "$storage"
+    mv "$storage.saved" "$storage"
+    run job mongodb-start "$submission"
+    [[ "$status" == 0 ]]
+    jq -e '.service == "mongodb" and .state == "started" and .health == "active"' <<< "$output"
+
+    run job mongodb-review-restart "$preview"
+    [[ "$status" == 0 ]]
+    revision=$(jq -er '.revision | select(length == 64)' <<< "$output")
+    request_id=$(printf '%064d' 3)
+    submission=$(jq -nc --arg revision "$revision" --arg request_id "$request_id" '{subject:"oncall",generation:7,$revision,$request_id}')
+    run job mongodb-restart "$submission"
+    [[ "$status" == 0 ]]
+    jq -e '.state == "unconfirmed"' <<< "$output"
+    run job mongodb-review-restart "$preview"
+    [[ "$status" == 0 ]]
+    jq -e '.pending and .revision == ""' <<< "$output"
+    run lemper_panel_service_acknowledge "$tree" "$request_id" mongodb
+    [[ "$status" == 0 && ! -e "$state/$LEMPER_PANEL_INSTALLATION/mongodb/pending" ]]
+    run job mongodb-restart "$submission"
+    [[ "$status" == 0 && $(wc -l < "$tree/signals") == 2 ]]
+    jq -e '.state == "unconfirmed"' <<< "$output"
 }
 
 @test "named current identity, independent resource binding, installation, and publication all gate access" {

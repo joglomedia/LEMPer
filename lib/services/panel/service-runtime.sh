@@ -19,6 +19,7 @@
 function lemper_panel_runtime_service_unit_name() {
     case "$1" in
         mariadb) printf 'mariadb.service\n' ;;
+        mongodb) printf 'mongod.service\n' ;;
         postgres)
             [[ "${2:-}" =~ ^[1-9][0-9]{0,2}$ ]] && printf 'postgresql@%s-main.service\n' "$2" ;;
         redis|valkey) printf '%s-server.service\n' "$1" ;;
@@ -42,7 +43,7 @@ function lemper_panel_runtime_service_change() {
     local tree="$1" target="$2" action="$3" unit limit=20
     [[ -z "$tree" && "$action" =~ ^(start|restart)$ ]] &&
         unit=$(lemper_panel_runtime_service_unit_name "$target" "${4:-}") || return 1
-    if [[ "$target" == mariadb || "$target" == postgres ]]; then limit=30; fi
+    case "$target" in mariadb|postgres|mongodb) limit=30 ;; esac
     lemper_exec timeout -k 1s "${limit}s" /usr/bin/systemctl "$action" "$unit"
 }
 
@@ -55,6 +56,7 @@ function lemper_panel_runtime_service_confirm() {
         "${live[InvocationID]}" != "$previous" ]] || return 1
     case "$target" in
         mariadb) lemper_panel_mariadb_service_probe "${live[MainPID]}" ;;
+        mongodb) lemper_panel_mongodb_service_probe "${live[MainPID]}" ;;
         postgres) lemper_panel_postgres_service_probe "${live[MainPID]}" "$5" ;;
         memcached-*) lemper_panel_memcached_service_probe "${target#memcached-}" "${live[MainPID]}" ;;
         *) lemper_panel_cache_service_probe "$target" "${live[MainPID]}" "$password" ;;
@@ -74,6 +76,7 @@ function lemper_panel_runtime_service_locked() {
     generation=$(jq -er .generation <<< "$policy") || return 1
     case "$target" in
         mariadb) package=mariadb-server expected_source=mariadb ;;
+        mongodb) package=mongodb-org-server expected_source=mongodb-org ;;
         postgres)
             # Keep package observations available when there is no unique cluster to manage.
             major=$(lemper_panel_postgres_service_major "$tree") || major=''
@@ -85,7 +88,10 @@ function lemper_panel_runtime_service_locked() {
             package="$target-server" expected_source="$target" config="$tree/etc/$target/$target.conf" ;;
     esac
     marker="$tree/etc/lemper/installed/$expected_source"
-    if [[ "$target" == postgres ]]; then marker="$tree/etc/lemper/installed/postgres"; fi
+    case "$target" in
+        postgres) marker="$tree/etc/lemper/installed/postgres" ;;
+        mongodb) marker="$tree/var/lib/lemper/mongodb/configured" ;;
+    esac
     if [[ "$target" != postgres || -n "$major" ]]; then
         unit_name=$(lemper_panel_runtime_service_unit_name "$target" "$major") || return 3
     fi
@@ -107,6 +113,10 @@ function lemper_panel_runtime_service_locked() {
                 case "$target" in
                     mariadb)
                         if lemper_panel_mariadb_service_proof "$tree" "${unit[FragmentPath]:-}" "${unit[DropInPaths]-missing}" "$version"; then
+                            ownership=verified
+                        fi ;;
+                    mongodb)
+                        if lemper_panel_mongodb_service_proof "$tree" "${unit[FragmentPath]:-}" "${unit[DropInPaths]-missing}"; then
                             ownership=verified
                         fi ;;
                     postgres)
@@ -145,6 +155,8 @@ function lemper_panel_runtime_service_locked() {
         case "$target" in
             mariadb)
                 if ! stamp=$(lemper_panel_mariadb_service_config "$tree"); then validation=invalid; fi ;;
+            mongodb)
+                if ! stamp=$(lemper_panel_mongodb_service_config "$tree"); then validation=invalid; fi ;;
             postgres)
                 if profile=$(lemper_panel_postgres_service_config "$tree" "$major" "$scratch"); then
                     read -r port stamp <<< "$profile" || return 1

@@ -264,6 +264,34 @@ pg_isready --host=/run/postgresql --port=PORT
 sudo lemperctl panel acknowledge-postgres REQUEST_ID
 ```
 
+## Start or restart MongoDB
+
+Grant `service.mongodb.start` or `service.mongodb.restart` alongside
+`health.read`, advance the stack grant generation, and republish inventory.
+Choose an action on the **mongodb** row in **Stack overview**. **Start**
+requires a stopped instance. **Restart** requires a running instance and
+disconnects its clients. Submit with a fresh sign-in and a new authenticator
+code.
+
+The controls support a standalone instance with completed LEMPer administrator
+enrollment, the vendor package configuration, and the LEMPer-managed systemd
+drop-in. The review checks those inputs and the identity of
+`/var/lib/mongodb`. After the action, the panel checks that the connection to
+`127.0.0.1:27017` belongs to the new service's cgroup and MongoDB account.
+It also checks that the server responds as a standalone primary and rejects
+an anonymous administrative request. These checks use cgroup v2 and require
+no database credentials.
+
+Use host tools for replica sets, sharded deployments, or custom configuration
+and service overrides. If the panel reports an unconfirmed request, check the
+unit, journal, and affected applications on the host before acknowledging it.
+
+```bash
+sudo systemctl status mongod.service
+sudo journalctl -u mongod.service -n 50 --no-pager
+sudo lemperctl panel acknowledge-mongodb REQUEST_ID
+```
+
 ## Component lifecycle coverage
 
 | Stack components | Panel actions |
@@ -274,7 +302,7 @@ sudo lemperctl panel acknowledge-postgres REQUEST_ID
 | Memcached | Review and start or restart either managed Unix-socket instance. |
 | MariaDB | Review and start or restart a managed standalone package. |
 | PostgreSQL | Review and start or restart a single managed local `main` cluster. |
-| MongoDB | Inventory. |
+| MongoDB | Review and start or restart a managed standalone package with completed administrator enrollment. |
 | Knot DNS | Review and start, restart, reload or enable at boot. Stop and disable at boot require an empty zone set. DNS records use a separate panel workflow. |
 | Mailer, Pure-FTPd, vsftpd, Certbot | Inventory for service lifecycle. Mailbox and certificate features use their own panel workflows. |
 | CrowdSec, Fail2ban, ModSecurity, nftables, Monit | Inventory. |
