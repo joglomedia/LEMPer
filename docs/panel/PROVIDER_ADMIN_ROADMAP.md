@@ -88,13 +88,14 @@ supports reviewed start and restart for the standalone package unit, with a
 local socket readiness check and offline recovery. PostgreSQL supports
 the same actions for a single managed local `main` cluster. MongoDB
 supports both actions for a managed standalone instance with completed
-administrator enrollment.
+administrator enrollment. Pure-FTPd and vsftpd support reviewed start and
+restart for managed standalone packages with explicit FTPS.
 [Current coverage](SERVICE_CONTROLS.md#component-lifecycle-coverage)
 
 Close the remaining lifecycle gaps in this order:
 
-1. Extend native runtime reviews and health checks to FTP, mail, and
-   protection services. Add per-cluster PostgreSQL ownership and
+1. Extend native runtime reviews and health checks to mail and protection
+   services. Add per-cluster PostgreSQL ownership and
    dependency checks for stopping or disabling services that hosted
    workloads use.
 2. Add a host-local package runner that can finish when the panel disconnects.

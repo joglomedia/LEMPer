@@ -87,6 +87,7 @@ function lemper_load_module() {
         services/panel/service-authority | services/panel/service-config | services/panel/service-nginx | services/panel/service-php | services/panel/service-dns | services/panel/service-cache | services/panel/service-memcached | services/panel/service-mariadb | services/panel/service-postgres | services/panel/service-mongodb | services/panel/service-runtime | services/panel/service-jobs) ;;
         services/panel/inventory | services/panel/lifecycle | services/panel/publication | services/panel/mail-authority | services/panel/mail-jobs | services/panel/dns-authority | runtime/panel/commands) ;;
         services/panel/cache-authority | services/panel/cache-control) ;;
+        services/panel/service-ftp) ;;
         services/hosting/sites | services/hosting/apps | services/hosting/database | services/hosting/mail) ;;
         runtime/components/lifecycle) ;;
         runtime/backup/commands | services/configuration/backup | runtime/benchmark/commands | services/system/benchmark | runtime/site/list | services/nginx/list | runtime/modsec/commands | services/security/modsec_config | runtime/account/adduser | runtime/site/permissions | services/accounts/permissions | core/encryption) ;;

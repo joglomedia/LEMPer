@@ -30,6 +30,7 @@ function lemper_panel_command_help() {
         '       lemperctl panel acknowledge-mongodb REQUEST_ID' \
         '       lemperctl panel acknowledge-nginx REQUEST_ID' \
         '       lemperctl panel acknowledge-cache {redis|valkey|memcached-memcache|memcached-www-data} REQUEST_ID' \
+        '       lemperctl panel acknowledge-ftp {pureftpd|vsftpd} REQUEST_ID' \
         '       lemperctl panel acknowledge-dns REQUEST_ID' \
         '       lemperctl panel acknowledge-php-fpm REQUEST_ID [--php-version VERSION]' \
         '         After verifying the service, release the pending operation and retain its audit record.'
@@ -84,10 +85,16 @@ function lemper_panel_command() (
             done
             lemper_with_lock lemper_panel_migration_command "$@"
             return ;;
-        acknowledge-nginx | acknowledge-php-fpm | acknowledge-dns | acknowledge-cache | acknowledge-mariadb | acknowledge-postgres | acknowledge-mongodb)
+        acknowledge-nginx | acknowledge-php-fpm | acknowledge-dns | acknowledge-cache | acknowledge-mariadb | \
+        acknowledge-postgres | acknowledge-mongodb | acknowledge-ftp)
             local service=nginx description='Nginx reload'
             if [[ "$action" == acknowledge-cache ]]; then
                 [[ $# == 2 && "$1" =~ ^(redis|valkey|memcached-memcache|memcached-www-data)$ ]] || { lemper_panel_command_help >&2; return 2; }
+                service="$1" description="$1 service operation"
+                shift
+            fi
+            if [[ "$action" == acknowledge-ftp ]]; then
+                [[ $# == 2 && "$1" =~ ^(pureftpd|vsftpd)$ ]] || { lemper_panel_command_help >&2; return 2; }
                 service="$1" description="$1 service operation"
                 shift
             fi

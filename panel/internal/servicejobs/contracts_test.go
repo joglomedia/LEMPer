@@ -95,6 +95,38 @@ func TestSubmissionAndResult(t *testing.T) {
 	}
 }
 
+func TestFTPReviewAndResult(t *testing.T) {
+	for _, component := range []string{"pureftpd", "vsftpd"} {
+		t.Run(component, func(t *testing.T) {
+			for action, health := range map[Action]string{"start": "stopped", "restart": "active"} {
+				operation := ComponentOperation{component, action}
+				path := "/v1/components/" + component + "/" + string(action) + "/review"
+				if ComponentGatewayOperation(path, true) != operation {
+					t.Fatalf("%s review was not routed", action)
+				}
+				review := Review{Service: component, Action: action, Health: health, Boot: "unknown",
+					Generation: 2, Validation: "valid", Revision: strings.Repeat("a", 64), Sites: []string{},
+					Version: "1.0-1", Source: "ftp-source", Ownership: "verified", ObservedAt: "2026-12-08T00:00:00Z"}
+				if !review.Valid() {
+					t.Fatalf("valid %s review rejected", action)
+				}
+				review.Sites = []string{"unrelated.example"}
+				if review.Valid() {
+					t.Fatalf("%s review accepted an unrelated site", action)
+				}
+				result := Result{Service: component, Action: action, State: string(action) + "ed",
+					Health: "active", RequestID: strings.Repeat("b", 64)}
+				if !result.Valid() {
+					t.Fatalf("valid %s result rejected", action)
+				}
+			}
+			if (ComponentOperation{component, "stop"}).Valid() {
+				t.Fatal("FTP stop must require the host CLI")
+			}
+		})
+	}
+}
+
 func TestKnotBootReviewAndResult(t *testing.T) {
 	review := Review{
 		Service: "dns", Action: "disable", Generation: 2, Validation: "valid", Revision: strings.Repeat("a", 64),

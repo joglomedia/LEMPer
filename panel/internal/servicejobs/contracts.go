@@ -135,6 +135,7 @@ func ComponentOperations() []ComponentOperation {
 		{"mariadb", "start"}, {"mariadb", "restart"},
 		{"postgres", "start"}, {"postgres", "restart"},
 		{"mongodb", "start"}, {"mongodb", "restart"},
+		{"pureftpd", "start"}, {"pureftpd", "restart"}, {"vsftpd", "start"}, {"vsftpd", "restart"},
 	}
 }
 

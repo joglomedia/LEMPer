@@ -15,7 +15,7 @@ setup() {
     . "$base/lib/core/execution.sh"
     local module
     for module in lifecycle publication inventory site-status service-authority service-config service-nginx service-php \
-        service-dns service-cache service-memcached service-mariadb service-postgres service-mongodb service-runtime service-jobs; do
+        service-dns service-cache service-memcached service-mariadb service-postgres service-mongodb service-ftp service-runtime service-jobs; do
         lemper_load_module "services/panel/$module"
     done
     tree="$BATS_TEST_TMPDIR/host"
@@ -59,6 +59,168 @@ setup() {
     # Only external observations and the installed package receipt are replaced.
     lemper_panel_publication_installed() { [[ "$1" == "$tree" && ! -e "$tree/uninstalled" ]]; }
     lemper_panel_publication_gid() { [[ "$1" == admin ]] && echo 22001; }
+}
+
+function ftp_fixture() {
+    local target="$1" unit package fragment manifest="$tree/var/lib/dpkg/info" cert="$tree/etc/ssl/private/ftp-test.pem"
+    unit=$(lemper_panel_runtime_service_unit_name "$target")
+    install -d "$tree/usr/sbin" "$manifest" "${cert%/*}" "$tree/etc/pam.d" "$tree/etc/default" "$tree/sys/fs/cgroup" "$tree/proc/92"
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 -subj /CN=ftp.fixture.test \
+        -keyout "$tree/test-ftp-key" -out "$tree/test-ftp-cert" >/dev/null 2>&1
+    cat "$tree/test-ftp-cert" "$tree/test-ftp-key" > "$cert"
+    chmod 0600 "$cert"
+    touch "$tree/etc/lemper/installed/$target" "$tree/sys/fs/cgroup/cgroup.controllers"
+    printf '0::/system.slice/%s\n' "$unit" > "$tree/proc/92/cgroup"
+    printf 'stopped\n' > "$tree/ftp-state"
+    if [[ "$target" == pureftpd ]]; then
+        package=pure-ftpd fragment="/run/systemd/generator.late/$unit"
+        install -d "$tree/etc/init.d" "$tree/etc/pure-ftpd/"{conf,auth} "$tree/run/pure-ftpd" "$tree${fragment%/*}"
+        printf 'ExecStart=/etc/init.d/pure-ftpd start\nExecStop=/etc/init.d/pure-ftpd stop\n' > "$tree$fragment"
+        printf 'fixture init\n' > "$tree/etc/init.d/pure-ftpd"
+        md5sum < "$tree/etc/init.d/pure-ftpd" | awk '{print $1}' > "$tree/ftp-init-digest"
+        printf 'fixture wrapper\n' > "$tree/usr/sbin/pure-ftpd-wrapper"
+        (cd "$tree" && md5sum usr/sbin/pure-ftpd-wrapper > "$manifest/$package-common.md5sums")
+        printf 'STANDALONE_OR_INETD=standalone\n' > "$tree/etc/default/pure-ftpd-common"
+        printf 'yes\n' | tee "$tree/etc/pure-ftpd/conf/"{ChrootEveryone,NoAnonymous,PAMAuthentication} >/dev/null
+        printf 'no\n' > "$tree/etc/pure-ftpd/conf/UnixAuthentication"
+        printf '3\n' > "$tree/etc/pure-ftpd/conf/TLS"
+        ln -s ../conf/UnixAuthentication "$tree/etc/pure-ftpd/auth/65unix"
+        ln -s ../conf/PAMAuthentication "$tree/etc/pure-ftpd/auth/70pam"
+        cp "$cert" "$tree/etc/ssl/private/pure-ftpd.pem"
+    else
+        package=vsftpd fragment="/usr/lib/systemd/system/$unit"
+        install -d "$tree${fragment%/*}"
+        printf 'fixture unit\n' > "$tree$fragment"
+        printf 'ftp-user\n' > "$tree/etc/vsftpd.userlist"
+        cat > "$tree/etc/vsftpd.conf" <<'VSFTPD'
+listen=YES
+listen_ipv6=NO
+anonymous_enable=NO
+local_enable=YES
+chroot_local_user=YES
+pam_service_name=vsftpd
+userlist_enable=YES
+userlist_deny=NO
+userlist_file=/etc/vsftpd.userlist
+ssl_enable=YES
+force_local_logins_ssl=YES
+force_local_data_ssl=YES
+ssl_tlsv1=NO
+ssl_sslv2=NO
+ssl_sslv3=NO
+ssl_ciphers=HIGH+TLSv1.2:!aNULL:!MD5
+rsa_cert_file=/etc/ssl/private/ftp-test.pem
+rsa_private_key_file=/etc/ssl/private/ftp-test.pem
+VSFTPD
+    fi
+    printf '%s\n' "$package" > "$tree/proc/92/comm"
+    touch "$tree/etc/pam.d/$package"
+    printf 'fixture daemon\n' > "$tree/usr/sbin/$package"
+    (cd "$tree" && md5sum "usr/sbin/$package" > "$manifest/$package.md5sums")
+    if [[ "$target" == vsftpd ]]; then
+        (cd "$tree" && md5sum "${fragment#/}" >> "$manifest/$package.md5sums")
+    fi
+    printf '%s\n' "$unit" "$package" "$fragment" > "$tree/ftp-unit"
+    lemper_panel_pureftpd_init_digest() { cat "$tree/ftp-init-digest"; }
+    lemper_panel_pureftpd_options() { return 0; }
+    lemper_panel_vsftpd_config_test() { return 0; }
+    lemper_panel_runtime_service_package() {
+        [[ "$1" == "$(sed -n '2p' "$tree/ftp-unit")" ]] || return 1
+        printf 'install ok installed\t1.0.50-test\t%s\n' "$1"
+    }
+    lemper_panel_runtime_service_unit() {
+        local source='' boot=enabled sub=dead active=inactive pid=0 invocation pkg
+        [[ "$1" == "$(head -1 "$tree/ftp-unit")" ]] || return 1
+        pkg=$(sed -n '2p' "$tree/ftp-unit") sub=$(cat "$tree/ftp-state")
+        if [[ "$pkg" == pure-ftpd ]]; then source=/etc/init.d/pure-ftpd boot=generated; fi
+        invocation=$(printf '%032d' "$(wc -l < "$tree/signals")")
+        if [[ "$sub" == stopped ]]; then sub=dead; else
+            active=active
+            if [[ "$pkg" == vsftpd ]]; then pid=92; fi
+        fi
+        printf '%s\n' "Id=$1" LoadState=loaded "ActiveState=$active" "SubState=$sub" "MainPID=$pid" \
+            "UnitFileState=$boot" "FragmentPath=$(tail -1 "$tree/ftp-unit")" DropInPaths= NeedDaemonReload=no \
+            "InvocationID=$invocation" "SourcePath=$source"
+    }
+    lemper_panel_ftp_service_listeners() {
+        local group
+        if [[ -e "$tree/foreign-listener" ]]; then group=other.service
+        elif [[ "$(<"$tree/ftp-state")" != stopped ]]; then group=$(head -1 "$tree/ftp-unit")
+        else return 0; fi
+        printf 'LISTEN 0 9 0.0.0.0:21 0.0.0.0:* cgroup:/system.slice/%s\n' "$group"
+    }
+    lemper_panel_runtime_service_change() {
+        printf '%s\n' "$3" >> "$tree/signals"
+        printf 'running\n' > "$tree/ftp-state"
+    }
+    lemper_panel_ftp_service_probe() { [[ ! -e "$tree/no-handshake" && -s "$6/ftp-leaf.pem" ]]; }
+}
+
+@test "vsftpd start requires its own grant, an exclusive port and the reviewed FTPS profile" {
+    ftp_fixture vsftpd
+    local preview='{"subject":"oncall"}' revision submission conf="$tree/etc/vsftpd.conf"
+    run job vsftpd-review-start "$preview"
+    [[ "$status" == 3 ]]
+    replace_json "$inputs/enrollments.json" '.resources[0].actions += ["service.vsftpd.start"]'
+    replace_json "$snapshot" '.grants[0].actions += ["service.vsftpd.start"]'
+    run job vsftpd-stop '{"subject":"oncall"}'
+    [[ "$status" == 3 ]]
+    touch "$tree/foreign-listener"
+    run job vsftpd-review-start "$preview"
+    [[ "$status" == 0 ]]
+    jq -e '.validation == "invalid" and .revision == "" and .health == "stopped"' <<< "$output"
+    rm "$tree/foreign-listener"
+    run job vsftpd-review-start "$preview"
+    [[ "$status" == 0 ]]
+    jq -e '.service == "vsftpd" and .ownership == "verified" and .validation == "valid"' <<< "$output"
+    revision=$(jq -er .revision <<< "$output")
+    submission=$(jq -nc --arg revision "$revision" --arg request_id "$request_id" '{subject:"oncall",generation:7,$revision,$request_id}')
+    sed -i 's/force_local_data_ssl=YES/force_local_data_ssl=NO/' "$conf"
+    run job vsftpd-start "$submission"
+    [[ "$status" == 4 && ! -s "$tree/signals" ]]
+    sed -i 's/force_local_data_ssl=NO/force_local_data_ssl=YES/' "$conf"
+    run job vsftpd-start "$submission"
+    [[ "$status" == 0 ]]
+    jq -e '.service == "vsftpd" and .state == "started" and .health == "active"' <<< "$output"
+    run job vsftpd-start "$submission"
+    [[ "$status" == 0 && "$(wc -l < "$tree/signals")" == 1 ]]
+    run job pureftpd-review-start "$preview"
+    [[ "$status" == 3 ]]
+}
+
+@test "Pure-FTPd requires the generated unit PID and holds an unconfirmed restart" {
+    ftp_fixture pureftpd
+    local preview='{"subject":"oncall"}' revision submission
+    local dir="$state/$LEMPER_PANEL_INSTALLATION/pureftpd" pidfile="$tree/run/pure-ftpd/pure-ftpd.pid"
+    replace_json "$inputs/enrollments.json" '.resources[0].actions += ["service.pureftpd.restart"]'
+    replace_json "$snapshot" '.grants[0].actions += ["service.pureftpd.restart"]'
+    printf 'exited\n' > "$tree/ftp-state"
+    printf '93\n' > "$pidfile"
+    run job pureftpd-review-restart "$preview"
+    [[ "$status" == 0 ]]
+    jq -e '.health == "unknown" and .revision == ""' <<< "$output"
+    printf '92\n' > "$pidfile"
+    touch "$tree/foreign-listener"
+    run job pureftpd-review-restart "$preview"
+    [[ "$status" == 0 ]]
+    jq -e '.health == "unknown" and .revision == ""' <<< "$output"
+    rm "$tree/foreign-listener"
+    run job pureftpd-review-restart "$preview"
+    [[ "$status" == 0 ]]
+    jq -e '.service == "pureftpd" and .health == "active" and .validation == "valid"' <<< "$output"
+    revision=$(jq -er .revision <<< "$output")
+    submission=$(jq -nc --arg revision "$revision" --arg request_id "$request_id" '{subject:"oncall",generation:7,$revision,$request_id}')
+    touch "$tree/no-handshake"
+    run job pureftpd-restart "$submission"
+    [[ "$status" == 0 ]]
+    jq -e '.state == "unconfirmed" and .health == "unknown"' <<< "$output"
+    run job pureftpd-review-restart "$preview"
+    [[ "$status" == 0 ]]
+    jq -e '.pending and .revision == ""' <<< "$output"
+    run lemper_panel_service_acknowledge "$tree" "$request_id" pureftpd
+    [[ "$status" == 0 && ! -e "$dir/pending" && -s "$dir/$request_id.json" ]]
+    run job pureftpd-restart "$submission"
+    [[ "$status" == 0 && "$(wc -l < "$tree/signals")" == 1 ]]
 }
 
 @test "PHP 8.3 start requires current authority, stock package files and a fresh review" {

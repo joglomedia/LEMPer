@@ -20,6 +20,8 @@ function lemper_panel_runtime_service_unit_name() {
     case "$1" in
         mariadb) printf 'mariadb.service\n' ;;
         mongodb) printf 'mongod.service\n' ;;
+        pureftpd) printf 'pure-ftpd.service\n' ;;
+        vsftpd) printf 'vsftpd.service\n' ;;
         postgres)
             [[ "${2:-}" =~ ^[1-9][0-9]{0,2}$ ]] && printf 'postgresql@%s-main.service\n' "$2" ;;
         redis|valkey) printf '%s-server.service\n' "$1" ;;
@@ -29,9 +31,10 @@ function lemper_panel_runtime_service_unit_name() {
 }
 
 function lemper_panel_runtime_service_unit() {
+    local props=Id,LoadState,ActiveState,SubState,MainPID,UnitFileState,FragmentPath,DropInPaths,NeedDaemonReload,InvocationID
+    case "$1" in pure-ftpd.service|vsftpd.service) props+=,SourcePath ;; esac
     timeout -k 1s 3s /usr/bin/systemctl show --all --no-pager \
-        -p Id,LoadState,ActiveState,SubState,MainPID,UnitFileState,FragmentPath,DropInPaths,NeedDaemonReload,InvocationID \
-        "$1"
+        -p "$props" "$1"
 }
 
 function lemper_panel_runtime_service_package() {
@@ -51,9 +54,16 @@ function lemper_panel_runtime_service_confirm() {
     local target="$1" unit="$2" previous="$3" password="$4" data
     local -A live=()
     data=$(lemper_panel_runtime_service_unit "$unit") && lemper_panel_service_props live "$data" &&
-        [[ "${live[Id]:-}:${live[LoadState]:-}:${live[ActiveState]:-}:${live[SubState]:-}" == "$unit:loaded:active:running" &&
-        "${live[MainPID]:-}" =~ ^[1-9][0-9]*$ && "${live[InvocationID]:-}" =~ ^[0-9a-f]{32}$ &&
+        [[ "${live[Id]:-}:${live[LoadState]:-}:${live[ActiveState]:-}" == "$unit:loaded:active" &&
+        "${live[InvocationID]:-}" =~ ^[0-9a-f]{32}$ &&
         "${live[InvocationID]}" != "$previous" ]] || return 1
+    case "$target" in
+        pureftpd|vsftpd)
+            lemper_panel_ftp_service_probe "$target" "$unit" "${live[SubState]:-}" "${live[MainPID]:-}" "$6" "$7" &&
+                [[ "$(lemper_panel_runtime_service_unit "$unit")" == "$data" ]]
+            return ;;
+    esac
+    [[ "${live[SubState]:-}" == running && "${live[MainPID]:-}" =~ ^[1-9][0-9]*$ ]] || return 1
     case "$target" in
         mariadb) lemper_panel_mariadb_service_probe "${live[MainPID]}" ;;
         mongodb) lemper_panel_mongodb_service_probe "${live[MainPID]}" ;;
@@ -66,7 +76,7 @@ function lemper_panel_runtime_service_confirm() {
 function lemper_panel_runtime_service_locked() {
     local tree="$1" request="$3" scratch="$4" target="${2%-*}" action="${2##*-}" review=false
     if [[ "$target" == *-review ]]; then review=true; target="${target%-review}"; fi
-    local unit_name='' package expected_source instance='' config marker major='' port='' profile
+    local unit_name='' package expected_source instance='' config marker major='' port='' profile ftp_pid=''
     local success="${action}ed" subject policy generation status version source data='' dir id claim observed stamp password=''
     local health=absent ownership=absent boot=unknown validation=unchecked revision='' pending=false rc=0
     local -A unit=()
@@ -77,6 +87,8 @@ function lemper_panel_runtime_service_locked() {
     case "$target" in
         mariadb) package=mariadb-server expected_source=mariadb ;;
         mongodb) package=mongodb-org-server expected_source=mongodb-org ;;
+        pureftpd) package=pure-ftpd expected_source=pure-ftpd ;;
+        vsftpd) package=vsftpd expected_source=vsftpd ;;
         postgres)
             # Keep package observations available when there is no unique cluster to manage.
             major=$(lemper_panel_postgres_service_major "$tree") || major=''
@@ -91,6 +103,7 @@ function lemper_panel_runtime_service_locked() {
     case "$target" in
         postgres) marker="$tree/etc/lemper/installed/postgres" ;;
         mongodb) marker="$tree/var/lib/lemper/mongodb/configured" ;;
+        pureftpd) marker="$tree/etc/lemper/installed/pureftpd" ;;
     esac
     if [[ "$target" != postgres || -n "$major" ]]; then
         unit_name=$(lemper_panel_runtime_service_unit_name "$target" "$major") || return 3
@@ -127,6 +140,16 @@ function lemper_panel_runtime_service_locked() {
                         if lemper_panel_memcached_service_proof "$tree" "$instance" "${unit[FragmentPath]:-}" "${unit[DropInPaths]:-}"; then
                             ownership=verified
                         fi ;;
+                    pureftpd|vsftpd)
+                        if lemper_panel_ftp_service_proof "$tree" "$target" "${unit[FragmentPath]:-}" \
+                            "${unit[DropInPaths]-missing}" "${unit[SourcePath]-missing}"; then
+                            ownership=verified
+                            if [[ "${unit[ActiveState]:-}" == active ]]; then
+                                health=unknown
+                                if ftp_pid=$(lemper_panel_ftp_service_pid "$tree" "$target" "$unit_name" \
+                                    "${unit[SubState]:-}" "${unit[MainPID]:-}"); then health=active; fi
+                            fi
+                        fi ;;
                     *)
                         if [[ -z "${unit[DropInPaths]-missing}" ]] &&
                             lemper_panel_cache_service_proof "$tree" "$target" "${unit[FragmentPath]:-}"; then
@@ -149,7 +172,7 @@ function lemper_panel_runtime_service_locked() {
     if [[ -e "$dir/pending" || -L "$dir/pending" ]]; then pending=true; fi
     if [[ "$ownership" == verified && "$pending" == false ]] && {
         [[ "$action:$health" == start:stopped && "${unit[MainPID]:-}" == 0 ]] ||
-        [[ "$action:$health" == restart:active && "${unit[MainPID]:-}" =~ ^[1-9][0-9]*$ &&
+        [[ "$action:$health" == restart:active && "${ftp_pid:-${unit[MainPID]:-}}" =~ ^[1-9][0-9]*$ &&
             "${unit[InvocationID]:-}" =~ ^[0-9a-f]{32}$ ]];
     }; then
         case "$target" in
@@ -165,12 +188,16 @@ function lemper_panel_runtime_service_locked() {
                 if lemper_panel_memcached_service_config "$config" "$instance"; then
                     stamp=$(sha256sum < "$config") || return 1
                 else validation=invalid; fi ;;
+            pureftpd|vsftpd)
+                if { [[ "$action" == start ]] && ! lemper_panel_ftp_port_available "$tree" "$target"; } ||
+                    ! stamp=$(lemper_panel_ftp_service_config "$tree" "$target" "$scratch"); then validation=invalid; fi ;;
             *)
                 if password=$(lemper_panel_cache_service_password "$config" "$target"); then
                     stamp=$(sha256sum < "$config") || return 1
                 else validation=invalid; fi ;;
         esac
         if [[ "$validation" != invalid ]]; then
+            if [[ -n "$ftp_pid" ]]; then stamp+=":$ftp_pid"; fi
             revision=$(printf '%s\0' "$LEMPER_PANEL_INSTALLATION" "$policy" "$target" "$action" "$data" "$version" "$stamp" | sha256sum) ||
                 return 1
             revision="${revision%% *}" validation=valid
@@ -188,7 +215,7 @@ function lemper_panel_runtime_service_locked() {
     lemper_panel_service_note "$dir/$id.json" "$(jq -c '. + {outcome:"unconfirmed"}' <<< "$claim")" &&
         lemper_panel_service_note "$dir/pending" "$id" || return 1
     if lemper_panel_runtime_service_change "$tree" "$target" "$action" "$major" >/dev/null 2>&1 &&
-        lemper_panel_runtime_service_confirm "$target" "$unit_name" "${unit[InvocationID]:-}" "$password" "$port"; then
+        lemper_panel_runtime_service_confirm "$target" "$unit_name" "${unit[InvocationID]:-}" "$password" "$port" "$ftp_pid" "$scratch"; then
         lemper_panel_service_note "$dir/$id.json" "$(jq -c --arg outcome "$success" '. + {$outcome}' <<< "$claim")" &&
             lemper_exec rm -- "$dir/pending" && lemper_exec sync -- "$dir" || return 1
         lemper_panel_service_result "$id" "$success" active "$target" "$action"

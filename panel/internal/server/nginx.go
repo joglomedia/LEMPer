@@ -132,6 +132,12 @@ func servicePage(php servicejobs.PHPService, action servicejobs.PHPAction, compo
 		case "mongodb":
 			view.Title = "MongoDB"
 			view.LocalEndpoint = "127.0.0.1:27017"
+		case "pureftpd":
+			view.Title = "Pure-FTPd"
+			view.LocalEndpoint = "127.0.0.1:21"
+		case "vsftpd":
+			view.Title = "vsftpd"
+			view.LocalEndpoint = "127.0.0.1:21"
 		}
 		view.Grant, view.WireAction, view.PostURL = component.Grant(), component.Action, componentServicePath(component)
 	}

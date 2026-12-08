@@ -292,6 +292,36 @@ sudo journalctl -u mongod.service -n 50 --no-pager
 sudo lemperctl panel acknowledge-mongodb REQUEST_ID
 ```
 
+## Start or restart Pure-FTPd and vsftpd
+
+Retain `health.read` and grant `service.pureftpd.start` or
+`service.pureftpd.restart` for Pure-FTPd, or `service.vsftpd.start` or
+`service.vsftpd.restart` for vsftpd. Advance the stack grant generation
+and republish inventory. Open the corresponding component in **Stack overview**
+and submit with a fresh sign-in and a new authenticator code.
+
+The controls support LEMPer-managed standalone packages with explicit FTPS on
+port 21. The review checks the unit, configuration and certificate. **Start**
+requires a stopped service and a free port. **Restart** requires the running
+service to own the port and can interrupt sessions and file transfers. After
+either action, the panel checks the new systemd invocation and verifies an FTPS
+handshake against the reviewed certificate on `127.0.0.1:21`. The probe runs
+before FTP authentication. Use a client on the intended network to verify
+public reachability, authentication and passive transfers when needed.
+
+Use the host CLI for custom units, source builds, cleartext FTP or a different
+listener. If an operation is unconfirmed, reconcile the service and its listener
+on the host before acknowledging it. The acknowledgement retains the receipt.
+
+```bash
+sudo lemperctl stack status pureftpd
+sudo journalctl -u pure-ftpd.service -n 50 --no-pager
+sudo lemperctl panel acknowledge-ftp pureftpd REQUEST_ID
+```
+
+For vsftpd, use `vsftpd` in the CLI commands and `vsftpd.service` for the journal.
+[Core service lifecycle](../CLI.md#service-lifecycle)
+
 ## Component lifecycle coverage
 
 | Stack components | Panel actions |
@@ -304,7 +334,8 @@ sudo lemperctl panel acknowledge-mongodb REQUEST_ID
 | PostgreSQL | Review and start or restart a single managed local `main` cluster. |
 | MongoDB | Review and start or restart a managed standalone package with completed administrator enrollment. |
 | Knot DNS | Review and start, restart, reload or enable at boot. Stop and disable at boot require an empty zone set. DNS records use a separate panel workflow. |
-| Mailer, Pure-FTPd, vsftpd, Certbot | Inventory for service lifecycle. Mailbox and certificate features use their own panel workflows. |
+| Pure-FTPd and vsftpd | Review and start or restart a managed standalone package with explicit FTPS. |
+| Mailer and Certbot | Inventory for service lifecycle. Mailbox and certificate features use their own panel workflows. |
 | CrowdSec, Fail2ban, ModSecurity, nftables, Monit | Inventory. |
 | Bun, ImageMagick, Restic, quota, LEMPer tools, panel | Inventory. |
 

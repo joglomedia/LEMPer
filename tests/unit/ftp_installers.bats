@@ -97,13 +97,25 @@ refute_grep() {
         "${BASE_DIR}/lib/services/ftp/vsftpd_install.sh"
 }
 
-@test "vsftpd TLS enables 1.2/1.3 and falls back to a self-signed pair" {
-    grep -q 'ssl_tlsv12=YES' "${BASE_DIR}/lib/services/ftp/vsftpd_install.sh"
-    grep -q 'ssl_tlsv13=YES' "${BASE_DIR}/lib/services/ftp/vsftpd_install.sh"
-    grep -q 'ssl_ciphers=HIGH:!aNULL:!MD5' "${BASE_DIR}/lib/services/ftp/vsftpd_install.sh"
-    grep -q 'vsftpd-selfsigned.pem' "${BASE_DIR}/lib/services/ftp/vsftpd_install.sh"
+@test "vsftpd TLS supports 1.2/1.3 on both package branches and rejects older protocols" {
+    local installer="${BASE_DIR}/lib/services/ftp/vsftpd_install.sh" ciphers
+    grep -qx 'ssl_sslv2=NO' "$installer"
+    grep -qx 'ssl_sslv3=NO' "$installer"
+    grep -qx 'ssl_tlsv1=NO' "$installer"
+    grep -q 'vsftpd-selfsigned.pem' "$installer"
+    refute_grep -qE '^ssl_tlsv1[123]=' "$installer"
 
-    refute_grep -q 'ssl_tlsv1=YES' "${BASE_DIR}/lib/services/ftp/vsftpd_install.sh"
+    ciphers=$(sed -n 's/^ssl_ciphers=//p' "$installer")
+    [ -n "$ciphers" ]
+    run openssl ciphers -s -tls1_1 "$ciphers"
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+    run openssl ciphers -s -tls1_2 "$ciphers"
+    [ "$status" -eq 0 ]
+    [ -n "$output" ]
+    run openssl ciphers -s -tls1_3 "$ciphers"
+    [ "$status" -eq 0 ]
+    [ -n "$output" ]
 }
 
 @test "env template documents pure-ftpd 1.0.54" {
@@ -123,6 +135,7 @@ refute_grep() {
         "${BASE_DIR}/lib/services/ftp/vsftpd_install.sh"
 
     # A pre-existing (broken) pure-ftpd install must be repaired, not skipped.
+    # shellcheck disable=SC2016 # Match the literal dpkg-query format string.
     grep -q 'dpkg-query -W -f=.\${Status}. pure-ftpd' \
         "${BASE_DIR}/lib/services/ftp/pureftpd_install.sh"
     grep -q 'configure_pureftpd "repo"' "${BASE_DIR}/lib/services/ftp/pureftpd_install.sh"

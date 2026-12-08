@@ -68,9 +68,12 @@
                             {{if eq $.Action "restart"}}<p>Restarting disconnects clients across the PostgreSQL main cluster. Applications and jobs using its databases may be interrupted.</p>{{end}}
                         {{else if eq $.Component "mongodb"}}
                             {{if eq $.Action "restart"}}<p>Restarting disconnects clients across this MongoDB instance. Applications and jobs using it may be interrupted.</p>{{end}}
+                        {{else if or (eq $.Component "pureftpd") (eq $.Component "vsftpd")}}
+                            <p>One FTP daemon can use this endpoint. The panel checks its local explicit FTPS control connection.</p>
+                            {{if eq $.Action "restart"}}<p>Restarting can interrupt FTP sessions and file transfers.</p>{{end}}
                         {{else if eq $.Action "restart"}}<p>Restarting disconnects cache clients. Applications may experience cache misses after reconnecting.</p>{{end}}
                         {{if .Pending}}<p class="error">An earlier operation needs reconciliation on the host.</p>
-                        {{else if eq .Validation "invalid"}}<p>{{if eq $.Component "mariadb"}}Check the local standalone MariaDB configuration on the host.{{else if eq $.Component "postgres"}}Check the local PostgreSQL cluster configuration on the host.{{else if eq $.Component "mongodb"}}Check the package configuration and managed MongoDB service on the host.{{else}}Review the managed endpoint settings on the host.{{end}}</p>
+                        {{else if eq .Validation "invalid"}}<p>{{if eq $.Component "mariadb"}}Check the local standalone MariaDB configuration on the host.{{else if eq $.Component "postgres"}}Check the local PostgreSQL cluster configuration on the host.{{else if eq $.Component "mongodb"}}Check the package configuration and managed MongoDB service on the host.{{else if or (eq $.Component "pureftpd") (eq $.Component "vsftpd")}}Check the FTPS configuration, certificate and port 21 on the host.{{else}}Review the managed endpoint settings on the host.{{end}}</p>
                         {{else if and (not .Revision) (eq $.Component "postgres")}}<p>This operation requires one managed PostgreSQL cluster named main in the requested service state.</p>
                         {{else if not .Revision}}<p>This operation requires a supported managed package and service state.</p>{{end}}
                     {{else if $.Component}}
