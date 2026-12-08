@@ -36,6 +36,7 @@
                         <dt>Current health</dt><dd><span class="status-badge" data-state="{{.Health}}">{{template "stack-component-state" .Health}}</span></dd>
                         {{if or $.PHP $.Component}}
                             {{if .Version}}<dt>Installed version</dt><dd>{{.Version}}</dd><dt>Source package</dt><dd>{{.Source}}</dd>{{end}}
+                            {{if and (eq $.Component "postgres") (eq .Ownership "verified")}}<dt>Cluster</dt><dd>main</dd>{{end}}
                             {{if .Boot}}<dt>Boot activation</dt><dd>{{.Boot}}</dd>{{end}}
                             <dt>Management</dt><dd>{{if eq .Ownership "verified"}}LEMPer-managed, verified unit{{else if eq .Ownership "managed"}}LEMPer-managed, custom or unverified unit{{else if eq .Ownership "absent"}}Absent{{else}}Externally managed{{end}}</dd>
                             <dt>Observed</dt><dd><time datetime="{{.ObservedAt}}">{{.ObservedAt}}</time></dd>
@@ -63,9 +64,12 @@
                         {{if eq $.Component "mariadb"}}
                             {{if eq $.Action "restart"}}<p>Restarting disconnects clients across this MariaDB instance. Sites, mail services, and jobs that use its databases may be interrupted.</p>
                             {{else}}<p>Starting MariaDB makes its databases available to applications connected to this instance.</p>{{end}}
+                        {{else if eq $.Component "postgres"}}
+                            {{if eq $.Action "restart"}}<p>Restarting disconnects clients across the PostgreSQL main cluster. Applications and jobs using its databases may be interrupted.</p>{{end}}
                         {{else if eq $.Action "restart"}}<p>Restarting disconnects cache clients. Applications may experience cache misses after reconnecting.</p>{{end}}
                         {{if .Pending}}<p class="error">An earlier operation needs reconciliation on the host.</p>
-                        {{else if eq .Validation "invalid"}}<p>{{if eq $.Component "mariadb"}}Check the local standalone MariaDB configuration on the host.{{else}}Review the managed endpoint settings on the host.{{end}}</p>
+                        {{else if eq .Validation "invalid"}}<p>{{if eq $.Component "mariadb"}}Check the local standalone MariaDB configuration on the host.{{else if eq $.Component "postgres"}}Check the local PostgreSQL cluster configuration on the host.{{else}}Review the managed endpoint settings on the host.{{end}}</p>
+                        {{else if and (not .Revision) (eq $.Component "postgres")}}<p>This operation requires one managed PostgreSQL cluster named main in the requested service state.</p>
                         {{else if not .Revision}}<p>This operation requires a supported managed package and service state.</p>{{end}}
                     {{else if $.Component}}
                         {{if eq $.Action "restart"}}<p>Restarting can briefly interrupt authoritative DNS responses for these zones.</p>{{end}}

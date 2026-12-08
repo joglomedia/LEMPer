@@ -19,6 +19,8 @@
 function lemper_panel_runtime_service_unit_name() {
     case "$1" in
         mariadb) printf 'mariadb.service\n' ;;
+        postgres)
+            [[ "${2:-}" =~ ^[1-9][0-9]{0,2}$ ]] && printf 'postgresql@%s-main.service\n' "$2" ;;
         redis|valkey) printf '%s-server.service\n' "$1" ;;
         memcached-memcache|memcached-www-data) printf 'memcached@%s.service\n' "${1#memcached-}" ;;
         *) return 1 ;;
@@ -38,9 +40,9 @@ function lemper_panel_runtime_service_package() {
 
 function lemper_panel_runtime_service_change() {
     local tree="$1" target="$2" action="$3" unit limit=20
-    [[ -z "$tree" && "$action" =~ ^(start|restart)$ ]] && unit=$(lemper_panel_runtime_service_unit_name "$target") ||
-        return 1
-    if [[ "$target" == mariadb ]]; then limit=30; fi
+    [[ -z "$tree" && "$action" =~ ^(start|restart)$ ]] &&
+        unit=$(lemper_panel_runtime_service_unit_name "$target" "${4:-}") || return 1
+    if [[ "$target" == mariadb || "$target" == postgres ]]; then limit=30; fi
     lemper_exec timeout -k 1s "${limit}s" /usr/bin/systemctl "$action" "$unit"
 }
 
@@ -53,18 +55,29 @@ function lemper_panel_runtime_service_confirm() {
         "${live[InvocationID]}" != "$previous" ]] || return 1
     case "$target" in
         mariadb) lemper_panel_mariadb_service_probe "${live[MainPID]}" ;;
+        postgres) lemper_panel_postgres_service_probe "${live[MainPID]}" "$5" ;;
         memcached-*) lemper_panel_memcached_service_probe "${target#memcached-}" "${live[MainPID]}" ;;
         *) lemper_panel_cache_service_probe "$target" "${live[MainPID]}" "$password" ;;
     esac
 }
 
 function lemper_panel_runtime_service_locked() {
-    local tree="$1" request="$3" target="${2%-*}" action="${2##*-}" review=false
+    local tree="$1" request="$3" scratch="$4" target="${2%-*}" action="${2##*-}" review=false
     if [[ "$target" == *-review ]]; then review=true; target="${target%-review}"; fi
-    local unit_name package expected_source instance='' config marker
-    [[ "$action" =~ ^(start|restart)$ ]] && unit_name=$(lemper_panel_runtime_service_unit_name "$target") || return 3
+    local unit_name='' package expected_source instance='' config marker major='' port='' profile
+    local success="${action}ed" subject policy generation status version source data='' dir id claim observed stamp password=''
+    local health=absent ownership=absent boot=unknown validation=unchecked revision='' pending=false rc=0
+    local -A unit=()
+    [[ "$action" =~ ^(start|restart)$ ]] || return 3
+    subject=$(jq -er .subject <<< "$request") &&
+        policy=$(lemper_panel_service_authority "$tree" "$subject" "service.$target.$action") || return 3
+    generation=$(jq -er .generation <<< "$policy") || return 1
     case "$target" in
         mariadb) package=mariadb-server expected_source=mariadb ;;
+        postgres)
+            # Keep package observations available when there is no unique cluster to manage.
+            major=$(lemper_panel_postgres_service_major "$tree") || major=''
+            package="postgresql-${major:-common}" expected_source="$package" ;;
         memcached-*)
             instance="${target#memcached-}" package=memcached expected_source=memcached
             config="$tree/etc/memcached_$instance.conf" ;;
@@ -72,17 +85,17 @@ function lemper_panel_runtime_service_locked() {
             package="$target-server" expected_source="$target" config="$tree/etc/$target/$target.conf" ;;
     esac
     marker="$tree/etc/lemper/installed/$expected_source"
-    local success="${action}ed" subject policy generation status version source data='' dir id claim observed stamp password=''
-    local health=absent ownership=absent boot=unknown validation=unchecked revision='' pending=false rc=0
-    local -A unit=()
-    subject=$(jq -er .subject <<< "$request") &&
-        policy=$(lemper_panel_service_authority "$tree" "$subject" "service.$target.$action") || return 3
-    generation=$(jq -er .generation <<< "$policy") || return 1
+    if [[ "$target" == postgres ]]; then marker="$tree/etc/lemper/installed/postgres"; fi
+    if [[ "$target" != postgres || -n "$major" ]]; then
+        unit_name=$(lemper_panel_runtime_service_unit_name "$target" "$major") || return 3
+    fi
     IFS=$'\t' read -r status version source <<< "$(lemper_panel_runtime_service_package "$package" 2>/dev/null)" || return 1
     if [[ "$status" == 'install ok installed' ]]; then
         [[ "$source" == "$expected_source" && "$version" =~ ^[a-zA-Z0-9.+:~_-]{1,96}$ ]] || return 1
         ownership=external health=unknown
-        if data=$(lemper_panel_runtime_service_unit "$unit_name"); then lemper_panel_service_props unit "$data" || return 1; fi
+        if [[ -n "$unit_name" ]] && data=$(lemper_panel_runtime_service_unit "$unit_name"); then
+            lemper_panel_service_props unit "$data" || return 1
+        fi
         case "${unit[ActiveState]:-}:${unit[SubState]:-}" in
             active:running) health=active ;; inactive:dead) health=stopped ;; failed:*) health=failed ;;
         esac
@@ -94,6 +107,10 @@ function lemper_panel_runtime_service_locked() {
                 case "$target" in
                     mariadb)
                         if lemper_panel_mariadb_service_proof "$tree" "${unit[FragmentPath]:-}" "${unit[DropInPaths]-missing}" "$version"; then
+                            ownership=verified
+                        fi ;;
+                    postgres)
+                        if lemper_panel_postgres_service_proof "$tree" "${unit[FragmentPath]:-}" "${unit[DropInPaths]-missing}" "$major"; then
                             ownership=verified
                         fi ;;
                     memcached-*)
@@ -128,6 +145,10 @@ function lemper_panel_runtime_service_locked() {
         case "$target" in
             mariadb)
                 if ! stamp=$(lemper_panel_mariadb_service_config "$tree"); then validation=invalid; fi ;;
+            postgres)
+                if profile=$(lemper_panel_postgres_service_config "$tree" "$major" "$scratch"); then
+                    read -r port stamp <<< "$profile" || return 1
+                else validation=invalid; fi ;;
             memcached-*)
                 if lemper_panel_memcached_service_config "$config" "$instance"; then
                     stamp=$(sha256sum < "$config") || return 1
@@ -154,8 +175,8 @@ function lemper_panel_runtime_service_locked() {
     [[ -n "$revision" && "$revision" == "$(jq -er .revision <<< "$request")" ]] || return 4
     lemper_panel_service_note "$dir/$id.json" "$(jq -c '. + {outcome:"unconfirmed"}' <<< "$claim")" &&
         lemper_panel_service_note "$dir/pending" "$id" || return 1
-    if lemper_panel_runtime_service_change "$tree" "$target" "$action" >/dev/null 2>&1 &&
-        lemper_panel_runtime_service_confirm "$target" "$unit_name" "${unit[InvocationID]:-}" "$password"; then
+    if lemper_panel_runtime_service_change "$tree" "$target" "$action" "$major" >/dev/null 2>&1 &&
+        lemper_panel_runtime_service_confirm "$target" "$unit_name" "${unit[InvocationID]:-}" "$password" "$port"; then
         lemper_panel_service_note "$dir/$id.json" "$(jq -c --arg outcome "$success" '. + {$outcome}' <<< "$claim")" &&
             lemper_exec rm -- "$dir/pending" && lemper_exec sync -- "$dir" || return 1
         lemper_panel_service_result "$id" "$success" active "$target" "$action"

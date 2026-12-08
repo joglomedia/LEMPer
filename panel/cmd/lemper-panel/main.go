@@ -107,6 +107,8 @@ func run(args []string, stdout io.Writer) error {
 		return runFPMProbe(args[1], args[2])
 	case len(args) == 2 && args[0] == "probe-mariadb-peer":
 		return runMariaDBProbe(args[1])
+	case len(args) == 3 && args[0] == "probe-postgres-peer":
+		return runPostgresProbe(args[1], args[2])
 	case len(args) == 1 && args[0] == "worker":
 		role = server.Worker
 	case len(args) == 2 && args[0] == "serve" && args[1] == "tenant":

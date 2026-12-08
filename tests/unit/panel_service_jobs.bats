@@ -14,7 +14,8 @@ setup() {
     # shellcheck source=lib/core/execution.sh
     . "$base/lib/core/execution.sh"
     local module
-    for module in lifecycle publication inventory site-status service-authority service-config service-nginx service-php service-dns service-cache service-memcached service-mariadb service-runtime service-jobs; do
+    for module in lifecycle publication inventory site-status service-authority service-config service-nginx service-php \
+        service-dns service-cache service-memcached service-mariadb service-postgres service-runtime service-jobs; do
         lemper_load_module "services/panel/$module"
     done
     tree="$BATS_TEST_TMPDIR/host"
@@ -590,6 +591,159 @@ function mariadb_fixture() {
         [[ "$status" != 0 && -z "$output" ]]
         mv "$tree/mariadb-options.original" "$tree/mariadb-options"
     done
+}
+
+function postgres_fixture() {
+    local conf="$tree/etc/postgresql/16/main" cluster_data="$tree/var/lib/postgresql/16/main" path
+    local unit=usr/lib/systemd/system/postgresql@.service
+    local uid gid
+    uid=$(id -u daemon)
+    gid=$(id -g daemon)
+    install -d -m 0755 "$conf/conf.d" "$tree/${unit%/*}" "$tree/usr/bin" "$tree/usr/share/perl5" \
+        "$tree/usr/lib/postgresql/16/bin" "$tree/var/lib/dpkg/info"
+    install -d -m 0700 -o "$uid" -g "$gid" "$cluster_data"
+    ln -s usr/lib "$tree/lib"
+    cat > "$conf/postgresql.conf" <<'OPTIONS'
+data_directory = '/var/lib/postgresql/16/main'
+hba_file = '/etc/postgresql/16/main/pg_hba.conf'
+ident_file = '/etc/postgresql/16/main/pg_ident.conf'
+external_pid_file = '/var/run/postgresql/16-main.pid'
+port = 5432
+unix_socket_directories = '/var/run/postgresql'
+include_dir = 'conf.d'
+OPTIONS
+    printf 'local all all peer\n' > "$conf/pg_hba.conf"
+    printf 'auto\n' > "$conf/start.conf"
+    printf "pg_ctl_options = ''\n" > "$conf/pg_ctl.conf"
+    touch "$conf/pg_ident.conf" "$conf/environment"
+    printf '16\n' > "$cluster_data/PG_VERSION"
+    printf 'port = 5544\n' > "$cluster_data/postgresql.auto.conf"
+    chown "$uid:$gid" "$cluster_data/PG_VERSION" "$cluster_data/postgresql.auto.conf"
+    printf '[Service]\nType=forking\n' > "$tree/$unit"
+    for path in usr/bin/{pg_conftool,pg_ctlcluster} usr/lib/postgresql/16/bin/{postgres,pg_ctl}; do
+        printf '#!/bin/bash\nexit 0\n' > "$tree/$path"
+        chmod 0755 "$tree/$path"
+    done
+    touch "$tree/usr/share/perl5/PgCommon.pm"
+    (
+        cd "$tree" || return 1
+        md5sum "lib/systemd/system/${unit##*/}" usr/bin/{pg_conftool,pg_ctlcluster} > var/lib/dpkg/info/postgresql-common.md5sums
+        md5sum usr/share/perl5/PgCommon.pm > var/lib/dpkg/info/postgresql-client-common.md5sums
+        md5sum usr/lib/postgresql/16/bin/{postgres,pg_ctl} > var/lib/dpkg/info/postgresql-16.md5sums
+    )
+    lemper_panel_postgres_account() { printf 'postgres:x:%s:%s::/var/lib/postgresql:/bin/bash\n' "$(id -u daemon)" "$(id -g daemon)"; }
+    lemper_panel_postgres_service_environment() { :; }
+    lemper_panel_postgres_service_options() {
+        if [[ -e "$tree/change-during-review" && "${2##*/}" == postgresql.conf ]]; then
+            printf 'max_connections = 150\n' > "$tree/etc/postgresql/16/main/conf.d/99-late.conf"
+        fi
+        awk '/^[a-z_]+ = / && $1 !~ /^include/ {print}' "$2"
+    }
+    lemper_panel_runtime_service_package() {
+        case "$1" in
+            postgresql-16) printf 'install ok installed\t16.15-1.pgdg24.04+1\tpostgresql-16\n' ;;
+            postgresql-common|postgresql-client-common) printf 'install ok installed\t257build1.1\tpostgresql-common\n' ;;
+        esac
+    }
+    lemper_panel_runtime_service_unit() {
+        [[ "$1" == postgresql@16-main.service ]] || return 1
+        local invocation pid=0 active=inactive sub=dead
+        invocation=$(wc -l < "$tree/signals")
+        if ((invocation > 0)); then pid=$((70 + invocation)) active=active sub=running; fi
+        printf '%s\n' "Id=$1" LoadState=loaded NeedDaemonReload=no "MainPID=$pid" UnitFileState=enabled-runtime \
+            "ActiveState=$active" "SubState=$sub" "InvocationID=$(printf '%032d' "$invocation")" \
+            FragmentPath=/lib/systemd/system/postgresql@.service DropInPaths=
+    }
+    lemper_panel_runtime_service_change() {
+        [[ "$2:$4" == postgres:16 ]] && printf '%s\n' "$3" >> "$tree/signals"
+    }
+    lemper_panel_postgres_service_probe() { [[ "$1:$2" == 71:5544 ]]; }
+}
+
+@test "PostgreSQL binds reviewed operations to one managed main cluster and its effective port" {
+    postgres_fixture
+    local preview='{"subject":"oncall"}' grants='["service.postgres.start","service.postgres.restart"]' revision submission
+    local config="$tree/etc/postgresql/16/main/conf.d/98-tuning.conf" receipt
+    run job postgres-review-start "$preview"
+    [[ "$status" == 3 ]]
+    replace_json "$inputs/enrollments.json" ".resources[0].actions += $grants"
+    replace_json "$snapshot" ".grants[0].actions += $grants"
+    run job postgres-review-start "$preview"
+    [[ "$status" == 0 ]]
+    jq -e '.ownership == "external" and .revision == ""' <<< "$output"
+
+    touch "$tree/etc/lemper/installed/postgres"
+    run job postgres-review-start "$preview"
+    [[ "$status" == 0 ]]
+    jq -e '.service == "postgres" and .health == "stopped" and .ownership == "verified" and .validation == "valid"' <<< "$output"
+    revision=$(jq -er .revision <<< "$output")
+    submission=$(jq -nc --arg revision "$revision" --arg request_id "$request_id" '{subject:"oncall",generation:7,$revision,$request_id}')
+    mkdir "$tree/etc/postgresql/16/analytics"
+    run job postgres-start "$submission"
+    [[ "$status" == 4 && ! -s "$tree/signals" ]]
+    rmdir "$tree/etc/postgresql/16/analytics"
+
+    printf 'max_connections = 150\n' > "$config"
+    run job postgres-start "$submission"
+    [[ "$status" == 4 && ! -s "$tree/signals" ]]
+    rm "$config"
+    run job postgres-start "$submission"
+    [[ "$status" == 0 ]]
+    jq -e '.service == "postgres" and .state == "started" and .health == "active"' <<< "$output"
+    run job postgres-start "$submission"
+    [[ "$status" == 0 && $(wc -l < "$tree/signals") == 1 ]]
+
+    run job postgres-review-restart "$preview"
+    [[ "$status" == 0 ]]
+    revision=$(jq -er '.revision | select(length == 64)' <<< "$output")
+    request_id=$(printf '%064d' 3)
+    submission=$(jq -nc --arg revision "$revision" --arg request_id "$request_id" '{subject:"oncall",generation:7,$revision,$request_id}')
+    run job postgres-restart "$submission"
+    [[ "$status" == 0 ]]
+    jq -e '.state == "unconfirmed"' <<< "$output"
+    receipt="$state/$LEMPER_PANEL_INSTALLATION/postgres"
+    [[ "$(<"$receipt/pending")" == "$request_id" ]]
+    run lemper_panel_service_acknowledge "$tree" "$request_id" postgres
+    [[ "$status" == 0 && ! -e "$receipt/pending" ]]
+    run job postgres-restart "$submission"
+    [[ "$status" == 0 && $(wc -l < "$tree/signals") == 2 ]]
+    jq -e '.state == "unconfirmed"' <<< "$output"
+}
+
+@test "PostgreSQL rejects unsafe configuration inputs, recovery mode and remote listeners" {
+    postgres_fixture
+    local conf="$tree/etc/postgresql/16/main" cluster_data="$tree/var/lib/postgresql/16/main"
+    run lemper_panel_postgres_service_config "$tree" 16 "$BATS_TEST_TMPDIR"
+    [[ "$status" == 0 && "$output" =~ ^5544[[:blank:]][a-f0-9]{64}$ ]]
+    touch "$tree/change-during-review"
+    run lemper_panel_postgres_service_config "$tree" 16 "$BATS_TEST_TMPDIR"
+    [[ "$status" != 0 && -z "$output" && -f "$conf/conf.d/99-late.conf" ]]
+    rm "$tree/change-during-review" "$conf/conf.d/99-late.conf"
+    printf 'port = 8073\n' > "$cluster_data/postgresql.auto.conf"
+    run lemper_panel_postgres_service_config "$tree" 16 "$BATS_TEST_TMPDIR"
+    [[ "$status" == 0 && "$output" =~ ^8073[[:blank:]][a-f0-9]{64}$ ]]
+    printf 'port = 123456\n' > "$cluster_data/postgresql.auto.conf"
+    run lemper_panel_postgres_service_config "$tree" 16 "$BATS_TEST_TMPDIR"
+    [[ "$status" != 0 && -z "$output" ]]
+    printf 'port = 5544\n' > "$cluster_data/postgresql.auto.conf"
+    chmod 0664 "$conf/pg_ident.conf"
+    run lemper_panel_postgres_service_config "$tree" 16 "$BATS_TEST_TMPDIR"
+    [[ "$status" != 0 && -z "$output" ]]
+    chmod 0644 "$conf/pg_ident.conf"
+
+    printf "include = '/etc/postgresql/custom.conf'\n" > "$conf/conf.d/99-extra.conf"
+    run lemper_panel_postgres_service_config "$tree" 16 "$BATS_TEST_TMPDIR"
+    [[ "$status" != 0 && -z "$output" ]]
+    rm "$conf/conf.d/99-extra.conf"
+
+    touch "$cluster_data/standby.signal"
+    run lemper_panel_postgres_service_config "$tree" 16 "$BATS_TEST_TMPDIR"
+    [[ "$status" != 0 && -z "$output" ]]
+    rm "$cluster_data/standby.signal"
+
+    printf "listen_addresses = '*'\n" >> "$cluster_data/postgresql.auto.conf"
+    run lemper_panel_postgres_service_config "$tree" 16 "$BATS_TEST_TMPDIR"
+    [[ "$status" != 0 && -z "$output" ]]
 }
 
 @test "named current identity, independent resource binding, installation, and publication all gate access" {

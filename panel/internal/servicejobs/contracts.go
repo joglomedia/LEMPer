@@ -133,6 +133,7 @@ func ComponentOperations() []ComponentOperation {
 		{"memcached-memcache", "start"}, {"memcached-memcache", "restart"},
 		{"memcached-www-data", "start"}, {"memcached-www-data", "restart"},
 		{"mariadb", "start"}, {"mariadb", "restart"},
+		{"postgres", "start"}, {"postgres", "restart"},
 	}
 }
 

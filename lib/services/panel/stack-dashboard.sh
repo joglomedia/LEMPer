@@ -86,13 +86,16 @@ function lemper_panel_stack_modsec_present() {
 }
 
 function lemper_panel_stack_components() {
-    local tree="$1" ids component units unit state _installer _remover _options
+    local tree="$1" ids component units unit state major _installer _remover _options
     local -a unit_list=()
     ids=$(lemper_component_ids) || return 1
     while IFS= read -r component; do
         read -r _installer _remover units _options < <(lemper_component_spec "$component") || return 1
         case "$component" in
             php) lemper_panel_stack_php || return 1; continue ;;
+            postgres)
+                lemper_load_module services/panel/service-postgres || return 1
+                if major=$(lemper_panel_postgres_service_major "$tree"); then units="postgresql@$major-main"; fi ;;
             mailer) units+=,opendkim,lemper-mail-author ;;
             memcached) units+=,memcached@memcache,memcached@www-data ;;
             modsec)

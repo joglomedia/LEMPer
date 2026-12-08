@@ -26,6 +26,7 @@ function lemper_panel_command_help() {
         '       lemperctl panel migration retire' \
         '       lemperctl panel {checkpoint|restore-checkpoint} NAME' \
         '       lemperctl panel acknowledge-mariadb REQUEST_ID' \
+        '       lemperctl panel acknowledge-postgres REQUEST_ID' \
         '       lemperctl panel acknowledge-nginx REQUEST_ID' \
         '       lemperctl panel acknowledge-cache {redis|valkey|memcached-memcache|memcached-www-data} REQUEST_ID' \
         '       lemperctl panel acknowledge-dns REQUEST_ID' \
@@ -82,7 +83,7 @@ function lemper_panel_command() (
             done
             lemper_with_lock lemper_panel_migration_command "$@"
             return ;;
-        acknowledge-nginx | acknowledge-php-fpm | acknowledge-dns | acknowledge-cache | acknowledge-mariadb)
+        acknowledge-nginx | acknowledge-php-fpm | acknowledge-dns | acknowledge-cache | acknowledge-mariadb | acknowledge-postgres)
             local service=nginx description='Nginx reload'
             if [[ "$action" == acknowledge-cache ]]; then
                 [[ $# == 2 && "$1" =~ ^(redis|valkey|memcached-memcache|memcached-www-data)$ ]] || { lemper_panel_command_help >&2; return 2; }
@@ -90,6 +91,7 @@ function lemper_panel_command() (
                 shift
             fi
             if [[ "$action" == acknowledge-mariadb ]]; then service=mariadb; description='MariaDB operation'; fi
+            if [[ "$action" == acknowledge-postgres ]]; then service=postgres; description='PostgreSQL operation'; fi
             if [[ "$action" == acknowledge-dns ]]; then service=dns; description='Knot DNS operation'; fi
             if [[ "$action" == acknowledge-php-fpm ]]; then
                 local branch=8.3

@@ -126,6 +126,9 @@ func servicePage(php servicejobs.PHPService, action servicejobs.PHPAction, compo
 		case "mariadb":
 			view.Title = "MariaDB"
 			view.LocalEndpoint = "/run/mysqld/mysqld.sock"
+		case "postgres":
+			view.Title = "PostgreSQL"
+			view.LocalEndpoint = "/run/postgresql"
 		}
 		view.Grant, view.WireAction, view.PostURL = component.Grant(), component.Action, componentServicePath(component)
 	}

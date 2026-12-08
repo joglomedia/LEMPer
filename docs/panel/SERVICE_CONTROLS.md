@@ -231,6 +231,39 @@ sudo journalctl -u mariadb.service -n 50 --no-pager
 sudo lemperctl panel acknowledge-mariadb REQUEST_ID
 ```
 
+## Start or restart PostgreSQL
+
+Grant `service.postgres.start` or `service.postgres.restart` alongside
+`health.read`, advance the stack grant generation, and republish inventory.
+Choose an action on the **postgres** row in **Stack overview**. **Start** is
+available for a stopped cluster. **Restart** is available for a running
+cluster. It disconnects clients and applies the configuration currently on
+disk. Submit with a fresh sign-in and a new authenticator code.
+
+The panel targets a single LEMPer-managed cluster named `main` using the
+packaged `postgresql@MAJOR-main.service` unit and the standard configuration
+and data directories. It supports a loopback or Unix-only listener and uses
+the configured port under `/run/postgresql`. The review checks the package
+and parses a private copy of the cluster settings with `pg_conftool`,
+including local `conf.d` files and `ALTER SYSTEM` settings. Before applying
+the action, the panel compares a fresh review with the submitted revision.
+Afterward, it matches the Unix socket peer to the new systemd process and
+checks whether PostgreSQL accepts connection attempts without sending a
+password or SQL.
+
+Use host tools for multi-cluster installations, recovery or standby
+configurations, custom units or startup settings, and nonlocal listeners.
+If the panel reports an unconfirmed request, use the major version and
+port from `pg_lsclusters` and check the affected applications before
+acknowledging the request.
+
+```bash
+pg_lsclusters
+sudo systemctl status postgresql@MAJOR-main.service
+pg_isready --host=/run/postgresql --port=PORT
+sudo lemperctl panel acknowledge-postgres REQUEST_ID
+```
+
 ## Component lifecycle coverage
 
 | Stack components | Panel actions |
@@ -240,7 +273,8 @@ sudo lemperctl panel acknowledge-mariadb REQUEST_ID
 | Redis and Valkey | Review and start or restart managed standalone packages. |
 | Memcached | Review and start or restart either managed Unix-socket instance. |
 | MariaDB | Review and start or restart a managed standalone package. |
-| PostgreSQL, MongoDB | Inventory. |
+| PostgreSQL | Review and start or restart a single managed local `main` cluster. |
+| MongoDB | Inventory. |
 | Knot DNS | Review and start, restart, reload or enable at boot. Stop and disable at boot require an empty zone set. DNS records use a separate panel workflow. |
 | Mailer, Pure-FTPd, vsftpd, Certbot | Inventory for service lifecycle. Mailbox and certificate features use their own panel workflows. |
 | CrowdSec, Fail2ban, ModSecurity, nftables, Monit | Inventory. |

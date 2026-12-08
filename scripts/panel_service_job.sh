@@ -32,7 +32,7 @@ root=$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P) || exit 1
         services/panel/site-status services/panel/service-authority services/panel/service-config \
         services/panel/service-nginx services/panel/service-php services/panel/service-dns \
         services/panel/service-cache services/panel/service-memcached services/panel/service-mariadb \
-        services/panel/service-runtime services/panel/service-jobs services/dns/zones; do
+        services/panel/service-postgres services/panel/service-runtime services/panel/service-jobs services/dns/zones; do
         lemper_load_module "$module" || exit 1
     done
     lemper_panel_service_job '' /run/lemper/operation.lock "$1"
