@@ -15,7 +15,8 @@ setup() {
     . "$base/lib/core/execution.sh"
     local module
     for module in lifecycle publication inventory site-status service-authority service-config service-nginx service-php \
-        service-dns service-cache service-memcached service-mariadb service-postgres service-mongodb service-ftp service-runtime service-jobs; do
+        service-dns service-cache service-memcached service-mariadb service-postgres service-mongodb service-ftp service-mail \
+        service-runtime service-jobs; do
         lemper_load_module "services/panel/$module"
     done
     tree="$BATS_TEST_TMPDIR/host"
@@ -220,6 +221,78 @@ VSFTPD
     run lemper_panel_service_acknowledge "$tree" "$request_id" pureftpd
     [[ "$status" == 0 && ! -e "$dir/pending" && -s "$dir/$request_id.json" ]]
     run job pureftpd-restart "$submission"
+    [[ "$status" == 0 && "$(wc -l < "$tree/signals")" == 1 ]]
+}
+
+@test "Postfix reviews only the primary instance and pins the committed mail generation and dependencies" {
+    local unit=postfix@-.service fragment=/usr/lib/systemd/system/postfix@.service root="$tree/etc/lemper-mail"
+    local maps="$root/generations/.mail-v1.before" spool="$tree/var/spool/postfix" preview='{"subject":"oncall"}' revision submission
+    local file
+    install -d "$tree${fragment%/*}" "$tree/usr/sbin" "$tree/usr/lib/postfix/sbin" "$tree/var/lib/dpkg/info" \
+        "$spool/pid" "$tree/proc/91" "$maps" "$root/tls" "$tree/etc/postfix" "$tree/sys/fs/cgroup"
+    for file in "$fragment" /usr/sbin/{postconf,postmulti,postfix} /usr/lib/postfix/sbin/master; do
+        printf 'stock %s\n' "$file" > "$tree$file"
+        (cd "$tree" && md5sum "${file#/}") >> "$tree/var/lib/dpkg/info/postfix.md5sums"
+    done
+    touch "$root/managed" "$tree/sys/fs/cgroup/cgroup.controllers" "$tree/etc/postfix/"{main,master}.cf
+    touch "$maps/"{passwd,domains.db,mailboxes.db,sender_login.db,virtual_aliases.db}
+    ln -s "$maps" "$root/current"
+    printf 'mail.fixture.test\n' > "$root/hostname"
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 -subj /CN=mail.fixture.test \
+        -keyout "$root/tls/privkey.pem" -out "$root/tls/fullchain.pem" >/dev/null 2>&1
+    printf '     91\n' > "$spool/pid/master.pid"
+    printf 'master\n' > "$tree/proc/91/comm"
+    printf '0::/system.slice/system-postfix.slice/%s\n' "$unit" > "$tree/proc/91/cgroup"
+    lemper_panel_runtime_service_package() {
+        [[ "$1" == postfix ]] && printf 'install ok installed\t3.7.11-1\tpostfix\n'
+    }
+    lemper_panel_runtime_service_unit() {
+        [[ "$1" == postfix@-.service ]] || return 1
+        local fragment=/usr/lib/systemd/system/postfix@.service invocation
+        if [[ -e "$tree/use-umbrella" ]]; then fragment=/usr/lib/systemd/system/postfix.service; fi
+        invocation=$(printf '%032d' "$(wc -l < "$tree/signals")")
+        printf '%s\n' "Id=$1" LoadState=loaded ActiveState=active SubState=running MainPID=0 UnitFileState=enabled-runtime \
+            "FragmentPath=$fragment" DropInPaths= NeedDaemonReload=no "InvocationID=$invocation"
+    }
+    lemper_panel_mail_listeners() {
+        printf 'LISTEN 0 10 127.0.0.1:%s 0.0.0.0:* cgroup:/system.slice/system-postfix.slice/postfix@-.service\n' 25 587
+    }
+    lemper_panel_mail_postfix_profile() { printf '/etc/lemper-mail/tls\n'; }
+    lemper_panel_mail_postfix_dependencies() { [[ ! -e "$tree/dependency-stopped" ]] && printf 'ready\n'; }
+    lemper_panel_runtime_service_change() { [[ "$2" == postfix && "$3" == restart ]] && echo "$3" >> "$tree/signals"; }
+    lemper_panel_mail_service_probe() { [[ "$1:$2:$3:$4" == postfix:running:0:91 && -s "$5/mail-leaf.pem" ]]; }
+
+    run job postfix-review-restart "$preview"
+    [[ "$status" == 3 ]]
+    replace_json "$inputs/enrollments.json" '.resources[0].actions += ["service.postfix.restart"]'
+    replace_json "$snapshot" '.grants[0].actions += ["service.postfix.restart"]'
+    touch "$tree/use-umbrella"
+    run job postfix-review-restart "$preview"
+    [[ "$status" == 0 ]]
+    jq -e '.ownership == "managed" and .revision == ""' <<< "$output"
+    rm "$tree/use-umbrella"
+    touch "$tree/dependency-stopped"
+    run job postfix-review-restart "$preview"
+    [[ "$status" == 0 ]]
+    jq -e '.validation == "invalid" and .revision == ""' <<< "$output"
+    rm "$tree/dependency-stopped"
+    run job postfix-review-restart "$preview"
+    [[ "$status" == 0 ]]
+    jq -e '.ownership == "verified" and .health == "active" and .validation == "valid"' <<< "$output"
+    revision=$(jq -er .revision <<< "$output")
+    submission=$(jq -nc --arg revision "$revision" --arg request_id "$request_id" '{subject:"oncall",generation:7,$revision,$request_id}')
+    cp -a "$maps" "$root/generations/.mail-v1.after"
+    ln -sfn "$root/generations/.mail-v1.after" "$root/current"
+    run job postfix-restart "$submission"
+    [[ "$status" == 4 && ! -s "$tree/signals" ]]
+    run job postfix-review-restart "$preview"
+    [[ "$status" == 0 ]]
+    revision=$(jq -er .revision <<< "$output")
+    submission=$(jq --arg revision "$revision" '.revision = $revision' <<< "$submission")
+    run job postfix-restart "$submission"
+    [[ "$status" == 0 ]]
+    jq -e '.service == "postfix" and .state == "restarted" and .health == "active"' <<< "$output"
+    run job postfix-restart "$submission"
     [[ "$status" == 0 && "$(wc -l < "$tree/signals")" == 1 ]]
 }
 

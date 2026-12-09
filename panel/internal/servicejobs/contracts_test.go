@@ -95,8 +95,8 @@ func TestSubmissionAndResult(t *testing.T) {
 	}
 }
 
-func TestFTPReviewAndResult(t *testing.T) {
-	for _, component := range []string{"pureftpd", "vsftpd"} {
+func TestMailAndFTPReviewAndResult(t *testing.T) {
+	for _, component := range []string{"pureftpd", "vsftpd", "postfix", "dovecot"} {
 		t.Run(component, func(t *testing.T) {
 			for action, health := range map[Action]string{"start": "stopped", "restart": "active"} {
 				operation := ComponentOperation{component, action}
@@ -106,7 +106,7 @@ func TestFTPReviewAndResult(t *testing.T) {
 				}
 				review := Review{Service: component, Action: action, Health: health, Boot: "unknown",
 					Generation: 2, Validation: "valid", Revision: strings.Repeat("a", 64), Sites: []string{},
-					Version: "1.0-1", Source: "ftp-source", Ownership: "verified", ObservedAt: "2026-12-08T00:00:00Z"}
+					Version: "1.0-1", Source: "fixture-source", Ownership: "verified", ObservedAt: "2026-12-08T00:00:00Z"}
 				if !review.Valid() {
 					t.Fatalf("valid %s review rejected", action)
 				}
@@ -121,7 +121,7 @@ func TestFTPReviewAndResult(t *testing.T) {
 				}
 			}
 			if (ComponentOperation{component, "stop"}).Valid() {
-				t.Fatal("FTP stop must require the host CLI")
+				t.Fatal("stop must require the host CLI")
 			}
 		})
 	}

@@ -136,6 +136,7 @@ func ComponentOperations() []ComponentOperation {
 		{"postgres", "start"}, {"postgres", "restart"},
 		{"mongodb", "start"}, {"mongodb", "restart"},
 		{"pureftpd", "start"}, {"pureftpd", "restart"}, {"vsftpd", "start"}, {"vsftpd", "restart"},
+		{"postfix", "start"}, {"postfix", "restart"}, {"dovecot", "start"}, {"dovecot", "restart"},
 	}
 }
 

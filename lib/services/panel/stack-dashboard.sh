@@ -86,7 +86,7 @@ function lemper_panel_stack_modsec_present() {
 }
 
 function lemper_panel_stack_components() {
-    local tree="$1" ids component units unit state major _installer _remover _options
+    local tree="$1" ids component units unit state major primary _installer _remover _options
     local -a unit_list=()
     ids=$(lemper_component_ids) || return 1
     while IFS= read -r component; do
@@ -113,6 +113,9 @@ function lemper_panel_stack_components() {
         for unit in "${unit_list[@]}"; do
             # A complete response other than not-found identifies the unit, even if its state is unknown.
             if ! state=$(lemper_panel_stack_unit_state "$unit"); then state=""; fi
+            if [[ "$unit" == postfix && -n "$state" && "$state" != absent ]]; then
+                if primary=$(lemper_panel_stack_unit_state postfix@-) && [[ "$primary" != absent ]]; then state="$primary"; fi
+            fi
             # systemd can instantiate an inactive memcached@ name from the template alone.
             if [[ "$unit" == memcached@* && "$state" == stopped && ! -f "$tree/etc/memcached_${unit#*@}.conf" ]]; then
                 continue

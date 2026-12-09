@@ -322,6 +322,42 @@ sudo lemperctl panel acknowledge-ftp pureftpd REQUEST_ID
 For vsftpd, use `vsftpd` in the CLI commands and `vsftpd.service` for the journal.
 [Core service lifecycle](../CLI.md#service-lifecycle)
 
+## Start or restart Postfix and Dovecot
+
+Keep `health.read` and grant the operations the operator needs from
+`service.postfix.start`, `service.postfix.restart`, `service.dovecot.start`,
+and `service.dovecot.restart`. Advance the stack grant generation and republish
+inventory. Open **Mailer** in **Stack overview** and submit with a fresh sign-in
+and a new authenticator code.
+
+The controls support the managed virtual-mailbox configuration and the stock
+package units for Dovecot and the primary Postfix instance. Start Dovecot first
+if both are stopped. Postfix depends on its authentication and delivery sockets,
+the managed submission author filter, and OpenDKIM when enabled. The review
+checks the committed mail generation and the certificate for the configured
+mail hostname.
+
+After a change, the panel verifies the replacement systemd invocation and
+checks the local protocol over TLS. Postfix is checked on ports 25 and 587,
+including which listener advertises authentication. Dovecot is checked on port
+993 and its local authentication and delivery sockets. Restarting may interrupt
+client sessions, submissions or local delivery. These checks run before client
+authentication.
+
+Use the host CLI for custom units, additional Postfix instances, or mail
+configurations outside the managed profile. For an unconfirmed action, inspect
+the selected unit, mail logs, and dependent services on the host before clearing
+the pending request. The acknowledgement retains the receipt.
+
+```bash
+sudo systemctl status postfix@-.service dovecot.service
+sudo lemperctl mail check
+sudo lemperctl panel acknowledge-mail postfix REQUEST_ID
+```
+
+Use `postfix` or `dovecot` as the acknowledgement target.
+[Mail operations and recovery](../MAIL.md#operations-backup-and-recovery)
+
 ## Component lifecycle coverage
 
 | Stack components | Panel actions |
@@ -335,7 +371,8 @@ For vsftpd, use `vsftpd` in the CLI commands and `vsftpd.service` for the journa
 | MongoDB | Review and start or restart a managed standalone package with completed administrator enrollment. |
 | Knot DNS | Review and start, restart, reload or enable at boot. Stop and disable at boot require an empty zone set. DNS records use a separate panel workflow. |
 | Pure-FTPd and vsftpd | Review and start or restart a managed standalone package with explicit FTPS. |
-| Mailer and Certbot | Inventory for service lifecycle. Mailbox and certificate features use their own panel workflows. |
+| Mailer | Review and start or restart managed Dovecot and the primary Postfix instance. Mailbox management has a separate panel workflow. |
+| Certbot | Inventory for service lifecycle. Certificate requests use their own panel workflow. |
 | CrowdSec, Fail2ban, ModSecurity, nftables, Monit | Inventory. |
 | Bun, ImageMagick, Restic, quota, LEMPer tools, panel | Inventory. |
 

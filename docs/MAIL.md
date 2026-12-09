@@ -188,6 +188,9 @@ DNS administration step, not performed by the CLI.
 ## Operations, backup, and recovery
 
 Use `lemperctl stack start|stop|restart|reload|status|update mailer` to control services.
+Administrators with the required panel grants can start or restart the
+managed Dovecot service or primary Postfix instance individually.
+[Panel mail service controls](panel/SERVICE_CONTROLS.md#start-or-restart-postfix-and-dovecot)
 `lemperctl mail check` validates Postfix, Dovecot, the submission author policy,
 and enabled DKIM configuration.
 Configuration is generated from tracked templates in `etc/mail/`; live map data

@@ -18,6 +18,34 @@
 # Extract literal include arguments without evaluating Nginx configuration.
 # The native parser still validates syntax. Treat an ambiguous include as
 # unsupported, including one inside an embedded language or a multiline path.
+function lemper_panel_service_tls_file() {
+    local tree="$1" path="$2" mode="$3" file="$1$2" host stem resolved
+    if [[ "${4:-}" == mail ]]; then
+        [[ "$path" =~ ^/[A-Za-z0-9._/-]+/(fullchain|privkey)\.pem$ ]] || return 1
+    else
+        [[ "$path" =~ ^/etc/(ssl|lemper/ssl|letsencrypt/live)/[A-Za-z0-9._/-]+$ ]] || return 1
+    fi
+    [[ "$(realpath -ms -- "$file")" == "$file" ]] || return 1
+    if [[ -L "$file" && "$path" =~ ^/etc/letsencrypt/live/([A-Za-z0-9.-]+)/(fullchain|privkey)\.pem$ ]]; then
+        host="${BASH_REMATCH[1]}" stem="${BASH_REMATCH[2]}"
+        lemper_directory_trusted "${file%/*}" && [[ "$(stat -c %u -- "$file")" == 0 ]] || return 1
+        resolved=$(realpath -e -- "$file") &&
+            [[ "${resolved%/*}" == "$tree/etc/letsencrypt/archive/$host" &&
+                "${resolved##*/}" =~ ^${stem}[0-9]+\.pem$ ]] || return 1
+        file="$resolved"
+    fi
+    lemper_panel_root_file "$file" "$mode" && [[ "$(stat -c %s -- "$file")" -le 262144 ]] && printf '%s\n' "$file"
+}
+
+function lemper_panel_service_tls_leaf() {
+    local cert="$1" key="$2" leaf="$3" certpub keypub
+    timeout -k 1s 2s openssl x509 -in "$cert" -out "$leaf" &&
+        timeout -k 1s 2s openssl verify -partial_chain -trusted "$leaf" -purpose sslserver "$leaf" > /dev/null &&
+        certpub=$(timeout -k 1s 2s openssl x509 -in "$leaf" -pubkey -noout) &&
+        keypub=$(timeout -k 1s 2s openssl pkey -in "$key" -passin pass: -pubout) &&
+        [[ -n "$certpub" && "$certpub" == "$keypub" ]]
+}
+
 function lemper_panel_service_include_names() {
     LC_ALL=C awk '
         function word() {

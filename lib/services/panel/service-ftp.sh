@@ -135,25 +135,9 @@ function lemper_panel_vsftpd_config() {
     ' "$config" && lemper_panel_vsftpd_config_test "$tree" && sha256sum -- "${configs[@]}"
 }
 
-function lemper_panel_ftp_tls_file() {
-    local tree="$1" path="$2" mode="$3" file="$1$2" host stem resolved
-    [[ "$path" =~ ^/etc/(ssl|lemper/ssl|letsencrypt/live)/[A-Za-z0-9._/-]+$ &&
-        "$(realpath -ms -- "$file")" == "$file" ]] || return 1
-    if [[ -L "$file" && "$path" =~ ^/etc/letsencrypt/live/([A-Za-z0-9.-]+)/(fullchain|privkey)\.pem$ ]]; then
-        host="${BASH_REMATCH[1]}" stem="${BASH_REMATCH[2]}"
-        lemper_directory_trusted "${file%/*}" && [[ "$(stat -c %u -- "$file")" == 0 ]] || return 1
-        resolved=$(realpath -e -- "$file") &&
-            [[ "${resolved%/*}" == "$tree/etc/letsencrypt/archive/$host" &&
-                "${resolved##*/}" =~ ^${stem}[0-9]+\.pem$ ]] || return 1
-        file="$resolved"
-    fi
-    lemper_panel_root_file "$file" "$mode" && [[ "$(stat -c %s -- "$file")" -le 262144 ]] &&
-        printf '%s\n' "$file"
-}
-
 function lemper_panel_ftp_service_config() (
     set -o pipefail
-    local tree="$1" target="$2" scratch="$3" cert key paths checks certpub keypub stamp
+    local tree="$1" target="$2" scratch="$3" cert key paths checks stamp
     local leaf="$3/ftp-leaf.pem"
     [[ -f "$tree/sys/fs/cgroup/cgroup.controllers" ]] || return 1
     if [[ "$target" == pureftpd ]]; then
@@ -164,13 +148,9 @@ function lemper_panel_ftp_service_config() (
         paths="${checks%%$'\n'*}" checks="${checks#*$'\n'}"
         read -r cert key <<< "$paths" || return 1
     fi
-    cert=$(lemper_panel_ftp_tls_file "$tree" "$cert" 07022) &&
-        key=$(lemper_panel_ftp_tls_file "$tree" "$key" 07027) || return 1
-    timeout -k 1s 2s openssl x509 -in "$cert" -out "$leaf" &&
-        timeout -k 1s 2s openssl verify -partial_chain -trusted "$leaf" -purpose sslserver "$leaf" > /dev/null &&
-        certpub=$(timeout -k 1s 2s openssl x509 -in "$leaf" -pubkey -noout) &&
-        keypub=$(timeout -k 1s 2s openssl pkey -in "$key" -passin pass: -pubout) &&
-        [[ -n "$certpub" && "$certpub" == "$keypub" ]] || return 1
+    cert=$(lemper_panel_service_tls_file "$tree" "$cert" 07022) &&
+        key=$(lemper_panel_service_tls_file "$tree" "$key" 07027) &&
+        lemper_panel_service_tls_leaf "$cert" "$key" "$leaf" || return 1
     stamp=$({ printf '%s\n' "$checks" && sha256sum < "$leaf"; } | sha256sum) || return 1
     printf '%s\n' "${stamp%% *}"
 )
