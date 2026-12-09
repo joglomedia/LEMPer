@@ -33,7 +33,7 @@ root=$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P) || exit 1
         services/panel/service-nginx services/panel/service-php services/panel/service-dns \
         services/panel/service-cache services/panel/service-memcached services/panel/service-mariadb \
         services/panel/service-postgres services/panel/service-mongodb services/panel/service-ftp services/panel/service-mail \
-        services/panel/service-mail-filter services/panel/service-runtime \
+        services/panel/service-mail-filter services/panel/service-fail2ban services/panel/service-runtime \
         services/panel/service-jobs services/dns/zones; do
         lemper_load_module "$module" || exit 1
     done

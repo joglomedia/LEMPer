@@ -82,10 +82,14 @@
                         {{else if eq $.Component "lemper-mail-author"}}
                             <p>This filter checks whether an authenticated sender is allowed to use the From address.</p>
                             {{if eq $.Action "restart"}}<p>Postfix may temporarily defer authenticated submissions while the filter restarts.</p>{{end}}
+                        {{else if eq $.Component "fail2ban"}}
+                            {{if eq $.Action "reload"}}<p>Reloading applies the configuration to the running jails in the same Fail2ban process. The configured and running jail lists must match.</p>
+                            {{else}}<p>Starting Fail2ban activates the jails in its current configuration.</p>{{end}}
                         {{else if eq $.Action "restart"}}<p>Restarting disconnects cache clients. Applications may experience cache misses after reconnecting.</p>{{end}}
                         {{if .Pending}}<p class="error">An earlier operation needs reconciliation on the host.</p>
                         {{else if and (eq .Validation "invalid") (or (eq $.Component "postfix") (eq $.Component "dovecot"))}}<p>Check the managed mail configuration, certificate and listeners on the host. For Postfix, also check Dovecot and the configured filters.</p>
                         {{else if and (eq .Validation "invalid") (or (eq $.Component "opendkim") (eq $.Component "lemper-mail-author"))}}<p>Check the managed filter configuration, committed mail maps and local endpoint on the host.</p>
+                        {{else if and (eq .Validation "invalid") (eq $.Component "fail2ban")}}<p>Check the managed configuration and local socket on the host. For a reload, verify that the configured and running jail lists match.</p>
                         {{else if eq .Validation "invalid"}}<p>{{if eq $.Component "mariadb"}}Check the local standalone MariaDB configuration on the host.{{else if eq $.Component "postgres"}}Check the local PostgreSQL cluster configuration on the host.{{else if eq $.Component "mongodb"}}Check the package configuration and managed MongoDB service on the host.{{else if or (eq $.Component "pureftpd") (eq $.Component "vsftpd")}}Check the FTPS configuration, certificate and port 21 on the host.{{else}}Review the managed endpoint settings on the host.{{end}}</p>
                         {{else if and (not .Revision) (eq $.Component "postgres")}}<p>This operation requires one managed PostgreSQL cluster named main in the requested service state.</p>
                         {{else if not .Revision}}<p>This operation requires a supported managed package and service state.</p>{{end}}

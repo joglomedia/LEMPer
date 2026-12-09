@@ -139,6 +139,7 @@ func ComponentOperations() []ComponentOperation {
 		{"postfix", "start"}, {"postfix", "restart"}, {"dovecot", "start"}, {"dovecot", "restart"},
 		{"opendkim", "start"}, {"opendkim", "restart"},
 		{"lemper-mail-author", "start"}, {"lemper-mail-author", "restart"},
+		{"fail2ban", "start"}, {"fail2ban", "reload"},
 	}
 }
 

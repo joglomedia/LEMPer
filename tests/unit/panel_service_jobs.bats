@@ -16,7 +16,7 @@ setup() {
     local module
     for module in lifecycle publication inventory site-status service-authority service-config service-nginx service-php \
         service-dns service-cache service-memcached service-mariadb service-postgres service-mongodb service-ftp service-mail \
-        service-mail-filter service-runtime service-jobs; do
+        service-mail-filter service-fail2ban service-runtime service-jobs; do
         lemper_load_module "services/panel/$module"
     done
     tree="$BATS_TEST_TMPDIR/host"
@@ -365,6 +365,74 @@ VSFTPD
     [[ "$status" == 0 && ! -e "$dir/pending" && -s "$dir/$request_id.json" ]]
     run job lemper-mail-author-restart "$submission"
     [[ "$status" == 0 && "$(wc -l < "$tree/signals")" == 1 ]]
+}
+
+@test "Fail2ban reload rejects unsafe or stale configuration and fences an unexpected replacement daemon" {
+    local fragment=/usr/lib/systemd/system/fail2ban.service root="$tree/etc/fail2ban" preview='{"subject":"oncall"}'
+    local dir="$state/$LEMPER_PANEL_INSTALLATION/fail2ban" revision submission
+    install -d "$tree${fragment%/*}" "$tree/usr/bin" "$tree/var/lib/dpkg/info" "$tree/run/fail2ban" "$root/jail.d"
+    ln -s ../run "$tree/var/run"
+    printf 'stock unit\n' > "$tree$fragment"
+    printf 'stock executable\n' | tee "$tree/usr/bin/fail2ban-server" "$tree/usr/bin/fail2ban-client" >/dev/null
+    (cd "$tree" && md5sum "${fragment#/}" usr/bin/fail2ban-{client,server} > var/lib/dpkg/info/fail2ban.md5sums)
+    printf '[Definition]\nsocket = /var/run/fail2ban/fail2ban.sock\n' > "$root/fail2ban.conf"
+    printf '[INCLUDES]\nbefore = paths-debian.conf\n' > "$root/jail.conf"
+    printf '[sshd]\nenabled = true\n' > "$root/jail.d/sshd.local"
+    touch "$root/paths-debian.conf" "$tree/etc/lemper/installed/fail2ban"
+    lemper_panel_runtime_service_package() { [[ "$1" == fail2ban ]] && printf 'install ok installed\t1.0.2-3\tfail2ban\n'; }
+    lemper_panel_runtime_service_unit() {
+        [[ "$1" == fail2ban.service ]] || return 1
+        if [[ -s "$tree/signals" ]]; then
+            printf 'MainPID=96\nInvocationID=%032d\n' 2
+        else
+            printf 'MainPID=95\nInvocationID=%032d\n' 1
+        fi
+        printf '%s\n' "Id=$1" LoadState=loaded ActiveState=active SubState=running UnitFileState=enabled \
+            'FragmentPath=/usr/lib/systemd/system/fail2ban.service' DropInPaths= NeedDaemonReload=no
+    }
+    lemper_panel_fail2ban_native() {
+        case "$2" in -t) return 0 ;; -d) printf "['start', 'sshd']\n" ;; *) return 1 ;; esac
+    }
+    lemper_panel_fail2ban_probe() { [[ "$2" == 95 && "$(<"$3")" == sshd ]]; }
+    lemper_panel_fail2ban_ready() { [[ "$(<"$2")" == sshd ]]; }
+    lemper_panel_runtime_service_change() { [[ "$2:$3" == fail2ban:reload ]] && echo reload >> "$tree/signals"; }
+
+    run job fail2ban-review-reload "$preview"
+    [[ "$status" == 3 ]]
+    replace_json "$inputs/enrollments.json" '.resources[0].actions += ["service.fail2ban.reload"]'
+    replace_json "$snapshot" '.grants[0].actions += ["service.fail2ban.reload"]'
+    run job fail2ban-review-restart "$preview"
+    [[ "$status" == 3 ]]
+
+    # An include inherited from DEFAULT must use the same protected tree.
+    printf '[DEFAULT]\nbefore = ../outside.conf\n[INCLUDES]\n' > "$root/jail.d/unsafe.local"
+    run job fail2ban-review-reload "$preview"
+    [[ "$status" == 0 ]]
+    jq -e '.ownership == "verified" and .validation == "invalid" and .revision == ""' <<< "$output"
+    rm "$root/jail.d/unsafe.local"
+    run job fail2ban-review-reload "$preview"
+    [[ "$status" == 0 ]]
+    jq -e '.health == "active" and .validation == "valid"' <<< "$output"
+    revision=$(jq -er .revision <<< "$output")
+    submission=$(jq -nc --arg revision "$revision" --arg request_id "$request_id" '{subject:"oncall",generation:7,$revision,$request_id}')
+    printf 'maxretry = 4\n' >> "$root/jail.d/sshd.local"
+    run job fail2ban-reload "$submission"
+    [[ "$status" == 4 && ! -s "$tree/signals" ]]
+
+    run job fail2ban-review-reload "$preview"
+    [[ "$status" == 0 ]]
+    revision=$(jq -er .revision <<< "$output")
+    submission=$(jq --arg revision "$revision" '.revision = $revision' <<< "$submission")
+    run job fail2ban-reload "$submission"
+    [[ "$status" == 0 ]]
+    jq -e '.service == "fail2ban" and .action == "reload" and .state == "unconfirmed"' <<< "$output"
+    run job fail2ban-review-reload "$preview"
+    [[ "$status" == 0 ]]
+    jq -e '.pending and .revision == ""' <<< "$output"
+    run lemper_panel_service_acknowledge "$tree" "$request_id" fail2ban
+    [[ "$status" == 0 && ! -e "$dir/pending" && -s "$dir/$request_id.json" ]]
+    run job fail2ban-reload "$submission"
+    [[ "$status" == 0 && "$(<"$tree/signals")" == reload ]]
 }
 
 @test "PHP 8.3 start requires current authority, stock package files and a fresh review" {

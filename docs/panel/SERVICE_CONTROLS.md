@@ -393,6 +393,33 @@ sudo lemperctl panel acknowledge-mail opendkim REQUEST_ID
 Use `opendkim` or `lemper-mail-author` as the acknowledgement target.
 [Mail operations and recovery](../MAIL.md#operations-backup-and-recovery)
 
+## Start or reload Fail2ban
+
+Keep `health.read` and grant `service.fail2ban.start` or
+`service.fail2ban.reload` as needed. Advance the stack grant generation and
+republish inventory. Open **Fail2ban** in **Stack overview**. Submit the
+review with a fresh sign-in and a new authenticator code.
+
+The controls use the LEMPer-installed package, its stock systemd unit, the
+local control socket at `/run/fail2ban/fail2ban.sock`, and protected configuration
+under `/etc/fail2ban`. The review validates and binds the configuration to the
+request. Reload requires the configured and running jail lists to match. Use
+the host CLI for changes to the jail list and to manage custom units or sockets.
+
+After starting or reloading, the panel checks the systemd invocation, native
+socket response and loaded jails. Reload keeps the same daemon process. The
+panel records an unconfirmed result if it cannot verify the outcome. Check
+the unit and jail status before acknowledging that request on the host.
+
+```bash
+sudo lemperctl stack status fail2ban
+sudo fail2ban-client status
+sudo journalctl -u fail2ban.service -n 50 --no-pager
+sudo lemperctl panel acknowledge-fail2ban REQUEST_ID
+```
+
+[Site jail management](../FEATURES.md#security)
+
 ## Component lifecycle coverage
 
 | Stack components | Panel actions |
@@ -408,7 +435,8 @@ Use `opendkim` or `lemper-mail-author` as the acknowledgement target.
 | Pure-FTPd and vsftpd | Review and start or restart a managed standalone package with explicit FTPS. |
 | Mailer | Review and start or restart managed Dovecot, the primary Postfix instance, OpenDKIM and the dedicated submission author filter. Mailbox management has a separate panel workflow. |
 | Certbot | Inventory for service lifecycle. Certificate requests use their own panel workflow. |
-| CrowdSec, Fail2ban, ModSecurity, nftables, Monit | Inventory. |
+| Fail2ban | Review and start or reload the managed package unit. |
+| CrowdSec, ModSecurity, nftables, Monit | Inventory. |
 | Bun, ImageMagick, Restic, quota, LEMPer tools, panel | Inventory. |
 
 Package installation, update and removal still use the host CLI. The provider

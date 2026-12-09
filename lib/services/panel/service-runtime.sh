@@ -24,7 +24,7 @@ function lemper_panel_runtime_service_unit_name() {
         vsftpd) printf 'vsftpd.service\n' ;;
         postfix) printf 'postfix@-.service\n' ;;
         dovecot) printf 'dovecot.service\n' ;;
-        opendkim|lemper-mail-author) printf '%s.service\n' "$1" ;;
+        opendkim|lemper-mail-author|fail2ban) printf '%s.service\n' "$1" ;;
         postgres)
             [[ "${2:-}" =~ ^[1-9][0-9]{0,2}$ ]] && printf 'postgresql@%s-main.service\n' "$2" ;;
         redis|valkey) printf '%s-server.service\n' "$1" ;;
@@ -45,21 +45,34 @@ function lemper_panel_runtime_service_package() {
     timeout -k 1s 3s dpkg-query -W -f='${Status}\t${Version}\t${source:Package}\n' "$1"
 }
 
+function lemper_panel_runtime_service_action() {
+    case "$1:$2" in
+        fail2ban:start|fail2ban:reload) return 0 ;;
+        fail2ban:*) return 1 ;;
+        *:start|*:restart) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
 function lemper_panel_runtime_service_change() {
     local tree="$1" target="$2" action="$3" unit limit=20
-    [[ -z "$tree" && "$action" =~ ^(start|restart)$ ]] &&
+    [[ -z "$tree" ]] && lemper_panel_runtime_service_action "$target" "$action" &&
         unit=$(lemper_panel_runtime_service_unit_name "$target" "${4:-}") || return 1
     case "$target" in mariadb|postgres|mongodb) limit=30 ;; esac
     lemper_exec timeout -k 1s "${limit}s" /usr/bin/systemctl "$action" "$unit"
 }
 
 function lemper_panel_runtime_service_confirm() {
-    local target="$1" unit="$2" previous="$3" password="$4" data
+    local target="$1" unit="$2" previous="$3" password="$4" action="$8" data
     local -A live=()
     data=$(lemper_panel_runtime_service_unit "$unit") && lemper_panel_service_props live "$data" &&
         [[ "${live[Id]:-}:${live[LoadState]:-}:${live[ActiveState]:-}" == "$unit:loaded:active" &&
-        "${live[InvocationID]:-}" =~ ^[0-9a-f]{32}$ &&
-        "${live[InvocationID]}" != "$previous" ]] || return 1
+            "${live[InvocationID]:-}" =~ ^[0-9a-f]{32}$ ]] || return 1
+    if [[ "$action" == reload ]]; then
+        [[ "$target" == fail2ban && "${live[InvocationID]}" == "$previous" && "${live[MainPID]:-}" == "$6" ]] || return 1
+    else
+        [[ "${live[InvocationID]}" != "$previous" ]] || return 1
+    fi
     case "$target" in
         pureftpd|vsftpd)
             lemper_panel_ftp_service_probe "$target" "$unit" "${live[SubState]:-}" "${live[MainPID]:-}" "$6" "$7" &&
@@ -77,6 +90,9 @@ function lemper_panel_runtime_service_confirm() {
         opendkim|lemper-mail-author)
             [[ "${live[MainPID]}" != "$6" ]] && lemper_panel_mail_filter_probe "$target" "${live[MainPID]}" &&
                 [[ "$(lemper_panel_runtime_service_unit "$unit")" == "$data" ]] ;;
+        fail2ban)
+            lemper_panel_fail2ban_ready "${live[MainPID]}" "$7/fail2ban.jails" &&
+                [[ "$(lemper_panel_runtime_service_unit "$unit")" == "$data" ]] ;;
         postgres) lemper_panel_postgres_service_probe "${live[MainPID]}" "$5" ;;
         memcached-*) lemper_panel_memcached_service_probe "${target#memcached-}" "${live[MainPID]}" ;;
         *) lemper_panel_cache_service_probe "$target" "${live[MainPID]}" "$password" ;;
@@ -90,7 +106,7 @@ function lemper_panel_runtime_service_locked() {
     local success="${action}ed" subject policy generation status version source data='' dir id claim observed stamp password=''
     local health=absent ownership=absent boot=unknown validation=unchecked revision='' pending=false rc=0
     local -A unit=()
-    [[ "$action" =~ ^(start|restart)$ ]] || return 3
+    lemper_panel_runtime_service_action "$target" "$action" || return 3
     subject=$(jq -er .subject <<< "$request") &&
         policy=$(lemper_panel_service_authority "$tree" "$subject" "service.$target.$action") || return 3
     generation=$(jq -er .generation <<< "$policy") || return 1
@@ -103,6 +119,7 @@ function lemper_panel_runtime_service_locked() {
         dovecot) package=dovecot-core expected_source=dovecot ;;
         opendkim) package=opendkim expected_source=opendkim ;;
         lemper-mail-author) package=rspamd expected_source=rspamd ;;
+        fail2ban) package=fail2ban expected_source=fail2ban ;;
         postgres)
             # Keep package observations available when there is no unique cluster to manage.
             major=$(lemper_panel_postgres_service_major "$tree") || major=''
@@ -184,6 +201,11 @@ function lemper_panel_runtime_service_locked() {
                                 else health=unknown; fi
                             fi
                         fi ;;
+                    fail2ban)
+                        if lemper_panel_fail2ban_proof "$tree" "${unit[FragmentPath]:-}" "${unit[DropInPaths]-missing}"; then
+                            ownership=verified
+                            runtime_pid="${unit[MainPID]:-}"
+                        fi ;;
                     *)
                         if [[ -z "${unit[DropInPaths]-missing}" ]] &&
                             lemper_panel_cache_service_proof "$tree" "$target" "${unit[FragmentPath]:-}"; then
@@ -206,7 +228,7 @@ function lemper_panel_runtime_service_locked() {
     if [[ -e "$dir/pending" || -L "$dir/pending" ]]; then pending=true; fi
     if [[ "$ownership" == verified && "$pending" == false ]] && {
         [[ "$action:$health" == start:stopped && "${unit[MainPID]:-}" == 0 ]] ||
-        [[ "$action:$health" == restart:active && "${runtime_pid:-${unit[MainPID]:-}}" =~ ^[1-9][0-9]*$ &&
+        [[ "$action:$health" =~ ^(restart|reload):active$ && "${runtime_pid:-${unit[MainPID]:-}}" =~ ^[1-9][0-9]*$ &&
             "${unit[InvocationID]:-}" =~ ^[0-9a-f]{32}$ ]];
     }; then
         case "$target" in
@@ -233,6 +255,8 @@ function lemper_panel_runtime_service_locked() {
                 if ! stamp=$(lemper_panel_mail_filter_config "$tree" "$target" "$action" "$scratch"); then
                     validation=invalid
                 fi ;;
+            fail2ban)
+                if ! stamp=$(lemper_panel_fail2ban_config "$tree" "$action" "$runtime_pid" "$scratch"); then validation=invalid; fi ;;
             *)
                 if password=$(lemper_panel_cache_service_password "$config" "$target"); then
                     stamp=$(sha256sum < "$config") || return 1
@@ -257,7 +281,8 @@ function lemper_panel_runtime_service_locked() {
     lemper_panel_service_note "$dir/$id.json" "$(jq -c '. + {outcome:"unconfirmed"}' <<< "$claim")" &&
         lemper_panel_service_note "$dir/pending" "$id" || return 1
     if lemper_panel_runtime_service_change "$tree" "$target" "$action" "$major" >/dev/null 2>&1 &&
-        lemper_panel_runtime_service_confirm "$target" "$unit_name" "${unit[InvocationID]:-}" "$password" "$port" "$runtime_pid" "$scratch"; then
+        lemper_panel_runtime_service_confirm "$target" "$unit_name" "${unit[InvocationID]:-}" "$password" "$port" \
+            "$runtime_pid" "$scratch" "$action"; then
         lemper_panel_service_note "$dir/$id.json" "$(jq -c --arg outcome "$success" '. + {$outcome}' <<< "$claim")" &&
             lemper_exec rm -- "$dir/pending" && lemper_exec sync -- "$dir" || return 1
         lemper_panel_service_result "$id" "$success" active "$target" "$action"

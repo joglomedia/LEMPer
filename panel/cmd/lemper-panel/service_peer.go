@@ -1,12 +1,25 @@
 package main
 
 import (
+	"errors"
 	"net"
+	"os"
 	"strconv"
 	"time"
 
 	"golang.org/x/sys/unix"
 )
+
+func runFail2banProbe(pidText string) error {
+	pid := serviceProbePID(pidText)
+	if os.Geteuid() == 0 && pid > 0 {
+		if peer := dialServicePeer("/run/fail2ban/fail2ban.sock", pid, 0); peer != nil {
+			peer.Close()
+			return nil
+		}
+	}
+	return errors.New("could not verify the Fail2ban socket")
+}
 
 func serviceProbePID(text string) int32 {
 	pid, err := strconv.ParseInt(text, 10, 32)

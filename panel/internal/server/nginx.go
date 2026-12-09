@@ -155,6 +155,9 @@ func servicePage(php servicejobs.PHPService, action servicejobs.PHPAction, compo
 		case "lemper-mail-author":
 			view.Title = "Submission author filter"
 			view.LocalEndpoint = "/var/spool/postfix/lemper-mail-author/filter.sock"
+		case "fail2ban":
+			view.Title = "Fail2ban"
+			view.LocalEndpoint = "/run/fail2ban/fail2ban.sock"
 		}
 		view.Grant, view.WireAction, view.PostURL = component.Grant(), component.Action, componentServicePath(component)
 	}

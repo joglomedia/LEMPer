@@ -73,7 +73,8 @@ def validate_inputs($en; $obs):
   then . else error("invalid or ambiguous inventory inputs") end;
 
 def permitted($kind):
-  {stack:(["health.read","service.nginx.reload","service.dns.reload","service.dns.start","service.dns.restart","service.dns.stop","service.dns.enable","service.dns.disable"] +
+  {stack:(["health.read","service.nginx.reload","service.dns.reload","service.dns.start","service.dns.restart","service.dns.stop",
+           "service.dns.enable","service.dns.disable","service.fail2ban.start","service.fail2ban.reload"] +
           [("redis","valkey","mariadb","postgres","mongodb","memcached-memcache","memcached-www-data","pureftpd","vsftpd","postfix","dovecot",
             "opendkim","lemper-mail-author") as $runtime | ("start","restart") | "service.\($runtime).\(.)"] +
           [range(2;6) as $minor | ("start","restart","enable","disable") | "service.php8\($minor).\(.)"]),
