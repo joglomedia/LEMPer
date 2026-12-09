@@ -140,6 +140,7 @@ func ComponentOperations() []ComponentOperation {
 		{"opendkim", "start"}, {"opendkim", "restart"},
 		{"lemper-mail-author", "start"}, {"lemper-mail-author", "restart"},
 		{"fail2ban", "start"}, {"fail2ban", "reload"},
+		{"crowdsec", "start"}, {"crowdsec", "restart"}, {"monit", "start"}, {"monit", "restart"},
 	}
 }
 

@@ -24,7 +24,8 @@ function lemper_panel_runtime_service_unit_name() {
         vsftpd) printf 'vsftpd.service\n' ;;
         postfix) printf 'postfix@-.service\n' ;;
         dovecot) printf 'dovecot.service\n' ;;
-        opendkim|lemper-mail-author|fail2ban) printf '%s.service\n' "$1" ;;
+        opendkim|lemper-mail-author|fail2ban|crowdsec) printf '%s.service\n' "$1" ;;
+        monit) printf 'lemper-monit.service\n' ;;
         postgres)
             [[ "${2:-}" =~ ^[1-9][0-9]{0,2}$ ]] && printf 'postgresql@%s-main.service\n' "$2" ;;
         redis|valkey) printf '%s-server.service\n' "$1" ;;
@@ -93,6 +94,12 @@ function lemper_panel_runtime_service_confirm() {
         fail2ban)
             lemper_panel_fail2ban_ready "${live[MainPID]}" "$7/fail2ban.jails" &&
                 [[ "$(lemper_panel_runtime_service_unit "$unit")" == "$data" ]] ;;
+        crowdsec)
+            [[ "${live[MainPID]}" != "$6" ]] && lemper_panel_crowdsec_ready "$7/crowdsec.ports" &&
+                [[ "$(lemper_panel_runtime_service_unit "$unit")" == "$data" ]] ;;
+        monit)
+            [[ "${live[MainPID]}" != "$6" ]] && lemper_panel_monit_ready "${live[MainPID]}" "$5" &&
+                [[ "$(lemper_panel_runtime_service_unit "$unit")" == "$data" ]] ;;
         postgres) lemper_panel_postgres_service_probe "${live[MainPID]}" "$5" ;;
         memcached-*) lemper_panel_memcached_service_probe "${target#memcached-}" "${live[MainPID]}" ;;
         *) lemper_panel_cache_service_probe "$target" "${live[MainPID]}" "$password" ;;
@@ -120,6 +127,7 @@ function lemper_panel_runtime_service_locked() {
         opendkim) package=opendkim expected_source=opendkim ;;
         lemper-mail-author) package=rspamd expected_source=rspamd ;;
         fail2ban) package=fail2ban expected_source=fail2ban ;;
+        crowdsec|monit) package="$target" expected_source="$target" ;;
         postgres)
             # Keep package observations available when there is no unique cluster to manage.
             major=$(lemper_panel_postgres_service_major "$tree") || major=''
@@ -206,6 +214,11 @@ function lemper_panel_runtime_service_locked() {
                             ownership=verified
                             runtime_pid="${unit[MainPID]:-}"
                         fi ;;
+                    crowdsec|monit)
+                        if "lemper_panel_${target}_proof" "$tree" "${unit[FragmentPath]:-}" "${unit[DropInPaths]-missing}"; then
+                            ownership=verified
+                            runtime_pid="${unit[MainPID]:-}"
+                        fi ;;
                     *)
                         if [[ -z "${unit[DropInPaths]-missing}" ]] &&
                             lemper_panel_cache_service_proof "$tree" "$target" "${unit[FragmentPath]:-}"; then
@@ -257,6 +270,12 @@ function lemper_panel_runtime_service_locked() {
                 fi ;;
             fail2ban)
                 if ! stamp=$(lemper_panel_fail2ban_config "$tree" "$action" "$runtime_pid" "$scratch"); then validation=invalid; fi ;;
+            crowdsec)
+                if ! stamp=$(lemper_panel_crowdsec_config "$tree" "$action" "$scratch"); then validation=invalid; fi ;;
+            monit)
+                if profile=$(lemper_panel_monit_config "$tree" "$action"); then
+                    read -r port stamp <<< "$profile" || return 1
+                else validation=invalid; fi ;;
             *)
                 if password=$(lemper_panel_cache_service_password "$config" "$target"); then
                     stamp=$(sha256sum < "$config") || return 1

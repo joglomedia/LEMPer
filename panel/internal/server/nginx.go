@@ -158,6 +158,12 @@ func servicePage(php servicejobs.PHPService, action servicejobs.PHPAction, compo
 		case "fail2ban":
 			view.Title = "Fail2ban"
 			view.LocalEndpoint = "/run/fail2ban/fail2ban.sock"
+		case "crowdsec":
+			view.Title = "CrowdSec"
+			view.LocalEndpoint = "127.0.0.1 (configured API port)"
+		case "monit":
+			view.Title = "Monit"
+			view.LocalEndpoint = "127.0.0.1 (configured monitoring port)"
 		}
 		view.Grant, view.WireAction, view.PostURL = component.Grant(), component.Action, componentServicePath(component)
 	}

@@ -33,6 +33,8 @@ function lemper_panel_command_help() {
         '       lemperctl panel acknowledge-ftp {pureftpd|vsftpd} REQUEST_ID' \
         '       lemperctl panel acknowledge-mail {postfix|dovecot|opendkim|lemper-mail-author} REQUEST_ID' \
         '       lemperctl panel acknowledge-fail2ban REQUEST_ID' \
+        '       lemperctl panel acknowledge-crowdsec REQUEST_ID' \
+        '       lemperctl panel acknowledge-monit REQUEST_ID' \
         '       lemperctl panel acknowledge-dns REQUEST_ID' \
         '       lemperctl panel acknowledge-php-fpm REQUEST_ID [--php-version VERSION]' \
         '         After verifying the service, release the pending operation and retain its audit record.'
@@ -88,7 +90,8 @@ function lemper_panel_command() (
             lemper_with_lock lemper_panel_migration_command "$@"
             return ;;
         acknowledge-nginx | acknowledge-php-fpm | acknowledge-dns | acknowledge-cache | acknowledge-mariadb | \
-        acknowledge-postgres | acknowledge-mongodb | acknowledge-ftp | acknowledge-mail | acknowledge-fail2ban)
+        acknowledge-postgres | acknowledge-mongodb | acknowledge-ftp | acknowledge-mail | acknowledge-fail2ban | \
+        acknowledge-crowdsec | acknowledge-monit)
             local service=nginx description='Nginx reload'
             if [[ "$action" == acknowledge-cache ]]; then
                 [[ $# == 2 && "$1" =~ ^(redis|valkey|memcached-memcache|memcached-www-data)$ ]] || { lemper_panel_command_help >&2; return 2; }
@@ -110,6 +113,8 @@ function lemper_panel_command() (
             if [[ "$action" == acknowledge-postgres ]]; then service=postgres; description='PostgreSQL operation'; fi
             if [[ "$action" == acknowledge-mongodb ]]; then service=mongodb; description='MongoDB operation'; fi
             if [[ "$action" == acknowledge-fail2ban ]]; then service=fail2ban; description='Fail2ban operation'; fi
+            if [[ "$action" == acknowledge-crowdsec ]]; then service=crowdsec; description='CrowdSec operation'; fi
+            if [[ "$action" == acknowledge-monit ]]; then service=monit; description='Monit operation'; fi
             if [[ "$action" == acknowledge-dns ]]; then service=dns; description='Knot DNS operation'; fi
             if [[ "$action" == acknowledge-php-fpm ]]; then
                 local branch=8.3

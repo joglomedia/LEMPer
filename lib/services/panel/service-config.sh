@@ -15,6 +15,17 @@
 # | Authors: Edi Septriyanto <me@masedi.net>                                |
 # +-------------------------------------------------------------------------+
 
+function lemper_panel_service_loopback() {
+    local port="$1" unit="$2" action="$3" listeners
+    [[ "$port" =~ ^[1-9][0-9]{0,4}$ && "$port" -le 65535 && "$unit" =~ ^[a-z0-9-]+[.]service$ &&
+        "$action" =~ ^(start|restart|active)$ ]] || return 1
+    listeners=$(timeout -k 1s 2s /usr/bin/ss -H -lntO --cgroup "sport = :$port") || return 1
+    if [[ -z "$listeners" ]]; then [[ "$action" != active ]]; return; fi
+    [[ "$action" != start ]] && awk -v endpoint="127.0.0.1:$port" -v owner="cgroup:/system.slice/$unit" '
+        NR != 1 || NF != 6 || $1 != "LISTEN" || $4 != endpoint || $6 != owner {exit 1}
+    ' <<< "$listeners"
+}
+
 # Extract literal include arguments without evaluating Nginx configuration.
 # The native parser still validates syntax. Treat an ambiguous include as
 # unsupported, including one inside an embedded language or a multiline path.

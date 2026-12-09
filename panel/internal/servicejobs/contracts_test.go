@@ -95,8 +95,8 @@ func TestSubmissionAndResult(t *testing.T) {
 	}
 }
 
-func TestMailAndFTPReviewAndResult(t *testing.T) {
-	for _, component := range []string{"pureftpd", "vsftpd", "postfix", "dovecot", "opendkim", "lemper-mail-author"} {
+func TestStartRestartComponentReviewAndResult(t *testing.T) {
+	for _, component := range []string{"pureftpd", "vsftpd", "postfix", "dovecot", "opendkim", "lemper-mail-author", "crowdsec", "monit"} {
 		t.Run(component, func(t *testing.T) {
 			for action, health := range map[Action]string{"start": "stopped", "restart": "active"} {
 				operation := ComponentOperation{component, action}

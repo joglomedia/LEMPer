@@ -95,14 +95,14 @@ and primary Postfix instance, with local TLS health checks. The same actions
 are available for OpenDKIM and the dedicated submission author filter, with
 local Milter negotiation checks. Fail2ban supports reviewed start and native
 reload for its managed package unit, with local socket and jail checks.
+CrowdSec and Monit support reviewed start and restart with authenticated
+checks against the local API and the LEMPer monitoring endpoint.
 [Current coverage](SERVICE_CONTROLS.md#component-lifecycle-coverage)
 
 Close the remaining lifecycle gaps in this order:
 
-1. Extend native runtime reviews and health checks to CrowdSec and Monit.
-   Add per-cluster PostgreSQL ownership and
-   dependency checks for stopping or disabling services that hosted
-   workloads use.
+1. Add per-cluster PostgreSQL ownership and dependency checks for stopping
+   or disabling services that hosted workloads use.
 2. Add a host-local package runner that can finish when the panel disconnects.
    Reuse the registered drivers and typed, per-component inputs for installation,
    update and removal. Show platform availability, retained data and recovery.

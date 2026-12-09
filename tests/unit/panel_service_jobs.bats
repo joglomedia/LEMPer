@@ -16,9 +16,10 @@ setup() {
     local module
     for module in lifecycle publication inventory site-status service-authority service-config service-nginx service-php \
         service-dns service-cache service-memcached service-mariadb service-postgres service-mongodb service-ftp service-mail \
-        service-mail-filter service-fail2ban service-runtime service-jobs; do
+        service-mail-filter service-fail2ban service-crowdsec service-monit service-runtime service-jobs; do
         lemper_load_module "services/panel/$module"
     done
+    lemper_load_module services/monitoring/monit
     tree="$BATS_TEST_TMPDIR/host"
     store="$tree/run/lemper-panel-inventory/current"
     inputs="$tree/etc/lemper/panel"
@@ -442,6 +443,133 @@ VSFTPD
     [[ "$status" == 0 && ! -e "$dir/pending" && -s "$dir/$request_id.json" ]]
     run job fail2ban-reload "$submission"
     [[ "$status" == 0 && "$(<"$tree/signals")" == reload ]]
+}
+
+@test "Monit start uses its dedicated generated unit and binds the configured loopback port" {
+    local fragment=/etc/systemd/system/lemper-monit.service root="$tree/etc/lemper/monitoring" preview='{"subject":"oncall"}'
+    local revision submission password
+    install -d "$tree${fragment%/*}" "$tree/usr/bin" "$tree/var/lib/dpkg/info" \
+        "$tree/var/lib/lemper-monit" "$tree/sys/fs/cgroup" "$root"
+    printf -v password '%048d' 1
+    printf '%s\n' "$password" > "$root/password"
+    lemper_monit_render_config 12813 "$password" monitor@fixture.test localhost true > "$root/monitrc"
+    chmod 0600 "$root/"{password,monitrc}
+    lemper_monit_render_unit > "$tree$fragment"
+    touch "$tree/etc/lemper/installed/monit" "$tree/sys/fs/cgroup/cgroup.controllers" "$root/managed"
+    printf 'stock executable\n' > "$tree/usr/bin/monit"
+    (cd "$tree" && md5sum usr/bin/monit > var/lib/dpkg/info/monit.md5sums)
+    lemper_panel_runtime_service_package() { [[ "$1" == monit ]] && printf 'install ok installed\t1:5.33.0-1\tmonit\n'; }
+    lemper_panel_runtime_service_unit() {
+        [[ "$1" == lemper-monit.service ]] || return 1
+        if [[ -s "$tree/signals" ]]; then
+            printf 'ActiveState=active\nSubState=running\nMainPID=96\nInvocationID=%032d\n' 2
+        else
+            printf 'ActiveState=inactive\nSubState=dead\nMainPID=0\nInvocationID=\n'
+        fi
+        printf '%s\n' "Id=$1" LoadState=loaded UnitFileState=enabled \
+            'FragmentPath=/etc/systemd/system/lemper-monit.service' DropInPaths= NeedDaemonReload=no
+    }
+    lemper_panel_monit_native() { [[ "$1:$2" == "$tree:-t" ]]; }
+    lemper_panel_service_loopback() { [[ "$1:$2:$3" == 1281[34]:lemper-monit.service:start ]]; }
+    lemper_panel_monit_ready() { [[ "$1:$2" == 96:12814 ]]; }
+    lemper_panel_runtime_service_change() { [[ "$2:$3" == monit:start ]] && printf 'start\n' >> "$tree/signals"; }
+    replace_json "$inputs/enrollments.json" '.resources[0].actions += ["service.monit.start"]'
+    replace_json "$snapshot" '.grants[0].actions += ["service.monit.start"]'
+    printf '# custom\n' >> "$tree$fragment"
+    run job monit-review-start "$preview"
+    [[ "$status" == 0 ]]
+    jq -e '.ownership == "managed" and .revision == ""' <<< "$output"
+    lemper_monit_render_unit > "$tree$fragment"
+
+    run job monit-review-start "$preview"
+    [[ "$status" == 0 ]]
+    jq -e '.health == "stopped" and .validation == "valid"' <<< "$output"
+    revision=$(jq -er .revision <<< "$output")
+    submission=$(jq -nc --arg revision "$revision" --arg request_id "$request_id" '{subject:"oncall",generation:7,$revision,$request_id}')
+    lemper_monit_render_config 12814 "$password" monitor@fixture.test localhost true > "$root/monitrc"
+    run job monit-start "$submission"
+    [[ "$status" == 4 && ! -s "$tree/signals" ]]
+    run job monit-review-start "$preview"
+    [[ "$status" == 0 ]]
+    revision=$(jq -er .revision <<< "$output")
+    submission=$(jq --arg revision "$revision" '.revision = $revision' <<< "$submission")
+    run job monit-start "$submission"
+    [[ "$status" == 0 && "$(<"$tree/signals")" == start ]]
+    jq -e '.service == "monit" and .state == "started" and .health == "active"' <<< "$output"
+}
+
+@test "CrowdSec rejects remote API credentials and pins the referenced hub configuration" {
+    local fragment=/usr/lib/systemd/system/crowdsec.service root="$tree/etc/crowdsec" hub="$tree/var/lib/crowdsec/hub"
+    local preview='{"subject":"oncall"}' revision submission
+    install -d "$tree${fragment%/*}" "$tree/usr/bin" "$tree/var/lib/dpkg/info" "$tree/var/lib/crowdsec/data" \
+        "$tree/sys/fs/cgroup" "$root/parsers" "$hub"
+    touch "$root/config.yaml" "$hub/.index.json" "$tree/etc/lemper/installed/crowdsec" "$tree/sys/fs/cgroup/cgroup.controllers"
+    printf 'parser fixture\n' > "$hub/parser.yaml"
+    ln -s "$hub/parser.yaml" "$root/parsers/fixture.yaml"
+    printf 'stock unit\n' > "$tree$fragment"
+    printf 'stock executable\n' | tee "$tree/usr/bin/crowdsec" "$tree/usr/bin/cscli" >/dev/null
+    (cd "$tree" && md5sum "${fragment#/}" usr/bin/{crowdsec,cscli} > var/lib/dpkg/info/crowdsec.md5sums)
+    cat > "$tree/crowdsec-native.json" <<'JSON'
+{
+  "FilePath":"/etc/crowdsec/config.yaml",
+  "Common":{"LogMedia":"file"},
+  "ConfigPaths":{"ConfigDir":"/etc/crowdsec","DataDir":"/var/lib/crowdsec/data","HubDir":"/var/lib/crowdsec/hub",
+    "HubIndexFile":"/var/lib/crowdsec/hub/.index.json","SimulationFilePath":"/etc/crowdsec/simulation.yaml"},
+  "Crowdsec":{"AcquisitionFilePath":"/etc/crowdsec/acquis.yaml","AcquisitionDirPath":"/etc/crowdsec/acquis.d"},
+  "DbConfig":{"Type":"sqlite","DbPath":"/var/lib/crowdsec/data/crowdsec.db"},
+  "API":{"Server":{"ListenURI":"127.0.0.1:8080","ProfilesPath":"/etc/crowdsec/profiles.yaml"},
+    "Client":{"CredentialsFilePath":"/etc/crowdsec/local_api_credentials.yaml"}},
+  "Prometheus":{"Enabled":true,"ListenAddr":"127.0.0.1","ListenPort":6060}
+}
+JSON
+    lemper_panel_runtime_service_package() { [[ "$1" == crowdsec ]] && printf 'install ok installed\t1.4.6-6\tcrowdsec\n'; }
+    lemper_panel_runtime_service_unit() {
+        [[ "$1" == crowdsec.service ]] || return 1
+        if [[ -s "$tree/signals" ]]; then
+            printf 'MainPID=97\nInvocationID=%032d\n' 2
+        else
+            printf 'MainPID=96\nInvocationID=%032d\n' 1
+        fi
+        printf '%s\n' "Id=$1" LoadState=loaded ActiveState=active SubState=running UnitFileState=enabled \
+            'FragmentPath=/usr/lib/systemd/system/crowdsec.service' DropInPaths= NeedDaemonReload=no
+    }
+    lemper_panel_crowdsec_native() {
+        case "$2" in
+            config)
+                if [[ $# == 3 ]]; then
+                    jq --arg file "$3" --arg db "${3%/*}/check.db" \
+                        '.FilePath = $file | .DbConfig.DbPath = $db | .Common.LogMedia = "stdout"' "$tree/crowdsec-native.json"
+                else cat "$tree/crowdsec-native.json"; fi ;;
+            check) [[ "$3" == */config.yaml && -f "$3" ]] ;;
+            *) return 1 ;;
+        esac
+    }
+    lemper_panel_service_loopback() { [[ "$1" =~ ^(8080|6060)$ && "$2:$3" == crowdsec.service:restart ]]; }
+    lemper_panel_crowdsec_ready() { [[ "$(<"$1")" == '8080 6060' ]]; }
+    lemper_panel_runtime_service_change() { [[ "$2:$3" == crowdsec:restart ]] && printf 'restart\n' >> "$tree/signals"; }
+    replace_json "$inputs/enrollments.json" '.resources[0].actions += ["service.crowdsec.restart"]'
+    replace_json "$snapshot" '.grants[0].actions += ["service.crowdsec.restart"]'
+    printf 'url: http://elsewhere.fixture.test:8080\nlogin: fixture\npassword: synthetic\n' > "$root/local_api_credentials.yaml"
+    chmod 0600 "$root/local_api_credentials.yaml"
+    run job crowdsec-review-restart "$preview"
+    [[ "$status" == 0 ]]
+    jq -e '.ownership == "verified" and .validation == "invalid" and .revision == ""' <<< "$output"
+    sed -i 's/elsewhere.fixture.test/127.0.0.1/' "$root/local_api_credentials.yaml"
+    run job crowdsec-review-restart "$preview"
+    [[ "$status" == 0 ]]
+    jq -e '.health == "active" and .validation == "valid"' <<< "$output"
+    revision=$(jq -er .revision <<< "$output")
+    submission=$(jq -nc --arg revision "$revision" --arg request_id "$request_id" '{subject:"oncall",generation:7,$revision,$request_id}')
+    printf 'changed parser fixture\n' > "$hub/parser.yaml"
+    run job crowdsec-restart "$submission"
+    [[ "$status" == 4 && ! -s "$tree/signals" ]]
+    run job crowdsec-review-restart "$preview"
+    [[ "$status" == 0 ]]
+    revision=$(jq -er .revision <<< "$output")
+    submission=$(jq --arg revision "$revision" '.revision = $revision' <<< "$submission")
+    run job crowdsec-restart "$submission"
+    [[ "$status" == 0 && "$(<"$tree/signals")" == restart ]]
+    jq -e '.service == "crowdsec" and .state == "restarted" and .health == "active"' <<< "$output"
 }
 
 @test "PHP 8.3 start requires current authority, stock package files and a fresh review" {
