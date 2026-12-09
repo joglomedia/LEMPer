@@ -31,7 +31,7 @@ function lemper_panel_command_help() {
         '       lemperctl panel acknowledge-nginx REQUEST_ID' \
         '       lemperctl panel acknowledge-cache {redis|valkey|memcached-memcache|memcached-www-data} REQUEST_ID' \
         '       lemperctl panel acknowledge-ftp {pureftpd|vsftpd} REQUEST_ID' \
-        '       lemperctl panel acknowledge-mail {postfix|dovecot} REQUEST_ID' \
+        '       lemperctl panel acknowledge-mail {postfix|dovecot|opendkim|lemper-mail-author} REQUEST_ID' \
         '       lemperctl panel acknowledge-dns REQUEST_ID' \
         '       lemperctl panel acknowledge-php-fpm REQUEST_ID [--php-version VERSION]' \
         '         After verifying the service, release the pending operation and retain its audit record.'
@@ -100,7 +100,8 @@ function lemper_panel_command() (
                 shift
             fi
             if [[ "$action" == acknowledge-mail ]]; then
-                [[ $# == 2 && "$1" =~ ^(postfix|dovecot)$ ]] || { lemper_panel_command_help >&2; return 2; }
+                [[ $# == 2 && "$1" =~ ^(postfix|dovecot|opendkim|lemper-mail-author)$ ]] ||
+                    { lemper_panel_command_help >&2; return 2; }
                 service="$1" description="$1 service operation"
                 shift
             fi

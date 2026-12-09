@@ -88,7 +88,8 @@ func componentServiceLinks(d *inventory.AdminDashboard, component string) []pane
 	var links []panelLink
 	for _, o := range servicejobs.ComponentOperations() {
 		instance := o.MemcachedInstance()
-		mailService := component == "mailer" && (o.Component == "postfix" || o.Component == "dovecot")
+		mailService := component == "mailer" && slices.Contains(
+			[]string{"postfix", "dovecot", "opendkim", "lemper-mail-author"}, o.Component)
 		if (o.Component == component || (component == "memcached" && instance != "") || mailService) &&
 			slices.Contains(d.ServiceActions, o.Grant()) {
 			action := string(o.Action)
@@ -148,6 +149,12 @@ func servicePage(php servicejobs.PHPService, action servicejobs.PHPAction, compo
 		case "dovecot":
 			view.Title = "Dovecot"
 			view.LocalEndpoint = "127.0.0.1:993"
+		case "opendkim":
+			view.Title = "OpenDKIM"
+			view.LocalEndpoint = "127.0.0.1:8891"
+		case "lemper-mail-author":
+			view.Title = "Submission author filter"
+			view.LocalEndpoint = "/var/spool/postfix/lemper-mail-author/filter.sock"
 		}
 		view.Grant, view.WireAction, view.PostURL = component.Grant(), component.Action, componentServicePath(component)
 	}

@@ -137,6 +137,8 @@ func ComponentOperations() []ComponentOperation {
 		{"mongodb", "start"}, {"mongodb", "restart"},
 		{"pureftpd", "start"}, {"pureftpd", "restart"}, {"vsftpd", "start"}, {"vsftpd", "restart"},
 		{"postfix", "start"}, {"postfix", "restart"}, {"dovecot", "start"}, {"dovecot", "restart"},
+		{"opendkim", "start"}, {"opendkim", "restart"},
+		{"lemper-mail-author", "start"}, {"lemper-mail-author", "restart"},
 	}
 }
 

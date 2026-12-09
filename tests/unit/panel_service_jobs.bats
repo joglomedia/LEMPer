@@ -16,7 +16,7 @@ setup() {
     local module
     for module in lifecycle publication inventory site-status service-authority service-config service-nginx service-php \
         service-dns service-cache service-memcached service-mariadb service-postgres service-mongodb service-ftp service-mail \
-        service-runtime service-jobs; do
+        service-mail-filter service-runtime service-jobs; do
         lemper_load_module "services/panel/$module"
     done
     tree="$BATS_TEST_TMPDIR/host"
@@ -293,6 +293,77 @@ VSFTPD
     [[ "$status" == 0 ]]
     jq -e '.service == "postfix" and .state == "restarted" and .health == "active"' <<< "$output"
     run job postfix-restart "$submission"
+    [[ "$status" == 0 && "$(wc -l < "$tree/signals")" == 1 ]]
+}
+
+@test "Submission filter rejects foreign unit evidence and stale mail maps, and fences an unconfirmed restart" {
+    local unit=lemper-mail-author.service fragment=/etc/systemd/system/lemper-mail-author.service
+    local root="$tree/etc/lemper-mail" maps="$tree/etc/lemper-mail/generations/.mail-v1.filter"
+    local dir="$state/$LEMPER_PANEL_INSTALLATION/lemper-mail-author" preview='{"subject":"oncall"}' revision submission
+    install -d "$tree${fragment%/*}" "$tree/usr/bin" "$tree/var/lib/dpkg/info" "$tree/sys/fs/cgroup" "$tree/proc/92" "$maps"
+    sed 's|@ROOT@|/etc/lemper-mail|g' "$base/etc/mail/submission-author.service" > "$tree$fragment"
+    sed 's|@ROOT@|/etc/lemper-mail|g' "$base/etc/mail/submission-author.conf" > "$root/submission-author.conf"
+    sed 's|@ROOT@|/etc/lemper-mail|g' "$base/etc/mail/submission-author.lua" > "$root/submission-author.lua"
+    printf 'fixture binary\n' | tee "$tree/usr/bin/rspamd" "$tree/usr/bin/rspamadm" > /dev/null
+    (cd "$tree" && md5sum usr/bin/{rspamd,rspamadm} > var/lib/dpkg/info/rspamd.md5sums)
+    touch "$root/managed" "$root/submission-author-user" "$tree/sys/fs/cgroup/cgroup.controllers"
+    touch "$maps/"{passwd,domains.db,mailboxes.db,sender_login,sender_login.db,virtual_aliases.db}
+    ln -s "$maps" "$root/current"
+    printf 'rspamd\n' > "$tree/proc/92/comm"
+    printf '0::/system.slice/%s\n' "$unit" > "$tree/proc/92/cgroup"
+    lemper_panel_runtime_service_package() {
+        [[ "$1" == rspamd ]] && printf 'install ok installed\t3.8.1-1\trspamd\n'
+    }
+    lemper_panel_runtime_service_unit() {
+        [[ "$1" == lemper-mail-author.service ]] || return 1
+        if [[ -s "$tree/signals" ]]; then
+            printf 'MainPID=93\nInvocationID=%032d\n' 2
+        else
+            printf 'MainPID=92\nInvocationID=%032d\n' 1
+        fi
+        printf '%s\n' "Id=$1" LoadState=loaded ActiveState=active SubState=running UnitFileState=enabled \
+            "FragmentPath=/etc/systemd/system/$1" DropInPaths= NeedDaemonReload=no
+    }
+    lemper_panel_mail_filter_endpoint() { [[ "$2:$3" == lemper-mail-author:restart ]]; }
+    lemper_panel_mail_filter_author_identity() { :; }
+    lemper_panel_mail_filter_native_config() { [[ "$2" == lemper-mail-author ]]; }
+    lemper_panel_mail_filter_probe() { [[ "$1:$2" == lemper-mail-author:93 && ! -e "$tree/no-handshake" ]]; }
+    lemper_panel_runtime_service_change() { [[ "$2:$3" == lemper-mail-author:restart ]] && echo "$3" >> "$tree/signals"; }
+
+    run job lemper-mail-author-review-restart "$preview"
+    [[ "$status" == 3 ]]
+    replace_json "$inputs/enrollments.json" '.resources[0].actions += ["service.lemper-mail-author.restart"]'
+    replace_json "$snapshot" '.grants[0].actions += ["service.lemper-mail-author.restart"]'
+    cp "$tree$fragment" "$tree/stock-unit"
+    printf '\n# custom unit\n' >> "$tree$fragment"
+    run job lemper-mail-author-review-restart "$preview"
+    [[ "$status" == 0 ]]
+    jq -e '.ownership == "managed" and .revision == ""' <<< "$output"
+    cp "$tree/stock-unit" "$tree$fragment"
+
+    run job lemper-mail-author-review-restart "$preview"
+    [[ "$status" == 0 ]]
+    jq -e '.ownership == "verified" and .health == "active" and .validation == "valid"' <<< "$output"
+    revision=$(jq -er .revision <<< "$output")
+    submission=$(jq -nc --arg revision "$revision" --arg request_id "$request_id" '{subject:"oncall",generation:7,$revision,$request_id}')
+    printf 'sender@fixture.test\tsender@fixture.test\n' > "$maps/sender_login"
+    run job lemper-mail-author-restart "$submission"
+    [[ "$status" == 4 && ! -s "$tree/signals" ]]
+
+    run job lemper-mail-author-review-restart "$preview"
+    [[ "$status" == 0 ]]
+    revision=$(jq -er .revision <<< "$output")
+    submission=$(jq --arg revision "$revision" '.revision = $revision' <<< "$submission")
+    touch "$tree/no-handshake"
+    run job lemper-mail-author-restart "$submission"
+    [[ "$status" == 0 ]]
+    jq -e '.service == "lemper-mail-author" and .state == "unconfirmed" and .health == "unknown"' <<< "$output"
+    run job lemper-mail-author-review-restart "$preview"
+    [[ "$status" == 0 ]]
+    jq -e '.pending and .revision == ""' <<< "$output"
+    run lemper_panel_service_acknowledge "$tree" "$request_id" lemper-mail-author
+    [[ "$status" == 0 && ! -e "$dir/pending" && -s "$dir/$request_id.json" ]]
+    run job lemper-mail-author-restart "$submission"
     [[ "$status" == 0 && "$(wc -l < "$tree/signals")" == 1 ]]
 }
 

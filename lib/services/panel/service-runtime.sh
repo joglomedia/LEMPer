@@ -24,6 +24,7 @@ function lemper_panel_runtime_service_unit_name() {
         vsftpd) printf 'vsftpd.service\n' ;;
         postfix) printf 'postfix@-.service\n' ;;
         dovecot) printf 'dovecot.service\n' ;;
+        opendkim|lemper-mail-author) printf '%s.service\n' "$1" ;;
         postgres)
             [[ "${2:-}" =~ ^[1-9][0-9]{0,2}$ ]] && printf 'postgresql@%s-main.service\n' "$2" ;;
         redis|valkey) printf '%s-server.service\n' "$1" ;;
@@ -73,6 +74,9 @@ function lemper_panel_runtime_service_confirm() {
     case "$target" in
         mariadb) lemper_panel_mariadb_service_probe "${live[MainPID]}" ;;
         mongodb) lemper_panel_mongodb_service_probe "${live[MainPID]}" ;;
+        opendkim|lemper-mail-author)
+            [[ "${live[MainPID]}" != "$6" ]] && lemper_panel_mail_filter_probe "$target" "${live[MainPID]}" &&
+                [[ "$(lemper_panel_runtime_service_unit "$unit")" == "$data" ]] ;;
         postgres) lemper_panel_postgres_service_probe "${live[MainPID]}" "$5" ;;
         memcached-*) lemper_panel_memcached_service_probe "${target#memcached-}" "${live[MainPID]}" ;;
         *) lemper_panel_cache_service_probe "$target" "${live[MainPID]}" "$password" ;;
@@ -97,6 +101,8 @@ function lemper_panel_runtime_service_locked() {
         vsftpd) package=vsftpd expected_source=vsftpd ;;
         postfix) package=postfix expected_source=postfix ;;
         dovecot) package=dovecot-core expected_source=dovecot ;;
+        opendkim) package=opendkim expected_source=opendkim ;;
+        lemper-mail-author) package=rspamd expected_source=rspamd ;;
         postgres)
             # Keep package observations available when there is no unique cluster to manage.
             major=$(lemper_panel_postgres_service_major "$tree") || major=''
@@ -113,6 +119,8 @@ function lemper_panel_runtime_service_locked() {
         mongodb) marker="$tree/var/lib/lemper/mongodb/configured" ;;
         pureftpd) marker="$tree/etc/lemper/installed/pureftpd" ;;
         postfix|dovecot) marker="$tree/etc/lemper-mail/managed" ;;
+        opendkim) marker="$tree/etc/lemper-mail/dkim-enabled" ;;
+        lemper-mail-author) marker="$tree/etc/lemper-mail/submission-author-user" ;;
     esac
     if [[ "$target" != postgres || -n "$major" ]]; then
         unit_name=$(lemper_panel_runtime_service_unit_name "$target" "$major") || return 3
@@ -166,6 +174,16 @@ function lemper_panel_runtime_service_locked() {
                             if [[ "$health" == active ]] && ! runtime_pid=$(lemper_panel_mail_service_pid "$tree" "$target" \
                                 "${unit[SubState]:-}" "${unit[MainPID]:-}"); then health=unknown; fi
                         fi ;;
+                    opendkim|lemper-mail-author)
+                        if lemper_panel_mail_filter_proof "$tree" "$target" \
+                            "${unit[FragmentPath]:-}" "${unit[DropInPaths]-missing}"; then
+                            ownership=verified
+                            if [[ "$health" == active ]]; then
+                                if lemper_panel_mail_filter_pid "$tree" "$target" "${unit[MainPID]:-}"; then
+                                    runtime_pid="${unit[MainPID]}"
+                                else health=unknown; fi
+                            fi
+                        fi ;;
                     *)
                         if [[ -z "${unit[DropInPaths]-missing}" ]] &&
                             lemper_panel_cache_service_proof "$tree" "$target" "${unit[FragmentPath]:-}"; then
@@ -209,6 +227,10 @@ function lemper_panel_runtime_service_locked() {
                     ! stamp=$(lemper_panel_ftp_service_config "$tree" "$target" "$scratch"); then validation=invalid; fi ;;
             postfix|dovecot)
                 if ! stamp=$(lemper_panel_mail_service_config "$tree" "$target" "$scratch" "$version" "$action"); then
+                    validation=invalid
+                fi ;;
+            opendkim|lemper-mail-author)
+                if ! stamp=$(lemper_panel_mail_filter_config "$tree" "$target" "$action" "$scratch"); then
                     validation=invalid
                 fi ;;
             *)

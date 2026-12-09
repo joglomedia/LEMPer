@@ -331,9 +331,10 @@ inventory. Open **Mailer** in **Stack overview** and submit with a fresh sign-in
 and a new authenticator code.
 
 The controls support the managed virtual-mailbox configuration and the stock
-package units for Dovecot and the primary Postfix instance. Start Dovecot first
-if both are stopped. Postfix depends on its authentication and delivery sockets,
-the managed submission author filter, and OpenDKIM when enabled. The review
+package units for Dovecot and the primary Postfix instance. When the mail stack
+is stopped, start Dovecot and the configured filters before Postfix. Postfix
+depends on Dovecot's authentication and delivery sockets, the submission author
+filter, and OpenDKIM when enabled. The review
 checks the committed mail generation and the certificate for the configured
 mail hostname.
 
@@ -358,6 +359,40 @@ sudo lemperctl panel acknowledge-mail postfix REQUEST_ID
 Use `postfix` or `dovecot` as the acknowledgement target.
 [Mail operations and recovery](../MAIL.md#operations-backup-and-recovery)
 
+## Start or restart the mail filters
+
+Keep `health.read` and grant the operations the operator needs from
+`service.opendkim.start`, `service.opendkim.restart`,
+`service.lemper-mail-author.start` and `service.lemper-mail-author.restart`.
+Advance the stack grant generation and republish inventory. The controls appear
+under **Mailer** in **Stack overview**. Use a fresh sign-in and a new
+authenticator code to submit a reviewed operation.
+
+OpenDKIM requires signing to be enabled in the managed mailer, the stock unit
+and the LEMPer key and signing tables. Its local listener is
+`127.0.0.1:8891`. The submission author filter uses its dedicated LEMPer
+Rspamd unit and configuration and the Unix socket at
+`/var/spool/postfix/lemper-mail-author/filter.sock`. The review binds both
+filters to the current committed mail generation.
+
+A confirmed action checks the replacement systemd invocation, endpoint ownership
+and Milter negotiation. The probe quits before starting a message transaction.
+Restarting OpenDKIM can temporarily defer incoming mail or submissions. Restarting
+the submission author filter can temporarily defer authenticated submissions.
+
+If the operation is unconfirmed, check the affected filter and dependent
+Postfix service on the host before acknowledging the request. Use the host CLI
+for external or custom filters.
+
+```bash
+sudo systemctl status opendkim.service lemper-mail-author.service postfix@-.service
+sudo lemperctl mail check
+sudo lemperctl panel acknowledge-mail opendkim REQUEST_ID
+```
+
+Use `opendkim` or `lemper-mail-author` as the acknowledgement target.
+[Mail operations and recovery](../MAIL.md#operations-backup-and-recovery)
+
 ## Component lifecycle coverage
 
 | Stack components | Panel actions |
@@ -371,7 +406,7 @@ Use `postfix` or `dovecot` as the acknowledgement target.
 | MongoDB | Review and start or restart a managed standalone package with completed administrator enrollment. |
 | Knot DNS | Review and start, restart, reload or enable at boot. Stop and disable at boot require an empty zone set. DNS records use a separate panel workflow. |
 | Pure-FTPd and vsftpd | Review and start or restart a managed standalone package with explicit FTPS. |
-| Mailer | Review and start or restart managed Dovecot and the primary Postfix instance. Mailbox management has a separate panel workflow. |
+| Mailer | Review and start or restart managed Dovecot, the primary Postfix instance, OpenDKIM and the dedicated submission author filter. Mailbox management has a separate panel workflow. |
 | Certbot | Inventory for service lifecycle. Certificate requests use their own panel workflow. |
 | CrowdSec, Fail2ban, ModSecurity, nftables, Monit | Inventory. |
 | Bun, ImageMagick, Restic, quota, LEMPer tools, panel | Inventory. |

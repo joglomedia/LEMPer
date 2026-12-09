@@ -117,7 +117,8 @@ function lemper_panel_service_acknowledge() {
     dir="$state/$installation"
     case "$service" in
         nginx) ;;
-        dns|redis|valkey|mariadb|postgres|mongodb|memcached-memcache|memcached-www-data|pureftpd|vsftpd|postfix|dovecot|php8[2-5])
+        dns|redis|valkey|mariadb|postgres|mongodb|memcached-memcache|memcached-www-data|pureftpd|vsftpd|postfix|dovecot|\
+        opendkim|lemper-mail-author|php8[2-5])
             dir+="/$service" ;;
         *) return 1 ;;
     esac
@@ -137,7 +138,7 @@ function lemper_panel_service_acknowledge() {
                  elif $service == "dns" then valid_outcome({start:"started",stop:"stopped",restart:"restarted",reload:"reloaded",
                      enable:"enabled",disable:"disabled"}[.action])
                  elif ($service | IN("redis","valkey","mariadb","postgres","mongodb","memcached-memcache","memcached-www-data",
-                                      "pureftpd","vsftpd","postfix","dovecot")) then
+                                      "pureftpd","vsftpd","postfix","dovecot","opendkim","lemper-mail-author")) then
                      valid_outcome({start:"started",restart:"restarted"}[.action])
                  elif has("action") then valid_outcome({restart:"restarted",enable:"enabled",disable:"disabled"}[.action])
                  else valid_outcome("started") end)
@@ -244,13 +245,14 @@ function lemper_panel_service_job() (
     local tree="$1" lock="$2" verb="$3" store="$1/run/lemper-panel-inventory" request fd inventory_fd scratch php_service
     [[ $# == 3 && "$EUID" == 0 && "${DRYRUN:-false}" != true ]] || return 3
     case "$verb" in
-        review|reload|dns-*|redis-*|valkey-*|mariadb-*|postgres-*|mongodb-*|memcached-*|pureftpd-*|vsftpd-*|postfix-*|dovecot-*) ;;
+        review|reload|dns-*|redis-*|valkey-*|mariadb-*|postgres-*|mongodb-*|memcached-*|pureftpd-*|vsftpd-*|postfix-*|\
+        dovecot-*|opendkim-*|lemper-mail-author-*) ;;
         php-*) php_service=php83 ;;
         php8[245]-*) php_service="${verb%%-*}"; verb="php-${verb#*-}" ;;
         *) return 3 ;;
     esac
     local existing='review|reload|php-review|php-(review-)?(start|restart|enable|disable)|dns-(review-)?(start|stop|restart|reload|enable|disable)'
-    local runtime='(redis|valkey|mariadb|postgres|mongodb|memcached-memcache|memcached-www-data|pureftpd|vsftpd|postfix|dovecot)-(review-)?(start|restart)'
+    local runtime='(redis|valkey|mariadb|postgres|mongodb|memcached-memcache|memcached-www-data|pureftpd|vsftpd|postfix|dovecot|opendkim|lemper-mail-author)-(review-)?(start|restart)'
     [[ "$verb" =~ ^($existing|$runtime)$ ]] || return 3
     request=$(lemper_panel_service_request "$verb") || return "$?"
     lemper_lock_path "$lock" && exec {fd}>>"$lock" || return 1
@@ -260,7 +262,7 @@ function lemper_panel_service_job() (
     scratch=$(lemper_exec mktemp -d /tmp/.lemper-service.XXXXXXXX) || return 1
     trap 'rm -rf -- "$scratch"' EXIT
     case "$verb" in
-        redis-*|valkey-*|mariadb-*|postgres-*|mongodb-*|memcached-*|pureftpd-*|vsftpd-*|postfix-*|dovecot-*)
+        redis-*|valkey-*|mariadb-*|postgres-*|mongodb-*|memcached-*|pureftpd-*|vsftpd-*|postfix-*|dovecot-*|opendkim-*|lemper-mail-author-*)
             lemper_panel_runtime_service_locked "$tree" "$verb" "$request" "$scratch" ;;
         dns-*) lemper_panel_dns_service_locked "$tree" "$verb" "$request" "$scratch" ;;
         php-*) lemper_panel_php_locked "$tree" "$verb" "$request" "$scratch" "$php_service" ;;

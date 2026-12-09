@@ -72,13 +72,20 @@
                             <p>One FTP daemon can use this endpoint. The panel checks its local explicit FTPS control connection.</p>
                             {{if eq $.Action "restart"}}<p>Restarting can interrupt FTP sessions and file transfers.</p>{{end}}
                         {{else if eq $.Component "postfix"}}
-                            <p>Postfix needs Dovecot authentication and delivery sockets and the configured mail filters. Start Dovecot first if both services are stopped.</p>
+                            <p>If the mail stack is stopped, start Dovecot and the configured mail filters before Postfix.</p>
                             {{if eq $.Action "restart"}}<p>Restarting can interrupt incoming mail and authenticated submission.</p>{{end}}
                         {{else if eq $.Component "dovecot"}}
                             {{if eq $.Action "restart"}}<p>Restarting can interrupt IMAP sessions, SMTP authentication, and delivery to local mailboxes.</p>{{end}}
+                        {{else if eq $.Component "opendkim"}}
+                            <p>Postfix connects to OpenDKIM for DKIM signing and verification.</p>
+                            {{if eq $.Action "restart"}}<p>Postfix may temporarily defer incoming mail and authenticated submissions while the filter restarts.</p>{{end}}
+                        {{else if eq $.Component "lemper-mail-author"}}
+                            <p>This filter checks whether an authenticated sender is allowed to use the From address.</p>
+                            {{if eq $.Action "restart"}}<p>Postfix may temporarily defer authenticated submissions while the filter restarts.</p>{{end}}
                         {{else if eq $.Action "restart"}}<p>Restarting disconnects cache clients. Applications may experience cache misses after reconnecting.</p>{{end}}
                         {{if .Pending}}<p class="error">An earlier operation needs reconciliation on the host.</p>
                         {{else if and (eq .Validation "invalid") (or (eq $.Component "postfix") (eq $.Component "dovecot"))}}<p>Check the managed mail configuration, certificate and listeners on the host. For Postfix, also check Dovecot and the configured filters.</p>
+                        {{else if and (eq .Validation "invalid") (or (eq $.Component "opendkim") (eq $.Component "lemper-mail-author"))}}<p>Check the managed filter configuration, committed mail maps and local endpoint on the host.</p>
                         {{else if eq .Validation "invalid"}}<p>{{if eq $.Component "mariadb"}}Check the local standalone MariaDB configuration on the host.{{else if eq $.Component "postgres"}}Check the local PostgreSQL cluster configuration on the host.{{else if eq $.Component "mongodb"}}Check the package configuration and managed MongoDB service on the host.{{else if or (eq $.Component "pureftpd") (eq $.Component "vsftpd")}}Check the FTPS configuration, certificate and port 21 on the host.{{else}}Review the managed endpoint settings on the host.{{end}}</p>
                         {{else if and (not .Revision) (eq $.Component "postgres")}}<p>This operation requires one managed PostgreSQL cluster named main in the requested service state.</p>
                         {{else if not .Revision}}<p>This operation requires a supported managed package and service state.</p>{{end}}
