@@ -370,7 +370,7 @@ VSFTPD
 @test "Fail2ban reload rejects unsafe or stale configuration and fences an unexpected replacement daemon" {
     local fragment=/usr/lib/systemd/system/fail2ban.service root="$tree/etc/fail2ban" preview='{"subject":"oncall"}'
     local dir="$state/$LEMPER_PANEL_INSTALLATION/fail2ban" revision submission
-    install -d "$tree${fragment%/*}" "$tree/usr/bin" "$tree/var/lib/dpkg/info" "$tree/run/fail2ban" "$root/jail.d"
+    install -d "$tree${fragment%/*}" "$tree/usr/"{bin,sbin} "$tree/var/lib/dpkg/info" "$tree/run/fail2ban" "$root/jail.d"
     ln -s ../run "$tree/var/run"
     printf 'stock unit\n' > "$tree$fragment"
     printf 'stock executable\n' | tee "$tree/usr/bin/fail2ban-server" "$tree/usr/bin/fail2ban-client" >/dev/null
@@ -391,7 +391,11 @@ VSFTPD
             'FragmentPath=/usr/lib/systemd/system/fail2ban.service' DropInPaths= NeedDaemonReload=no
     }
     lemper_panel_fail2ban_native() {
-        case "$2" in -t) return 0 ;; -d) printf "['start', 'sshd']\n" ;; *) return 1 ;; esac
+        case "$2" in
+            -t) return 0 ;;
+            -d) printf "['set', 'sshd', 'addaction', 'nftables']\n['start', 'sshd']\n" ;;
+            *) return 1 ;;
+        esac
     }
     lemper_panel_fail2ban_probe() { [[ "$2" == 95 && "$(<"$3")" == sshd ]]; }
     lemper_panel_fail2ban_ready() { [[ "$(<"$2")" == sshd ]]; }
@@ -403,6 +407,11 @@ VSFTPD
     replace_json "$snapshot" '.grants[0].actions += ["service.fail2ban.reload"]'
     run job fail2ban-review-restart "$preview"
     [[ "$status" == 3 ]]
+
+    run job fail2ban-review-reload "$preview"
+    [[ "$status" == 0 ]]
+    jq -e '.validation == "invalid" and .revision == ""' <<< "$output"
+    install -m 0755 /dev/null "$tree/usr/sbin/nft"
 
     # An include inherited from DEFAULT must use the same protected tree.
     printf '[DEFAULT]\nbefore = ../outside.conf\n[INCLUDES]\n' > "$root/jail.d/unsafe.local"

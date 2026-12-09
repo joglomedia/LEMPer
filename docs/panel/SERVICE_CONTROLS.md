@@ -403,7 +403,8 @@ review with a fresh sign-in and a new authenticator code.
 The controls use the LEMPer-installed package, its stock systemd unit, the
 local control socket at `/run/fail2ban/fail2ban.sock`, and protected configuration
 under `/etc/fail2ban`. The review validates and binds the configuration to the
-request. Reload requires the configured and running jail lists to match. Use
+request and checks that the `nft` or `iptables` tools used by its standard
+firewall actions are installed. Reload requires the configured and running jail lists to match. Use
 the host CLI for changes to the jail list and to manage custom units or sockets.
 
 After starting or reloading, the panel checks the systemd invocation, native

@@ -81,6 +81,22 @@ function lemper_panel_fail2ban_native() {
     timeout -k 1s 5s /usr/bin/fail2ban-client -c /etc/fail2ban -s /run/fail2ban/fail2ban.sock "$@"
 }
 
+function lemper_panel_fail2ban_backend_tools() {
+    local tree="$1" commands="$2" required tool binary
+    required=$(awk -F "'" '
+        $2 == "set" && $6 == "addaction" {
+            if ($8 ~ /^nftables(-|$)/) needed["nft"] = 1
+            if ($8 ~ /^iptables(-|$)/) needed["iptables"] = 1
+        }
+        END {for (tool in needed) print tool}
+    ' "$commands") || return 1
+    if [[ -z "$required" ]]; then return 0; fi
+    while IFS= read -r tool; do
+        binary=$(realpath -e -- "$tree/usr/sbin/$tool") &&
+            [[ "$binary" == "$tree/usr/sbin/"* && -x "$binary" ]] && lemper_panel_root_file "$binary" || return 1
+    done <<< "$required"
+}
+
 function lemper_panel_fail2ban_socket() {
     local socket="$1/run/fail2ban/fail2ban.sock" identity
     lemper_directory_trusted "${socket%/*}" && [[ -S "$socket" && ! -L "$socket" ]] &&
@@ -117,6 +133,7 @@ function lemper_panel_fail2ban_config() (
     fi
     lemper_panel_fail2ban_native "$tree" -t >/dev/null &&
         lemper_panel_fail2ban_native "$tree" -d > "$scratch/fail2ban.commands" &&
+        lemper_panel_fail2ban_backend_tools "$tree" "$scratch/fail2ban.commands" &&
         awk -F "'" '
             $2 == "start" {
                 if (NF != 5 || $1 != "[" || $3 != ", " || $5 != "]" || length($4) > 253 ||
