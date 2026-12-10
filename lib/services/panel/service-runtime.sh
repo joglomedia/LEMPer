@@ -54,6 +54,7 @@ function lemper_panel_runtime_service_action() {
     case "$1:$2" in
         fail2ban:start|fail2ban:reload) return 0 ;;
         fail2ban:*) return 1 ;;
+        postgres-*:stop|postgres-*:disable) lemper_panel_postgres_cluster_target "$1" >/dev/null ;;
         *:start|*:restart) return 0 ;;
         *) return 1 ;;
     esac
@@ -61,7 +62,7 @@ function lemper_panel_runtime_service_action() {
 
 function lemper_panel_runtime_service_change() {
     local tree="$1" target="$2" action="$3" unit limit=20
-    [[ -z "$tree" ]] && lemper_panel_runtime_service_action "$target" "$action" &&
+    [[ -z "$tree" && "$action" != disable ]] && lemper_panel_runtime_service_action "$target" "$action" &&
         unit=$(lemper_panel_runtime_service_unit_name "$target" "${4:-}") || return 1
     case "$target" in mariadb|postgres|postgres-*|mongodb) limit=30 ;; esac
     lemper_exec timeout -k 1s "${limit}s" /usr/bin/systemctl "$action" "$unit"
@@ -113,8 +114,8 @@ function lemper_panel_runtime_service_confirm() {
 function lemper_panel_runtime_service_locked() {
     local tree="$1" request="$3" scratch="$4" target="${2%-*}" action="${2##*-}" review=false
     if [[ "$target" == *-review ]]; then review=true; target="${target%-review}"; fi
-    local unit_name='' package expected_source instance='' config marker major='' port='' profile runtime_pid=''
-    local cluster='' selection cluster_identity='' cross_pending=''
+    local unit_name='' package expected_source instance='' config marker major='' port='' profile='' runtime_pid=''
+    local cluster='' selection cluster_identity='' cross_pending='' guarded=false roster impact=null start_mode='' output_boot=''
     local success="${action}ed" subject policy generation status version source data='' dir id claim observed stamp password=''
     local health=absent ownership=absent boot=unknown validation=unchecked revision='' pending=false rc=0
     local -A unit=()
@@ -243,6 +244,25 @@ function lemper_panel_runtime_service_locked() {
         fi
     else version='' source=''; fi
     dir="$tree/var/lib/lemper-panel-services/$LEMPER_PANEL_INSTALLATION/$target"
+    if [[ -n "$cluster" && ( "$action" == stop || "$action" == disable ) ]]; then
+        guarded=true
+        roster=$(lemper_panel_postgres_workloads "$tree" "$major" "$cluster" "$cluster_identity") &&
+            impact=$(jq -c '. + {links:"unchecked", clients:"unchecked"}' <<< "$roster") || return 1
+        if [[ "$ownership" == verified && "$health" =~ ^(active|stopped)$ ]] &&
+            profile=$(lemper_panel_postgres_service_config "$tree" "$major" "$scratch" "$cluster") &&
+            [[ "$(lemper_panel_postgres_cluster_registration "$tree" "$major" "$cluster")" == "$cluster_identity" ]]; then
+            read -r port stamp start_mode <<< "$profile" || return 1
+        else
+            profile=''
+        fi
+        boot=$(lemper_panel_postgres_boot_state "$start_mode" "${unit[UnitFileState]:-}") || return 1
+        if [[ "$action" == disable ]]; then
+            success=disabled
+            output_boot="$boot"
+        else
+            success=stopped
+        fi
+    fi
     if [[ "$review" == false ]]; then
         [[ "$generation" == "$(jq -er .generation <<< "$request")" ]] || return 4
         lemper_panel_service_state_dir "${dir%/*}" && lemper_panel_service_state_dir "$dir" || return 1
@@ -251,7 +271,7 @@ function lemper_panel_runtime_service_locked() {
                 . + ($policy | {login,uid,stack:.id}) + {$action}
                 + (if $cluster_identity == "" then {} else {$cluster_identity} end)
             ' <<< "$request") || return 1
-        lemper_panel_service_replay "$dir/$id.json" "$claim" "$id" "$health" "$target" "$success" "$action" || rc=$?
+        lemper_panel_service_replay "$dir/$id.json" "$claim" "$id" "$health" "$target" "$success" "$action" "$output_boot" || rc=$?
         [[ "$rc" == 2 ]] || return "$rc"
     fi
     # The legacy main-cluster operation and its explicit alias can share a
@@ -259,11 +279,16 @@ function lemper_panel_runtime_service_locked() {
     if [[ "$cluster" == main ]]; then cross_pending="${dir%/*}/postgres/pending"
     elif [[ "$target" == postgres && -n "$major" ]]; then cross_pending="${dir%/*}/postgres-$major-main/pending"; fi
     if [[ -e "$dir/pending" || -L "$dir/pending" || -e "$cross_pending" || -L "$cross_pending" ]]; then pending=true; fi
-    if [[ "$ownership" == verified && "$pending" == false ]] && {
-        [[ "$action:$health" == start:stopped && "${unit[MainPID]:-}" == 0 ]] ||
-        [[ "$action:$health" =~ ^(restart|reload):active$ && "${runtime_pid:-${unit[MainPID]:-}}" =~ ^[1-9][0-9]*$ &&
-            "${unit[InvocationID]:-}" =~ ^[0-9a-f]{32}$ ]];
-    }; then
+    local eligible=false
+    case "$action:$health" in
+        start:stopped|disable:stopped)
+            if [[ "${unit[MainPID]:-}" == 0 ]]; then eligible=true; fi ;;
+        restart:active|reload:active|stop:active|disable:active)
+            if [[ "${runtime_pid:-${unit[MainPID]:-}}" =~ ^[1-9][0-9]*$ &&
+                "${unit[InvocationID]:-}" =~ ^[0-9a-f]{32}$ ]]; then eligible=true; fi ;;
+    esac
+    if [[ "$action" == disable && "$boot" != enabled ]]; then eligible=false; fi
+    if [[ "$ownership" == verified && "$pending" == false && "$eligible" == true ]]; then
         case "$target" in
             mariadb)
                 if ! stamp=$(lemper_panel_mariadb_service_config "$tree"); then validation=invalid; fi ;;
@@ -274,10 +299,18 @@ function lemper_panel_runtime_service_locked() {
                     read -r port stamp <<< "$profile" || return 1
                 else validation=invalid; fi ;;
             postgres-*)
-                if profile=$(lemper_panel_postgres_service_config "$tree" "$major" "$scratch" "$cluster") &&
+                if [[ "$guarded" == true ]]; then
+                    if [[ -z "$profile" ]] || { [[ "$action" == disable ]] &&
+                        ! lemper_panel_postgres_boot_layout "$tree" "$unit_name" "$start_mode" \
+                            "${unit[UnitFileState]}" "${unit[FragmentPath]}"; }; then
+                        validation=invalid
+                    else
+                        impact=$(lemper_panel_postgres_impact "$roster" "$unit_name" "$health" "${unit[MainPID]}" "$port") || return 1
+                        if ! jq -e '.links == "clear" and .clients == "idle"' <<< "$impact" >/dev/null; then eligible=false; fi
+                    fi
+                elif profile=$(lemper_panel_postgres_service_config "$tree" "$major" "$scratch" "$cluster") &&
                     [[ "$(lemper_panel_postgres_cluster_registration "$tree" "$major" "$cluster")" == "$cluster_identity" ]]; then
-                    read -r port stamp <<< "$profile" || return 1
-                    stamp+=":$cluster_identity"
+                    read -r port stamp start_mode <<< "$profile" || return 1
                 else validation=invalid; fi ;;
             memcached-*)
                 if lemper_panel_memcached_service_config "$config" "$instance"; then
@@ -307,8 +340,10 @@ function lemper_panel_runtime_service_locked() {
                     stamp=$(sha256sum < "$config") || return 1
                 else validation=invalid; fi ;;
         esac
-        if [[ "$validation" != invalid ]]; then
+        if [[ "$validation" != invalid && "$eligible" == true ]]; then
             if [[ -n "$runtime_pid" ]]; then stamp+=":$runtime_pid"; fi
+            if [[ -n "$cluster_identity" ]]; then stamp+=":$cluster_identity"; fi
+            if [[ "$guarded" == true ]]; then stamp+=":$impact"; fi
             revision=$(printf '%s\0' "$LEMPER_PANEL_INSTALLATION" "$policy" "$target" "$action" "$data" "$version" "$stamp" | sha256sum) ||
                 return 1
             revision="${revision%% *}" validation=valid
@@ -319,19 +354,38 @@ function lemper_panel_runtime_service_locked() {
         jq -nc --arg service "$target" --argjson generation "$generation" --arg health "$health" --arg revision "$revision" \
             --arg validation "$validation" --arg version "$version" --arg source "$source" \
             --arg ownership "$ownership" --arg boot "$boot" --argjson pending "$pending" --arg observed_at "$observed" --arg action "$action" \
-            '{$service,$generation,$revision,$validation,$health,sites:[],$version,$source,$ownership,$pending,$observed_at,$action,$boot}'
+            --argjson impact "$impact" '{$service,$generation,$revision,$validation,$health,sites:[],$version,$source,
+                $ownership,$pending,$observed_at,$action,$boot} + (if $impact == null then {} else {impact:($impact | del(.stamp))} end)'
         return
     fi
     [[ -n "$revision" && "$revision" == "$(jq -er .revision <<< "$request")" ]] || return 4
     lemper_panel_service_note "$dir/$id.json" "$(jq -c '. + {outcome:"unconfirmed"}' <<< "$claim")" &&
         lemper_panel_service_note "$dir/pending" "$id" || return 1
-    if lemper_panel_runtime_service_change "$tree" "$target" "$action" "$major" >/dev/null 2>&1 &&
-        lemper_panel_runtime_service_confirm "$target" "$unit_name" "${unit[InvocationID]:-}" "$password" "$port" \
-            "$runtime_pid" "$scratch" "$action" &&
+    local confirmed=false result_health=active
+    case "$action" in
+        stop)
+            result_health=stopped
+            if lemper_panel_runtime_service_change "$tree" "$target" "$action" "$major" >/dev/null 2>&1 &&
+                lemper_panel_postgres_confirm_stop "$tree" "$unit_name" "$port"; then confirmed=true; fi ;;
+        disable)
+            result_health="$health"
+            local start_file="$tree/etc/postgresql/$major/$cluster/start.conf"
+            if lemper_panel_postgres_disable_boot "$unit_name" "${unit[UnitFileState]}" "$start_file" "$dir/$id.start.conf" \
+                "$start_mode" "$scratch" >/dev/null 2>&1 &&
+                lemper_panel_postgres_confirm_disabled "$tree" "$unit_name" "$start_file" "$scratch" "$port" unit; then
+                confirmed=true
+                output_boot=disabled
+            fi ;;
+        *)
+            if lemper_panel_runtime_service_change "$tree" "$target" "$action" "$major" >/dev/null 2>&1 &&
+                lemper_panel_runtime_service_confirm "$target" "$unit_name" "${unit[InvocationID]:-}" "$password" "$port" \
+                    "$runtime_pid" "$scratch" "$action"; then confirmed=true; fi ;;
+    esac
+    if [[ "$confirmed" == true ]] &&
         { [[ -z "$cluster" ]] || [[ "$(lemper_panel_postgres_cluster_registration "$tree" "$major" "$cluster")" == "$cluster_identity" ]]; }; then
         lemper_panel_service_note "$dir/$id.json" "$(jq -c --arg outcome "$success" '. + {$outcome}' <<< "$claim")" &&
             lemper_exec rm -- "$dir/pending" && lemper_exec sync -- "$dir" || return 1
-        lemper_panel_service_result "$id" "$success" active "$target" "$action"
+        lemper_panel_service_result "$id" "$success" "$result_health" "$target" "$action" "$output_boot"
     else
         lemper_panel_service_result "$id" unconfirmed unknown "$target" "$action"
     fi

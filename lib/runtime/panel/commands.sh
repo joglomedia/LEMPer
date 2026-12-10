@@ -27,6 +27,8 @@ function lemper_panel_command_help() {
         '       lemperctl panel {checkpoint|restore-checkpoint} NAME' \
         '       lemperctl panel acknowledge-mariadb REQUEST_ID' \
         '       lemperctl panel register-postgres-cluster MAJOR CLUSTER [--replace]' \
+        '       lemperctl panel postgres-workloads show MAJOR CLUSTER' \
+        '       lemperctl panel postgres-workloads set MAJOR CLUSTER [--complete] [site:DOMAIN|unit:UNIT|external:NAME ...]' \
         '       lemperctl panel acknowledge-postgres REQUEST_ID [--cluster MAJOR CLUSTER]' \
         '       lemperctl panel acknowledge-mongodb REQUEST_ID' \
         '       lemperctl panel acknowledge-nginx REQUEST_ID' \
@@ -106,6 +108,23 @@ function lemper_panel_command() (
                 return 1
             }
             info "Registered PostgreSQL $1/$2."
+            return ;;
+        postgres-workloads)
+            [[ ( "${1:-}" == show && $# == 3 ) || ( "${1:-}" == set && $# -ge 3 ) ]] ||
+                { lemper_panel_command_help >&2; return 2; }
+            [[ "$EUID" == 0 ]] || { error "Managing PostgreSQL workload bindings requires root."; return 1; }
+            for module in lifecycle publication service-postgres service-postgres-lifecycle service-jobs; do
+                lemper_load_module "services/panel/$module" || return 1
+            done
+            lemper_panel_postgres_cluster_target "postgres-$2-$3" >/dev/null || { lemper_panel_command_help >&2; return 2; }
+            if [[ "$1" == set && "${DRYRUN:-false}" == true ]]; then
+                info "Would replace the PostgreSQL workload bindings for $2/$3."
+                return 0
+            fi
+            lemper_with_lock lemper_panel_postgres_workload_command '' "$@" || {
+                error "Check the registered PostgreSQL cluster and its workload references."
+                return 1
+            }
             return ;;
         acknowledge-nginx | acknowledge-php-fpm | acknowledge-dns | acknowledge-cache | acknowledge-mariadb | \
         acknowledge-postgres | acknowledge-mongodb | acknowledge-ftp | acknowledge-mail | acknowledge-fail2ban | \

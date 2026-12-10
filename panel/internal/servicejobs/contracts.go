@@ -6,11 +6,13 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
 
 var postgresClusterComponent = regexp.MustCompile(`^postgres-([1-9][0-9]{0,2})-([a-z0-9][a-z0-9_]{0,31})$`)
+var postgresWorkload = regexp.MustCompile(`^(unit:[A-Za-z0-9_][A-Za-z0-9_.@:-]{0,119}[.](service|timer|socket|target|mount|path)|external:[a-z0-9][a-z0-9._-]{0,63})$`)
 
 const (
 	GatewaySocket = "/run/lemper-panel-services/admin.sock"
@@ -149,7 +151,7 @@ func ComponentOperations() []ComponentOperation {
 
 func (o ComponentOperation) Valid() bool {
 	if postgresClusterComponent.MatchString(o.Component) {
-		return o.Action == "start" || o.Action == "restart"
+		return o.Action == "start" || o.Action == "restart" || o.Action == "stop" || o.Action == "disable"
 	}
 	for _, registered := range ComponentOperations() {
 		if o == registered {
@@ -165,6 +167,10 @@ func (o ComponentOperation) PostgresCluster() string {
 		return ""
 	}
 	return match[1] + "/" + match[2]
+}
+
+func (o ComponentOperation) reviewsWorkloads() bool {
+	return (o.Action == "stop" || o.Action == "disable") && o.PostgresCluster() != ""
 }
 
 func (o ComponentOperation) MemcachedInstance() string {
@@ -257,20 +263,62 @@ type ComponentBackend interface {
 
 func (r ReviewRequest) Valid() bool { return identifier.MatchString(r.Subject) }
 
+type PostgresImpact struct {
+	Inventory string   `json:"inventory"`
+	Bindings  []string `json:"bindings"`
+	Links     string   `json:"links"`
+	Clients   string   `json:"clients"`
+}
+
+func (p PostgresImpact) valid() bool {
+	if !slices.Contains([]string{"absent", "invalid", "incomplete", "complete"}, p.Inventory) ||
+		p.Bindings == nil || len(p.Bindings) > 32 ||
+		((p.Inventory == "absent" || p.Inventory == "invalid") && len(p.Bindings) != 0) {
+		return false
+	}
+	for i, binding := range p.Bindings {
+		if i > 0 && p.Bindings[i-1] >= binding {
+			return false
+		}
+		if name, isSite := strings.CutPrefix(binding, "site:"); isSite {
+			if len(name) > 253 || !domain.MatchString(name) {
+				return false
+			}
+		} else if !postgresWorkload.MatchString(binding) {
+			return false
+		}
+	}
+	if p.Inventory != "complete" || len(p.Bindings) != 0 {
+		return p.Links == "unchecked" && p.Clients == "unchecked"
+	}
+	switch p.Links {
+	case "unchecked", "blocked", "unknown":
+		return p.Clients == "unchecked"
+	case "clear":
+		return p.Clients == "idle" || p.Clients == "busy" || p.Clients == "unknown"
+	}
+	return false
+}
+
+func (p PostgresImpact) ready() bool {
+	return p.Inventory == "complete" && len(p.Bindings) == 0 && p.Links == "clear" && p.Clients == "idle"
+}
+
 type Review struct {
-	Service    string   `json:"service"`
-	Generation int32    `json:"generation"`
-	Revision   string   `json:"revision"`
-	Validation string   `json:"validation"`
-	Health     string   `json:"health"`
-	Sites      []string `json:"sites"`
-	Version    string   `json:"version,omitempty"`
-	Source     string   `json:"source,omitempty"`
-	Boot       string   `json:"boot,omitempty"`
-	Ownership  string   `json:"ownership,omitempty"`
-	Pending    bool     `json:"pending,omitempty"`
-	ObservedAt string   `json:"observed_at,omitempty"`
-	Action     Action   `json:"action,omitempty"`
+	Service    string          `json:"service"`
+	Generation int32           `json:"generation"`
+	Revision   string          `json:"revision"`
+	Validation string          `json:"validation"`
+	Health     string          `json:"health"`
+	Sites      []string        `json:"sites"`
+	Version    string          `json:"version,omitempty"`
+	Source     string          `json:"source,omitempty"`
+	Boot       string          `json:"boot,omitempty"`
+	Ownership  string          `json:"ownership,omitempty"`
+	Pending    bool            `json:"pending,omitempty"`
+	ObservedAt string          `json:"observed_at,omitempty"`
+	Action     Action          `json:"action,omitempty"`
+	Impact     *PostgresImpact `json:"impact,omitempty"`
 }
 
 // An invalid configuration has an explicit empty revision. A missing or null
@@ -291,6 +339,10 @@ func (r *Review) UnmarshalJSON(data []byte) error {
 
 func (r Review) Valid() bool {
 	if r.Generation < 1 || !validHealth(r.Health) || r.Sites == nil || len(r.Sites) > MaxSites {
+		return false
+	}
+	operation := ComponentOperation{r.Service, r.Action}
+	if (r.Impact != nil) != operation.reviewsWorkloads() || (r.Impact != nil && !r.Impact.valid()) {
 		return false
 	}
 	for i, site := range r.Sites {
@@ -326,7 +378,6 @@ func (r Review) Valid() bool {
 		}
 		return r.Validation == "unchecked" && r.Revision == ""
 	}
-	operation := ComponentOperation{r.Service, r.Action}
 	if operation.Valid() {
 		if operation.Component != "dns" && len(r.Sites) != 0 {
 			return false
@@ -348,7 +399,7 @@ func (r Review) Valid() bool {
 			return false
 		}
 		if !r.Pending && r.Ownership == "verified" && operation.eligible(r.Health, r.Boot, len(r.Sites)) {
-			return (r.Validation == "valid" && token.MatchString(r.Revision)) ||
+			return (r.Validation == "valid" && token.MatchString(r.Revision) && (r.Impact == nil || r.Impact.ready())) ||
 				((r.Validation == "invalid" || r.Validation == "unchecked") && r.Revision == "")
 		}
 		return r.Validation == "unchecked" && r.Revision == ""

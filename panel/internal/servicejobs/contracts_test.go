@@ -120,7 +120,7 @@ func TestStartRestartComponentReviewAndResult(t *testing.T) {
 					t.Fatalf("valid %s result rejected", action)
 				}
 			}
-			if (ComponentOperation{component, "stop"}).Valid() {
+			if !strings.HasPrefix(component, "postgres-") && (ComponentOperation{component, "stop"}).Valid() {
 				t.Fatal("stop must require the host CLI")
 			}
 		})
@@ -137,12 +137,48 @@ func TestNamedPostgresRouteAndGrant(t *testing.T) {
 	}
 	for _, path := range []string{
 		"/services/postgres-016-analytics/restart",
-		"/services/postgres-16-analytics/stop",
+		"/services/postgres-16-analytics/enable",
 		"/services/postgres-16-analytics/restart/extra",
 		"/services/postgres-16-analytics/restart%2f",
 	} {
 		if ComponentServiceOperation(path).Valid() {
 			t.Fatalf("unsupported route accepted: %s", path)
+		}
+	}
+}
+
+func TestNamedPostgresStopAndDisableRequireVerifiedImpact(t *testing.T) {
+	for _, action := range []Action{"stop", "disable"} {
+		cluster := ComponentOperation{"postgres-16-analytics", action}
+		if ComponentGrantOperation(cluster.Grant()) != cluster ||
+			ComponentGatewayOperation(cluster.GatewayPath(true), true) != cluster ||
+			(ComponentOperation{"postgres", action}).Valid() {
+			t.Fatalf("%s grant must identify the registered cluster", action)
+		}
+		safe := PostgresImpact{Inventory: "complete", Bindings: []string{}, Links: "clear", Clients: "idle"}
+		review := Review{Service: cluster.Component, Action: action, Health: "active", Boot: "enabled",
+			Generation: 2, Validation: "valid", Revision: strings.Repeat("a", 64), Sites: []string{},
+			Version: "16.0-1", Source: "postgresql-16", Ownership: "verified", ObservedAt: "2026-12-10T00:00:00Z", Impact: &safe}
+		if !review.Valid() {
+			t.Fatalf("valid %s review rejected", action)
+		}
+		for _, blocked := range []*PostgresImpact{
+			nil,
+			{Inventory: "complete", Bindings: []string{"site:example.com"}, Links: "unchecked", Clients: "unchecked"},
+			{Inventory: "complete", Bindings: []string{}, Links: "blocked", Clients: "unchecked"},
+			{Inventory: "complete", Bindings: []string{}, Links: "clear", Clients: "busy"},
+		} {
+			review.Impact = blocked
+			if review.Valid() {
+				t.Fatalf("%s review accepted a revision with unverified impact", action)
+			}
+			if blocked != nil {
+				unavailable := review
+				unavailable.Revision, unavailable.Validation = "", "unchecked"
+				if !unavailable.Valid() {
+					t.Fatalf("rejected the %s review intended to show blockers", action)
+				}
+			}
 		}
 	}
 }

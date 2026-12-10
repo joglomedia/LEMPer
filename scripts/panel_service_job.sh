@@ -16,7 +16,7 @@
 # +-------------------------------------------------------------------------+
 
 [[ "${BASH_SOURCE[0]}" == "$0" ]] || return 0
-[[ "$EUID" == 0 && $# == 1 ]] || exit 3
+[[ "$EUID" == 0 && ( $# == 1 || ( $# == 2 && "$2" == --postgres-boot-worker ) ) ]] || exit 3
 set +x
 set -o pipefail
 umask 077
@@ -32,11 +32,20 @@ root=$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P) || exit 1
         services/panel/site-status services/panel/service-authority services/panel/service-config \
         services/panel/service-nginx services/panel/service-php services/panel/service-dns \
         services/panel/service-cache services/panel/service-memcached services/panel/service-mariadb \
-        services/panel/service-postgres services/panel/service-mongodb services/panel/service-ftp services/panel/service-mail \
+        services/panel/service-postgres services/panel/service-postgres-lifecycle services/panel/service-mongodb \
+        services/panel/service-ftp services/panel/service-mail \
         services/panel/service-mail-filter services/panel/service-fail2ban services/panel/service-crowdsec \
         services/panel/service-monit services/monitoring/monit services/panel/service-runtime \
         services/panel/service-jobs services/dns/zones; do
         lemper_load_module "$module" || exit 1
     done
+    if [[ "$1" == postgres-*-disable ]] && lemper_panel_postgres_cluster_target "${1%-disable}" >/dev/null; then
+        if [[ $# == 1 ]]; then
+            lemper_panel_postgres_boot_worker "$root/scripts/panel_service_job.sh" "$1" "${LEMPER_PANEL_INSTALLATION:-}"
+            exit "$?"
+        fi
+    elif [[ $# == 2 ]]; then
+        exit 3
+    fi
     lemper_panel_service_job '' /run/lemper/operation.lock "$1"
 } 2>/dev/null

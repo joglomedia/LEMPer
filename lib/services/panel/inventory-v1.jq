@@ -118,7 +118,8 @@ def grants($en; $obs; $a):
             else true end)
    | permitted($r.kind) as $allowed
    | if $allowed == null or ($r.actions - $allowed |
-          any(.[]; $r.kind != "stack" or (test("\\Aservice[.]postgres-[1-9][0-9]{0,2}-[a-z0-9][a-z0-9_]{0,31}[.](start|restart)\\z") | not))) or
+          any(.[]; $r.kind != "stack" or
+              (test("\\Aservice[.]postgres-[1-9][0-9]{0,2}-[a-z0-9][a-z0-9_]{0,31}[.](start|restart|stop|disable)\\z") | not))) or
           ($r.actions | distinct_by(.) | not)
      then error("unsupported resource action") else . end
    # A worker bound to this root could also reach the other resource. Withhold

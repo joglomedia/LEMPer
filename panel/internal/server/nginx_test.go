@@ -44,11 +44,18 @@ type postgresServiceBackend struct {
 
 func (b *postgresServiceBackend) ComponentReview(_ context.Context, operation servicejobs.ComponentOperation, _ string) (servicejobs.Review, error) {
 	b.reviewed = append(b.reviewed, operation)
-	return servicejobs.Review{
+	review := servicejobs.Review{
 		Service: operation.Component, Action: operation.Action, Generation: 4,
 		Revision: strings.Repeat("d", 64), Validation: "valid", Health: "stopped", Sites: []string{},
 		Version: "16.15-1", Source: "postgresql-16", Boot: "enabled-runtime", Ownership: "verified", ObservedAt: observedAt,
-	}, nil
+	}
+	if operation.Action == "disable" {
+		review.Boot, review.Health, review.Validation, review.Revision = "enabled", "active", "unchecked", ""
+		review.Impact = &servicejobs.PostgresImpact{
+			Inventory: "complete", Bindings: []string{"site:analytics.example"}, Links: "unchecked", Clients: "unchecked",
+		}
+	}
+	return review, nil
 }
 
 func (*postgresServiceBackend) ComponentSubmit(context.Context, servicejobs.ComponentOperation, servicejobs.Submission) (servicejobs.Result, error) {
@@ -80,6 +87,14 @@ func TestNamedPostgresControlsRequireTheClusterGrant(t *testing.T) {
 	requireResponse(t, getAccess(h, start, session), 200, "PostgreSQL 16/analytics", `action="/services/postgres-16-analytics/start"`)
 	if len(backend.reviewed) != 1 || backend.reviewed[0].PostgresCluster() != "16/analytics" {
 		t.Fatal("the service gateway received a review for the wrong cluster")
+	}
+	const disable = "/services/postgres-16-analytics/disable"
+	requireResponse(t, getAccess(h, disable, session), 403)
+	dashboard.ServiceActions = append(dashboard.ServiceActions, "service.postgres-16-analytics.disable")
+	page := getAccess(h, disable, session)
+	requireResponse(t, page, 200, "site:analytics.example", "Move or retire the listed workloads")
+	if strings.Contains(page.Body.String(), `action="/services/postgres-16-analytics/disable"`) {
+		t.Fatal("the cluster had a workload but the page offered boot deactivation")
 	}
 }
 

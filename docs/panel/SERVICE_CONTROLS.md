@@ -268,8 +268,52 @@ the reviewed port and accepts connections. Use host tools for recovery or
 standby configurations, custom units or startup settings, and nonlocal
 listeners.
 
+### Review stop and boot deactivation
+
+Give the operator the named cluster's `.stop` and `.disable` grants as
+needed. For example, use `service.postgres-16-analytics.stop` and
+`service.postgres-16-analytics.disable`. Advance the stack grant generation
+and republish inventory after changing the grants.
+
+On the host, record each cluster's workloads, including paused sites,
+scheduled jobs, and clients that LEMPer does not provision. Use registered
+domains with `site:`, systemd unit names with `unit:`, and short names for
+other workloads with `external:`. Use the `set` command to replace the
+whole list and `--complete` when you have verified all assignments. Record
+new consumers before connecting them to the cluster.
+
+```bash
+sudo lemperctl panel postgres-workloads set 16 analytics --complete \
+    site:reports.example.com unit:rollup.service external:nightly-export
+sudo lemperctl panel postgres-workloads show 16 analytics
+```
+
+Once the workloads have moved or retired, record an empty complete list.
+A newly registered or replaced cluster needs its own workload review.
+
+```bash
+sudo lemperctl panel postgres-workloads set 16 analytics --complete
+```
+
+In **Stack overview**, open **Stop 16/analytics** or **Disable at boot
+16/analytics**. The panel offers submission after it verifies the empty
+complete list, systemd dependencies, and local TCP and Unix-socket clients.
+It repeats the checks when the request is submitted. Stop checks that the
+cluster's process and Unix socket have gone away. Disable at boot verifies
+the current runtime and moves the cluster to PostgreSQL's `manual` startup
+mode, removing a direct multi-user startup link if present.
+
+The boot operation retains a private `REQUEST_ID.start.conf` file alongside
+its receipt. To restore automatic startup, set `auto` in the cluster's
+`start.conf` on the host, run `sudo systemctl daemon-reload`, and verify the
+cluster's boot dependencies. If the host uses direct systemd activation,
+enable the exact `postgresql@MAJOR-CLUSTER.service` unit.
+
+### Recover an unconfirmed operation
+
 For an unconfirmed named-cluster request, check its unit, local port and
-dependent applications before acknowledging the exact request ID.
+dependent applications before acknowledging the exact request ID. For
+boot deactivation, check `start.conf` and the native systemd startup links.
 
 ```bash
 pg_lsclusters
@@ -486,7 +530,7 @@ sudo lemperctl panel acknowledge-monit REQUEST_ID
 | Redis and Valkey | Review and start or restart managed standalone packages. |
 | Memcached | Review and start or restart either managed Unix-socket instance. |
 | MariaDB | Review and start or restart a managed standalone package. |
-| PostgreSQL | Review and start or restart each explicitly registered local cluster. The original actions remain available for a single LEMPer-managed `main` cluster. |
+| PostgreSQL | Review and start or restart explicitly registered local clusters. Stop and boot deactivation require a complete, empty workload record and clear native dependency and client checks. The original start and restart actions remain available for a single LEMPer-managed `main` cluster. |
 | MongoDB | Review and start or restart a managed standalone package with completed administrator enrollment. |
 | Knot DNS | Review and start, restart, reload or enable at boot. Stop and disable at boot require an empty zone set. DNS records use a separate panel workflow. |
 | Pure-FTPd and vsftpd | Review and start or restart a managed standalone package with explicit FTPS. |

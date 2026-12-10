@@ -80,7 +80,13 @@ function lemper_panel_service_set_boot() {
     local action="$1" unit="$2"
     local -a manager=(/usr/bin/busctl --system --timeout=5s call org.freedesktop.systemd1
         /org/freedesktop/systemd1 org.freedesktop.systemd1.Manager)
-    case "$unit" in knot.service|php8.[2-5]-fpm.service) ;; *) return 1 ;; esac
+    case "$unit" in
+        knot.service|php8.[2-5]-fpm.service) ;;
+        postgresql@*.service)
+            local instance="${unit#postgresql@}"
+            [[ "$action" == disable ]] && lemper_panel_postgres_cluster_target "postgres-${instance%.service}" >/dev/null || return 1 ;;
+        *) return 1 ;;
+    esac
     case "$action" in
         enable) lemper_exec "${manager[@]}" EnableUnitFiles asbb 1 "$unit" false false || return 1 ;;
         disable) lemper_exec "${manager[@]}" DisableUnitFiles asb 1 "$unit" false || return 1 ;;
@@ -144,7 +150,9 @@ function lemper_panel_service_acknowledge() {
                  elif $service == "dns" then valid_outcome({start:"started",stop:"stopped",restart:"restarted",reload:"reloaded",
                      enable:"enabled",disable:"disabled"}[.action])
                  elif $service == "fail2ban" then valid_outcome({start:"started",reload:"reloaded"}[.action])
-                 elif ($service | startswith("postgres-") or IN("redis","valkey","mariadb","postgres","mongodb","memcached-memcache","memcached-www-data",
+                 elif $service | startswith("postgres-") then
+                     valid_outcome({start:"started",restart:"restarted",stop:"stopped",disable:"disabled"}[.action])
+                 elif ($service | IN("redis","valkey","mariadb","postgres","mongodb","memcached-memcache","memcached-www-data",
                                       "pureftpd","vsftpd","postfix","dovecot","opendkim","lemper-mail-author","crowdsec","monit")) then
                      valid_outcome({start:"started",restart:"restarted"}[.action])
                  elif has("action") then valid_outcome({restart:"restarted",enable:"enabled",disable:"disabled"}[.action])
@@ -260,7 +268,7 @@ function lemper_panel_service_job() (
     esac
     local existing='review|reload|php-review|php-(review-)?(start|restart|enable|disable)|dns-(review-)?(start|stop|restart|reload|enable|disable)'
     local runtime='(redis|valkey|mariadb|postgres|mongodb|memcached-memcache|memcached-www-data|pureftpd|vsftpd|postfix|dovecot|opendkim|lemper-mail-author|crowdsec|monit)-(review-)?(start|restart)'
-    local cluster='postgres-[1-9][0-9]{0,2}-[a-z0-9][a-z0-9_]{0,31}-(review-)?(start|restart)'
+    local cluster='postgres-[1-9][0-9]{0,2}-[a-z0-9][a-z0-9_]{0,31}-(review-)?(start|restart|stop|disable)'
     [[ "$verb" =~ ^($existing|$runtime|$cluster|fail2ban-(review-)?(start|reload))$ ]] || return 3
     request=$(lemper_panel_service_request "$verb") || return "$?"
     lemper_lock_path "$lock" && exec {fd}>>"$lock" || return 1

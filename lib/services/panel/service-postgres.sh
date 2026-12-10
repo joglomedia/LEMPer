@@ -215,6 +215,14 @@ function lemper_panel_postgres_option_copy() {
         [[ "$(stat -c %s -- "$copy")" -le 262144 ]] && lemper_panel_postgres_option_layout "$copy" "$kind"
 }
 
+function lemper_panel_postgres_start_mode() {
+    awk '
+        {sub(/#.*/, ""); gsub(/^[[:space:]]+|[[:space:]]+$/, "")}
+        NF {if (++seen != 1 || $0 !~ /^(auto|manual)$/) bad=1; mode=$0}
+        END {if (bad || seen != 1) exit 1; print mode}
+    ' "$1"
+}
+
 function lemper_panel_postgres_service_profile() {
     awk -v major="$1" -v cluster="${2:-main}" '
         BEGIN {conf="/etc/postgresql/" major "/" cluster}
@@ -315,7 +323,13 @@ function lemper_panel_postgres_service_config() (
     { [[ $# == 4 ]] || [[ "$(lemper_panel_postgres_service_major "$tree")" == "$major" ]]; } &&
         after=$(lemper_panel_postgres_service_stamp "$conf" "$data" "${base[@]}" "${current_dropins[@]}" "$auto" "$data/PG_VERSION") &&
         [[ "$digest" == "$after" ]] || return 1
-    printf '%s %s\n' "$port" "${digest%% *}"
+    if [[ $# == 4 ]]; then
+        local mode
+        mode=$(lemper_panel_postgres_start_mode "$staged/start.conf") || mode=unknown
+        printf '%s %s %s\n' "$port" "${digest%% *}" "$mode"
+    else
+        printf '%s %s\n' "$port" "${digest%% *}"
+    fi
 )
 
 function lemper_panel_postgres_service_probe() {

@@ -37,7 +37,7 @@
                         {{if or $.PHP $.Component}}
                             {{if .Version}}<dt>Installed version</dt><dd>{{.Version}}</dd><dt>Source package</dt><dd>{{.Source}}</dd>{{end}}
                             {{if and (eq $.Component "postgres") (eq .Ownership "verified")}}<dt>Cluster</dt><dd>main</dd>{{end}}
-                            {{if .Boot}}<dt>Boot activation</dt><dd>{{.Boot}}</dd>{{end}}
+                            {{if .Boot}}<dt>{{if .Impact}}Cluster startup policy{{else}}Boot activation{{end}}</dt><dd>{{.Boot}}</dd>{{end}}
                             <dt>Management</dt><dd>{{if eq .Ownership "verified"}}LEMPer-managed, verified unit{{else if eq .Ownership "managed"}}LEMPer-managed, custom or unverified unit{{else if eq .Ownership "absent"}}Absent{{else}}Externally managed{{end}}</dd>
                             <dt>Observed</dt><dd><time datetime="{{.ObservedAt}}">{{.ObservedAt}}</time></dd>
                         {{end}}
@@ -67,6 +67,29 @@
                             {{else}}<p>Starting MariaDB makes its databases available to applications connected to this instance.</p>{{end}}
                         {{else if $.PostgresCluster}}
                             {{if eq $.Action "restart"}}<p>Restarting disconnects clients across PostgreSQL cluster {{$.PostgresCluster}}. Applications and jobs using its databases may be interrupted.</p>{{end}}
+                            {{with .Impact}}
+                                <h3>PostgreSQL workloads</h3>
+                                {{if .Bindings}}
+                                    <ul class="aliases well">{{range .Bindings}}<li><code>{{.}}</code></li>{{end}}</ul>
+                                {{end}}
+                                {{if eq .Inventory "absent"}}
+                                    <p>A host administrator must review and record this cluster’s workloads.</p>
+                                {{else if eq .Inventory "invalid"}}
+                                    <p>Reconcile the workload record with the current cluster on the host.</p>
+                                {{else if eq .Inventory "incomplete"}}
+                                    <p>A host administrator must complete the workload record.</p>
+                                {{else if .Bindings}}
+                                    <p>Move or retire the listed workloads and update the record before submitting.</p>
+                                {{else if eq .Links "blocked"}}
+                                    <p>A systemd unit depends on this cluster. Check its dependency on the host.</p>
+                                {{else if eq .Clients "busy"}}
+                                    <p>Clients are connected. Drain their connections and review again.</p>
+                                {{else if or (eq .Links "unknown") (eq .Clients "unknown")}}
+                                    <p>Check systemd dependencies and local client connections on the host.</p>
+                                {{else if and (eq $.Action "disable") (eq $.Review.Boot "disabled")}}
+                                    <p>Automatic startup is already disabled.</p>
+                                {{end}}
+                            {{end}}
                         {{else if eq $.Component "mongodb"}}
                             {{if eq $.Action "restart"}}<p>Restarting disconnects clients across this MongoDB instance. Applications and jobs using it may be interrupted.</p>{{end}}
                         {{else if or (eq $.Component "pureftpd") (eq $.Component "vsftpd")}}
@@ -101,7 +124,9 @@
                         {{else if eq .Validation "invalid"}}<p>{{if eq $.Component "mariadb"}}Check the local standalone MariaDB configuration on the host.{{else if $.PostgresCluster}}Check the local PostgreSQL cluster configuration on the host.{{else if eq $.Component "mongodb"}}Check the package configuration and managed MongoDB service on the host.{{else if or (eq $.Component "pureftpd") (eq $.Component "vsftpd")}}Check the FTPS configuration, certificate and port 21 on the host.{{else}}Review the managed endpoint settings on the host.{{end}}</p>
                         {{else if and (not .Revision) (eq $.Component "postgres")}}<p>This operation requires one managed PostgreSQL cluster named main in the requested service state.</p>
                         {{else if and (not .Revision) $.PostgresCluster (ne .Ownership "verified")}}<p>Check the registration for this PostgreSQL cluster on the host.</p>
-                        {{else if not .Revision}}<p>This operation requires a supported managed package and service state.</p>{{end}}
+                        {{else if and (not .Revision) (eq .Health "stopped") (eq $.Action "stop")}}<p>The cluster is already stopped.</p>
+                        {{else if and (not .Revision) (not .Impact)}}<p>This operation requires a supported managed package and service state.</p>
+                        {{else if and (not .Revision) .Impact (eq .Boot "unknown") (eq $.Action "disable")}}<p>Check the cluster’s startup configuration on the host.</p>{{end}}
                     {{else if $.Component}}
                         {{if eq $.Action "restart"}}<p>Restarting can briefly interrupt authoritative DNS responses for these zones.</p>{{end}}
                         {{if eq $.Action "stop"}}<p>Stopping is available when Knot has no published zones.</p>{{end}}

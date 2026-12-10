@@ -87,7 +87,9 @@ support reviewed start and restart for managed standalone packages. Memcached
 supports the same actions for its two managed Unix-socket instances. MariaDB
 supports reviewed start and restart for the standalone package unit, with a
 local socket readiness check and offline recovery. PostgreSQL supports
-the same actions for explicitly registered local clusters. MongoDB
+the same actions for explicitly registered local clusters. PostgreSQL stop
+and boot deactivation require a complete, empty workload record and current
+systemd and client checks. MongoDB
 supports both actions for a managed standalone instance with completed
 administrator enrollment. Pure-FTPd and vsftpd support reviewed start and
 restart for managed standalone packages with explicit FTPS.
@@ -102,13 +104,10 @@ checks against the local API and the LEMPer monitoring endpoint.
 
 Close the remaining lifecycle gaps in this order:
 
-1. Extend workload dependency checks before adding more runtime stops and
-   boot deactivations. PostgreSQL needs authoritative workload-to-cluster
-   bindings for that review.
-2. Add a host-local package runner that can finish when the panel disconnects.
+1. Add a host-local package runner that can finish when the panel disconnects.
    Reuse the registered drivers and typed, per-component inputs for installation,
    update and removal. Show platform availability, retained data and recovery.
-3. Add controls for components without a long-running service, such as Bun,
+2. Add controls for components without a long-running service, such as Bun,
    ImageMagick, Restic, quota and ModSecurity. Use the component's actual install,
    update, configuration or removal contract.
 

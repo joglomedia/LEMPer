@@ -15,7 +15,8 @@ setup() {
     . "$base/lib/core/execution.sh"
     local module
     for module in lifecycle publication inventory site-status service-authority service-config service-nginx service-php \
-        service-dns service-cache service-memcached service-mariadb service-postgres service-mongodb service-ftp service-mail \
+        service-dns service-cache service-memcached service-mariadb service-postgres service-postgres-lifecycle \
+        service-mongodb service-ftp service-mail \
         service-mail-filter service-fail2ban service-crowdsec service-monit service-runtime service-jobs; do
         lemper_load_module "services/panel/$module"
     done
@@ -1228,16 +1229,11 @@ OPTIONS
     jq -e '.state == "unconfirmed"' <<< "$output"
 }
 
-@test "An explicitly registered PostgreSQL cluster is isolated from its sibling and from a same-name replacement" {
-    postgres_fixture
-    local conf="$tree/etc/postgresql/16/analytics" cluster_data="$tree/var/lib/postgresql/16/analytics"
-    local control="$tree/usr/lib/postgresql/16/bin/pg_controldata" preview='{"subject":"oncall"}' revision submission
+function postgres_fixture_identity() {
+    local cluster_data="$tree/var/lib/postgresql/16/$1" control="$tree/usr/lib/postgresql/16/bin/pg_controldata"
     local uid gid
     uid=$(id -u daemon)
     gid=$(id -g daemon)
-    cp -a "$tree/etc/postgresql/16/main" "$conf"
-    cp -a "$tree/var/lib/postgresql/16/main" "$cluster_data"
-    sed -i 's|16/main|16/analytics|g; s|16-main.pid|16-analytics.pid|' "$conf/postgresql.conf"
     install -d -m 0700 -o "$uid" -g "$gid" "$cluster_data/global"
     printf '7393844248492725181\n' > "$cluster_data/global/pg_control"
     chown "$uid:$gid" "$cluster_data/global/pg_control"
@@ -1248,6 +1244,16 @@ printf 'Database system identifier: %s\n' "$identifier"
 CONTROL
     chmod 0755 "$control"
     (cd "$tree" && md5sum usr/lib/postgresql/16/bin/pg_controldata >> var/lib/dpkg/info/postgresql-16.md5sums)
+}
+
+@test "An explicitly registered PostgreSQL cluster is isolated from its sibling and from a same-name replacement" {
+    postgres_fixture
+    local conf="$tree/etc/postgresql/16/analytics" cluster_data="$tree/var/lib/postgresql/16/analytics"
+    local preview='{"subject":"oncall"}' revision submission
+    cp -a "$tree/etc/postgresql/16/main" "$conf"
+    cp -a "$tree/var/lib/postgresql/16/main" "$cluster_data"
+    sed -i 's|16/main|16/analytics|g; s|16-main.pid|16-analytics.pid|' "$conf/postgresql.conf"
+    postgres_fixture_identity analytics
     lemper_panel_runtime_service_unit() {
         [[ "$1" == postgresql@16-analytics.service ]] || return 1
         if [[ -s "$tree/signals" ]]; then
@@ -1313,6 +1319,106 @@ CONTROL
     [[ "$status" == 0 ]]
     run job postgres-16-analytics-start "$submission"
     [[ "$status" == 4 && $(wc -l < "$tree/signals") == 1 ]]
+}
+
+@test "PostgreSQL stop and boot deactivation require fresh complete workload and client checks" {
+    postgres_fixture
+    postgres_fixture_identity main
+    local preview='{"subject":"oncall"}' revision submission old_start="$tree/etc/postgresql/16/main/start.conf"
+    local pg_unit=postgresql@16-main.service template="$tree/usr/lib/systemd/system/postgresql@.service"
+    local wanted="$tree/run/systemd/generator/postgresql.service.wants/$pg_unit"
+    local enabled="$tree/etc/systemd/system/multi-user.target.wants/$pg_unit"
+    local receipt_dir="$state/$LEMPER_PANEL_INSTALLATION/postgres-16-main"
+    install -d "${wanted%/*}" "${enabled%/*}"
+    ln -s "$template" "$wanted"
+    ln -s "$template" "$enabled"
+    printf '# Policy note\n  auto  # stock mode\n' > "$old_start"
+    touch "$tree/pg-active"
+    lemper_panel_runtime_service_unit() {
+        local state_file=disabled
+        [[ "$1" == "$pg_unit" ]] || return 1
+        if [[ -L "$enabled" ]]; then state_file=enabled; fi
+        if [[ -e "$tree/pg-active" ]]; then
+            printf 'ActiveState=active\nSubState=running\nMainPID=71\nInvocationID=%032d\n' 1
+        else
+            printf 'ActiveState=inactive\nSubState=dead\nMainPID=0\nInvocationID=\n'
+        fi
+        printf '%s\n' "Id=$1" LoadState=loaded NeedDaemonReload=no "UnitFileState=$state_file" \
+            FragmentPath=/lib/systemd/system/postgresql@.service DropInPaths=
+    }
+    lemper_panel_postgres_unit_dependencies() {
+        [[ "$1" == "$pg_unit" ]] || return 1
+        if [[ -e "$tree/pg-dependant" ]]; then return 4; fi
+    }
+    lemper_panel_postgres_clients_idle() {
+        [[ "$1:$2" == 71:5544 ]] || return 1
+        if [[ -e "$tree/pg-client" ]]; then return 4; fi
+    }
+    lemper_panel_runtime_service_change() {
+        [[ "$2:$3:$4" == postgres-16-main:stop:16 ]] &&
+            printf 'stop\n' >> "$tree/signals" && rm -- "$tree/pg-active"
+    }
+    lemper_panel_postgres_disable_boot() {
+        [[ "$1:$2" == "$pg_unit:enabled" ]] &&
+            lemper_panel_postgres_write_start "$3" "$4" "$5" "$6/start.before" &&
+            rm -- "$wanted" "$enabled" && printf 'disable\n' >> "$tree/signals"
+    }
+    replace_json "$inputs/enrollments.json" '.resources[0].actions += ["service.postgres-16-main.stop","service.postgres-16-main.disable"]'
+    lemper_panel_inventory "$inputs/enrollments.json" \
+        <(jq '.+{aliases:[]}' "$inputs/current-bindings.json") oncall > "$snapshot"
+    lemper_panel_postgres_register_cluster "$tree" 16 main false
+    run job postgres-16-main-review-stop "$preview"
+    [[ "$status" == 0 ]]
+    jq -e '.impact.inventory == "absent" and .revision == ""' <<< "$output"
+    lemper_panel_postgres_workload_command "$tree" set 16 main site:alpha.example
+    run job postgres-16-main-review-disable "$preview"
+    [[ "$status" == 0 ]]
+    jq -e '.impact.inventory == "incomplete" and .impact.bindings == ["site:alpha.example"] and .revision == ""' <<< "$output"
+    run lemper_panel_postgres_workload_command "$tree" set 16 main --complete site:unregistered.example
+    [[ "$status" != 0 && ! -s "$tree/signals" ]]
+    lemper_panel_postgres_workload_command "$tree" set 16 main --complete
+    touch "$tree/pg-dependant"
+    run job postgres-16-main-review-stop "$preview"
+    [[ "$status" == 0 ]]
+    jq -e '.impact.links == "blocked" and .revision == ""' <<< "$output"
+    rm "$tree/pg-dependant"
+    touch "$tree/pg-client"
+    run job postgres-16-main-review-disable "$preview"
+    [[ "$status" == 0 ]]
+    jq -e '.impact.clients == "busy" and .revision == ""' <<< "$output"
+    rm "$tree/pg-client"
+    run job postgres-16-main-review-stop "$preview"
+    [[ "$status" == 0 ]]
+    revision=$(jq -er '.revision | select(length == 64)' <<< "$output")
+    submission=$(jq -nc --arg revision "$revision" --arg request_id "$request_id" '{subject:"oncall",generation:7,$revision,$request_id}')
+    lemper_panel_postgres_workload_command "$tree" set 16 main --complete external:backup
+    lemper_panel_postgres_workload_command "$tree" set 16 main --complete
+    run job postgres-16-main-stop "$submission"
+    [[ "$status" == 4 && ! -s "$tree/signals" ]]
+
+    cp -- "$old_start" "$tree/start.backup"
+    run job postgres-16-main-review-disable "$preview"
+    [[ "$status" == 0 ]]
+    revision=$(jq -er 'select(.boot == "enabled" and .impact.clients == "idle") | .revision | select(length == 64)' <<< "$output")
+    submission=$(jq -c --arg revision "$revision" '.revision = $revision' <<< "$submission")
+    run job postgres-16-main-disable "$submission"
+    [[ "$status" == 0 && -e "$tree/pg-active" && ! -L "$wanted" && ! -L "$enabled" ]]
+    jq -e '.state == "disabled" and .boot == "disabled" and .health == "active"' <<< "$output"
+    cmp -- "$tree/start.backup" "$receipt_dir/$request_id.start.conf"
+    [[ "$(stat -c '%a' -- "$receipt_dir/$request_id.start.conf")" == 600 ]]
+    grep -Fx '  manual  # stock mode' "$old_start"
+    run job postgres-16-main-disable "$submission"
+    [[ "$status" == 0 && "$(wc -l < "$tree/signals")" == 1 ]]
+    jq -e '.state == "disabled" and .boot == "disabled"' <<< "$output"
+
+    run job postgres-16-main-review-stop "$preview"
+    [[ "$status" == 0 ]]
+    revision=$(jq -er '.revision | select(length == 64)' <<< "$output")
+    submission=$(jq -c --arg revision "$revision" --arg request_id "$(printf '%064d' 3)" \
+        '. + {$revision,$request_id}' <<< "$submission")
+    run job postgres-16-main-stop "$submission"
+    [[ "$status" == 0 && ! -e "$tree/pg-active" && "$(wc -l < "$tree/signals")" == 2 ]]
+    jq -e '.state == "stopped" and .health == "stopped"' <<< "$output"
 }
 
 @test "PostgreSQL rejects unsafe configuration inputs, recovery mode and remote listeners" {
