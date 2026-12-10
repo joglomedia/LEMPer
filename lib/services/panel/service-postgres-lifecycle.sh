@@ -131,7 +131,7 @@ function lemper_panel_postgres_impact() {
 
 function lemper_panel_postgres_boot_state() {
     case "$1:$2" in
-        auto:enabled|auto:disabled|manual:enabled) printf 'enabled\n' ;;
+        auto:enabled|auto:enabled-runtime|auto:disabled|manual:enabled) printf 'enabled\n' ;;
         manual:disabled) printf 'disabled\n' ;;
         *) printf 'unknown\n' ;;
     esac
@@ -151,13 +151,20 @@ function lemper_panel_postgres_boot_link() {
 # lemperctl install may also have enabled this instance directly at multi-user.target.
 function lemper_panel_postgres_boot_layout() {
     local tree="$1" unit="$2" mode="$3" unit_state="$4" fragment="$5" generated=false direct=false
-    [[ "$mode" == auto || "$mode" == manual ]] &&
-        [[ "$unit_state" == enabled || "$unit_state" == disabled ]] || return 1
-    fragment=$(realpath -e -- "$tree$fragment") || return 1
+    [[ "$mode" == auto || "$mode" == manual ]] && fragment=$(realpath -e -- "$tree$fragment") || return 1
+    case "$unit_state" in
+        enabled) direct=true ;;
+        # systemd reports the packaged generator's /run link as enabled-runtime.
+        enabled-runtime) [[ "$mode" == auto ]] || return 1 ;;
+        disabled) ;;
+        *) return 1 ;;
+    esac
     if [[ "$mode" == auto ]]; then generated=true; fi
-    if [[ "$unit_state" == enabled ]]; then direct=true; fi
     lemper_panel_postgres_boot_link "$tree/run/systemd/generator/postgresql.service.wants/$unit" "$fragment" "$generated" &&
-        lemper_panel_postgres_boot_link "$tree/etc/systemd/system/multi-user.target.wants/$unit" "$fragment" "$direct"
+        lemper_panel_postgres_boot_link "$tree/etc/systemd/system/multi-user.target.wants/$unit" "$fragment" "$direct" &&
+        lemper_panel_postgres_boot_link "$tree/run/systemd/system/multi-user.target.wants/$unit" "$fragment" false &&
+        lemper_panel_postgres_boot_link "$tree/run/systemd/system/postgresql.service.wants/$unit" "$fragment" false &&
+        lemper_panel_postgres_boot_link "$tree/etc/systemd/system/postgresql.service.wants/$unit" "$fragment" false
 }
 
 function lemper_panel_postgres_write_start() (

@@ -1337,7 +1337,8 @@ CONTROL
     lemper_panel_runtime_service_unit() {
         local state_file=disabled
         [[ "$1" == "$pg_unit" ]] || return 1
-        if [[ -L "$enabled" ]]; then state_file=enabled; fi
+        if [[ -L "$enabled" ]]; then state_file=enabled
+        elif [[ -L "$wanted" ]]; then state_file='enabled-runtime'; fi
         if [[ -e "$tree/pg-active" ]]; then
             printf 'ActiveState=active\nSubState=running\nMainPID=71\nInvocationID=%032d\n' 1
         else
@@ -1359,9 +1360,9 @@ CONTROL
             printf 'stop\n' >> "$tree/signals" && rm -- "$tree/pg-active"
     }
     lemper_panel_postgres_disable_boot() {
-        [[ "$1:$2" == "$pg_unit:enabled" ]] &&
+        [[ "$1" == "$pg_unit" && "$2" =~ ^enabled(-runtime)?$ ]] &&
             lemper_panel_postgres_write_start "$3" "$4" "$5" "$6/start.before" &&
-            rm -- "$wanted" "$enabled" && printf 'disable\n' >> "$tree/signals"
+            rm -f -- "$wanted" "$enabled" && printf 'disable\n' >> "$tree/signals"
     }
     replace_json "$inputs/enrollments.json" '.resources[0].actions += ["service.postgres-16-main.stop","service.postgres-16-main.disable"]'
     lemper_panel_inventory "$inputs/enrollments.json" \
@@ -1419,6 +1420,24 @@ CONTROL
     run job postgres-16-main-stop "$submission"
     [[ "$status" == 0 && ! -e "$tree/pg-active" && "$(wc -l < "$tree/signals")" == 2 ]]
     jq -e '.state == "stopped" and .health == "stopped"' <<< "$output"
+
+    cp -- "$tree/start.backup" "$old_start"
+    ln -s "$template" "$wanted"
+    local runtime_link="$tree/run/systemd/system/multi-user.target.wants/$pg_unit"
+    install -d "${runtime_link%/*}"
+    ln -s "$template" "$runtime_link"
+    run job postgres-16-main-review-disable "$preview"
+    [[ "$status" == 0 ]]
+    jq -e '.boot == "enabled" and .validation == "invalid" and .revision == ""' <<< "$output"
+    rm -- "$runtime_link"
+    run job postgres-16-main-review-disable "$preview"
+    [[ "$status" == 0 ]]
+    revision=$(jq -er 'select(.boot == "enabled" and .health == "stopped") | .revision | select(length == 64)' <<< "$output")
+    submission=$(jq -c --arg revision "$revision" --arg request_id "$(printf '%064d' 4)" \
+        '. + {$revision,$request_id}' <<< "$submission")
+    run job postgres-16-main-disable "$submission"
+    [[ "$status" == 0 && ! -e "$tree/pg-active" && ! -L "$wanted" ]]
+    jq -e '.state == "disabled" and .boot == "disabled" and .health == "stopped"' <<< "$output"
 }
 
 @test "PostgreSQL rejects unsafe configuration inputs, recovery mode and remote listeners" {
