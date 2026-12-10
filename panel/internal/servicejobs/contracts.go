@@ -6,8 +6,11 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"regexp"
+	"strings"
 	"time"
 )
+
+var postgresClusterComponent = regexp.MustCompile(`^postgres-([1-9][0-9]{0,2})-([a-z0-9][a-z0-9_]{0,31})$`)
 
 const (
 	GatewaySocket = "/run/lemper-panel-services/admin.sock"
@@ -145,12 +148,23 @@ func ComponentOperations() []ComponentOperation {
 }
 
 func (o ComponentOperation) Valid() bool {
+	if postgresClusterComponent.MatchString(o.Component) {
+		return o.Action == "start" || o.Action == "restart"
+	}
 	for _, registered := range ComponentOperations() {
 		if o == registered {
 			return true
 		}
 	}
 	return false
+}
+
+func (o ComponentOperation) PostgresCluster() string {
+	match := postgresClusterComponent.FindStringSubmatch(o.Component)
+	if match == nil {
+		return ""
+	}
+	return match[1] + "/" + match[2]
 }
 
 func (o ComponentOperation) MemcachedInstance() string {
@@ -173,13 +187,43 @@ func (o ComponentOperation) GatewayPath(review bool) string {
 	return path
 }
 
-func ComponentGatewayOperation(path string, review bool) ComponentOperation {
-	for _, o := range ComponentOperations() {
-		if path == o.GatewayPath(review) {
-			return o
-		}
+func componentOperation(value, separator string) ComponentOperation {
+	component, action, ok := strings.Cut(value, separator)
+	o := ComponentOperation{Component: component, Action: Action(action)}
+	if ok && o.Valid() {
+		return o
 	}
 	return ComponentOperation{}
+}
+
+func ComponentGrantOperation(grant string) ComponentOperation {
+	value, ok := strings.CutPrefix(grant, "service.")
+	if !ok {
+		return ComponentOperation{}
+	}
+	return componentOperation(value, ".")
+}
+
+func ComponentServiceOperation(path string) ComponentOperation {
+	value, ok := strings.CutPrefix(path, "/services/")
+	if !ok {
+		return ComponentOperation{}
+	}
+	return componentOperation(value, "/")
+}
+
+func ComponentGatewayOperation(path string, review bool) ComponentOperation {
+	value, ok := strings.CutPrefix(path, "/v1/components/")
+	if !ok {
+		return ComponentOperation{}
+	}
+	if review {
+		value, ok = strings.CutSuffix(value, "/review")
+		if !ok {
+			return ComponentOperation{}
+		}
+	}
+	return componentOperation(value, "/")
 }
 
 func (o ComponentOperation) AdapterVerb(review bool) string {
@@ -275,7 +319,7 @@ func (r Review) Valid() bool {
 			(r.Action == PHPDisable && stable && r.Boot == "enabled")
 		if eligible && r.Ownership == "verified" && !r.Pending {
 			if r.Action == PHPDisable {
-				return r.Validation == "unchecked" && (r.Revision == "" || token.MatchString(r.Revision))
+				return r.Validation == "unchecked" && (r.Revision == "" || (len(r.Sites) == 0 && token.MatchString(r.Revision)))
 			}
 			return (r.Validation == "valid" && token.MatchString(r.Revision)) ||
 				((r.Validation == "invalid" || r.Validation == "unchecked") && r.Revision == "")

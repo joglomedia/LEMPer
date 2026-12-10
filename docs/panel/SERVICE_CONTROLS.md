@@ -97,7 +97,7 @@ and republish inventory after changing the grant.
 | `.start` | Start a stopped instance after native validation. Verify the running process and configured Unix listeners. |
 | `.restart` | Restart a running instance after native validation. Verify a new systemd invocation and listening Unix sockets. Requests across the instance's pools can be interrupted. |
 | `.enable` | Enable a disabled instance at boot after native validation. Verify persistent activation and preserve the current running state. |
-| `.disable` | Disable an enabled instance at boot. Verify persistent deactivation and preserve the current running state. |
+| `.disable` | Disable an enabled instance at boot when no enabled registered site depends on that branch. Verify persistent deactivation and preserve the current running state. |
 
 In **Stack overview**, open a PHP-FPM branch from the PHP component row.
 The review shows its installed version, package source, runtime and boot
@@ -106,7 +106,9 @@ its pools. Actions require the branch-specific LEMPer marker, the stock
 packaged unit and binary, and a fresh administrator session with an unused
 authenticator code. Start and restart also require supported Unix listeners.
 Changes to the reviewed configuration, unit state or grant can invalidate the
-request.
+request. Before disabling automatic startup, move the sites listed in the
+review to another PHP branch and review again. Check independently configured
+workloads on the host before submitting.
 
 An unconfirmed operation fences further changes to that branch. Check running
 applications and pool sockets after start or restart, or inspect persistent
@@ -233,36 +235,51 @@ sudo lemperctl panel acknowledge-mariadb REQUEST_ID
 
 ## Start or restart PostgreSQL
 
-Grant `service.postgres.start` or `service.postgres.restart` alongside
-`health.read`, advance the stack grant generation, and republish inventory.
-Choose an action on the **postgres** row in **Stack overview**. **Start** is
-available for a stopped cluster. **Restart** is available for a running
-cluster. It disconnects clients and applies the configuration currently on
-disk. Submit with a fresh sign-in and a new authenticator code.
-
-The panel targets a single LEMPer-managed cluster named `main` using the
-packaged `postgresql@MAJOR-main.service` unit and the standard configuration
-and data directories. It supports a loopback or Unix-only listener and uses
-the configured port under `/run/postgresql`. The review checks the package
-and parses a private copy of the cluster settings with `pg_conftool`,
-including local `conf.d` files and `ALTER SYSTEM` settings. Before applying
-the action, the panel compares a fresh review with the submitted revision.
-Afterward, it matches the Unix socket peer to the new systemd process and
-checks whether PostgreSQL accepts connection attempts without sending a
-password or SQL.
-
-Use host tools for multi-cluster installations, recovery or standby
-configurations, custom units or startup settings, and nonlocal listeners.
-If the panel reports an unconfirmed request, use the major version and
-port from `pg_lsclusters` and check the affected applications before
-acknowledging the request.
+Register each cluster the operator should manage. Use the host CLI to
+register a cluster such as PostgreSQL 16's `analytics`.
 
 ```bash
 pg_lsclusters
-sudo systemctl status postgresql@MAJOR-main.service
-pg_isready --host=/run/postgresql --port=PORT
-sudo lemperctl panel acknowledge-postgres REQUEST_ID
+sudo lemperctl panel register-postgres-cluster 16 analytics
 ```
+
+Grant `service.postgres-16-analytics.start` or
+`service.postgres-16-analytics.restart` alongside `health.read` on the
+operator's stack resource, advance its generation and republish inventory.
+In **Stack overview**, open **Start 16/analytics** for a stopped cluster or
+**Restart 16/analytics** for a running cluster. Restart disconnects its clients
+and applies the configuration on disk. Submit with a fresh sign-in and a new
+authenticator code.
+
+Registration requires the packaged `postgresql@MAJOR-CLUSTER.service` unit,
+standard configuration and data directories, and a loopback or Unix-only
+listener. Cluster names can contain up to 32 lowercase letters, digits and
+underscores, starting with a letter or digit. If a cluster is replaced under
+the same name, verify the replacement on the host, reconcile any pending
+action, and run the registration command with `--replace`. The new cluster
+requires a fresh review. Existing `service.postgres.start` and
+`service.postgres.restart` grants still work for a single LEMPer-managed
+`main` cluster.
+
+The review parses a private copy of the configuration with `pg_conftool`,
+including local `conf.d` files and `ALTER SYSTEM` settings. After applying
+the action, LEMPer checks that a new systemd process owns the Unix socket for
+the reviewed port and accepts connections. Use host tools for recovery or
+standby configurations, custom units or startup settings, and nonlocal
+listeners.
+
+For an unconfirmed named-cluster request, check its unit, local port and
+dependent applications before acknowledging the exact request ID.
+
+```bash
+pg_lsclusters
+sudo systemctl status postgresql@16-analytics.service
+pg_isready --host=/run/postgresql --port=PORT
+sudo lemperctl panel acknowledge-postgres REQUEST_ID --cluster 16 analytics
+```
+
+For the single-cluster legacy actions, run the acknowledgement with the
+request ID alone.
 
 ## Start or restart MongoDB
 
@@ -465,11 +482,11 @@ sudo lemperctl panel acknowledge-monit REQUEST_ID
 | Stack components | Panel actions |
 |---|---|
 | Nginx | Review and reload. |
-| PHP-FPM | Review and start, restart, enable at boot or disable at boot, per branch. |
+| PHP-FPM | Review and start, restart or enable at boot, per branch. Boot deactivation requires no enabled registered sites using the branch. |
 | Redis and Valkey | Review and start or restart managed standalone packages. |
 | Memcached | Review and start or restart either managed Unix-socket instance. |
 | MariaDB | Review and start or restart a managed standalone package. |
-| PostgreSQL | Review and start or restart a single managed local `main` cluster. |
+| PostgreSQL | Review and start or restart each explicitly registered local cluster. The original actions remain available for a single LEMPer-managed `main` cluster. |
 | MongoDB | Review and start or restart a managed standalone package with completed administrator enrollment. |
 | Knot DNS | Review and start, restart, reload or enable at boot. Stop and disable at boot require an empty zone set. DNS records use a separate panel workflow. |
 | Pure-FTPd and vsftpd | Review and start or restart a managed standalone package with explicit FTPS. |

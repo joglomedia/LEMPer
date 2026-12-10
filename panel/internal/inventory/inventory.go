@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+
+	"github.com/joglomedia/LEMPer/panel/internal/servicejobs"
 )
 
 var (
@@ -142,7 +144,8 @@ func (g *Grant) decode(data json.RawMessage) error {
 		return errors.New("invalid resource grant")
 	}
 	for _, action := range g.Actions {
-		if !slices.Contains(allowed[g.Kind], action) && !(g.Kind == "stack" && phpServiceGrant.MatchString(action)) {
+		if !slices.Contains(allowed[g.Kind], action) &&
+			!(g.Kind == "stack" && (phpServiceGrant.MatchString(action) || servicejobs.ComponentGrantOperation(action).PostgresCluster() != "")) {
 			return errors.New("unsupported resource action")
 		}
 	}

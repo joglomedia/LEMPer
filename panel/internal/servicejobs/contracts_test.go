@@ -96,7 +96,7 @@ func TestSubmissionAndResult(t *testing.T) {
 }
 
 func TestStartRestartComponentReviewAndResult(t *testing.T) {
-	for _, component := range []string{"pureftpd", "vsftpd", "postfix", "dovecot", "opendkim", "lemper-mail-author", "crowdsec", "monit"} {
+	for _, component := range []string{"pureftpd", "vsftpd", "postfix", "dovecot", "opendkim", "lemper-mail-author", "crowdsec", "monit", "postgres-16-analytics"} {
 		t.Run(component, func(t *testing.T) {
 			for action, health := range map[Action]string{"start": "stopped", "restart": "active"} {
 				operation := ComponentOperation{component, action}
@@ -124,6 +124,26 @@ func TestStartRestartComponentReviewAndResult(t *testing.T) {
 				t.Fatal("stop must require the host CLI")
 			}
 		})
+	}
+}
+
+func TestNamedPostgresRouteAndGrant(t *testing.T) {
+	operation := ComponentOperation{"postgres-16-analytics", "restart"}
+	if operation.PostgresCluster() != "16/analytics" ||
+		ComponentGrantOperation(operation.Grant()) != operation ||
+		ComponentServiceOperation("/services/postgres-16-analytics/restart") != operation ||
+		ComponentGatewayOperation(operation.GatewayPath(false), false) != operation {
+		t.Fatal("the named cluster must use the same target throughout the service workflow")
+	}
+	for _, path := range []string{
+		"/services/postgres-016-analytics/restart",
+		"/services/postgres-16-analytics/stop",
+		"/services/postgres-16-analytics/restart/extra",
+		"/services/postgres-16-analytics/restart%2f",
+	} {
+		if ComponentServiceOperation(path).Valid() {
+			t.Fatalf("unsupported route accepted: %s", path)
+		}
 	}
 }
 

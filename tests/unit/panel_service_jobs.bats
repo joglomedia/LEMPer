@@ -665,6 +665,13 @@ JSON
     run job php-review-disable '{"subject":"oncall"}'
     [[ "$status" == 3 ]]
     disable=$(php_form disable 1)
+    printf 'fastcgi_pass unix:/run/php/php8.4-fpm.sock;\n' > "$nginx_dir/sites-available/alpha.example.conf"
+    run job php84-review-disable '{"subject":"oncall"}'
+    [[ "$status" == 0 ]]
+    jq -e '.sites == ["alpha.example"] and .revision == ""' <<< "$output"
+    run job php84-disable "$disable"
+    [[ "$status" == 4 && ! -s "$tree/signals" ]]
+    : > "$nginx_dir/sites-available/alpha.example.conf"
     run job php84-enable "$disable"
     [[ "$status" == 4 && ! -s "$tree/signals" ]]
     run job php84-disable "$disable"
@@ -1219,6 +1226,93 @@ OPTIONS
     run job postgres-restart "$submission"
     [[ "$status" == 0 && $(wc -l < "$tree/signals") == 2 ]]
     jq -e '.state == "unconfirmed"' <<< "$output"
+}
+
+@test "An explicitly registered PostgreSQL cluster is isolated from its sibling and from a same-name replacement" {
+    postgres_fixture
+    local conf="$tree/etc/postgresql/16/analytics" cluster_data="$tree/var/lib/postgresql/16/analytics"
+    local control="$tree/usr/lib/postgresql/16/bin/pg_controldata" preview='{"subject":"oncall"}' revision submission
+    local uid gid
+    uid=$(id -u daemon)
+    gid=$(id -g daemon)
+    cp -a "$tree/etc/postgresql/16/main" "$conf"
+    cp -a "$tree/var/lib/postgresql/16/main" "$cluster_data"
+    sed -i 's|16/main|16/analytics|g; s|16-main.pid|16-analytics.pid|' "$conf/postgresql.conf"
+    install -d -m 0700 -o "$uid" -g "$gid" "$cluster_data/global"
+    printf '7393844248492725181\n' > "$cluster_data/global/pg_control"
+    chown "$uid:$gid" "$cluster_data/global/pg_control"
+    cat > "$control" <<'CONTROL'
+#!/bin/bash
+IFS= read -r identifier < "$1/global/pg_control" || exit 1
+printf 'Database system identifier: %s\n' "$identifier"
+CONTROL
+    chmod 0755 "$control"
+    (cd "$tree" && md5sum usr/lib/postgresql/16/bin/pg_controldata >> var/lib/dpkg/info/postgresql-16.md5sums)
+    lemper_panel_runtime_service_unit() {
+        [[ "$1" == postgresql@16-analytics.service ]] || return 1
+        if [[ -s "$tree/signals" ]]; then
+            printf 'ActiveState=active\nSubState=running\nMainPID=71\nInvocationID=%032d\n' 1
+        else
+            printf 'ActiveState=inactive\nSubState=dead\nMainPID=0\nInvocationID=\n'
+        fi
+        printf '%s\n' "Id=$1" LoadState=loaded NeedDaemonReload=no UnitFileState=enabled-runtime \
+            FragmentPath=/lib/systemd/system/postgresql@.service DropInPaths=
+    }
+    lemper_panel_runtime_service_change() {
+        [[ "$2:$3" == postgres-16-analytics:start ]] && printf '%s\n' "$2" >> "$tree/signals"
+    }
+    replace_json "$inputs/enrollments.json" '.resources[0].actions += ["service.postgres-16-analytics.start"]'
+    lemper_panel_inventory "$inputs/enrollments.json" \
+        <(jq '.+{aliases:[]}' "$inputs/current-bindings.json") oncall > "$snapshot"
+    run job postgres-16-main-review-start "$preview"
+    [[ "$status" == 3 ]]
+    run job postgres-16-analytics-review-start "$preview"
+    [[ "$status" == 0 ]]
+    jq -e '.ownership == "external" and .revision == ""' <<< "$output"
+
+    run lemper_panel_postgres_register_cluster "$tree" 16 analytics false
+    [[ "$status" == 0 ]]
+    run job postgres-16-analytics-review-start "$preview"
+    [[ "$status" == 0 ]]
+    jq -e '.ownership == "verified" and .validation == "valid" and .health == "stopped"' <<< "$output"
+    revision=$(jq -er .revision <<< "$output")
+    submission=$(jq -nc --arg revision "$revision" --arg request_id "$request_id" '{subject:"oncall",generation:7,$revision,$request_id}')
+    local legacy="$state/$LEMPER_PANEL_INSTALLATION/postgres"
+    install -d -m 0700 "${legacy%/*}" "$legacy"
+    touch "$legacy/pending"
+    run job postgres-16-analytics-review-start "$preview"
+    [[ "$status" == 0 ]]
+    jq -e --arg revision "$revision" '(.pending | not) and .revision == $revision' <<< "$output"
+    rm "$legacy/pending"
+
+    mv "$cluster_data" "$cluster_data.previous"
+    cp -a "$cluster_data.previous" "$cluster_data"
+    run job postgres-16-analytics-start "$submission"
+    [[ "$status" == 4 && ! -s "$tree/signals" ]]
+    run lemper_panel_postgres_register_cluster "$tree" 16 analytics false
+    [[ "$status" != 0 ]]
+    run lemper_panel_postgres_register_cluster "$tree" 16 analytics true
+    [[ "$status" == 0 ]]
+    run job postgres-16-analytics-review-start "$preview"
+    [[ "$status" == 0 ]]
+    revision=$(jq -er .revision <<< "$output")
+    submission=$(jq --arg revision "$revision" '.revision = $revision' <<< "$submission")
+    run job postgres-16-analytics-start "$submission"
+    [[ "$status" == 0 && "$(<"$tree/signals")" == postgres-16-analytics ]]
+    jq -e '.service == "postgres-16-analytics" and .state == "started" and .health == "active"' <<< "$output"
+    run job postgres-16-analytics-start "$submission"
+    [[ "$status" == 0 && $(wc -l < "$tree/signals") == 1 ]]
+    local receipt_dir="${legacy%/*}/postgres-16-analytics"
+    printf '%s\n' "$request_id" > "$receipt_dir/pending"
+    chmod 0600 "$receipt_dir/pending"
+    run lemper_panel_service_acknowledge "$tree" "$request_id" postgres-16-analytics
+    [[ "$status" == 0 && ! -e "$receipt_dir/pending" ]]
+    mv "$cluster_data" "$cluster_data.replacement"
+    mv "$cluster_data.previous" "$cluster_data"
+    run lemper_panel_postgres_register_cluster "$tree" 16 analytics true
+    [[ "$status" == 0 ]]
+    run job postgres-16-analytics-start "$submission"
+    [[ "$status" == 4 && $(wc -l < "$tree/signals") == 1 ]]
 }
 
 @test "PostgreSQL rejects unsafe configuration inputs, recovery mode and remote listeners" {

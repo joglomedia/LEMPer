@@ -21,22 +21,23 @@ import (
 var nginxHTML string
 
 type nginxPage struct {
-	PHP           servicejobs.PHPService
-	Component     string
-	LocalEndpoint string
-	Grant         string
-	WireAction    servicejobs.Action
-	PostURL       string
-	Title         string
-	Action        servicejobs.PHPAction
-	Actions       []panelLink
-	Review        *servicejobs.Review
-	Result        *servicejobs.Result
-	CSRF          string
-	RequestID     string
-	Message       string
-	Reauth        bool
-	Denied        bool
+	PHP             servicejobs.PHPService
+	Component       string
+	LocalEndpoint   string
+	PostgresCluster string
+	Grant           string
+	WireAction      servicejobs.Action
+	PostURL         string
+	Title           string
+	Action          servicejobs.PHPAction
+	Actions         []panelLink
+	Review          *servicejobs.Review
+	Result          *servicejobs.Result
+	CSRF            string
+	RequestID       string
+	Message         string
+	Reauth          bool
+	Denied          bool
 }
 
 func phpRoutes(service servicejobs.PHPService, action servicejobs.PHPAction) (review, submit string) {
@@ -86,11 +87,22 @@ func componentServicePath(o servicejobs.ComponentOperation) string {
 
 func componentServiceLinks(d *inventory.AdminDashboard, component string) []panelLink {
 	var links []panelLink
-	for _, o := range servicejobs.ComponentOperations() {
+	operations := servicejobs.ComponentOperations()
+	if component == "postgres" || strings.HasPrefix(component, "postgres-") {
+		for _, grant := range d.ServiceActions {
+			o := servicejobs.ComponentGrantOperation(grant)
+			if o.PostgresCluster() != "" {
+				operations = append(operations, o)
+			}
+		}
+	}
+	for _, o := range operations {
 		instance := o.MemcachedInstance()
+		cluster := o.PostgresCluster()
 		mailService := component == "mailer" && slices.Contains(
 			[]string{"postfix", "dovecot", "opendkim", "lemper-mail-author"}, o.Component)
-		if (o.Component == component || (component == "memcached" && instance != "") || mailService) &&
+		if (o.Component == component || (component == "memcached" && instance != "") ||
+			(component == "postgres" && cluster != "") || mailService) &&
 			slices.Contains(d.ServiceActions, o.Grant()) {
 			action := string(o.Action)
 			label := strings.ToUpper(action[:1]) + action[1:]
@@ -102,6 +114,9 @@ func componentServiceLinks(d *inventory.AdminDashboard, component string) []pane
 			}
 			if mailService {
 				label += " " + servicePage("", "", o).Title
+			}
+			if component == "postgres" && cluster != "" {
+				label += " " + cluster
 			}
 			links = append(links, panelLink{action, label, componentServicePath(o)})
 		}
@@ -118,6 +133,11 @@ func servicePage(php servicejobs.PHPService, action servicejobs.PHPAction, compo
 	}
 	if component.Valid() {
 		view.Component, view.Action = component.Component, component.Action
+		if cluster := component.PostgresCluster(); cluster != "" {
+			view.PostgresCluster = cluster
+			view.Title = "PostgreSQL " + cluster
+			view.LocalEndpoint = "/run/postgresql"
+		}
 		switch component.Component {
 		case "dns":
 			view.Title = "Knot DNS"
@@ -133,6 +153,7 @@ func servicePage(php servicejobs.PHPService, action servicejobs.PHPAction, compo
 			view.LocalEndpoint = "/run/mysqld/mysqld.sock"
 		case "postgres":
 			view.Title = "PostgreSQL"
+			view.PostgresCluster = "main"
 			view.LocalEndpoint = "/run/postgresql"
 		case "mongodb":
 			view.Title = "MongoDB"

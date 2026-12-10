@@ -37,6 +37,52 @@ type phpServiceBackend struct {
 	starts    []servicejobs.Submission
 }
 
+type postgresServiceBackend struct {
+	*nginxBackend
+	reviewed []servicejobs.ComponentOperation
+}
+
+func (b *postgresServiceBackend) ComponentReview(_ context.Context, operation servicejobs.ComponentOperation, _ string) (servicejobs.Review, error) {
+	b.reviewed = append(b.reviewed, operation)
+	return servicejobs.Review{
+		Service: operation.Component, Action: operation.Action, Generation: 4,
+		Revision: strings.Repeat("d", 64), Validation: "valid", Health: "stopped", Sites: []string{},
+		Version: "16.15-1", Source: "postgresql-16", Boot: "enabled-runtime", Ownership: "verified", ObservedAt: observedAt,
+	}, nil
+}
+
+func (*postgresServiceBackend) ComponentSubmit(context.Context, servicejobs.ComponentOperation, servicejobs.Submission) (servicejobs.Result, error) {
+	return servicejobs.Result{}, servicejobs.ErrUnavailable
+}
+
+func TestNamedPostgresControlsRequireTheClusterGrant(t *testing.T) {
+	const (
+		start   = "/services/postgres-16-analytics/start"
+		sibling = "/services/postgres-16-main/start"
+	)
+	store := openStore(t, filepath.Join(t.TempDir(), "admin.db"), Admin)
+	session := stackSession(t, store, Admin)
+	_, dashboard, nginx := nginxFixture(t, store)
+	dashboard.Catalog = []inventory.AdminCatalogEntry{{Name: "postgres"}}
+	dashboard.ServiceActions = []string{"service.postgres-16-analytics.start"}
+	backend := &postgresServiceBackend{nginxBackend: nginx}
+	h, err := NewAdminServicesHandler(store, func(s string) bool { return s == operatorID },
+		func(string) (*inventory.AdminDashboard, error) { return dashboard, nil }, nil, nil, backend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stack := getAccess(h, "/stack", session)
+	requireResponse(t, stack, 200, `href="/services/postgres-16-analytics/start"`, "Start 16/analytics")
+	if strings.Contains(stack.Body.String(), sibling) {
+		t.Fatal("the stack offered an action on the sibling cluster")
+	}
+	requireResponse(t, getAccess(h, sibling, session), 403)
+	requireResponse(t, getAccess(h, start, session), 200, "PostgreSQL 16/analytics", `action="/services/postgres-16-analytics/start"`)
+	if len(backend.reviewed) != 1 || backend.reviewed[0].PostgresCluster() != "16/analytics" {
+		t.Fatal("the service gateway received a review for the wrong cluster")
+	}
+}
+
 func (b *phpServiceBackend) PHPReview(_ context.Context, _ servicejobs.PHPService, _ servicejobs.PHPAction, _ string) (servicejobs.Review, error) {
 	return b.phpReview, nil
 }
@@ -125,6 +171,14 @@ func TestPHPStartUsesItsOwnGrantAndReview(t *testing.T) {
 		requireResponse(t, sendAccess(h, formRequest(disablePath, form.Encode()), session, csrf), 403)
 		requireResponse(t, sendAccess(h, formRequest(restartPath, form.Encode()), session, csrf), 200, "PHP 8.3 FPM restarted")
 		b.phpReview.Action, b.phpReview.Validation = servicejobs.PHPDisable, "unchecked"
+		revision := b.phpReview.Revision
+		b.phpReview.Revision = ""
+		page = getAccess(h, disablePath, session, csrf)
+		requireResponse(t, page, 200, "first.test", "The listed sites use this PHP branch")
+		if strings.Contains(page.Body.String(), `action="/services/php-fpm/disable"`) {
+			t.Fatal("the review offered disable while an enabled site uses PHP-FPM")
+		}
+		b.phpReview.Sites, b.phpReview.Revision = []string{}, revision
 		page = getAccess(h, disablePath, session, csrf)
 		requireResponse(t, page, 200, "current running state stays the same", `action="/services/php-fpm/disable"`)
 		form = dnsFields(t, page, disablePath)

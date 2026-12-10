@@ -79,14 +79,15 @@ appear for diagnosis while LEMPer-managed operations require provisioning eviden
 Stack overview now lists every component registered in LEMPer Stack. It shows
 observed installations, ownership markers, and granted panel controls. The panel
 supports reviewed Nginx reload and PHP-FPM 8.2–8.5 start, restart and boot
-activation, with branch-specific site references and offline recovery. Knot
+activation, with branch-specific site references and offline recovery. Boot
+deactivation is blocked while an enabled registered site uses that branch. Knot
 DNS supports reviewed start, restart, reload and boot activation. Stop and
 boot deactivation require an empty published zone set. Redis and Valkey
 support reviewed start and restart for managed standalone packages. Memcached
 supports the same actions for its two managed Unix-socket instances. MariaDB
 supports reviewed start and restart for the standalone package unit, with a
 local socket readiness check and offline recovery. PostgreSQL supports
-the same actions for a single managed local `main` cluster. MongoDB
+the same actions for explicitly registered local clusters. MongoDB
 supports both actions for a managed standalone instance with completed
 administrator enrollment. Pure-FTPd and vsftpd support reviewed start and
 restart for managed standalone packages with explicit FTPS.
@@ -101,8 +102,9 @@ checks against the local API and the LEMPer monitoring endpoint.
 
 Close the remaining lifecycle gaps in this order:
 
-1. Add per-cluster PostgreSQL ownership and dependency checks for stopping
-   or disabling services that hosted workloads use.
+1. Extend workload dependency checks before adding more runtime stops and
+   boot deactivations. PostgreSQL needs authoritative workload-to-cluster
+   bindings for that review.
 2. Add a host-local package runner that can finish when the panel disconnects.
    Reuse the registered drivers and typed, per-component inputs for installation,
    update and removal. Show platform availability, retained data and recovery.

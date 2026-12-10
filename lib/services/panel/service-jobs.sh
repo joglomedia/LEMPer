@@ -120,6 +120,9 @@ function lemper_panel_service_acknowledge() {
         dns|redis|valkey|mariadb|postgres|mongodb|memcached-memcache|memcached-www-data|pureftpd|vsftpd|postfix|dovecot|\
         opendkim|lemper-mail-author|fail2ban|crowdsec|monit|php8[2-5])
             dir+="/$service" ;;
+        postgres-*)
+            lemper_panel_postgres_cluster_target "$service" >/dev/null || return 1
+            dir+="/$service" ;;
         *) return 1 ;;
     esac
     for file in "$state" "$dir"; do
@@ -133,12 +136,15 @@ function lemper_panel_service_acknowledge() {
     cmp -s -- "$pending" <(printf '%s\n' "$id") && jq -es --arg id "$id" --arg service "$service" '
         def actor: type == "string" and test("\\A[a-z][a-z0-9_-]{0,63}\\z");
         def valid_outcome($success): $success != null and (.outcome == "unconfirmed" or .outcome == $success);
-        length == 1 and (.[0] | (del(.action) | keys) == ["generation","login","outcome","request_id","revision","stack","subject","uid"]
+        length == 1 and (.[0] |
+            (del(.action,.cluster_identity) | keys) == ["generation","login","outcome","request_id","revision","stack","subject","uid"]
+            and (if $service | startswith("postgres-") then (.cluster_identity | type == "string" and test("\\A[a-f0-9]{64}\\z"))
+                 else has("cluster_identity") | not end)
             and (if $service == "nginx" then (has("action") | not) and valid_outcome("reloaded")
                  elif $service == "dns" then valid_outcome({start:"started",stop:"stopped",restart:"restarted",reload:"reloaded",
                      enable:"enabled",disable:"disabled"}[.action])
                  elif $service == "fail2ban" then valid_outcome({start:"started",reload:"reloaded"}[.action])
-                 elif ($service | IN("redis","valkey","mariadb","postgres","mongodb","memcached-memcache","memcached-www-data",
+                 elif ($service | startswith("postgres-") or IN("redis","valkey","mariadb","postgres","mongodb","memcached-memcache","memcached-www-data",
                                       "pureftpd","vsftpd","postfix","dovecot","opendkim","lemper-mail-author","crowdsec","monit")) then
                      valid_outcome({start:"started",restart:"restarted"}[.action])
                  elif has("action") then valid_outcome({restart:"restarted",enable:"enabled",disable:"disabled"}[.action])
@@ -254,7 +260,8 @@ function lemper_panel_service_job() (
     esac
     local existing='review|reload|php-review|php-(review-)?(start|restart|enable|disable)|dns-(review-)?(start|stop|restart|reload|enable|disable)'
     local runtime='(redis|valkey|mariadb|postgres|mongodb|memcached-memcache|memcached-www-data|pureftpd|vsftpd|postfix|dovecot|opendkim|lemper-mail-author|crowdsec|monit)-(review-)?(start|restart)'
-    [[ "$verb" =~ ^($existing|$runtime|fail2ban-(review-)?(start|reload))$ ]] || return 3
+    local cluster='postgres-[1-9][0-9]{0,2}-[a-z0-9][a-z0-9_]{0,31}-(review-)?(start|restart)'
+    [[ "$verb" =~ ^($existing|$runtime|$cluster|fail2ban-(review-)?(start|reload))$ ]] || return 3
     request=$(lemper_panel_service_request "$verb") || return "$?"
     lemper_lock_path "$lock" && exec {fd}>>"$lock" || return 1
     flock -n -E 5 "$fd" || { [[ $? == 5 ]] && return 5; return 1; }

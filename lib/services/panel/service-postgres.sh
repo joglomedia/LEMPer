@@ -15,6 +15,23 @@
 # | Authors: Edi Septriyanto <me@masedi.net>                                |
 # +-------------------------------------------------------------------------+
 
+function lemper_panel_postgres_cluster_target() {
+    [[ "$1" =~ ^postgres-([1-9][0-9]{0,2})-([a-z0-9][a-z0-9_]{0,31})$ ]] &&
+        printf '%s %s\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
+}
+
+function lemper_panel_postgres_service_units() (
+    shopt -s nullglob
+    local root="$1/etc/postgresql" conf cluster_path version cluster
+    for conf in "$root/"*/*/postgresql.conf; do
+        cluster_path="${conf#"$root"/}"
+        cluster_path="${cluster_path%/postgresql.conf}"
+        version="${cluster_path%/*}" cluster="${cluster_path##*/}"
+        lemper_panel_postgres_cluster_target "postgres-$version-$cluster" >/dev/null || continue
+        printf 'postgresql@%s-%s\n' "$version" "$cluster"
+    done
+)
+
 # The existing ownership marker describes the component. Require an
 # unambiguous cluster before treating it as evidence for a particular unit.
 function lemper_panel_postgres_service_major() (
@@ -79,6 +96,79 @@ function lemper_panel_postgres_service_path() {
     esac
 }
 
+# Bind the canonical cluster to its data directory and PostgreSQL system
+# identifier. Ordinary checkpoints update pg_control without changing the ID.
+function lemper_panel_postgres_cluster_identity() (
+    set -o pipefail
+    local tree="$1" major="$2" cluster="$3" account name uid gid directory tool system_id before after digest
+    local root="$1/var/lib/postgresql" data="$1/var/lib/postgresql/$2/$3"
+    lemper_panel_postgres_cluster_target "postgres-$major-$cluster" >/dev/null &&
+        account=$(lemper_panel_postgres_account) || return 1
+    IFS=: read -r name _ uid gid _ _ _ <<< "$account"
+    [[ "$name" == postgres && "$uid" =~ ^[1-9][0-9]{0,9}$ && "$gid" =~ ^[1-9][0-9]{0,9}$ ]] &&
+        lemper_directory_trusted "$tree/var/lib" || return 1
+    for directory in "$root" "$root/$major" "$data" "$data/global"; do
+        lemper_panel_postgres_service_path "$directory" "$uid" "$gid" dir || return 1
+    done
+    case "$(stat -c '%u:%a' -- "$data")" in "$uid:700"|"$uid:750") ;; *) return 1 ;; esac
+    lemper_panel_postgres_service_path "$data/PG_VERSION" "$uid" "$gid" file &&
+        lemper_panel_postgres_service_path "$data/global/pg_control" "$uid" "$gid" file &&
+        cmp -s -- "$data/PG_VERSION" <(printf '%s\n' "$major") || return 1
+    tool="$tree/usr/lib/postgresql/$major/bin/pg_controldata"
+    [[ -x "$tool" ]] && lemper_panel_service_package_files "$tree" "$tree/var/lib/dpkg/info/postgresql-$major.md5sums" "$tool" &&
+        before=$(stat -c '%d:%i:%u:%g' -- "$data" "$data/global/pg_control") || return 1
+    system_id=$(timeout -k 1s 3s /usr/bin/env -i LC_ALL=C "$tool" "$data" | awk '
+        /^Database system identifier:[[:blank:]]+[1-9][0-9]*$/ {if (++seen == 1 && length($NF) <= 20) print $NF}
+        END {if (seen != 1) exit 1}
+    ') && [[ -n "$system_id" ]] && after=$(stat -c '%d:%i:%u:%g' -- "$data" "$data/global/pg_control") &&
+        [[ "$before" == "$after" ]] || return 1
+    digest=$(printf '%s\0' "$major" "$cluster" "$system_id" "$after" | sha256sum) || return 1
+    printf '%s\n' "${digest%% *}"
+)
+
+function lemper_panel_postgres_cluster_registration() {
+    local marker="$1/etc/lemper/panel/postgres-clusters/$2-$3" identity
+    lemper_panel_root_file "$marker" 07077 && [[ "$(stat -c %s -- "$marker")" == 65 ]] &&
+        identity=$(lemper_panel_postgres_cluster_identity "$1" "$2" "$3") &&
+        cmp -s -- "$marker" <(printf '%s\n' "$identity") && printf '%s\n' "$identity"
+}
+
+function lemper_panel_postgres_register_cluster() (
+    umask 077
+    local tree="$1" major="$2" cluster="$3" replace="$4" target="postgres-$2-$3"
+    local dir="$1/etc/lemper/panel/postgres-clusters" marker="$1/etc/lemper/panel/postgres-clusters/$2-$3"
+    local installation state scratch unit properties package id
+    local -a targets=("$target")
+    local -A prop=()
+    [[ "$EUID" == 0 && "${DRYRUN:-false}" != true ]] &&
+        lemper_panel_postgres_cluster_target "$target" >/dev/null &&
+        lemper_panel_publication_installed "$tree" && installation=$(lemper_panel_site_installation "$tree") &&
+        lemper_directory_trusted "$dir" || return 1
+    state="$tree/var/lib/lemper-panel-services/$installation"
+    if [[ "$cluster" == main ]]; then targets+=(postgres); fi
+    for id in "${targets[@]}"; do
+        [[ ! -e "$state/$id/pending" && ! -L "$state/$id/pending" ]] || return 1
+    done
+    unit="postgresql@$major-$cluster.service"
+    package=$(lemper_panel_runtime_service_package "postgresql-$major") &&
+        [[ "$package" == "install ok installed"$'\t'*$'\t'"postgresql-$major" ]] &&
+        properties=$(lemper_panel_runtime_service_unit "$unit") && lemper_panel_service_props prop "$properties" &&
+        [[ "${prop[Id]:-}:${prop[LoadState]:-}:${prop[NeedDaemonReload]:-}" == "$unit:loaded:no" ]] &&
+        lemper_panel_postgres_service_proof "$tree" "${prop[FragmentPath]:-}" "${prop[DropInPaths]-missing}" "$major" &&
+        id=$(lemper_panel_postgres_cluster_identity "$tree" "$major" "$cluster") || return 1
+    scratch=$(lemper_exec mktemp -d /tmp/.lemper-postgres.XXXXXXXX) || return 1
+    trap 'rm -rf -- "$scratch"' EXIT
+    lemper_panel_postgres_service_config "$tree" "$major" "$scratch" "$cluster" >/dev/null &&
+        [[ "$(lemper_panel_postgres_cluster_identity "$tree" "$major" "$cluster")" == "$id" ]] || return 1
+    if [[ -e "$marker" || -L "$marker" ]]; then
+        lemper_panel_root_file "$marker" 07077 && [[ "$(stat -c %s -- "$marker")" == 65 ]] || return 1
+        if cmp -s -- "$marker" <(printf '%s\n' "$id"); then return 0; fi
+        [[ "$replace" == true ]] || return 1
+    fi
+    if [[ ! -d "$dir" ]]; then lemper_exec install -d -m 0700 -- "$dir" || return 1; fi
+    lemper_directory_trusted "$dir" && lemper_panel_service_note "$marker" "$id"
+)
+
 # Match the package include layout before passing files to pg_conftool.
 # Auth files must keep their rules inline. Startup arguments and environment
 # must stay at their stock defaults.
@@ -126,19 +216,19 @@ function lemper_panel_postgres_option_copy() {
 }
 
 function lemper_panel_postgres_service_profile() {
-    awk -v major="$1" '
-        BEGIN {conf="/etc/postgresql/" major "/main"}
+    awk -v major="$1" -v cluster="${2:-main}" '
+        BEGIN {conf="/etc/postgresql/" major "/" cluster}
         NF {
             if ($0 !~ /^[a-z][a-z0-9_.-]* = [^[:cntrl:]]+$/) {bad=1; exit}
             key=$1
             value=substr($0,length(key)+4)
             if (value ~ /^\047.*\047$/) value=substr(value,2,length(value)-2)
-            if (key == "data_directory") { if (value != "/var/lib/postgresql/" major "/main") {bad=1; exit}; data=1 }
+            if (key == "data_directory") { if (value != "/var/lib/postgresql/" major "/" cluster) {bad=1; exit}; data=1 }
             if (key == "hba_file") { if (value != conf "/pg_hba.conf") {bad=1; exit}; hba=1 }
             if (key == "ident_file") { if (value != conf "/pg_ident.conf") {bad=1; exit}; ident=1 }
             if (key == "external_pid_file") {
                 sub(/^\/var\/run\//, "/run/", value)
-                if (value != "/run/postgresql/" major "-main.pid") {bad=1; exit}
+                if (value != "/run/postgresql/" major "-" cluster ".pid") {bad=1; exit}
                 pid=1
             }
             if (key == "unix_socket_directories") {
@@ -177,9 +267,10 @@ function lemper_panel_postgres_service_config() (
     set -o pipefail
     umask 077
     shopt -s nullglob
-    local tree="$1" major="$2" scratch="$3" root="$1/etc/postgresql" storage="$1/var/lib/postgresql"
-    local conf="$root/$major/main" data="$storage/$major/main" account uid gid name directory file port digest after primary staged
-    [[ "$major" =~ ^[1-9][0-9]{0,2}$ ]] && account=$(lemper_panel_postgres_account) || return 1
+    local tree="$1" major="$2" scratch="$3" cluster="${4:-main}" root="$1/etc/postgresql" storage="$1/var/lib/postgresql"
+    local conf="$root/$major/$cluster" data="$storage/$major/$cluster" account uid gid name directory file port digest after primary staged
+    lemper_panel_postgres_cluster_target "postgres-$major-$cluster" >/dev/null &&
+        account=$(lemper_panel_postgres_account) || return 1
     IFS=: read -r name _ uid gid _ _ _ <<< "$account"
     [[ "$name" == postgres && "$uid" =~ ^[1-9][0-9]{0,9}$ && "$gid" =~ ^[1-9][0-9]{0,9}$ ]] &&
         lemper_directory_trusted "$tree/etc" && lemper_directory_trusted "$tree/var/lib" || return 1
@@ -217,11 +308,11 @@ function lemper_panel_postgres_service_config() (
     lemper_panel_postgres_option_copy "$auto" "$staged/postgresql.auto.conf" options || return 1
     # Check the primary paths separately, then check the effective values.
     primary=$(lemper_panel_postgres_service_options "$tree" "$staged/postgresql.conf") &&
-        lemper_panel_postgres_service_profile "$major" <<< "$primary" >/dev/null || return 1
+        lemper_panel_postgres_service_profile "$major" "$cluster" <<< "$primary" >/dev/null || return 1
     port=$({ printf '%s\n' "$primary" && lemper_panel_postgres_service_options "$tree" "$staged/postgresql.auto.conf"; } |
-        lemper_panel_postgres_service_profile "$major") || return 1
+        lemper_panel_postgres_service_profile "$major" "$cluster") || return 1
     local -a current_dropins=("$conf/conf.d/"*.conf)
-    [[ "$(lemper_panel_postgres_service_major "$tree")" == "$major" ]] &&
+    { [[ $# == 4 ]] || [[ "$(lemper_panel_postgres_service_major "$tree")" == "$major" ]]; } &&
         after=$(lemper_panel_postgres_service_stamp "$conf" "$data" "${base[@]}" "${current_dropins[@]}" "$auto" "$data/PG_VERSION") &&
         [[ "$digest" == "$after" ]] || return 1
     printf '%s %s\n' "$port" "${digest%% *}"

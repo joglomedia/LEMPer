@@ -55,17 +55,18 @@
                     {{if $.PHP}}
                         {{if eq $.Action "restart"}}<p>Restarting replaces the PHP-FPM process. PHP requests across its pools may be interrupted.</p>
                         {{else if eq $.Action "enable"}}<p>PHP-FPM will be scheduled to start at boot. Its current running state stays the same.</p>
-                        {{else if eq $.Action "disable"}}<p>PHP-FPM will be removed from automatic startup at boot. Its current running state stays the same.</p>
+                        {{else if eq $.Action "disable"}}{{if not .Sites}}<p>PHP-FPM will be removed from automatic startup at boot. Its current running state stays the same.</p>{{end}}
                         {{else}}<p>Starting PHP-FPM makes its configured pools available to every application using this instance.</p>{{end}}
                         {{if .Pending}}<p class="error">An earlier PHP-FPM operation needs reconciliation on the host.</p>
+                        {{else if and (eq $.Action "disable") .Sites}}<p class="error">The listed sites use this PHP branch. Move them to another branch before disabling automatic startup.</p>
                         {{else if eq .Validation "invalid"}}<p class="error">Fix the PHP-FPM configuration and review this operation again.</p>
                         {{else if not .Revision}}<p>This operation is unavailable for the current service and boot state.</p>{{end}}
                     {{else if $endpoint}}
                         {{if eq $.Component "mariadb"}}
                             {{if eq $.Action "restart"}}<p>Restarting disconnects clients across this MariaDB instance. Sites, mail services, and jobs that use its databases may be interrupted.</p>
                             {{else}}<p>Starting MariaDB makes its databases available to applications connected to this instance.</p>{{end}}
-                        {{else if eq $.Component "postgres"}}
-                            {{if eq $.Action "restart"}}<p>Restarting disconnects clients across the PostgreSQL main cluster. Applications and jobs using its databases may be interrupted.</p>{{end}}
+                        {{else if $.PostgresCluster}}
+                            {{if eq $.Action "restart"}}<p>Restarting disconnects clients across PostgreSQL cluster {{$.PostgresCluster}}. Applications and jobs using its databases may be interrupted.</p>{{end}}
                         {{else if eq $.Component "mongodb"}}
                             {{if eq $.Action "restart"}}<p>Restarting disconnects clients across this MongoDB instance. Applications and jobs using it may be interrupted.</p>{{end}}
                         {{else if or (eq $.Component "pureftpd") (eq $.Component "vsftpd")}}
@@ -97,8 +98,9 @@
                         {{else if and (eq .Validation "invalid") (or (eq $.Component "opendkim") (eq $.Component "lemper-mail-author"))}}<p>Check the managed filter configuration, committed mail maps and local endpoint on the host.</p>
                         {{else if and (eq .Validation "invalid") (eq $.Component "fail2ban")}}<p>Check the managed configuration and local socket on the host. For a reload, verify that the configured and running jail lists match.</p>
                         {{else if and (eq .Validation "invalid") (or (eq $.Component "crowdsec") (eq $.Component "monit"))}}<p>Check the managed configuration, local credentials and loopback listeners on the host.</p>
-                        {{else if eq .Validation "invalid"}}<p>{{if eq $.Component "mariadb"}}Check the local standalone MariaDB configuration on the host.{{else if eq $.Component "postgres"}}Check the local PostgreSQL cluster configuration on the host.{{else if eq $.Component "mongodb"}}Check the package configuration and managed MongoDB service on the host.{{else if or (eq $.Component "pureftpd") (eq $.Component "vsftpd")}}Check the FTPS configuration, certificate and port 21 on the host.{{else}}Review the managed endpoint settings on the host.{{end}}</p>
+                        {{else if eq .Validation "invalid"}}<p>{{if eq $.Component "mariadb"}}Check the local standalone MariaDB configuration on the host.{{else if $.PostgresCluster}}Check the local PostgreSQL cluster configuration on the host.{{else if eq $.Component "mongodb"}}Check the package configuration and managed MongoDB service on the host.{{else if or (eq $.Component "pureftpd") (eq $.Component "vsftpd")}}Check the FTPS configuration, certificate and port 21 on the host.{{else}}Review the managed endpoint settings on the host.{{end}}</p>
                         {{else if and (not .Revision) (eq $.Component "postgres")}}<p>This operation requires one managed PostgreSQL cluster named main in the requested service state.</p>
+                        {{else if and (not .Revision) $.PostgresCluster (ne .Ownership "verified")}}<p>Check the registration for this PostgreSQL cluster on the host.</p>
                         {{else if not .Revision}}<p>This operation requires a supported managed package and service state.</p>{{end}}
                     {{else if $.Component}}
                         {{if eq $.Action "restart"}}<p>Restarting can briefly interrupt authoritative DNS responses for these zones.</p>{{end}}

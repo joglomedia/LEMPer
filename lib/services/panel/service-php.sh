@@ -247,6 +247,7 @@ function lemper_panel_php_locked() {
                 "${prop[InvocationID]:-}" =~ ^[a-f0-9]{32}$ ]] ||
                 [[ "$health" == stopped && "${prop[MainPID]:-}" == 0 ]]; then eligible=true; fi ;;
     esac
+    if [[ "$action" == disable && "$sites" != '[]' ]]; then eligible=false; fi
     if [[ "$ownership" == verified && "$eligible" == true && "$pending" == false ]]; then
         rc=0
         if [[ "$action" != disable ]]; then

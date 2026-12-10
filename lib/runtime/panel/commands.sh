@@ -26,7 +26,8 @@ function lemper_panel_command_help() {
         '       lemperctl panel migration retire' \
         '       lemperctl panel {checkpoint|restore-checkpoint} NAME' \
         '       lemperctl panel acknowledge-mariadb REQUEST_ID' \
-        '       lemperctl panel acknowledge-postgres REQUEST_ID' \
+        '       lemperctl panel register-postgres-cluster MAJOR CLUSTER [--replace]' \
+        '       lemperctl panel acknowledge-postgres REQUEST_ID [--cluster MAJOR CLUSTER]' \
         '       lemperctl panel acknowledge-mongodb REQUEST_ID' \
         '       lemperctl panel acknowledge-nginx REQUEST_ID' \
         '       lemperctl panel acknowledge-cache {redis|valkey|memcached-memcache|memcached-www-data} REQUEST_ID' \
@@ -89,6 +90,23 @@ function lemper_panel_command() (
             done
             lemper_with_lock lemper_panel_migration_command "$@"
             return ;;
+        register-postgres-cluster)
+            local replace=false
+            [[ $# == 2 || ( $# == 3 && "$3" == --replace ) ]] || { lemper_panel_command_help >&2; return 2; }
+            lemper_load_module services/panel/service-postgres || return 1
+            lemper_panel_postgres_cluster_target "postgres-$1-$2" >/dev/null || { lemper_panel_command_help >&2; return 2; }
+            [[ "$EUID" == 0 ]] || { error "Registering a PostgreSQL cluster requires root."; return 1; }
+            if [[ "${DRYRUN:-false}" == true ]]; then info "Would register PostgreSQL $1/$2."; return 0; fi
+            if [[ $# == 3 ]]; then replace=true; fi
+            for module in lifecycle publication site-status service-runtime service-jobs; do
+                lemper_load_module "services/panel/$module" || return 1
+            done
+            lemper_with_lock lemper_panel_postgres_register_cluster '' "$1" "$2" "$replace" || {
+                error "Could not register the PostgreSQL cluster. Check its package, configuration and pending operations. Use --replace after verifying a replacement cluster."
+                return 1
+            }
+            info "Registered PostgreSQL $1/$2."
+            return ;;
         acknowledge-nginx | acknowledge-php-fpm | acknowledge-dns | acknowledge-cache | acknowledge-mariadb | \
         acknowledge-postgres | acknowledge-mongodb | acknowledge-ftp | acknowledge-mail | acknowledge-fail2ban | \
         acknowledge-crowdsec | acknowledge-monit)
@@ -110,7 +128,17 @@ function lemper_panel_command() (
                 shift
             fi
             if [[ "$action" == acknowledge-mariadb ]]; then service=mariadb; description='MariaDB operation'; fi
-            if [[ "$action" == acknowledge-postgres ]]; then service=postgres; description='PostgreSQL operation'; fi
+            if [[ "$action" == acknowledge-postgres ]]; then
+                service=postgres description='PostgreSQL operation'
+                if [[ $# != 1 ]]; then
+                    [[ $# == 4 && "$2" == --cluster ]] || { lemper_panel_command_help >&2; return 2; }
+                    lemper_load_module services/panel/service-postgres || return 1
+                    service="postgres-$3-$4"
+                    lemper_panel_postgres_cluster_target "$service" >/dev/null || { lemper_panel_command_help >&2; return 2; }
+                    description="PostgreSQL $3/$4 operation"
+                    set -- "$1"
+                fi
+            fi
             if [[ "$action" == acknowledge-mongodb ]]; then service=mongodb; description='MongoDB operation'; fi
             if [[ "$action" == acknowledge-fail2ban ]]; then service=fail2ban; description='Fail2ban operation'; fi
             if [[ "$action" == acknowledge-crowdsec ]]; then service=crowdsec; description='CrowdSec operation'; fi
