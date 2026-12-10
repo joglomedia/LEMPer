@@ -22,7 +22,7 @@ type PackagePlan struct {
 }
 
 func (o ComponentOperation) IsPackage() bool {
-	return o.Component == "restic" && (o.Action == "install" || o.Action == "update" || o.Action == "remove")
+	return (o.Component == "restic" || o.Component == "quota") && (o.Action == "install" || o.Action == "update" || o.Action == "remove")
 }
 
 func (o ComponentOperation) PackageStatusPath() string {

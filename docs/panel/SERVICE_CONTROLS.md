@@ -521,23 +521,33 @@ sudo lemperctl panel acknowledge-monit REQUEST_ID
 
 [Managed monitoring](../MONITORING.md)
 
-## Install, update, or remove the Restic package
+## Install, update, or remove a package
 
-Restic is the first component with a host-local package job. Give the
-operator the needed `service.restic.install`, `service.restic.update`, or
-`service.restic.remove` grants alongside `health.read`, advance the stack
-grant generation, and republish inventory. Open the action on the **Restic**
-row of **Stack overview**. Submit with a fresh administrator session and a
-new authenticator code.
+Give the operator `health.read` and the needed package action grants, advance
+the stack grant generation, and republish inventory. Open the action for the
+component under **Stack overview**. Submit with a fresh administrator session
+and a new authenticator code.
 
 The review shows the host platform, installed version and available APT
 candidate. It uses the host's trusted APT indexes and accepts a transaction
-that changes only Restic. Update and removal require LEMPer package ownership.
-Removal checks for active Restic processes and a configured LEMPer backup
-schedule. Verify independently managed backup schedules before removal.
-Package installation provides the binary. Configure the repository and its
-protected password file before running `lemperctl data init`. Package
-removal retains backup data, credential files, and backup configuration.
+that changes only the selected package. If the transaction needs other
+packages, use the host CLI to review and install those prerequisites.
+Update and removal require LEMPer package ownership.
+
+- **Restic** supports `service.restic.install`, `service.restic.update` and
+  `service.restic.remove`. Update and removal check for active Restic processes.
+  Removal also checks the LEMPer backup schedule and retains backup data,
+  credential files and backup configuration. Verify independently managed
+  backup schedules before removal. After installation, configure the repository
+  and its protected password file before running `lemperctl data init`.
+- **Quota** supports `service.quota.install`, `service.quota.update` and
+  `service.quota.remove`. The distribution package can run quota hooks.
+  Package actions require an empty assignment directory, clear quota options
+  in the active mount table and `/etc/fstab`, and no installed `rpcbind`
+  binary or running RPC quota server. The job preserves hosting plans, account
+  data, quota data and package configuration. Use the host's maintenance
+  procedure for existing quota deployments and filesystem setup.
+  [Hosting quota setup](../HOSTING.md)
 
 The receipt shows whether the host has queued, started, completed, or rejected
 the job. Open **Latest job** from the same action after reconnecting. The
@@ -555,6 +565,10 @@ sudo dpkg --audit
 dpkg-query -W restic
 sudo lemperctl panel package-job acknowledge REQUEST_ID
 ```
+
+For quota tools, pass `quota` after the request ID and check the `quota`
+package with `dpkg-query -W quota`. Verify the filesystem setup on the host
+before treating the tools as ready for hosting plans.
 
 ## Component lifecycle coverage
 
@@ -576,8 +590,9 @@ sudo lemperctl panel package-job acknowledge REQUEST_ID
 | Monit | Review and start or restart the dedicated LEMPer monitoring unit. |
 | ModSecurity, nftables | Inventory. |
 | Restic | Review and queue APT package install, update or removal. The host-local job has a durable receipt and offline recovery. |
-| Bun, ImageMagick, quota, LEMPer tools, panel | Inventory. |
+| Quota | Review and queue APT package install, update or removal on a host without configured quotas. The host-local job has a durable receipt and offline recovery. |
+| Bun, ImageMagick, LEMPer tools, panel | Inventory. |
 
-Use the host CLI for package lifecycle actions outside the Restic workflow.
+Use the host CLI for other package lifecycle actions.
 The provider roadmap tracks browser actions and recovery for each component.
 [Provider administration roadmap](PROVIDER_ADMIN_ROADMAP.md#services-and-stack-updates)

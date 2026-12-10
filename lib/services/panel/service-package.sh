@@ -16,20 +16,20 @@
 # +-------------------------------------------------------------------------+
 
 function lemper_panel_package_directory() {
-    local tree="$1" installation="${LEMPER_PANEL_INSTALLATION:-}" dir
-    [[ "$installation" =~ ^[a-f0-9]{64}$ ]] || return 1
-    dir="$tree/var/lib/lemper-panel-services/$installation/restic-packages"
+    local tree="$1" component="$2" installation="${LEMPER_PANEL_INSTALLATION:-}" dir
+    [[ "$installation" =~ ^[a-f0-9]{64}$ ]] && lemper_component_driver package "$component" >/dev/null || return 1
+    dir="$tree/var/lib/lemper-panel-services/$installation/$component-packages"
     lemper_directory_trusted "$dir" || return 1
     if [[ -d "$dir" ]]; then [[ "$(stat -c '%u:%g:%a' -- "$dir")" == 0:0:700 ]] || return 1; fi
     printf '%s\n' "$dir"
 }
 
 function lemper_panel_package_receipt() {
-    local file="$1" id="$2"
+    local file="$1" id="$2" component="$3"
     [[ "$id" =~ ^[a-f0-9]{64}$ ]] && lemper_panel_publication_private_file "$file" &&
         [[ "$(stat -c '%g:%s' -- "$file")" =~ ^0:[0-9]{1,4}$ ]] || return 1
-    jq -ces --arg id "$id" '
-        select(length == 1) | .[0] | select(.service == "restic" and .request.request_id == $id and
+    jq -ces --arg id "$id" --arg component "$component" '
+        select(length == 1) | .[0] | select(.service == $component and .request.request_id == $id and
             (.action | IN("install","update","remove")) and
             (.state | IN("queued","running","succeeded","rejected","unconfirmed","interrupted")) and
             (.created_at | type == "number" and floor == . and . > 0) and
@@ -39,10 +39,21 @@ function lemper_panel_package_receipt() {
     ' "$file"
 }
 
+function lemper_panel_package_unit() {
+    local id="$1" component="$2"
+    [[ "$id" =~ ^[a-f0-9]{64}$ ]] || return 1
+    case "$component" in
+        restic) printf 'lemper-panel-package-%s.service\n' "$id" ;;
+        quota) printf 'lemper-panel-package-quota-%s.service\n' "$id" ;;
+        *) return 1 ;;
+    esac
+}
+
 # Return 1 when the manager confirms that this specific unit has exited.
 function lemper_panel_package_unit_live() {
-    local state
-    state=$(timeout -k 1s 4s systemctl show --value -p ActiveState "lemper-panel-package-$1.service") || return 2
+    local unit state
+    unit=$(lemper_panel_package_unit "$1" "$2") &&
+        state=$(timeout -k 1s 4s systemctl show --value -p ActiveState "$unit") || return 2
     case "$state" in
         active|activating|reloading|deactivating|refreshing|maintenance) return 0 ;;
         inactive|failed) return 1 ;;
@@ -51,13 +62,13 @@ function lemper_panel_package_unit_live() {
 }
 
 function lemper_panel_package_result() {
-    local record="$1" file="$2" state id created rc=0
+    local record="$1" file="$2" component="$3" state id created rc=0
     state=$(jq -er .state <<< "$record") && id=$(jq -er .request.request_id <<< "$record") &&
         created=$(jq -er .created_at <<< "$record") || return 1
     if [[ "$state" == running ]] || { [[ "$state" == queued ]] && (( EPOCHSECONDS - created >= 10 )); }; then
-        lemper_panel_package_unit_live "$id" || rc=$?
+        lemper_panel_package_unit_live "$id" "$component" || rc=$?
         if [[ "$rc" == 1 ]]; then
-            record=$(lemper_panel_package_receipt "$file" "$id") && state=$(jq -er .state <<< "$record") || return 1
+            record=$(lemper_panel_package_receipt "$file" "$id" "$component") && state=$(jq -er .state <<< "$record") || return 1
             if [[ "$state" == queued || "$state" == running ]]; then state=interrupted; fi
         fi
     fi
@@ -66,8 +77,10 @@ function lemper_panel_package_result() {
 }
 
 function lemper_panel_package_revision() {
-    local stamp
-    stamp=$(printf '%s\0' "$LEMPER_PANEL_INSTALLATION" "$1" "$2" "$3" | sha256sum) && printf '%s\n' "${stamp%% *}"
+    local scope="$LEMPER_PANEL_INSTALLATION" stamp
+    # Keep existing Restic reviews and queued receipts compatible.
+    if [[ "$4" != restic ]]; then scope="$scope:$4"; fi
+    stamp=$(printf '%s\0' "$scope" "$1" "$2" "$3" | sha256sum) && printf '%s\n' "${stamp%% *}"
 }
 
 function lemper_panel_package_finish() {
@@ -81,10 +94,10 @@ function lemper_panel_package_finish() {
 }
 
 function lemper_panel_package_launch() {
-    local adapter="$1" id="$2" installation="$LEMPER_PANEL_INSTALLATION"
-    [[ "$id" =~ ^[a-f0-9]{64}$ && "$installation" =~ ^[a-f0-9]{64}$ ]] || return 1
+    local adapter="$1" id="$2" component="$3" installation="$LEMPER_PANEL_INSTALLATION" unit
+    [[ "$installation" =~ ^[a-f0-9]{64}$ ]] && unit=$(lemper_panel_package_unit "$id" "$component") || return 1
     lemper_exec timeout -k 1s 8s systemd-run --no-block --quiet --collect --service-type=exec \
-        --unit="lemper-panel-package-$id" --setenv="LEMPER_PANEL_INSTALLATION=$installation" \
+        --unit="$unit" --setenv="LEMPER_PANEL_INSTALLATION=$installation" --setenv="LEMPER_PANEL_PACKAGE_COMPONENT=$component" \
         --property=RuntimeMaxSec=12min --property=TimeoutStopSec=30s --property=UMask=0077 \
         --property=LimitCORE=0 -- "$adapter" "$id" --package-worker
 }
@@ -93,11 +106,13 @@ function lemper_panel_package_job() (
     set -o pipefail
     umask 077
     local tree="$1" lock="$2" verb="$3" adapter="$4" inventory="$1/run/lemper-panel-inventory"
-    local mode=submit action request subject policy generation dir id file plan revision='' record pending=false fd inventory_fd latest
-    [[ "$EUID" == 0 && "${DRYRUN:-false}" != true && "$verb" =~ ^restic-(review-)?(install|update|remove)(-status)?$ ]] || return 3
-    action="${BASH_REMATCH[2]}"
-    if [[ -n "${BASH_REMATCH[1]}" ]]; then mode=review; fi
-    if [[ -n "${BASH_REMATCH[3]}" ]]; then
+    local mode=submit component action request subject policy generation dir id file plan revision='' record pending=false fd inventory_fd latest
+    [[ "$EUID" == 0 && "${DRYRUN:-false}" != true &&
+        "$verb" =~ ^(restic|quota)-(review-)?(install|update|remove)(-status)?$ ]] || return 3
+    component="${BASH_REMATCH[1]}"
+    action="${BASH_REMATCH[3]}"
+    if [[ -n "${BASH_REMATCH[2]}" ]]; then mode=review; fi
+    if [[ -n "${BASH_REMATCH[4]}" ]]; then
         [[ "$mode" == submit ]] || return 3
         mode=status
     fi
@@ -109,8 +124,8 @@ function lemper_panel_package_job() (
     lemper_directory_trusted "$inventory" && exec {inventory_fd}<"$inventory" || return 3
     flock -sn -E 5 "$inventory_fd" || return "$?"
     subject=$(jq -er .subject <<< "$request") &&
-        policy=$(lemper_panel_service_authority "$tree" "$subject" "service.restic.$action") || return 3
-    generation=$(jq -er .generation <<< "$policy") && dir=$(lemper_panel_package_directory "$tree") || return 1
+        policy=$(lemper_panel_service_authority "$tree" "$subject" "service.$component.$action") || return 3
+    generation=$(jq -er .generation <<< "$policy") && dir=$(lemper_panel_package_directory "$tree" "$component") || return 1
     latest="$dir/last-$action-$subject"
 
     if [[ "$mode" != review ]]; then
@@ -122,66 +137,67 @@ function lemper_panel_package_job() (
         fi
         file="$dir/$id.json"
         if [[ "$mode" == status ]]; then
-            record=$(lemper_panel_package_receipt "$file" "$id") &&
+            record=$(lemper_panel_package_receipt "$file" "$id" "$component") &&
                 jq -e --argjson policy "$policy" --arg action "$action" \
                     '.action == $action and (.policy | del(.generation)) == ($policy | del(.generation))' \
                     <<< "$record" >/dev/null || return 3
-            lemper_panel_package_result "$record" "$file"
+            lemper_panel_package_result "$record" "$file" "$component"
             return
         fi
         [[ "$generation" == "$(jq -er .generation <<< "$request")" ]] || return 4
         if [[ -e "$file" || -L "$file" ]]; then
-            record=$(lemper_panel_package_receipt "$file" "$id") || return 1
+            record=$(lemper_panel_package_receipt "$file" "$id" "$component") || return 1
             jq -e --argjson request "$request" --argjson policy "$policy" --arg action "$action" \
                 '.request == $request and .policy == $policy and .action == $action' <<< "$record" >/dev/null || return 4
-            lemper_panel_package_result "$record" "$file"
+            lemper_panel_package_result "$record" "$file" "$component"
             return
         fi
     fi
 
-    plan=$(lemper_restic_package_plan "$tree" "$action") || return 1
+    plan=$(lemper_component_apply package-review "$component" "$tree" "$action") || return 1
     if [[ -e "$dir/pending" || -L "$dir/pending" ]]; then pending=true; fi
     if [[ "$pending" == false ]] && jq -e '.reason == "ready"' <<< "$plan" >/dev/null; then
-        revision=$(lemper_panel_package_revision "$policy" "$action" "$plan") || return 1
+        revision=$(lemper_panel_package_revision "$policy" "$action" "$plan" "$component") || return 1
     fi
     if [[ "$mode" == review ]]; then
-        jq -nc --arg action "$action" --argjson generation "$generation" --arg revision "$revision" \
+        jq -nc --arg service "$component" --arg action "$action" --argjson generation "$generation" --arg revision "$revision" \
             --argjson pending "$pending" --argjson plan "$plan" --arg observed_at "$(date -u +'%Y-%m-%dT%H:%M:%SZ')" '
-            {service:"restic",$action,$generation,$revision,$pending,$observed_at,sites:[],health:"unknown",
+            {$service,$action,$generation,$revision,$pending,$observed_at,sites:[],health:"unknown",
                 validation:(if $revision == "" then "unchecked" else "valid" end),package:($plan | del(.owner,.sha))}'
         return
     fi
     [[ -n "$revision" && "$revision" == "$(jq -er .revision <<< "$request")" ]] || return 4
     lemper_panel_service_state_dir "${dir%/*}" && lemper_panel_service_state_dir "$dir" || return 1
-    record=$(jq -nc --arg action "$action" --argjson request "$request" --argjson policy "$policy" --argjson plan "$plan" \
-        --argjson created_at "$EPOCHSECONDS" '{service:"restic",$action,$request,$policy,$created_at,
+    record=$(jq -nc --arg service "$component" --arg action "$action" --argjson request "$request" --argjson policy "$policy" --argjson plan "$plan" \
+        --argjson created_at "$EPOCHSECONDS" '{$service,$action,$request,$policy,$created_at,
             reviewed:($plan | {installed,candidate,distro,release,arch}),state:"queued"}') &&
         lemper_panel_service_note "$file" "$record" && lemper_panel_service_note "$dir/pending" "$id" &&
         lemper_panel_service_note "$latest" "$id" || return 1
-    if ! lemper_panel_package_launch "$adapter" "$id" >/dev/null 2>&1; then
+    if ! lemper_panel_package_launch "$adapter" "$id" "$component" >/dev/null 2>&1; then
         record=$(lemper_panel_package_finish "$file" "$record" rejected) || return 1
     fi
-    lemper_panel_package_result "$record" "$file"
+    lemper_panel_package_result "$record" "$file" "$component"
 )
 
 function lemper_panel_package_worker() (
     set -o pipefail
     umask 077
-    local tree="$1" lock="$2" id="$3" dir file record action policy subject plan revision scratch fd inventory_fd state=unconfirmed
+    local tree="$1" lock="$2" id="$3" component="${4:-restic}" dir file record action policy subject plan revision scratch
+    local fd inventory_fd state=unconfirmed
     [[ "$EUID" == 0 && "${DRYRUN:-false}" != true && "$id" =~ ^[a-f0-9]{64}$ ]] || return 1
     lemper_lock_path "$lock" && exec {fd}>>"$lock" && flock -w 60 "$fd" || return 1
     lemper_directory_trusted "$tree/run/lemper-panel-inventory" &&
         exec {inventory_fd}<"$tree/run/lemper-panel-inventory" && flock -s -w 5 "$inventory_fd" || return 1
-    dir=$(lemper_panel_package_directory "$tree") && file="$dir/$id.json" &&
+    dir=$(lemper_panel_package_directory "$tree" "$component") && file="$dir/$id.json" &&
         lemper_panel_publication_private_file "$dir/pending" &&
         cmp -s -- "$dir/pending" <(printf '%s\n' "$id") &&
-        record=$(lemper_panel_package_receipt "$file" "$id") &&
+        record=$(lemper_panel_package_receipt "$file" "$id" "$component") &&
         [[ "$(jq -er .state <<< "$record")" == queued ]] || return 1
     subject=$(jq -er .request.subject <<< "$record") && action=$(jq -er .action <<< "$record") || return 1
-    if ! policy=$(lemper_panel_service_authority "$tree" "$subject" "service.restic.$action") ||
+    if ! policy=$(lemper_panel_service_authority "$tree" "$subject" "service.$component.$action") ||
         ! jq -e --argjson policy "$policy" '.policy == $policy' <<< "$record" >/dev/null ||
-        ! plan=$(lemper_restic_package_plan "$tree" "$action") ||
-        ! revision=$(lemper_panel_package_revision "$policy" "$action" "$plan") ||
+        ! plan=$(lemper_component_apply package-review "$component" "$tree" "$action") ||
+        ! revision=$(lemper_panel_package_revision "$policy" "$action" "$plan" "$component") ||
         [[ "$revision" != "$(jq -er .request.revision <<< "$record")" ]]; then
         lemper_panel_package_finish "$file" "$record" rejected >/dev/null
         return
@@ -189,21 +205,22 @@ function lemper_panel_package_worker() (
     scratch=$(lemper_exec mktemp -d /var/tmp/.lemper-package.XXXXXXXX) || return 1
     trap 'rm -rf -- "$scratch"' EXIT
     record=$(jq -c '.state = "running"' <<< "$record") && lemper_panel_service_note "$file" "$record" || return 1
-    if lemper_component_apply package restic "$action" "$plan" "$scratch" >/dev/null 2>&1; then state=succeeded; fi
+    if lemper_component_apply package "$component" "$action" "$plan" "$scratch" >/dev/null 2>&1; then state=succeeded; fi
     lemper_panel_package_finish "$file" "$record" "$state" >/dev/null || return 1
     [[ "$state" == succeeded ]]
 )
 
 function lemper_panel_package_operator() {
-    local tree="$1" action="$2" id="$3" file dir record rc=0
+    local tree="$1" action="$2" id="$3" component="${4:-restic}" file dir record rc=0
     [[ "$EUID" == 0 && "$id" =~ ^[a-f0-9]{64}$ ]] || return 1
     local LEMPER_PANEL_INSTALLATION
-    LEMPER_PANEL_INSTALLATION=$(lemper_panel_site_installation "$tree") && dir=$(lemper_panel_package_directory "$tree") &&
-        file="$dir/$id.json" && record=$(lemper_panel_package_receipt "$file" "$id") || return 1
-    if [[ "$action" == show ]]; then lemper_panel_package_result "$record" "$file"; return; fi
+    LEMPER_PANEL_INSTALLATION=$(lemper_panel_site_installation "$tree") &&
+        dir=$(lemper_panel_package_directory "$tree" "$component") &&
+        file="$dir/$id.json" && record=$(lemper_panel_package_receipt "$file" "$id" "$component") || return 1
+    if [[ "$action" == show ]]; then lemper_panel_package_result "$record" "$file" "$component"; return; fi
     [[ "$action" == acknowledge && "${DRYRUN:-false}" != true ]] &&
         lemper_panel_publication_private_file "$dir/pending" && cmp -s -- "$dir/pending" <(printf '%s\n' "$id") || return 1
-    lemper_panel_package_unit_live "$id" || rc=$?
+    lemper_panel_package_unit_live "$id" "$component" || rc=$?
     [[ "$rc" == 1 ]] || return 1
     if jq -e '.state | IN("queued","running")' <<< "$record" >/dev/null; then
         lemper_panel_package_finish "$file" "$record" interrupted >/dev/null || return 1

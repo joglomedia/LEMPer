@@ -147,6 +147,7 @@ func ComponentOperations() []ComponentOperation {
 		{"fail2ban", "start"}, {"fail2ban", "reload"},
 		{"crowdsec", "start"}, {"crowdsec", "restart"}, {"monit", "start"}, {"monit", "restart"},
 		{"restic", "install"}, {"restic", "update"}, {"restic", "remove"},
+		{"quota", "install"}, {"quota", "update"}, {"quota", "remove"},
 	}
 }
 

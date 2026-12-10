@@ -188,6 +188,8 @@ func servicePage(php servicejobs.PHPService, action servicejobs.PHPAction, compo
 			view.LocalEndpoint = "127.0.0.1 (configured monitoring port)"
 		case "restic":
 			view.Title, view.PackageOperation = "Restic", true
+		case "quota":
+			view.Title, view.PackageOperation = "Quota tools", true
 		}
 		view.Grant, view.WireAction, view.PostURL = component.Grant(), component.Action, componentServicePath(component)
 	}

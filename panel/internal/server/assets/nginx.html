@@ -42,7 +42,7 @@
                                 <dt>Package source</dt><dd>Configured APT repositories</dd>
                                 <dt>Installed package</dt><dd>{{if .Installed}}{{.Installed}}{{else}}Absent{{end}}</dd>
                                 {{if .Candidate}}<dt>APT candidate</dt><dd>{{.Candidate}}</dd>{{end}}
-                                <dt>Retained data</dt><dd>Backup repositories, credential files, and backup configuration</dd>
+                                <dt>Retained data</dt><dd>{{if eq $.Component "quota"}}Hosting plans, account data, filesystem quota data, and package configuration{{else}}Backup repositories, credential files, and backup configuration{{end}}</dd>
                             {{end}}
                         {{else}}
                         <dt>{{if $endpoint}}Managed configuration checks{{else}}Configuration validation{{end}}</dt><dd><span class="status-badge" data-state="{{.Validation}}">{{if eq .Validation "valid"}}Valid{{else if eq .Validation "invalid"}}Invalid{{else}}Not checked{{end}}</span></dd>
@@ -68,15 +68,17 @@
                     {{end}}
                     {{end}}
                     {{if .Package}}
-                        {{if .Pending}}<p class="error">A Restic package job needs to finish or be reconciled on the host.</p>
+                        {{if .Pending}}<p class="error">A package job for {{$.Title}} needs to finish or be reconciled on the host.</p>
                         {{else if eq .Package.Reason "unsupported"}}<p>This action requires Debian or Ubuntu on amd64 or arm64.</p>
-                        {{else if eq .Package.Reason "absent"}}<p>Install the Restic package to use this action.</p>
-                        {{else if eq .Package.Reason "installed"}}<p>The Restic package is already installed.</p>
-                        {{else if eq .Package.Reason "unmanaged"}}<p>Manage this Restic installation on the host.</p>
-                        {{else if eq .Package.Reason "current"}}<p>Restic is at the current APT candidate version.</p>
+                        {{else if eq .Package.Reason "absent"}}<p>Install the package to use this action.</p>
+                        {{else if eq .Package.Reason "installed"}}<p>The package is already installed.</p>
+                        {{else if eq .Package.Reason "unmanaged"}}<p>Manage this package on the host.</p>
+                        {{else if eq .Package.Reason "current"}}<p>The package is at the current APT candidate version.</p>
                         {{else if eq .Package.Reason "no-candidate"}}<p>Refresh the host’s trusted APT indexes and review again.</p>
-                        {{else if eq .Package.Reason "in-use"}}<p>Check active Restic processes and the LEMPer backup schedule on the host.</p>
+                        {{else if eq .Package.Reason "in-use"}}<p>{{if eq $.Component "quota"}}Check hosting quota assignments, quota mount settings, and RPC quota services on the host. Use the host’s maintenance procedure while quotas are in use.{{else}}Check active Restic processes and the LEMPer backup schedule on the host.{{end}}</p>
                         {{else if eq .Package.Reason "blocked"}}<p>Check the host package state and APT transaction before retrying.</p>
+                        {{else if and (eq $.Component "quota") (eq $.Action "remove")}}<p>The job removes the distribution’s quota tools and keeps configuration and filesystem data.</p>
+                        {{else if eq $.Component "quota"}}<p>The job applies the reviewed package. Filesystem quota setup is a separate host maintenance step.</p>
                         {{else if eq $.Action "remove"}}<p>Check that independently scheduled backups have moved off this package before confirming.</p>
                         {{else}}<p>LEMPer will apply the reviewed package version in a host-local job.</p>{{end}}
                     {{else if $.PHP}}
@@ -190,7 +192,7 @@
             {{with .Result}}
                 <section class="card" id="{{if $.PHP}}php-fpm{{else if $.Component}}{{$.Component}}{{else}}nginx{{end}}-result" data-state="{{.State}}" data-health="{{.Health}}" aria-labelledby="result-title">
                     {{if $.PackageOperation}}
-                        {{if eq .State "succeeded"}}<h2 id="result-title">Restic package operation completed</h2>
+                        {{if eq .State "succeeded"}}<h2 id="result-title">{{$.Title}} package operation completed</h2>
                         {{else if eq .State "queued"}}<h2 id="result-title">Package job queued</h2>
                         {{else if eq .State "running"}}<h2 id="result-title">Package job running</h2>
                         {{else if eq .State "rejected"}}<h2 id="result-title">Package job rejected</h2><p>Open a fresh review before trying again.</p>

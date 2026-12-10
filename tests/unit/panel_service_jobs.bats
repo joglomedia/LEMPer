@@ -13,6 +13,8 @@ setup() {
     . "$base/lib/core/config.sh"
     # shellcheck source=lib/core/execution.sh
     . "$base/lib/core/execution.sh"
+    # shellcheck source=lib/core/registry.sh
+    . "$base/lib/core/registry.sh"
     local module
     for module in lifecycle publication inventory site-status service-authority service-config service-nginx service-php \
         service-dns service-cache service-memcached service-mariadb service-postgres service-postgres-lifecycle \
@@ -21,7 +23,6 @@ setup() {
         lemper_load_module "services/panel/$module"
     done
     lemper_load_module services/monitoring/monit
-    lemper_load_module services/restic/package
     tree="$BATS_TEST_TMPDIR/host"
     store="$tree/run/lemper-panel-inventory/current"
     inputs="$tree/etc/lemper/panel"
@@ -1448,7 +1449,7 @@ CONTROL
     lemper_panel_inventory "$inputs/enrollments.json" \
         <(jq '.+{aliases:[]}' "$inputs/current-bindings.json") oncall > "$snapshot"
     printf '0.16.1\n' > "$tree/candidate"
-    lemper_restic_package_plan() {
+    package_fixture_review() {
         [[ "$1:$2" == "$tree:install" ]] || return 1
         jq -ncS --arg candidate "$(<"$tree/candidate")" --arg sha "$(printf '%064d' 5)" \
             '{distro:"ubuntu", release:"24.04", arch:"arm64", installed:"", $candidate, reason:"ready",owner:"unmarked",$sha}'
@@ -1458,6 +1459,7 @@ CONTROL
             printf '%s\n' "$2" >> "$tree/signals"
     }
     lemper_component_apply() {
+        if [[ "$1:$2" == package-review:restic ]]; then package_fixture_review "$3" "$4"; return; fi
         [[ "$1:$2:$3" == package:restic:install && -d "$5" ]] &&
             jq -e '.candidate == "0.16.2"' <<< "$4" >/dev/null &&
             printf '%s\n' applied >> "$tree/transactions"
@@ -1520,7 +1522,7 @@ CONTROL
     submission=$(jq -c --arg revision "$revision" --arg request_id "$request_id" '. + {$revision,$request_id}' <<< "$submission")
     run package_job restic-install "$submission"
     [[ "$status" == 0 ]]
-    lemper_component_apply() { return 1; }
+    lemper_component_apply() { [[ "$1:$2" == package-review:restic ]] && package_fixture_review "$3" "$4"; }
     run lemper_panel_package_worker "$tree" "$lock" "$request_id"
     [[ "$status" != 0 && -f "${receipt%/*}/pending" ]]
     run lemper_panel_package_operator "$tree" show "$request_id"
@@ -1531,17 +1533,110 @@ CONTROL
     [[ "$status" == 0 && ! -e "${receipt%/*}/pending" ]]
 }
 
-@test "Restic package simulations refuse changes to other packages" {
+@test "Reviewed APT simulations refuse changes to other packages" {
+    lemper_load_module services/apt/component-package
     timeout() { cat "$tree/apt-plan"; }
     printf 'Inst restic (0.16.4 repo [arm64])\nConf restic (0.16.4 repo [arm64])\n' > "$tree/apt-plan"
-    run lemper_restic_package_simulate install 0.16.4 arm64
+    run lemper_apt_component_simulate restic install 0.16.4 arm64
     [[ "$status" == 0 ]]
     printf 'Conf dpkg (1.22 repo [arm64])\n' >> "$tree/apt-plan"
-    run lemper_restic_package_simulate install 0.16.4 arm64
+    run lemper_apt_component_simulate restic install 0.16.4 arm64
     [[ "$status" != 0 ]]
-    printf 'Remv restic [0.16.4]\nRemv backup-client [1]\n' > "$tree/apt-plan"
-    run lemper_restic_package_simulate remove '' arm64
+    printf 'Remv quota [4.06-1build6]\nRemv quota-client [1]\n' > "$tree/apt-plan"
+    run lemper_apt_component_simulate quota remove '' arm64
     [[ "$status" != 0 ]]
+}
+
+@test "Quota removal requires current authority and rechecks hosting, filesystem and RPC quota usage" {
+    local preview='{"subject":"oncall"}' submission revision
+    local adapter=/opt/lemper/current/scripts/panel_service_job.sh
+    local assignments="$tree/etc/lemper/hosting/assignments" mounts="$tree/proc/1/mountinfo" fstab="$tree/etc/fstab"
+    local plain_mount='134 55 7:0 / /home rw,relatime - ext4 /dev/loop0 rw'
+    local receipt="$state/$LEMPER_PANEL_INSTALLATION/quota-packages/$request_id.json"
+    install -d -m 0700 "$assignments" "${mounts%/*}" "$tree/etc/lemper/optional" "$tree/usr/sbin"
+    touch "$tree/etc/lemper/"{optional,installed}/quota
+    printf 'ID=ubuntu\nVERSION_ID="24.04"\n' > "$tree/etc/os-release"
+    printf '%s\n' "$plain_mount" > "$mounts"
+    printf 'UUID=x /home ext4 defaults 0 2\n' > "$fstab"
+    timeout() {
+        local limit="$3"
+        shift 3
+        case "$1" in
+            dpkg) [[ "$2" == --print-architecture ]] && printf 'arm64\n' ;;
+            dpkg-query) [[ "$*" == *' quota' ]] && printf 'install ok installed\t4.06-1build6\n' ;;
+            apt-get) [[ "$*" == *' remove quota' ]] && printf 'Remv quota [4.06-1build6]\n' ;;
+            pgrep) return 1 ;;
+            *) command timeout -k 1s "$limit" "$@" ;;
+        esac
+    }
+    lemper_load_module runtime/components/lifecycle
+    lemper_panel_package_launch() { [[ "$3" == quota && -f "$receipt" ]]; }
+    package_job() { lemper_panel_package_job "$tree" "$lock" "$1" "$adapter" <<< "$2"; }
+
+    run package_job quota-review-remove "$preview"
+    [[ "$status" == 3 ]]
+    replace_json "$inputs/enrollments.json" '.resources[0].actions += ["service.quota.remove", "service.restic.remove"]'
+    lemper_panel_inventory "$inputs/enrollments.json" \
+        <(jq '.+{aliases:[]}' "$inputs/current-bindings.json") oncall > "$snapshot"
+
+    printf 'UUID=x /home ext4 defaults,usrjquota=aquota.user,jqfmt=vfsv0 0 2\n' > "$fstab"
+    run package_job quota-review-remove "$preview"
+    [[ "$status" == 0 ]]
+    jq -e '.service == "quota" and .package.reason == "in-use" and .revision == ""' <<< "$output"
+    printf 'UUID=x /home ext4 defaults 0 2\n' > "$fstab"
+    printf '%s,quota,grpquota\n' "$plain_mount" > "$mounts"
+    run package_job quota-review-remove "$preview"
+    [[ "$status" == 0 ]]
+    jq -e '.package.reason == "in-use" and .revision == ""' <<< "$output"
+    printf '%s\n' "$plain_mount" > "$mounts"
+    install -m 0755 /dev/null "$tree/usr/sbin/rpcbind"
+    run package_job quota-review-remove "$preview"
+    [[ "$status" == 0 ]]
+    jq -e '.package.reason == "in-use" and .revision == ""' <<< "$output"
+    rm -- "$tree/usr/sbin/rpcbind"
+
+    run package_job quota-review-remove "$preview"
+    [[ "$status" == 0 ]]
+    revision=$(jq -er '.revision | select(length == 64)' <<< "$output")
+    submission=$(jq -nc --arg revision "$revision" --arg request_id "$request_id" '{subject:"oncall",generation:7,$revision,$request_id}')
+    run package_job quota-remove "$submission"
+    [[ "$status" == 0 && -f "$receipt" ]]
+    jq -e '.state == "queued"' <<< "$output"
+    run package_job restic-remove-status "{\"subject\":\"oncall\",\"request_id\":\"$request_id\"}"
+    [[ "$status" == 3 ]]
+    touch "$assignments/customer.conf"
+    run lemper_panel_package_worker "$tree" "$lock" "$request_id" quota
+    [[ "$status" == 0 && ! -e "${receipt%/*}/pending" ]]
+    jq -e '.state == "rejected"' "$receipt"
+    run lemper_panel_package_operator "$tree" show "$request_id" quota
+    [[ "$status" == 0 ]]
+    jq -e '.service == "quota" and .action == "remove" and .state == "rejected"' <<< "$output"
+}
+
+@test "Quota package apply verifies the installed quota tools after an update" {
+    local package_plan version arch
+    lemper_load_module services/apt/component-package
+    lemper_load_module services/hosting/quota-package
+    version=$(lemper_apt_component_installed quota)
+    arch=$(dpkg --print-architecture)
+    [[ -n "$version" ]]
+    package_plan=$(jq -ncS --arg candidate "$version" --arg arch "$arch" --arg sha "$(printf '%064d' 5)" \
+        '{reason:"ready",$candidate,$arch,$sha}')
+    # Keep the native dpkg and binary observations. Replace only the staged
+    # download, reviewed plan and mutating dpkg command.
+    lemper_load_module() { [[ "$1" == services/apt/component-package ]]; }
+    lemper_apt_component_download() { printf '%s/fixture.deb\n' "$5"; }
+    lemper_quota_package_plan() { [[ "$2" == update ]] && printf '%s\n' "$package_plan"; }
+    lemper_exec() {
+        if [[ "$1" == dpkg ]]; then
+            [[ "$2 $3" == '--force-confold --install' && "$4" == "$tree"/quota.*/fixture.deb ]] || return 1
+            touch "$tree/transaction"
+        else
+            "$@"
+        fi
+    }
+    run lemper_quota_package_apply update "$package_plan" "$tree"
+    [[ "$status" == 0 && -f "$tree/transaction" ]]
 }
 
 @test "PostgreSQL rejects unsafe configuration inputs, recovery mode and remote listeners" {

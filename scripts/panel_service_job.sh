@@ -28,14 +28,14 @@ root=$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P) || exit 1
 {
     # shellcheck source=lib/core/loader.sh
     . "$root/lib/core/loader.sh" || exit 1
-    if [[ "${2:-}" == --package-worker || "$1" == restic-* ]]; then
+    if [[ "${2:-}" == --package-worker || "$1" == restic-* || "$1" == quota-* ]]; then
         for module in services/panel/lifecycle services/panel/publication services/panel/inventory \
             services/panel/site-status services/panel/service-authority services/panel/service-jobs \
-            services/panel/service-package services/restic/package runtime/components/lifecycle; do
+            services/panel/service-package runtime/components/lifecycle; do
             lemper_load_module "$module" || exit 1
         done
         if [[ "${2:-}" == --package-worker ]]; then
-            lemper_panel_package_worker '' /run/lemper/operation.lock "$1"
+            lemper_panel_package_worker '' /run/lemper/operation.lock "$1" "${LEMPER_PANEL_PACKAGE_COMPONENT:-restic}"
             exit "$?"
         fi
         [[ $# == 1 ]] || exit 3

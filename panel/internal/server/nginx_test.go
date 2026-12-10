@@ -42,49 +42,62 @@ type postgresServiceBackend struct {
 	reviewed []servicejobs.ComponentOperation
 }
 
-type resticServiceBackend struct {
+type packageServiceBackend struct {
 	*nginxBackend
 	statusRequests []servicejobs.PackageStatusRequest
+	state          string
+	health         string
 }
 
-func (*resticServiceBackend) ComponentReview(_ context.Context, o servicejobs.ComponentOperation, _ string) (servicejobs.Review, error) {
+func (*packageServiceBackend) ComponentReview(_ context.Context, o servicejobs.ComponentOperation, _ string) (servicejobs.Review, error) {
 	return servicejobs.Review{Service: o.Component, Action: o.Action, Generation: 4, Sites: []string{},
 		Health: "unknown", Validation: "valid", Revision: strings.Repeat("a", 64), ObservedAt: observedAt,
 		Package: &servicejobs.PackagePlan{Distro: "ubuntu", Release: "24.04", Arch: "arm64", Candidate: "0.16.4", Reason: "ready"}}, nil
 }
 
-func (*resticServiceBackend) ComponentSubmit(context.Context, servicejobs.ComponentOperation, servicejobs.Submission) (servicejobs.Result, error) {
+func (*packageServiceBackend) ComponentSubmit(context.Context, servicejobs.ComponentOperation, servicejobs.Submission) (servicejobs.Result, error) {
 	return servicejobs.Result{}, servicejobs.ErrUnavailable
 }
 
-func (b *resticServiceBackend) PackageStatus(_ context.Context, o servicejobs.ComponentOperation, input servicejobs.PackageStatusRequest) (servicejobs.Result, error) {
+func (b *packageServiceBackend) PackageStatus(_ context.Context, o servicejobs.ComponentOperation, input servicejobs.PackageStatusRequest) (servicejobs.Result, error) {
 	b.statusRequests = append(b.statusRequests, input)
 	return servicejobs.Result{Service: o.Component, Action: o.Action, RequestID: strings.Repeat("b", 64),
-		State: "running", Health: "unknown"}, nil
+		State: b.state, Health: b.health}, nil
 }
 
-func TestResticPackageReviewAndReceiptAreActionScoped(t *testing.T) {
-	const install = "/services/restic/install"
-	store := openStore(t, filepath.Join(t.TempDir(), "admin.db"), Admin)
-	session := stackSession(t, store, Admin)
-	_, dashboard, nginx := nginxFixture(t, store)
-	dashboard.Catalog = []inventory.AdminCatalogEntry{{Name: "restic"}}
-	dashboard.ServiceActions = []string{"service.restic.install"}
-	backend := &resticServiceBackend{nginxBackend: nginx}
-	h, err := NewAdminServicesHandler(store, func(s string) bool { return s == operatorID },
-		func(string) (*inventory.AdminDashboard, error) { return dashboard, nil }, nil, nil, backend)
-	if err != nil {
-		t.Fatal(err)
-	}
-	requireResponse(t, getAccess(h, "/stack", session), 200, `href="/services/restic/install"`)
-	requireResponse(t, getAccess(h, install, session), 200, "Package review", "0.16.4", "Latest job")
-	requireRedirect(t, getAccess(h, install+"/jobs"), "/login")
-	requireResponse(t, getAccess(h, "/services/restic/remove/jobs", session), 403)
-	requireResponse(t, getAccess(h, install+"/jobs/invalid", session), 404)
-	requireResponse(t, getAccess(h, install+"/jobs", session), 200, "Package job running", "Refresh job status")
-	want := servicejobs.PackageStatusRequest{Subject: operatorID}
-	if len(backend.statusRequests) != 1 || backend.statusRequests[0] != want {
-		t.Fatalf("unexpected receipt lookups: %#v", backend.statusRequests)
+func TestPackageReviewAndReceiptAreActionScoped(t *testing.T) {
+	for _, fixture := range []struct{ name, title, other, data string }{
+		{"restic", "Restic", "quota", "Backup repositories"},
+		{"quota", "Quota tools", "restic", "Hosting plans, account data"},
+	} {
+		t.Run(fixture.name, func(t *testing.T) {
+			service := "/services/" + fixture.name
+			install := service + "/install"
+			store := openStore(t, filepath.Join(t.TempDir(), "admin.db"), Admin)
+			session := stackSession(t, store, Admin)
+			_, dashboard, nginx := nginxFixture(t, store)
+			dashboard.Catalog = []inventory.AdminCatalogEntry{{Name: fixture.name}, {Name: fixture.other}}
+			dashboard.ServiceActions = []string{"service." + fixture.name + ".install"}
+			backend := &packageServiceBackend{nginxBackend: nginx, state: "running", health: "unknown"}
+			h, err := NewAdminServicesHandler(store, func(s string) bool { return s == operatorID },
+				func(string) (*inventory.AdminDashboard, error) { return dashboard, nil }, nil, nil, backend)
+			if err != nil {
+				t.Fatal(err)
+			}
+			requireResponse(t, getAccess(h, "/stack", session), 200, `href="`+install+`"`)
+			requireResponse(t, getAccess(h, install, session), 200, fixture.title, fixture.data, "Package review", "Latest job")
+			requireRedirect(t, getAccess(h, install+"/jobs"), "/login")
+			requireResponse(t, getAccess(h, service+"/remove/jobs", session), 403)
+			requireResponse(t, getAccess(h, "/services/"+fixture.other+"/install/jobs", session), 403)
+			requireResponse(t, getAccess(h, install+"/jobs/invalid", session), 404)
+			requireResponse(t, getAccess(h, install+"/jobs", session), 200, "Package job running", "Refresh job status")
+			want := servicejobs.PackageStatusRequest{Subject: operatorID}
+			if len(backend.statusRequests) != 1 || backend.statusRequests[0] != want {
+				t.Fatalf("unexpected receipt lookups: %#v", backend.statusRequests)
+			}
+			backend.state, backend.health = "succeeded", "active"
+			requireResponse(t, getAccess(h, install+"/jobs", session), 200, fixture.title+" package operation completed")
+		})
 	}
 }
 
