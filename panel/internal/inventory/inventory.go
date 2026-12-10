@@ -112,7 +112,7 @@ var allowed = map[string][]string{
 		"service.dovecot.start", "service.dovecot.restart", "service.opendkim.start", "service.opendkim.restart",
 		"service.lemper-mail-author.start", "service.lemper-mail-author.restart",
 		"service.fail2ban.start", "service.fail2ban.reload", "service.crowdsec.start", "service.crowdsec.restart",
-		"service.monit.start", "service.monit.restart"},
+		"service.monit.start", "service.monit.restart", "service.restic.install", "service.restic.update", "service.restic.remove"},
 	"site":      {"site.read", "site.database.read", "site.backup.read", "site.app.deploy", "files.list", "files.download", "files.write"},
 	"app":       {"app.read", "app.runtime.switch", "files.list", "files.download"},
 	"directory": {"files.list", "files.download"},

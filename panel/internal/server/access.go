@@ -146,6 +146,10 @@ func (h *accessHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if h.role == Admin && h.services != nil {
+			if operation, id := servicejobs.PackageReceiptOperation(path); operation.IsPackage() {
+				h.servePackageReceipt(w, r, operation, id)
+				return
+			}
 			if operation := servicejobs.ComponentServiceOperation(path); operation.Valid() {
 				h.serveService(w, r, r.Method == http.MethodPost, "", "", operation)
 				return

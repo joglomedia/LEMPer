@@ -74,6 +74,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	submitService, submitAction := servicejobs.PHPGatewayAction(path, false)
 	componentReview := servicejobs.ComponentGatewayOperation(path, true)
 	componentSubmit := servicejobs.ComponentGatewayOperation(path, false)
+	packageStatus := servicejobs.PackageStatusOperation(path)
 	switch {
 	case path == servicejobs.ReviewPath || reviewAction.Valid() || componentReview.Valid():
 		var input servicejobs.ReviewRequest
@@ -146,6 +147,24 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			return result, err
 		}
+	case packageStatus.IsPackage():
+		backend, ok := h.backend.(servicejobs.PackageStatusBackend)
+		if !ok {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		var input servicejobs.PackageStatusRequest
+		if !gateway.ReadJSON(w, r, &input, servicejobs.MaxRequest) || !input.Valid() {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		execute = func() (any, error) {
+			result, err := backend.PackageStatus(r.Context(), packageStatus, input)
+			if err == nil && !input.Matches(result, packageStatus) {
+				err = servicejobs.ErrUnavailable
+			}
+			return result, err
+		}
 	default:
 		w.WriteHeader(http.StatusNotFound)
 		return
@@ -169,6 +188,8 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusConflict)
 		case errors.Is(err, servicejobs.ErrBusy):
 			w.WriteHeader(http.StatusTooManyRequests)
+		case errors.Is(err, servicejobs.ErrNoPackageJob):
+			w.WriteHeader(http.StatusNotFound)
 		default:
 			w.WriteHeader(http.StatusServiceUnavailable)
 		}

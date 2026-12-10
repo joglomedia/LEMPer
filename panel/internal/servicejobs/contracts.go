@@ -146,6 +146,7 @@ func ComponentOperations() []ComponentOperation {
 		{"lemper-mail-author", "start"}, {"lemper-mail-author", "restart"},
 		{"fail2ban", "start"}, {"fail2ban", "reload"},
 		{"crowdsec", "start"}, {"crowdsec", "restart"}, {"monit", "start"}, {"monit", "restart"},
+		{"restic", "install"}, {"restic", "update"}, {"restic", "remove"},
 	}
 }
 
@@ -319,6 +320,7 @@ type Review struct {
 	ObservedAt string          `json:"observed_at,omitempty"`
 	Action     Action          `json:"action,omitempty"`
 	Impact     *PostgresImpact `json:"impact,omitempty"`
+	Package    *PackagePlan    `json:"package,omitempty"`
 }
 
 // An invalid configuration has an explicit empty revision. A missing or null
@@ -343,6 +345,12 @@ func (r Review) Valid() bool {
 	}
 	operation := ComponentOperation{r.Service, r.Action}
 	if (r.Impact != nil) != operation.reviewsWorkloads() || (r.Impact != nil && !r.Impact.valid()) {
+		return false
+	}
+	if operation.IsPackage() {
+		return r.validPackageReview()
+	}
+	if r.Package != nil {
 		return false
 	}
 	for i, site := range r.Sites {
@@ -461,6 +469,9 @@ func (r Result) Valid() bool {
 		return false
 	}
 	if o := (ComponentOperation{r.Service, r.Action}); o.Valid() {
+		if o.IsPackage() {
+			return r.validPackageResult()
+		}
 		state := string(o.Action) + "ed"
 		health := "active"
 		switch o.Action {

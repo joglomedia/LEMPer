@@ -521,6 +521,41 @@ sudo lemperctl panel acknowledge-monit REQUEST_ID
 
 [Managed monitoring](../MONITORING.md)
 
+## Install, update, or remove the Restic package
+
+Restic is the first component with a host-local package job. Give the
+operator the needed `service.restic.install`, `service.restic.update`, or
+`service.restic.remove` grants alongside `health.read`, advance the stack
+grant generation, and republish inventory. Open the action on the **Restic**
+row of **Stack overview**. Submit with a fresh administrator session and a
+new authenticator code.
+
+The review shows the host platform, installed version and available APT
+candidate. It uses the host's trusted APT indexes and accepts a transaction
+that changes only Restic. Update and removal require LEMPer package ownership.
+Removal checks for active Restic processes and a configured LEMPer backup
+schedule. Verify independently managed backup schedules before removal.
+Package installation provides the binary. Configure the repository and its
+protected password file before running `lemperctl data init`. Package
+removal retains backup data, credential files, and backup configuration.
+
+The receipt shows whether the host has queued, started, completed, or rejected
+the job. Open **Latest job** from the same action after reconnecting. The
+worker takes the core operation lock and rechecks the reviewed package and
+the operator's grant before applying a change.
+
+For an interrupted or unconfirmed job, check the package status and verify
+the installed binary if present. Reconcile any partial dpkg transaction
+through the host's package tools, then acknowledge the exact request ID.
+Acknowledgement checks that the systemd job has exited and retains its receipt.
+
+```bash
+sudo lemperctl panel package-job show REQUEST_ID
+sudo dpkg --audit
+dpkg-query -W restic
+sudo lemperctl panel package-job acknowledge REQUEST_ID
+```
+
 ## Component lifecycle coverage
 
 | Stack components | Panel actions |
@@ -540,8 +575,9 @@ sudo lemperctl panel acknowledge-monit REQUEST_ID
 | CrowdSec | Review and start or restart a managed local API and detection engine. |
 | Monit | Review and start or restart the dedicated LEMPer monitoring unit. |
 | ModSecurity, nftables | Inventory. |
-| Bun, ImageMagick, Restic, quota, LEMPer tools, panel | Inventory. |
+| Restic | Review and queue APT package install, update or removal. The host-local job has a durable receipt and offline recovery. |
+| Bun, ImageMagick, quota, LEMPer tools, panel | Inventory. |
 
-Package installation, update and removal still use the host CLI. The provider
-roadmap tracks browser actions and recovery for each class of component.
+Use the host CLI for package lifecycle actions outside the Restic workflow.
+The provider roadmap tracks browser actions and recovery for each component.
 [Provider administration roadmap](PROVIDER_ADMIN_ROADMAP.md#services-and-stack-updates)

@@ -101,6 +101,7 @@ function lemper_component_spec() {
 # Named driver contracts; scripts remain compatibility entrypoints.
 function lemper_component_driver() {
     case "${1:-}:${2:-}" in
+        package:restic) printf '%s\n' 'services/restic/package lemper_restic_package_apply' ;;
         *:valkey) lemper_component_driver "$1" redis ;;
         *:mysql) lemper_component_driver "$1" mariadb ;;
         *:postgresql) lemper_component_driver "$1" postgres ;;

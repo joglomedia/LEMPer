@@ -64,6 +64,15 @@ func (a commandAdapter) ComponentSubmit(ctx context.Context, o servicejobs.Compo
 	return result, err
 }
 
+func (a commandAdapter) PackageStatus(ctx context.Context, o servicejobs.ComponentOperation, input servicejobs.PackageStatusRequest) (servicejobs.Result, error) {
+	if !o.IsPackage() || !input.Valid() {
+		return servicejobs.Result{}, servicejobs.ErrDenied
+	}
+	var result servicejobs.Result
+	err := a.run(ctx, reviewTimeout, o.AdapterVerb(false)+"-status", input, &result)
+	return result, err
+}
+
 func (a commandAdapter) run(ctx context.Context, timeout time.Duration, action string, input, result any) error {
 	if a.installation == "" || gateway.ReadInstallation(gateway.InstallationPath) != a.installation {
 		return servicejobs.ErrDenied
@@ -85,6 +94,8 @@ func (a commandAdapter) runCommand(ctx context.Context, timeout time.Duration, p
 		return servicejobs.ErrConflict
 	case 5:
 		return servicejobs.ErrBusy
+	case 6:
+		return servicejobs.ErrNoPackageJob
 	default:
 		return servicejobs.ErrUnavailable
 	}

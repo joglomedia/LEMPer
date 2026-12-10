@@ -9,6 +9,9 @@
     {{if eq .Action "reload"}}{{$button = printf "Reload %s" $title}}{{end}}
     {{if eq .Action "start"}}{{$button = printf "Start %s" $title}}{{end}}
     {{if eq .Action "stop"}}{{$button = printf "Stop %s" $title}}{{end}}
+    {{if eq .Action "install"}}{{$button = printf "Install %s" $title}}{{end}}
+    {{if eq .Action "update"}}{{$button = printf "Update %s" $title}}{{end}}
+    {{if eq .Action "remove"}}{{$button = printf "Remove %s" $title}}{{end}}
 {{end}}
 <!DOCTYPE html>
 <html lang="en">
@@ -26,12 +29,22 @@
                     <ul class="aliases">{{range .Actions}}<li><a href="{{.URL}}"{{if eq .ID (printf "%s" $.Action)}} aria-current="page"{{end}}>{{.Label}}</a></li>{{end}}</ul>
                 </nav>
             {{end}}
+            {{if and .PackageOperation (not .Denied)}}<p>{{if .Result}}<a href="{{.PostURL}}">Review package</a>{{else}}<a href="{{.PostURL}}/jobs">Latest job</a>{{end}}</p>{{end}}
             {{if .Message}}<p class="error" role="alert">{{.Message}}</p>{{end}}
             {{$endpoint := .LocalEndpoint}}
             {{with .Review}}
                 <section class="card" id="nginx-review" data-validation="{{.Validation}}" data-health="{{.Health}}" aria-labelledby="review-title">
-                    <h2 id="review-title">{{if $endpoint}}Service review{{else}}Configuration review{{end}}</h2>
+                    <h2 id="review-title">{{if .Package}}Package review{{else if $endpoint}}Service review{{else}}Configuration review{{end}}</h2>
                     <dl class="facts well">
+                        {{if .Package}}
+                            {{with .Package}}
+                                {{if .Distro}}<dt>Platform</dt><dd>{{if eq .Distro "ubuntu"}}Ubuntu{{else}}Debian{{end}} {{.Release}} ({{.Arch}})</dd>{{end}}
+                                <dt>Package source</dt><dd>Configured APT repositories</dd>
+                                <dt>Installed package</dt><dd>{{if .Installed}}{{.Installed}}{{else}}Absent{{end}}</dd>
+                                {{if .Candidate}}<dt>APT candidate</dt><dd>{{.Candidate}}</dd>{{end}}
+                                <dt>Retained data</dt><dd>Backup repositories, credential files, and backup configuration</dd>
+                            {{end}}
+                        {{else}}
                         <dt>{{if $endpoint}}Managed configuration checks{{else}}Configuration validation{{end}}</dt><dd><span class="status-badge" data-state="{{.Validation}}">{{if eq .Validation "valid"}}Valid{{else if eq .Validation "invalid"}}Invalid{{else}}Not checked{{end}}</span></dd>
                         <dt>Current health</dt><dd><span class="status-badge" data-state="{{.Health}}">{{template "stack-component-state" .Health}}</span></dd>
                         {{if or $.PHP $.Component}}
@@ -41,8 +54,10 @@
                             <dt>Management</dt><dd>{{if eq .Ownership "verified"}}LEMPer-managed, verified unit{{else if eq .Ownership "managed"}}LEMPer-managed, custom or unverified unit{{else if eq .Ownership "absent"}}Absent{{else}}Externally managed{{end}}</dd>
                             <dt>Observed</dt><dd><time datetime="{{.ObservedAt}}">{{.ObservedAt}}</time></dd>
                         {{end}}
+                        {{end}}
                     </dl>
-                    {{if $endpoint}}
+                    {{if .Package}}
+                    {{else if $endpoint}}
                         <p>Supported endpoint <code>{{$endpoint}}</code></p>
                     {{else}}
                     <h3>{{if $.Component}}Published DNS zones{{else}}Affected registered sites{{end}}</h3>
@@ -52,7 +67,19 @@
                         <p>{{if $.Component}}No published DNS zones were found.{{else}}No enabled, registered sites were found.{{end}}</p>
                     {{end}}
                     {{end}}
-                    {{if $.PHP}}
+                    {{if .Package}}
+                        {{if .Pending}}<p class="error">A Restic package job needs to finish or be reconciled on the host.</p>
+                        {{else if eq .Package.Reason "unsupported"}}<p>This action requires Debian or Ubuntu on amd64 or arm64.</p>
+                        {{else if eq .Package.Reason "absent"}}<p>Install the Restic package to use this action.</p>
+                        {{else if eq .Package.Reason "installed"}}<p>The Restic package is already installed.</p>
+                        {{else if eq .Package.Reason "unmanaged"}}<p>Manage this Restic installation on the host.</p>
+                        {{else if eq .Package.Reason "current"}}<p>Restic is at the current APT candidate version.</p>
+                        {{else if eq .Package.Reason "no-candidate"}}<p>Refresh the host’s trusted APT indexes and review again.</p>
+                        {{else if eq .Package.Reason "in-use"}}<p>Check active Restic processes and the LEMPer backup schedule on the host.</p>
+                        {{else if eq .Package.Reason "blocked"}}<p>Check the host package state and APT transaction before retrying.</p>
+                        {{else if eq $.Action "remove"}}<p>Check that independently scheduled backups have moved off this package before confirming.</p>
+                        {{else}}<p>LEMPer will apply the reviewed package version in a host-local job.</p>{{end}}
+                    {{else if $.PHP}}
                         {{if eq $.Action "restart"}}<p>Restarting replaces the PHP-FPM process. PHP requests across its pools may be interrupted.</p>
                         {{else if eq $.Action "enable"}}<p>PHP-FPM will be scheduled to start at boot. Its current running state stays the same.</p>
                         {{else if eq $.Action "disable"}}{{if not .Sites}}<p>PHP-FPM will be removed from automatic startup at boot. Its current running state stays the same.</p>{{end}}
@@ -162,7 +189,14 @@
             {{end}}
             {{with .Result}}
                 <section class="card" id="{{if $.PHP}}php-fpm{{else if $.Component}}{{$.Component}}{{else}}nginx{{end}}-result" data-state="{{.State}}" data-health="{{.Health}}" aria-labelledby="result-title">
-                    {{if eq .State "started"}}
+                    {{if $.PackageOperation}}
+                        {{if eq .State "succeeded"}}<h2 id="result-title">Restic package operation completed</h2>
+                        {{else if eq .State "queued"}}<h2 id="result-title">Package job queued</h2>
+                        {{else if eq .State "running"}}<h2 id="result-title">Package job running</h2>
+                        {{else if eq .State "rejected"}}<h2 id="result-title">Package job rejected</h2><p>Open a fresh review before trying again.</p>
+                        {{else}}<h2 id="result-title">Package job needs reconciliation</h2><p>Check the package state on the host, then acknowledge this request ID.</p>{{end}}
+                        {{if or (eq .State "queued") (eq .State "running")}}<p><a href="{{$.PostURL}}/jobs/{{.RequestID}}">Refresh job status</a></p>{{end}}
+                    {{else if eq .State "started"}}
                         <h2 id="result-title">{{$title}} started</h2>
                     {{else if eq .State "restarted"}}
                         <h2 id="result-title">{{$title}} restarted</h2>
@@ -185,7 +219,8 @@
                         <p>Check Nginx health before submitting another request.</p>
                     {{end}}
                     <dl class="facts">
-                        <dt>Health after the request</dt><dd>{{template "stack-component-state" .Health}}</dd>
+                        {{if $.PackageOperation}}<dt>Action</dt><dd>{{.Action}}</dd>
+                        {{else}}<dt>Health after the request</dt><dd>{{template "stack-component-state" .Health}}</dd>{{end}}
                         {{if .Boot}}<dt>Boot activation after the request</dt><dd>{{.Boot}}</dd>{{end}}
                         <dt>Request ID</dt><dd><code>{{.RequestID}}</code></dd>
                     </dl>

@@ -21,23 +21,24 @@ import (
 var nginxHTML string
 
 type nginxPage struct {
-	PHP             servicejobs.PHPService
-	Component       string
-	LocalEndpoint   string
-	PostgresCluster string
-	Grant           string
-	WireAction      servicejobs.Action
-	PostURL         string
-	Title           string
-	Action          servicejobs.PHPAction
-	Actions         []panelLink
-	Review          *servicejobs.Review
-	Result          *servicejobs.Result
-	CSRF            string
-	RequestID       string
-	Message         string
-	Reauth          bool
-	Denied          bool
+	PHP              servicejobs.PHPService
+	Component        string
+	LocalEndpoint    string
+	PostgresCluster  string
+	PackageOperation bool
+	Grant            string
+	WireAction       servicejobs.Action
+	PostURL          string
+	Title            string
+	Action           servicejobs.PHPAction
+	Actions          []panelLink
+	Review           *servicejobs.Review
+	Result           *servicejobs.Result
+	CSRF             string
+	RequestID        string
+	Message          string
+	Reauth           bool
+	Denied           bool
 }
 
 func phpRoutes(service servicejobs.PHPService, action servicejobs.PHPAction) (review, submit string) {
@@ -185,6 +186,8 @@ func servicePage(php servicejobs.PHPService, action servicejobs.PHPAction, compo
 		case "monit":
 			view.Title = "Monit"
 			view.LocalEndpoint = "127.0.0.1 (configured monitoring port)"
+		case "restic":
+			view.Title, view.PackageOperation = "Restic", true
 		}
 		view.Grant, view.WireAction, view.PostURL = component.Grant(), component.Action, componentServicePath(component)
 	}
@@ -309,6 +312,64 @@ func (h *accessHandler) serveService(w http.ResponseWriter, r *http.Request, pos
 	h.renderPage(w, http.StatusOK, "nginx", view)
 }
 
+func (h *accessHandler) servePackageReceipt(w http.ResponseWriter, r *http.Request, operation servicejobs.ComponentOperation, id string) {
+	if !validAdminActionRequest(w, r, false) {
+		return
+	}
+	if r.ContentLength != 0 || len(r.TransferEncoding) != 0 {
+		requestError(w, http.StatusBadRequest)
+		return
+	}
+	backend, ok := h.services.(servicejobs.PackageStatusBackend)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	session := cookieValue(r.CookiesNamed(h.sessionName), 256)
+	if session == "" {
+		adminActionSignIn(w, r, false)
+		return
+	}
+	attempt, ok := h.reserve(w, r)
+	if !ok {
+		return
+	}
+	subject, _, err := h.store.AdminSession(session)
+	if err != nil {
+		adminActionSignIn(w, r, false)
+		return
+	}
+	attempt.succeeded()
+	view := servicePage("", "", operation)
+	if _, err := h.serviceGrant(subject, view.Grant); err != nil {
+		h.serviceError(w, err, false, view)
+		return
+	}
+	if !setAdminWriteDeadline(w, servicejobs.ReviewTimeout) {
+		return
+	}
+	input := servicejobs.PackageStatusRequest{Subject: subject, RequestID: id}
+	result, err := backend.PackageStatus(r.Context(), operation, input)
+	if err == nil && !input.Matches(result, operation) {
+		err = servicejobs.ErrUnavailable
+	}
+	if err != nil {
+		h.serviceError(w, err, false, view)
+		return
+	}
+	current, _, err := h.store.AdminSession(session)
+	if err != nil || current != subject {
+		adminActionSignIn(w, r, false)
+		return
+	}
+	if _, err := h.serviceGrant(subject, view.Grant); err != nil {
+		h.serviceError(w, err, false, view)
+		return
+	}
+	view.Result = &result
+	h.renderPage(w, http.StatusOK, "nginx", view)
+}
+
 func (h *accessHandler) serviceGrant(subject, grant string) (*inventory.AdminDashboard, error) {
 	if !h.enrolled(subject) {
 		return nil, servicejobs.ErrDenied
@@ -373,6 +434,10 @@ func (h *accessHandler) submitService(w http.ResponseWriter, r *http.Request, se
 		h.serviceError(w, err, true, view)
 		return
 	}
+	if view.PackageOperation {
+		http.Redirect(w, r, view.PostURL+"/jobs/"+result.RequestID, http.StatusSeeOther)
+		return
+	}
 	status := http.StatusOK
 	if result.State == "unconfirmed" {
 		status = http.StatusServiceUnavailable
@@ -392,6 +457,8 @@ func (h *accessHandler) serviceError(w http.ResponseWriter, err error, submitted
 			status, message = http.StatusConflict, "This review is stale. Review the current "+view.Title+" configuration and state."
 		case errors.Is(err, servicejobs.ErrBusy):
 			message = "Another server operation is running. Review the service again after it finishes."
+		case errors.Is(err, servicejobs.ErrNoPackageJob) && view.PackageOperation:
+			status, message = http.StatusNotFound, "You have no package jobs for this action yet."
 		case submitted:
 			message = "The panel could not confirm the operation. Check " + view.Title + " on the host."
 		}

@@ -17,10 +17,11 @@ setup() {
     for module in lifecycle publication inventory site-status service-authority service-config service-nginx service-php \
         service-dns service-cache service-memcached service-mariadb service-postgres service-postgres-lifecycle \
         service-mongodb service-ftp service-mail \
-        service-mail-filter service-fail2ban service-crowdsec service-monit service-runtime service-jobs; do
+        service-mail-filter service-fail2ban service-crowdsec service-monit service-runtime service-jobs service-package; do
         lemper_load_module "services/panel/$module"
     done
     lemper_load_module services/monitoring/monit
+    lemper_load_module services/restic/package
     tree="$BATS_TEST_TMPDIR/host"
     store="$tree/run/lemper-panel-inventory/current"
     inputs="$tree/etc/lemper/panel"
@@ -1438,6 +1439,109 @@ CONTROL
     run job postgres-16-main-disable "$submission"
     [[ "$status" == 0 && ! -e "$tree/pg-active" && ! -L "$wanted" ]]
     jq -e '.state == "disabled" and .boot == "disabled" and .health == "stopped"' <<< "$output"
+}
+
+@test "Restic package jobs recheck queued reviews and expose durable receipts without the mutation lock" {
+    local preview='{"subject":"oncall"}' submission revision status_request receipt fd
+    local adapter=/opt/lemper/current/scripts/panel_service_job.sh
+    replace_json "$inputs/enrollments.json" '.resources[0].actions += ["service.restic.install"]'
+    lemper_panel_inventory "$inputs/enrollments.json" \
+        <(jq '.+{aliases:[]}' "$inputs/current-bindings.json") oncall > "$snapshot"
+    printf '0.16.1\n' > "$tree/candidate"
+    lemper_restic_package_plan() {
+        [[ "$1:$2" == "$tree:install" ]] || return 1
+        jq -ncS --arg candidate "$(<"$tree/candidate")" --arg sha "$(printf '%064d' 5)" \
+            '{distro:"ubuntu", release:"24.04", arch:"arm64", installed:"", $candidate, reason:"ready",owner:"unmarked",$sha}'
+    }
+    lemper_panel_package_launch() {
+        [[ "$1" == "$adapter" && -s "$state/$LEMPER_PANEL_INSTALLATION/restic-packages/$2.json" ]] &&
+            printf '%s\n' "$2" >> "$tree/signals"
+    }
+    lemper_component_apply() {
+        [[ "$1:$2:$3" == package:restic:install && -d "$5" ]] &&
+            jq -e '.candidate == "0.16.2"' <<< "$4" >/dev/null &&
+            printf '%s\n' applied >> "$tree/transactions"
+    }
+    lemper_panel_package_unit_live() { [[ ! -e "$tree/exited" ]]; }
+    package_job() { lemper_panel_package_job "$tree" "$lock" "$1" "$adapter" <<< "$2"; }
+
+    run package_job restic-install-status '{"subject":"oncall","request_id":""}'
+    [[ "$status" == 6 ]]
+    run package_job restic-review-install "$preview"
+    [[ "$status" == 0 ]]
+    jq -e '.package == {distro:"ubuntu",release:"24.04",arch:"arm64",installed:"",candidate:"0.16.1",reason:"ready"}' <<< "$output"
+    revision=$(jq -er '.revision | select(length == 64)' <<< "$output")
+    submission=$(jq -nc --arg revision "$revision" --arg request_id "$request_id" '{subject:"oncall",generation:7,$revision,$request_id}')
+    status_request='{"subject":"oncall","request_id":""}'
+    run package_job restic-install "$submission"
+    [[ "$status" == 0 ]]
+    jq -e '.state == "queued" and .health == "unknown"' <<< "$output"
+    receipt="$state/$LEMPER_PANEL_INSTALLATION/restic-packages/$request_id.json"
+    [[ "$(stat -c '%a' "$receipt")" == 600 ]]
+    exec {fd}>>"$lock"
+    flock -n "$fd"
+    run package_job restic-install-status "$status_request"
+    [[ "$status" == 0 ]]
+    jq -e --arg id "$request_id" '.request_id == $id and .state == "queued"' <<< "$output"
+    run package_job restic-install "$submission"
+    [[ "$status" == 5 ]]
+    flock -u "$fd"
+    exec {fd}>&-
+
+    printf '0.16.2\n' > "$tree/candidate"
+    run lemper_panel_package_worker "$tree" "$lock" "$request_id"
+    [[ "$status" == 0 && ! -e "$tree/transactions" && ! -e "${receipt%/*}/pending" ]]
+    run package_job restic-install "$submission"
+    [[ "$status" == 0 && "$(wc -l < "$tree/signals")" == 1 ]]
+    jq -e '.state == "rejected"' <<< "$output"
+
+    run package_job restic-review-install "$preview"
+    [[ "$status" == 0 ]]
+    revision=$(jq -er '.revision | select(length == 64)' <<< "$output")
+    request_id=$(printf '%064d' 3)
+    submission=$(jq -c --arg revision "$revision" --arg request_id "$request_id" '. + {$revision,$request_id}' <<< "$submission")
+    run package_job restic-install "$submission"
+    [[ "$status" == 0 && "$(wc -l < "$tree/signals")" == 2 ]]
+    run lemper_panel_package_operator "$tree" acknowledge "$request_id"
+    [[ "$status" != 0 ]]
+    run lemper_panel_package_worker "$tree" "$lock" "$request_id"
+    [[ "$status" == 0 && "$(<"$tree/transactions")" == applied ]]
+    run package_job restic-install-status "$status_request"
+    [[ "$status" == 0 ]]
+    jq -e --arg id "$request_id" '.state == "succeeded" and .health == "active" and .request_id == $id' <<< "$output"
+    run package_job restic-update-status "$status_request"
+    [[ "$status" == 3 ]]
+    run package_job restic-install "$submission"
+    [[ "$status" == 0 && "$(wc -l < "$tree/signals")" == 2 ]]
+
+    run package_job restic-review-install "$preview"
+    revision=$(jq -er '.revision | select(length == 64)' <<< "$output")
+    request_id=$(printf '%064d' 4)
+    submission=$(jq -c --arg revision "$revision" --arg request_id "$request_id" '. + {$revision,$request_id}' <<< "$submission")
+    run package_job restic-install "$submission"
+    [[ "$status" == 0 ]]
+    lemper_component_apply() { return 1; }
+    run lemper_panel_package_worker "$tree" "$lock" "$request_id"
+    [[ "$status" != 0 && -f "${receipt%/*}/pending" ]]
+    run lemper_panel_package_operator "$tree" show "$request_id"
+    [[ "$status" == 0 ]]
+    jq -e '.state == "unconfirmed"' <<< "$output"
+    touch "$tree/exited"
+    run lemper_panel_package_operator "$tree" acknowledge "$request_id"
+    [[ "$status" == 0 && ! -e "${receipt%/*}/pending" ]]
+}
+
+@test "Restic package simulations refuse changes to other packages" {
+    timeout() { cat "$tree/apt-plan"; }
+    printf 'Inst restic (0.16.4 repo [arm64])\nConf restic (0.16.4 repo [arm64])\n' > "$tree/apt-plan"
+    run lemper_restic_package_simulate install 0.16.4 arm64
+    [[ "$status" == 0 ]]
+    printf 'Conf dpkg (1.22 repo [arm64])\n' >> "$tree/apt-plan"
+    run lemper_restic_package_simulate install 0.16.4 arm64
+    [[ "$status" != 0 ]]
+    printf 'Remv restic [0.16.4]\nRemv backup-client [1]\n' > "$tree/apt-plan"
+    run lemper_restic_package_simulate remove '' arm64
+    [[ "$status" != 0 ]]
 }
 
 @test "PostgreSQL rejects unsafe configuration inputs, recovery mode and remote listeners" {

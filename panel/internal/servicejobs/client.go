@@ -82,6 +82,11 @@ func (c *client) call(ctx context.Context, path string, input, output any) error
 		return ErrConflict
 	case http.StatusTooManyRequests:
 		return ErrBusy
+	case http.StatusNotFound:
+		if PackageStatusOperation(path).IsPackage() {
+			return ErrNoPackageJob
+		}
+		return ErrUnavailable
 	default:
 		return ErrUnavailable
 	}
@@ -99,4 +104,18 @@ func (c *client) ComponentSubmit(ctx context.Context, operation ComponentOperati
 		return Result{}, ErrDenied
 	}
 	return c.submit(ctx, operation.GatewayPath(false), operation.Component, operation.Action, input)
+}
+
+func (c *client) PackageStatus(ctx context.Context, operation ComponentOperation, input PackageStatusRequest) (Result, error) {
+	if !operation.IsPackage() || !input.Valid() {
+		return Result{}, ErrDenied
+	}
+	var result Result
+	if err := c.call(ctx, operation.PackageStatusPath(), input, &result); err != nil {
+		return Result{}, err
+	}
+	if !input.Matches(result, operation) {
+		return Result{}, ErrUnavailable
+	}
+	return result, nil
 }

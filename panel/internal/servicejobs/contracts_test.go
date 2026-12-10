@@ -147,6 +147,28 @@ func TestNamedPostgresRouteAndGrant(t *testing.T) {
 	}
 }
 
+func TestResticPackageReceiptRequiresTheReviewedActionAndRequest(t *testing.T) {
+	o := ComponentOperation{"restic", "remove"}
+	id := strings.Repeat("a", 64)
+	request := PackageStatusRequest{Subject: "oncall", RequestID: id}
+	received, foundID := PackageReceiptOperation("/services/restic/remove/jobs/" + id)
+	if received != o || foundID != id || PackageStatusOperation(o.PackageStatusPath()) != o {
+		t.Fatal("package receipt routes did not preserve the operation")
+	}
+	result := Result{Service: "restic", Action: "remove", RequestID: id, State: "succeeded", Health: "absent"}
+	if !request.Matches(result, o) {
+		t.Fatal("the verified removal result was rejected")
+	}
+	result.Health = "active"
+	if request.Matches(result, o) {
+		t.Fatal("a removal receipt cannot confirm a present package")
+	}
+	result.Health, result.RequestID = "absent", strings.Repeat("b", 64)
+	if request.Matches(result, o) {
+		t.Fatal("the receipt was accepted for a different request")
+	}
+}
+
 func TestNamedPostgresStopAndDisableRequireVerifiedImpact(t *testing.T) {
 	for _, action := range []Action{"stop", "disable"} {
 		cluster := ComponentOperation{"postgres-16-analytics", action}

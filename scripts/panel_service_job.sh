@@ -16,7 +16,7 @@
 # +-------------------------------------------------------------------------+
 
 [[ "${BASH_SOURCE[0]}" == "$0" ]] || return 0
-[[ "$EUID" == 0 && ( $# == 1 || ( $# == 2 && "$2" == --postgres-boot-worker ) ) ]] || exit 3
+[[ "$EUID" == 0 && ( $# == 1 || ( $# == 2 && ( "$2" == --postgres-boot-worker || "$2" == --package-worker ) ) ) ]] || exit 3
 set +x
 set -o pipefail
 umask 077
@@ -28,6 +28,20 @@ root=$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P) || exit 1
 {
     # shellcheck source=lib/core/loader.sh
     . "$root/lib/core/loader.sh" || exit 1
+    if [[ "${2:-}" == --package-worker || "$1" == restic-* ]]; then
+        for module in services/panel/lifecycle services/panel/publication services/panel/inventory \
+            services/panel/site-status services/panel/service-authority services/panel/service-jobs \
+            services/panel/service-package services/restic/package runtime/components/lifecycle; do
+            lemper_load_module "$module" || exit 1
+        done
+        if [[ "${2:-}" == --package-worker ]]; then
+            lemper_panel_package_worker '' /run/lemper/operation.lock "$1"
+            exit "$?"
+        fi
+        [[ $# == 1 ]] || exit 3
+        lemper_panel_package_job '' /run/lemper/operation.lock "$1" "$root/scripts/panel_service_job.sh"
+        exit "$?"
+    fi
     for module in services/panel/lifecycle services/panel/publication services/panel/inventory \
         services/panel/site-status services/panel/service-authority services/panel/service-config \
         services/panel/service-nginx services/panel/service-php services/panel/service-dns \

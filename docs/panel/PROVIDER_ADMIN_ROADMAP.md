@@ -100,15 +100,18 @@ local Milter negotiation checks. Fail2ban supports reviewed start and native
 reload for its managed package unit, with local socket and jail checks.
 CrowdSec and Monit support reviewed start and restart with authenticated
 checks against the local API and the LEMPer monitoring endpoint.
+Restic provides reviewed package install, update and removal. Its host-local
+systemd job can finish after the panel disconnects. The operator can reopen
+the receipt from the browser or inspect it on the host.
 [Current coverage](SERVICE_CONTROLS.md#component-lifecycle-coverage)
 
 Close the remaining lifecycle gaps in this order:
 
-1. Add a host-local package runner that can finish when the panel disconnects.
-   Reuse the registered drivers and typed, per-component inputs for installation,
-   update and removal. Show platform availability, retained data and recovery.
+1. Extend host-local package jobs to additional components one driver at a
+   time. Reuse the registered lifecycle entry points and document each
+   component's platform, dependencies, retained data and recovery.
 2. Add controls for components without a long-running service, such as Bun,
-   ImageMagick, Restic, quota and ModSecurity. Use the component's actual install,
+   ImageMagick, quota and ModSecurity. Use the component's actual install,
    update, configuration or removal contract.
 
 Review any operation that could interrupt the panel or

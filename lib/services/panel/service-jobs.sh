@@ -16,19 +16,23 @@
 # +-------------------------------------------------------------------------+
 
 function lemper_panel_service_request() {
-    local verb="$1" raw review=false
-    case "$verb" in review|*-review|*-review-*) review=true ;; esac
+    local verb="$1" raw mode=submit count=4
+    case "$verb" in
+        *-status) mode=status count=2 ;;
+        review|*-review|*-review-*) mode=review count=1 ;;
+    esac
     raw=$(timeout -k 1s 2s head -c 2049 | jq -Rers 'select(utf8bytelength <= 2048 and index("\u0000") == null)') || return 3
     # Reject repeated fields and non-decimal number spellings before jq normalizes them.
     jq -Rse 'gsub("\"(?:[^\"\\\\]|\\\\.)*\"";"S") | test("\\A(?:[S{}:,\\x20\\t\\r\\n]|\\b[1-9][0-9]{0,9}\\b)*\\z")' \
-        <<< "$raw" >/dev/null && jq --stream -es --argjson review "$review" '
-        [.[] | select(length == 2)] | length == (if $review then 1 else 4 end)
+        <<< "$raw" >/dev/null && jq --stream -es --argjson count "$count" '
+        [.[] | select(length == 2)] | length == $count
     ' <<< "$raw" >/dev/null || return 3
-    jq -cesS --argjson review "$review" '
+    jq -cesS --arg mode "$mode" '
         def digest: type == "string" and test("\\A[0-9a-f]{64}\\z");
         select(length == 1) | .[0] | select(type == "object" and
             (.subject | type == "string" and test("\\A[a-z][a-z0-9_-]{0,63}\\z")))
-        | select(if $review then keys == ["subject"]
+        | select(if $mode == "review" then keys == ["subject"]
+            elif $mode == "status" then keys == ["request_id","subject"] and (.request_id == "" or (.request_id|digest))
             else keys == ["generation","request_id","revision","subject"] and (.request_id|digest) and (.revision|digest)
                 and (.generation|type == "number" and floor == . and . > 0 and . <= 2147483647) end)
     ' <<< "$raw" || return 3

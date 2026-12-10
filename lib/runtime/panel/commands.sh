@@ -26,6 +26,7 @@ function lemper_panel_command_help() {
         '       lemperctl panel migration retire' \
         '       lemperctl panel {checkpoint|restore-checkpoint} NAME' \
         '       lemperctl panel acknowledge-mariadb REQUEST_ID' \
+        '       lemperctl panel package-job {show|acknowledge} REQUEST_ID' \
         '       lemperctl panel register-postgres-cluster MAJOR CLUSTER [--replace]' \
         '       lemperctl panel postgres-workloads show MAJOR CLUSTER' \
         '       lemperctl panel postgres-workloads set MAJOR CLUSTER [--complete] [site:DOMAIN|unit:UNIT|external:NAME ...]' \
@@ -91,6 +92,23 @@ function lemper_panel_command() (
                 lemper_load_module "$module" || return 1
             done
             lemper_with_lock lemper_panel_migration_command "$@"
+            return ;;
+        package-job)
+            [[ $# == 2 && "$1" =~ ^(show|acknowledge)$ && "$2" =~ ^[a-f0-9]{64}$ ]] ||
+                { lemper_panel_command_help >&2; return 2; }
+            [[ "$EUID" == 0 ]] || { error "Package job recovery requires root."; return 1; }
+            for module in lifecycle publication site-status service-jobs service-package; do
+                lemper_load_module "services/panel/$module" || return 1
+            done
+            if [[ "$1" == show ]]; then
+                lemper_panel_package_operator '' "$@"
+                return
+            fi
+            if [[ "${DRYRUN:-false}" == true ]]; then info "Would acknowledge the reconciled package job."; return 0; fi
+            lemper_with_lock lemper_panel_package_operator '' "$@" || {
+                error "Check the pending receipt and verify that the package job has exited."
+                return 1
+            }
             return ;;
         register-postgres-cluster)
             local replace=false
