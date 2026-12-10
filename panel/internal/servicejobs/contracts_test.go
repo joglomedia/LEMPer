@@ -169,6 +169,34 @@ func TestResticPackageReceiptRequiresTheReviewedActionAndRequest(t *testing.T) {
 	}
 }
 
+func TestImageMagickReviewValidatesTheWholePackageTransaction(t *testing.T) {
+	pkg := PackageChange{Name: "imagemagick-6-common", Action: "update", Installed: "8:6.9.12-1",
+		Candidate: "8:6.9.12-2", Arch: "all"}
+	plan := &PackagePlan{Distro: "debian", Release: "12", Arch: "amd64", Installed: pkg.Installed, Candidate: pkg.Candidate,
+		Reason: "ready", PHPImagick: "present", Changes: []PackageChange{pkg}}
+	review := Review{Service: "imagemagick", Action: "update", Generation: 1, Sites: []string{}, Health: "unknown",
+		Validation: "valid", Revision: strings.Repeat("b", 64), ObservedAt: "2026-12-10T00:00:00Z", Package: plan}
+	if !review.Valid() {
+		t.Fatal("verified same-architecture update rejected")
+	}
+	for _, changes := range [][]PackageChange{
+		nil,
+		{pkg, pkg},
+		{{Name: "libmagickwand-6.q16-6", Action: "update", Installed: "1", Candidate: "2", Arch: "arm64"}},
+		{{Name: "php-imagick", Action: "remove", Installed: "1", Arch: "amd64"}},
+	} {
+		plan.Changes = changes
+		if review.Valid() {
+			t.Fatalf("accepted inconsistent ImageMagick changes: %+v", changes)
+		}
+	}
+	plan.Changes = []PackageChange{pkg}
+	review.Service = "quota"
+	if review.Valid() {
+		t.Fatal("accepted ImageMagick package changes for a different component")
+	}
+}
+
 func TestNamedPostgresStopAndDisableRequireVerifiedImpact(t *testing.T) {
 	for _, action := range []Action{"stop", "disable"} {
 		cluster := ComponentOperation{"postgres-16-analytics", action}

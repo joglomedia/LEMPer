@@ -190,6 +190,8 @@ func servicePage(php servicejobs.PHPService, action servicejobs.PHPAction, compo
 			view.Title, view.PackageOperation = "Restic", true
 		case "quota":
 			view.Title, view.PackageOperation = "Quota tools", true
+		case "imagemagick":
+			view.Title, view.PackageOperation = "ImageMagick", true
 		}
 		view.Grant, view.WireAction, view.PostURL = component.Grant(), component.Action, componentServicePath(component)
 	}

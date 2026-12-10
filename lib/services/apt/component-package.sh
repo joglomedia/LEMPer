@@ -55,8 +55,11 @@ function lemper_apt_component_installed() {
 }
 
 function lemper_apt_component_ownership() {
-    local root="$1/etc/lemper" package="$2" marker mode marker_stat result='' found=0
-    for marker in "$root/optional/$package" "$root/installed/$package"; do
+    local root="$1/etc/lemper" package="$2" directory marker mode marker_stat result='' found=0
+    shift 2
+    if (( $# == 0 )); then set -- optional installed; fi
+    for directory; do
+        marker="$root/$directory/$package"
         lemper_directory_trusted "${marker%/*}" || return 1
         if [[ ! -e "$marker" && ! -L "$marker" ]]; then continue; fi
         [[ -f "$marker" && ! -L "$marker" && ! -s "$marker" ]] &&
@@ -67,18 +70,23 @@ function lemper_apt_component_ownership() {
         result+="${marker_stat#* } "
         ((++found))
     done
-    case "$found" in
-        0) printf 'unmarked\n' ;;
-        2) printf 'managed %s\n' "$result" ;;
-        *) return 1 ;;
-    esac
+    if (( found == 0 )); then printf 'unmarked\n'
+    elif (( found == $# )); then printf 'managed %s\n' "$result"
+    else return 1
+    fi
 }
+
+function lemper_apt_component_candidate_version() (
+    set -o pipefail
+    local candidate
+    candidate=$(timeout -k 1s 6s apt-cache policy "$1" | awk '$1 == "Candidate:" && NF == 2 {print $2}') &&
+        lemper_apt_component_version "$candidate" && printf '%s\n' "$candidate"
+)
 
 function lemper_apt_component_candidate() (
     set -o pipefail
     local package="$1" arch="$2" candidate checksums
-    candidate=$(timeout -k 1s 6s apt-cache policy "$package" | awk '$1 == "Candidate:" && NF == 2 {print $2}') &&
-        lemper_apt_component_version "$candidate" || return 1
+    candidate=$(lemper_apt_component_candidate_version "$package") || return 1
     checksums=$(timeout -k 1s 6s apt-cache show "$package=$candidate" | awk -v package="$package" -v version="$candidate" -v arch="$arch" '
         BEGIN {RS=""; FS="\n"}
         {

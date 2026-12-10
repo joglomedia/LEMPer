@@ -148,6 +148,7 @@ func ComponentOperations() []ComponentOperation {
 		{"crowdsec", "start"}, {"crowdsec", "restart"}, {"monit", "start"}, {"monit", "restart"},
 		{"restic", "install"}, {"restic", "update"}, {"restic", "remove"},
 		{"quota", "install"}, {"quota", "update"}, {"quota", "remove"},
+		{"imagemagick", "install"}, {"imagemagick", "update"}, {"imagemagick", "remove"},
 	}
 }
 

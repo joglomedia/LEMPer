@@ -11,18 +11,30 @@ import (
 var ErrNoPackageJob = errors.New("no package job has been submitted")
 
 var distributionRelease = regexp.MustCompile(`^[0-9]{1,4}([.][0-9]{1,4})?$`)
+var transactionPackage = regexp.MustCompile(`^[a-z0-9][a-z0-9.+-]{1,79}$`)
 
 type PackagePlan struct {
-	Distro    string `json:"distro"`
-	Release   string `json:"release"`
-	Arch      string `json:"arch"`
+	Distro     string          `json:"distro"`
+	Release    string          `json:"release"`
+	Arch       string          `json:"arch"`
+	Installed  string          `json:"installed"`
+	Candidate  string          `json:"candidate"`
+	Reason     string          `json:"reason"`
+	PHPImagick string          `json:"php_imagick,omitempty"`
+	Changes    []PackageChange `json:"changes,omitempty"`
+}
+
+type PackageChange struct {
+	Name      string `json:"name"`
+	Action    Action `json:"action"`
 	Installed string `json:"installed"`
 	Candidate string `json:"candidate"`
-	Reason    string `json:"reason"`
+	Arch      string `json:"arch"`
 }
 
 func (o ComponentOperation) IsPackage() bool {
-	return (o.Component == "restic" || o.Component == "quota") && (o.Action == "install" || o.Action == "update" || o.Action == "remove")
+	return (o.Component == "restic" || o.Component == "quota" || o.Component == "imagemagick") &&
+		(o.Action == "install" || o.Action == "update" || o.Action == "remove")
 }
 
 func (o ComponentOperation) PackageStatusPath() string {
@@ -79,13 +91,20 @@ func (r Review) validPackageReview() bool {
 	}
 	if p.Reason == "unsupported" {
 		return p.Distro == "" && p.Release == "" && p.Arch == "" && p.Installed == "" &&
-			p.Candidate == "" && r.Validation == "unchecked" && r.Revision == ""
+			p.Candidate == "" && p.PHPImagick == "" && len(p.Changes) == 0 && r.Validation == "unchecked" && r.Revision == ""
 	}
 	if (p.Distro != "debian" && p.Distro != "ubuntu") || !distributionRelease.MatchString(p.Release) ||
 		(p.Arch != "amd64" && p.Arch != "arm64") ||
 		(p.Installed != "" && !packageVersion.MatchString(p.Installed)) ||
 		(p.Candidate != "" && !packageVersion.MatchString(p.Candidate)) ||
 		(r.Action == "remove" && p.Candidate != "") {
+		return false
+	}
+	if r.Service == "imagemagick" {
+		if !p.validImageMagickChanges(r.Action) {
+			return false
+		}
+	} else if p.PHPImagick != "" || p.Changes != nil {
 		return false
 	}
 	switch p.Reason {
@@ -101,6 +120,41 @@ func (r Review) validPackageReview() bool {
 		return false
 	}
 	return r.Validation == "unchecked" && r.Revision == ""
+}
+
+func (p PackagePlan) validImageMagickChanges(action Action) bool {
+	if (p.PHPImagick != "present" && p.PHPImagick != "absent" && p.PHPImagick != "unknown") ||
+		len(p.Changes) > 64 || (p.Reason == "ready" && (p.PHPImagick == "unknown" || len(p.Changes) == 0)) {
+		return false
+	}
+	seen := make(map[string]bool, len(p.Changes))
+	for _, change := range p.Changes {
+		if !transactionPackage.MatchString(change.Name) || seen[change.Name] ||
+			(change.Arch != p.Arch && change.Arch != "all" &&
+				!(p.Reason == "blocked" && change.Action == "remove" && change.Arch == "")) ||
+			(p.Reason == "ready" && (action == "remove") != (change.Action == "remove")) {
+			return false
+		}
+		seen[change.Name] = true
+		old, next := packageVersion.MatchString(change.Installed), packageVersion.MatchString(change.Candidate)
+		switch change.Action {
+		case "install":
+			if change.Installed != "" || !next {
+				return false
+			}
+		case "update":
+			if !old || !next || change.Installed == change.Candidate {
+				return false
+			}
+		case "remove":
+			if !old || change.Candidate != "" {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 func (r Result) validPackageResult() bool {

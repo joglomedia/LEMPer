@@ -50,9 +50,17 @@ type packageServiceBackend struct {
 }
 
 func (*packageServiceBackend) ComponentReview(_ context.Context, o servicejobs.ComponentOperation, _ string) (servicejobs.Review, error) {
+	plan := &servicejobs.PackagePlan{Distro: "ubuntu", Release: "24.04", Arch: "arm64", Candidate: "0.16.4", Reason: "ready"}
+	if o.Component == "imagemagick" {
+		plan.Candidate, plan.PHPImagick = "8:6.9.12-1", "present"
+		plan.Changes = []servicejobs.PackageChange{
+			{Name: "imagemagick-6-common", Action: "install", Candidate: plan.Candidate, Arch: "all"},
+			{Name: "imagemagick", Action: "install", Candidate: plan.Candidate, Arch: "arm64"},
+		}
+	}
 	return servicejobs.Review{Service: o.Component, Action: o.Action, Generation: 4, Sites: []string{},
 		Health: "unknown", Validation: "valid", Revision: strings.Repeat("a", 64), ObservedAt: observedAt,
-		Package: &servicejobs.PackagePlan{Distro: "ubuntu", Release: "24.04", Arch: "arm64", Candidate: "0.16.4", Reason: "ready"}}, nil
+		Package: plan}, nil
 }
 
 func (*packageServiceBackend) ComponentSubmit(context.Context, servicejobs.ComponentOperation, servicejobs.Submission) (servicejobs.Result, error) {
@@ -69,6 +77,7 @@ func TestPackageReviewAndReceiptAreActionScoped(t *testing.T) {
 	for _, fixture := range []struct{ name, title, other, data string }{
 		{"restic", "Restic", "quota", "Backup repositories"},
 		{"quota", "Quota tools", "restic", "Hosting plans, account data"},
+		{"imagemagick", "ImageMagick", "quota", "ImageMagick policy"},
 	} {
 		t.Run(fixture.name, func(t *testing.T) {
 			service := "/services/" + fixture.name
@@ -86,6 +95,10 @@ func TestPackageReviewAndReceiptAreActionScoped(t *testing.T) {
 			}
 			requireResponse(t, getAccess(h, "/stack", session), 200, `href="`+install+`"`)
 			requireResponse(t, getAccess(h, install, session), 200, fixture.title, fixture.data, "Package review", "Latest job")
+			if fixture.name == "imagemagick" {
+				requireResponse(t, getAccess(h, install, session), 200,
+					"APT package changes", "imagemagick-6-common", "8:6.9.12-1", "PHP Imagick", "Detected on this host")
+			}
 			requireRedirect(t, getAccess(h, install+"/jobs"), "/login")
 			requireResponse(t, getAccess(h, service+"/remove/jobs", session), 403)
 			requireResponse(t, getAccess(h, "/services/"+fixture.other+"/install/jobs", session), 403)

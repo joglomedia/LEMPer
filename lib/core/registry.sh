@@ -105,6 +105,8 @@ function lemper_component_driver() {
         package-review:restic) printf '%s\n' 'services/restic/package lemper_restic_package_plan' ;;
         package:quota) printf '%s\n' 'services/hosting/quota-package lemper_quota_package_apply' ;;
         package-review:quota) printf '%s\n' 'services/hosting/quota-package lemper_quota_package_plan' ;;
+        package:imagemagick) printf '%s\n' 'services/imagemagick/package lemper_imagemagick_package_apply' ;;
+        package-review:imagemagick) printf '%s\n' 'services/imagemagick/package lemper_imagemagick_package_plan' ;;
         *:valkey) lemper_component_driver "$1" redis ;;
         *:mysql) lemper_component_driver "$1" mariadb ;;
         *:postgresql) lemper_component_driver "$1" postgres ;;

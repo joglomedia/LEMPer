@@ -529,10 +529,9 @@ component under **Stack overview**. Submit with a fresh administrator session
 and a new authenticator code.
 
 The review shows the host platform, installed version and available APT
-candidate. It uses the host's trusted APT indexes and accepts a transaction
-that changes only the selected package. If the transaction needs other
-packages, use the host CLI to review and install those prerequisites.
-Update and removal require LEMPer package ownership.
+candidate from the host's trusted indexes. Update and removal require LEMPer
+package ownership. Restic and quota jobs change one package at a time. Use the
+host CLI to review and install any prerequisites for those two components.
 
 - **Restic** supports `service.restic.install`, `service.restic.update` and
   `service.restic.remove`. Update and removal check for active Restic processes.
@@ -548,6 +547,17 @@ Update and removal require LEMPer package ownership.
   data, quota data and package configuration. Use the host's maintenance
   procedure for existing quota deployments and filesystem setup.
   [Hosting quota setup](../HOSTING.md)
+- **ImageMagick** supports `service.imagemagick.install`,
+  `service.imagemagick.update` and `service.imagemagick.remove` for the native
+  distribution Q16 packages. The review lists each APT package action and
+  version and shows whether PHP Imagick is detected. Install and update can
+  add required dependencies or upgrade ImageMagick packages. A transaction
+  that changes an unrelated installed package or switches the ImageMagick
+  command-line package requires host review. Removal takes out the meta and
+  command-line packages and retains policy files, shared libraries and PHP
+  Imagick packages. Check workloads that invoke the command-line tools before
+  removal. After an update, use normal PHP-FPM maintenance for workers that
+  still have the old libraries loaded.
 
 The receipt shows whether the host has queued, started, completed, or rejected
 the job. Open **Latest job** from the same action after reconnecting. The
@@ -570,6 +580,11 @@ For quota tools, pass `quota` after the request ID and check the `quota`
 package with `dpkg-query -W quota`. Verify the filesystem setup on the host
 before treating the tools as ready for hosting plans.
 
+For ImageMagick, pass `imagemagick` after the request ID. The root-owned
+receipt at `/var/lib/lemper-panel-services/INSTALLATION/imagemagick-packages/REQUEST_ID.json`
+records the reviewed package changes. Check those packages and run `dpkg --audit`
+before acknowledging an interrupted or unconfirmed transaction.
+
 ## Component lifecycle coverage
 
 | Stack components | Panel actions |
@@ -591,7 +606,8 @@ before treating the tools as ready for hosting plans.
 | ModSecurity, nftables | Inventory. |
 | Restic | Review and queue APT package install, update or removal. The host-local job has a durable receipt and offline recovery. |
 | Quota | Review and queue APT package install, update or removal on a host without configured quotas. The host-local job has a durable receipt and offline recovery. |
-| Bun, ImageMagick, LEMPer tools, panel | Inventory. |
+| ImageMagick | Review the APT transaction and queue install, update or configuration-preserving removal for distribution Q16 packages. |
+| Bun, LEMPer tools, panel | Inventory. |
 
 Use the host CLI for other package lifecycle actions.
 The provider roadmap tracks browser actions and recovery for each component.

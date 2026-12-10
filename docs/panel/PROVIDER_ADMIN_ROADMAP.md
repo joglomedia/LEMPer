@@ -100,7 +100,9 @@ local Milter negotiation checks. Fail2ban supports reviewed start and native
 reload for its managed package unit, with local socket and jail checks.
 CrowdSec and Monit support reviewed start and restart with authenticated
 checks against the local API and the LEMPer monitoring endpoint.
-Restic and quota tools provide reviewed package install, update and removal.
+Restic, quota tools and distro-packaged ImageMagick provide reviewed package
+install, update and removal. ImageMagick reviews show the package versions and
+dependency changes and show whether PHP Imagick is detected.
 Their host-local systemd jobs can finish after the panel disconnects. The
 operator can reopen the receipt from the browser or inspect it on the host.
 Quota package jobs require an unused quota setup. Hosts with assignments,
@@ -112,8 +114,8 @@ Close the remaining lifecycle gaps in this order:
 1. Extend host-local package jobs to additional components one driver at a
    time. Reuse the registered lifecycle entry points and document each
    component's platform, dependencies, retained data and recovery.
-2. Add controls for components without a long-running service, such as Bun,
-   ImageMagick and ModSecurity. Use the component's actual install,
+2. Add controls for components without a long-running service, such as Bun and
+   ModSecurity. Use the component's actual install,
    update, configuration or removal contract.
 
 Review any operation that could interrupt the panel or

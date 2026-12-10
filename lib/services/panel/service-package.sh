@@ -25,9 +25,10 @@ function lemper_panel_package_directory() {
 }
 
 function lemper_panel_package_receipt() {
-    local file="$1" id="$2" component="$3"
+    local file="$1" id="$2" component="$3" metadata
     [[ "$id" =~ ^[a-f0-9]{64}$ ]] && lemper_panel_publication_private_file "$file" &&
-        [[ "$(stat -c '%g:%s' -- "$file")" =~ ^0:[0-9]{1,4}$ ]] || return 1
+        metadata=$(stat -c '%g:%s' -- "$file") && [[ "$metadata" =~ ^0:([0-9]{1,5})$ ]] &&
+        (( BASH_REMATCH[1] <= 32768 )) || return 1
     jq -ces --arg id "$id" --arg component "$component" '
         select(length == 1) | .[0] | select(.service == $component and .request.request_id == $id and
             (.action | IN("install","update","remove")) and
@@ -44,7 +45,7 @@ function lemper_panel_package_unit() {
     [[ "$id" =~ ^[a-f0-9]{64}$ ]] || return 1
     case "$component" in
         restic) printf 'lemper-panel-package-%s.service\n' "$id" ;;
-        quota) printf 'lemper-panel-package-quota-%s.service\n' "$id" ;;
+        quota|imagemagick) printf 'lemper-panel-package-%s-%s.service\n' "$component" "$id" ;;
         *) return 1 ;;
     esac
 }
@@ -108,7 +109,7 @@ function lemper_panel_package_job() (
     local tree="$1" lock="$2" verb="$3" adapter="$4" inventory="$1/run/lemper-panel-inventory"
     local mode=submit component action request subject policy generation dir id file plan revision='' record pending=false fd inventory_fd latest
     [[ "$EUID" == 0 && "${DRYRUN:-false}" != true &&
-        "$verb" =~ ^(restic|quota)-(review-)?(install|update|remove)(-status)?$ ]] || return 3
+        "$verb" =~ ^(restic|quota|imagemagick)-(review-)?(install|update|remove)(-status)?$ ]] || return 3
     component="${BASH_REMATCH[1]}"
     action="${BASH_REMATCH[3]}"
     if [[ -n "${BASH_REMATCH[2]}" ]]; then mode=review; fi
@@ -163,14 +164,15 @@ function lemper_panel_package_job() (
         jq -nc --arg service "$component" --arg action "$action" --argjson generation "$generation" --arg revision "$revision" \
             --argjson pending "$pending" --argjson plan "$plan" --arg observed_at "$(date -u +'%Y-%m-%dT%H:%M:%SZ')" '
             {$service,$action,$generation,$revision,$pending,$observed_at,sites:[],health:"unknown",
-                validation:(if $revision == "" then "unchecked" else "valid" end),package:($plan | del(.owner,.sha))}'
+                validation:(if $revision == "" then "unchecked" else "valid" end),package:($plan | del(.owner,.sha,.cli))}'
         return
     fi
     [[ -n "$revision" && "$revision" == "$(jq -er .revision <<< "$request")" ]] || return 4
     lemper_panel_service_state_dir "${dir%/*}" && lemper_panel_service_state_dir "$dir" || return 1
     record=$(jq -nc --arg service "$component" --arg action "$action" --argjson request "$request" --argjson policy "$policy" --argjson plan "$plan" \
         --argjson created_at "$EPOCHSECONDS" '{$service,$action,$request,$policy,$created_at,
-            reviewed:($plan | {installed,candidate,distro,release,arch}),state:"queued"}') &&
+            reviewed:($plan | {installed,candidate,distro,release,arch} +
+                (if has("changes") then {changes,php_imagick} else {} end)),state:"queued"}') &&
         lemper_panel_service_note "$file" "$record" && lemper_panel_service_note "$dir/pending" "$id" &&
         lemper_panel_service_note "$latest" "$id" || return 1
     if ! lemper_panel_package_launch "$adapter" "$id" "$component" >/dev/null 2>&1; then
