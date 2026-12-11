@@ -1533,6 +1533,52 @@ CONTROL
     [[ "$status" == 0 && ! -e "${receipt%/*}/pending" ]]
 }
 
+@test "Bun submission and worker reuse the approved release without fetching metadata again" {
+    local preview='{"subject":"oncall"}' submission revision fixture_checksum job_dir
+    local adapter=/opt/lemper/current/scripts/panel_service_job.sh
+    fixture_checksum=$(printf '%064d' 5)
+    job_dir="$state/$LEMPER_PANEL_INSTALLATION/bun-packages"
+    replace_json "$inputs/enrollments.json" '.resources[0].actions += ["service.bun.install"]'
+    lemper_panel_inventory "$inputs/enrollments.json" \
+        <(jq '.+{aliases:[]}' "$inputs/current-bindings.json") oncall > "$snapshot"
+    lemper_component_apply() {
+        case "$1:$2" in
+            package-review:bun)
+                [[ "$3:$4" == "$tree:install" ]] || return 1
+                if [[ $# == 4 ]]; then
+                    [[ ! -e "$tree/upstream-unavailable" ]] || return 1
+                else
+                    [[ "$#:$5:$6" == "6:1.4.5:$fixture_checksum" ]] || return 1
+                fi
+                jq -ncS --arg checksum "$fixture_checksum" '{distro:"ubuntu",release:"24.04",arch:"arm64",
+                    installed:"",candidate:"1.4.5",archive:"bun-linux-aarch64.zip",$checksum,
+                    selection:"latest",owner:"",reason:"ready"}' ;;
+            package:bun)
+                [[ "$3" == install && -d "$5" ]] && jq -e --arg checksum "$fixture_checksum" \
+                    '.candidate == "1.4.5" and .checksum == $checksum' <<< "$4" >/dev/null &&
+                    printf '%s\n' applied >> "$tree/transactions" ;;
+            *) return 1 ;;
+        esac
+    }
+    lemper_panel_package_launch() { [[ "$1:$3" == "$adapter:bun" && -s "$job_dir/$2.json" ]]; }
+    package_job() { lemper_panel_package_job "$tree" "$lock" "$1" "$adapter" <<< "$2"; }
+
+    run package_job bun-review-install "$preview"
+    [[ "$status" == 0 && "$(stat -c '%a' -- "$job_dir/last-install-oncall-review")" == 600 ]]
+    revision=$(jq -er '.revision | select(length == 64)' <<< "$output")
+    submission=$(jq -nc --arg revision "$revision" --arg request_id "$request_id" '{subject:"oncall",generation:7,$revision,$request_id}')
+    touch "$tree/upstream-unavailable"
+    run package_job bun-install "$(jq -c --arg wrong "$(printf '%064d' 9)" '.revision=$wrong' <<< "$submission")"
+    [[ "$status" == 4 && ! -e "$job_dir/pending" ]]
+    run package_job bun-install "$submission"
+    [[ "$status" == 0 ]]
+    jq -e '.state == "queued"' <<< "$output"
+    rm -- "$job_dir/last-install-oncall-review"
+    run lemper_panel_package_worker "$tree" "$lock" "$request_id" bun
+    [[ "$status" == 0 && "$(<"$tree/transactions")" == applied ]]
+    jq -e --arg checksum "$fixture_checksum" '.state == "succeeded" and .reviewed.checksum == $checksum' "$job_dir/$request_id.json"
+}
+
 @test "Reviewed APT simulations refuse changes to other packages" {
     lemper_load_module services/apt/component-package
     timeout() { cat "$tree/apt-plan"; }

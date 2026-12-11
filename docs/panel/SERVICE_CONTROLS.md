@@ -528,10 +528,10 @@ the stack grant generation, and republish inventory. Open the action for the
 component under **Stack overview**. Submit with a fresh administrator session
 and a new authenticator code.
 
-The review shows the host platform, installed version and available APT
-candidate from the host's trusted indexes. Update and removal require LEMPer
-package ownership. Restic and quota jobs change one package at a time. Use the
-host CLI to review and install any prerequisites for those two components.
+The review shows the host platform, installed version and candidate from the
+component's package or release source. Update and removal require LEMPer
+ownership. Restic and quota jobs change one package at a time. Use the host CLI
+to review and install any prerequisites for those two components.
 
 - **Restic** supports `service.restic.install`, `service.restic.update` and
   `service.restic.remove`. Update and removal check for active Restic processes.
@@ -558,13 +558,23 @@ host CLI to review and install any prerequisites for those two components.
   Imagick packages. Check workloads that invoke the command-line tools before
   removal. After an update, use normal PHP-FPM maintenance for workers that
   still have the old libraries loaded.
+- **Bun** supports `service.bun.install`, `service.bun.update` and
+  `service.bun.remove` for the LEMPer-managed system binary. The review
+  honors `BUNJS_VERSION` and shows the exact stable release, native archive
+  and published SHA-256. Updates require a newer release, replace the active
+  binary atomically and keep the previous one at `/opt/bun/bun.previous`.
+  Each submitted job uses the archived version and checksum from its review.
+  Restart Bun applications during their own maintenance window to pick up the
+  new version. Removal requires that no Bun process is detected. Confirm that
+  applications and scheduled jobs have moved off the shared executable first.
+  Removal retains configuration, caches, accounts and application files.
 
 The receipt shows whether the host has queued, started, completed, or rejected
 the job. Open **Latest job** from the same action after reconnecting. The
 worker takes the core operation lock and rechecks the reviewed package and
 the operator's grant before applying a change.
 
-For an interrupted or unconfirmed job, check the package status and verify
+For an interrupted or unconfirmed APT job, check the package status and verify
 the installed binary if present. Reconcile any partial dpkg transaction
 through the host's package tools, then acknowledge the exact request ID.
 Acknowledgement checks that the systemd job has exited and retains its receipt.
@@ -584,6 +594,11 @@ For ImageMagick, pass `imagemagick` after the request ID. The root-owned
 receipt at `/var/lib/lemper-panel-services/INSTALLATION/imagemagick-packages/REQUEST_ID.json`
 records the reviewed package changes. Check those packages and run `dpkg --audit`
 before acknowledging an interrupted or unconfirmed transaction.
+
+For Bun, pass `bun` after the request ID. The receipt records the proposed
+version, native archive and published checksum. Verify `/usr/local/bin/bun`
+points to `/opt/bun/bun` and check its version if present. After an update,
+`/opt/bun/bun.previous` holds the previous executable for host recovery.
 
 ## Component lifecycle coverage
 
@@ -607,7 +622,8 @@ before acknowledging an interrupted or unconfirmed transaction.
 | Restic | Review and queue APT package install, update or removal. The host-local job has a durable receipt and offline recovery. |
 | Quota | Review and queue APT package install, update or removal on a host without configured quotas. The host-local job has a durable receipt and offline recovery. |
 | ImageMagick | Review the APT transaction and queue install, update or configuration-preserving removal for distribution Q16 packages. |
-| Bun, LEMPer tools, panel | Inventory. |
+| Bun | Review the official release and queue system binary install, update or removal. |
+| LEMPer tools, panel | Inventory. |
 
 Use the host CLI for other package lifecycle actions.
 The provider roadmap tracks browser actions and recovery for each component.

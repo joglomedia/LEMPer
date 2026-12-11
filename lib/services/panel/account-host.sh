@@ -62,34 +62,7 @@ function lemper_panel_host_login() {
     is_valid_username "${1:-}" && [[ "$1" != root && "$1" != nobody && "$1" != lp-* ]]
 }
 
-function lemper_panel_host_profile_value() (
-    local profile="$1/etc/lemper/lemper.conf" key="$1/etc/lemper/.config_key" field="$2" default="$3" value
-    local encoding=()
-    set +x
-    set -o pipefail
-    lemper_directory_trusted "${profile%/*}" || return 1
-    if ! lemper_panel_host_exists "$profile"; then printf '%s\n' "$default"; return 0; fi
-    lemper_panel_host_file "$profile" 600 || return 1
-    if core_is_config_encrypted "$profile"; then
-        lemper_panel_host_file "$key" 600 || return 1
-        if [[ "$(head -c 8 -- "$profile")" == U2FsdGVk ]]; then encoding=(-a); fi
-        value=$(openssl enc -aes-256-cbc -d "${encoding[@]}" -md sha256 -pbkdf2 -pass "file:$key" -in "$profile" |
-            lemper_panel_host_read_profile /dev/stdin "$field" "$default") ||
-            value=$(openssl enc -aes-256-cbc -d "${encoding[@]}" -md sha256 -pass "file:$key" -in "$profile" |
-                lemper_panel_host_read_profile /dev/stdin "$field" "$default") || return 1
-        printf '%s\n' "$value"
-    else
-        lemper_panel_host_read_profile "$profile" "$field" "$default"
-    fi
-)
-
-function lemper_panel_host_read_profile() {
-    safe_parse_dotenv "$1" | LEMPER_PANEL_PROFILE_DEFAULT="$3" awk -F '\t' -v field="$2" '
-        BEGIN { value=ENVIRON["LEMPER_PANEL_PROFILE_DEFAULT"] }
-        $1 == field { value=substr($0,index($0,"\t")+1) }
-        END { print value }
-    '
-}
+function lemper_panel_host_profile_value() { core_installed_profile_value "$@"; }
 
 function lemper_panel_host_profile_mount() {
     local value

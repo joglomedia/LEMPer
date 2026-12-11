@@ -39,10 +39,11 @@
                         {{if .Package}}
                             {{with .Package}}
                                 {{if .Distro}}<dt>Platform</dt><dd>{{if eq .Distro "ubuntu"}}Ubuntu{{else}}Debian{{end}} {{.Release}} ({{.Arch}})</dd>{{end}}
-                                <dt>Package source</dt><dd>Configured APT repositories</dd>
-                                <dt>Installed package</dt><dd>{{if .Installed}}{{.Installed}}{{else}}Absent{{end}}</dd>
-                                {{if .Candidate}}<dt>APT candidate</dt><dd>{{.Candidate}}</dd>{{end}}
-                                <dt>Retained data</dt><dd>{{if eq $.Component "quota"}}Hosting plans, account data, filesystem quota data, and package configuration{{else if eq $.Component "imagemagick"}}ImageMagick policy, application files, and PHP Imagick packages{{else}}Backup repositories, credential files, and backup configuration{{end}}</dd>
+                                <dt>Package source</dt><dd>{{if eq $.Component "bun"}}Official Bun releases{{else}}Configured APT repositories{{end}}</dd>
+                                <dt>Installed version</dt><dd>{{if .Installed}}{{.Installed}}{{else}}Absent{{end}}</dd>
+                                {{if .Candidate}}<dt>{{if eq $.Component "bun"}}Reviewed Bun version{{else}}APT candidate{{end}}</dt><dd>{{.Candidate}}</dd>{{end}}
+                                {{if .Archive}}<dt>Release archive</dt><dd><code>{{.Archive}}</code></dd><dt>Published SHA-256</dt><dd><code>{{.Checksum}}</code></dd>{{end}}
+                                <dt>Retained data</dt><dd>{{if eq $.Component "quota"}}Hosting plans, account data, filesystem quota data, and package configuration{{else if eq $.Component "imagemagick"}}ImageMagick policy, application files, and PHP Imagick packages{{else if eq $.Component "bun"}}Bun configuration, caches, and application files{{else}}Backup repositories, credential files, and backup configuration{{end}}</dd>
                                 {{if .PHPImagick}}<dt>PHP Imagick</dt><dd>{{if eq .PHPImagick "present"}}Detected on this host{{else if eq .PHPImagick "absent"}}None detected{{else}}Status unavailable{{end}}</dd>{{end}}
                             {{end}}
                         {{else}}
@@ -89,14 +90,17 @@
                         {{else if eq .Package.Reason "absent"}}<p>Install the package to use this action.</p>
                         {{else if eq .Package.Reason "installed"}}<p>The package is already installed.</p>
                         {{else if eq .Package.Reason "unmanaged"}}<p>Manage this package on the host.</p>
-                        {{else if eq .Package.Reason "current"}}<p>The package is at the current APT candidate version.</p>
-                        {{else if eq .Package.Reason "no-candidate"}}<p>Refresh the host’s trusted APT indexes and review again.</p>
-                        {{else if eq .Package.Reason "in-use"}}<p>{{if eq $.Component "quota"}}Check hosting quota assignments, quota mount settings, and RPC quota services on the host. Use the host’s maintenance procedure while quotas are in use.{{else}}Check active Restic processes and the LEMPer backup schedule on the host.{{end}}</p>
-                        {{else if eq .Package.Reason "blocked"}}<p>Check the host package state and any proposed dependency changes before retrying.</p>
+                        {{else if eq .Package.Reason "current"}}<p>{{if eq $.Component "bun"}}Bun is at the configured release version.{{else}}The package is at the current APT candidate version.{{end}}</p>
+                        {{else if eq .Package.Reason "no-candidate"}}<p>{{if eq $.Component "bun"}}Check the configured Bun version and the host’s access to the official release and its checksum.{{else}}Refresh the host’s trusted APT indexes and review again.{{end}}</p>
+                        {{else if eq .Package.Reason "in-use"}}<p>{{if eq $.Component "quota"}}Check hosting quota assignments, quota mount settings, and RPC quota services on the host. Use the host’s maintenance procedure while quotas are in use.{{else if eq $.Component "bun"}}Check running Bun processes before reviewing removal again.{{else}}Check active Restic processes and the LEMPer backup schedule on the host.{{end}}</p>
+                        {{else if eq .Package.Reason "blocked"}}<p>{{if eq $.Component "bun"}}Check the managed Bun files and <code>BUNJS_VERSION</code> on the host. Updates require a newer release.{{else}}Check the host package state and any proposed dependency changes before retrying.{{end}}</p>
                         {{else if and (eq $.Component "quota") (eq $.Action "remove")}}<p>The job removes the distribution’s quota tools and keeps configuration and filesystem data.</p>
                         {{else if eq $.Component "quota"}}<p>The job applies the reviewed package. Filesystem quota setup is a separate host maintenance step.</p>
                         {{else if and (eq $.Component "imagemagick") (eq $.Action "remove")}}<p>The job removes the two ImageMagick command-line packages. Shared libraries and policy files are retained. Check applications that call ImageMagick commands before confirming.</p>
                         {{else if eq $.Component "imagemagick"}}<p>The host-local job applies the reviewed APT package changes and preserves existing policy files.</p>
+                        {{else if and (eq $.Component "bun") (eq $.Action "remove")}}<p>Check that applications and scheduled jobs have moved off the shared Bun runtime before confirming.</p>
+                        {{else if and (eq $.Component "bun") (eq $.Action "update")}}<p>The job replaces the system executable and retains the previous binary. Running applications keep their loaded version until restarted.</p>
+                        {{else if eq $.Component "bun"}}<p>The host-local job installs the reviewed Bun executable system-wide.</p>
                         {{else if eq $.Action "remove"}}<p>Check that independently scheduled backups have moved off this package before confirming.</p>
                         {{else}}<p>LEMPer will apply the reviewed package version in a host-local job.</p>{{end}}
                     {{else if $.PHP}}

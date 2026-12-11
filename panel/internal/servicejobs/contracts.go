@@ -149,6 +149,7 @@ func ComponentOperations() []ComponentOperation {
 		{"restic", "install"}, {"restic", "update"}, {"restic", "remove"},
 		{"quota", "install"}, {"quota", "update"}, {"quota", "remove"},
 		{"imagemagick", "install"}, {"imagemagick", "update"}, {"imagemagick", "remove"},
+		{"bun", "install"}, {"bun", "update"}, {"bun", "remove"},
 	}
 }
 

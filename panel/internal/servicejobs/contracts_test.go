@@ -197,6 +197,33 @@ func TestImageMagickReviewValidatesTheWholePackageTransaction(t *testing.T) {
 	}
 }
 
+func TestBunReviewPinsTheNativeReleaseArchive(t *testing.T) {
+	plan := PackagePlan{Distro: "debian", Release: "12", Arch: "arm64", Installed: "1.4.4", Candidate: "1.4.5",
+		Reason: "ready", Archive: "bun-linux-aarch64.zip", Checksum: strings.Repeat("a", 64)}
+	review := Review{Service: "bun", Action: "update", Generation: 1, Sites: []string{}, Health: "unknown",
+		Validation: "valid", Revision: strings.Repeat("b", 64), ObservedAt: "2026-12-10T00:00:00Z", Package: &plan}
+	if !review.Valid() {
+		t.Fatal("verified Bun archive was rejected")
+	}
+	for _, fixture := range []struct{ candidate, archive, checksum string }{
+		{"1.4.5", "bun-linux-x64.zip", plan.Checksum},
+		{"1.4.5", plan.Archive, ""},
+		{"1.4.5-canary", plan.Archive, plan.Checksum},
+		{plan.Installed, plan.Archive, plan.Checksum},
+	} {
+		invalid := plan
+		invalid.Candidate, invalid.Archive, invalid.Checksum = fixture.candidate, fixture.archive, fixture.checksum
+		review.Package = &invalid
+		if review.Valid() {
+			t.Fatalf("accepted inconsistent Bun archive: %+v", invalid)
+		}
+	}
+	review.Package, review.Service = &plan, "quota"
+	if review.Valid() {
+		t.Fatal("accepted Bun release metadata for a different component")
+	}
+}
+
 func TestNamedPostgresStopAndDisableRequireVerifiedImpact(t *testing.T) {
 	for _, action := range []Action{"stop", "disable"} {
 		cluster := ComponentOperation{"postgres-16-analytics", action}

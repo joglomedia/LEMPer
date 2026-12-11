@@ -231,6 +231,36 @@ function core_is_config_encrypted() {
     [[ -f "${file}" ]] && head -c 10 "${file}" | grep -qE '^(U2FsdGVkX1|Salted__)'
 }
 
+function core_profile_value() {
+    safe_parse_dotenv "$1" | LEMPER_PROFILE_DEFAULT="$3" awk -F '\t' -v field="$2" '
+        BEGIN { value=ENVIRON["LEMPER_PROFILE_DEFAULT"] }
+        $1 == field { value=substr($0,index($0,"\t")+1) }
+        END { print value }
+    '
+}
+
+# Read one setting from the installed profile without writing a plaintext copy.
+function core_installed_profile_value() (
+    local profile="$1/etc/lemper/lemper.conf" key="$1/etc/lemper/.config_key" field="$2" default="$3" value
+    local encoding=()
+    set +x
+    set -o pipefail
+    lemper_directory_trusted "${profile%/*}" || return 1
+    if [[ ! -e "$profile" && ! -L "$profile" ]]; then printf '%s\n' "$default"; return 0; fi
+    [[ -f "$profile" && ! -L "$profile" && "$(stat -c '%u:%g:%a:%h' -- "$profile")" == 0:0:600:1 ]] || return 1
+    if core_is_config_encrypted "$profile"; then
+        [[ -f "$key" && ! -L "$key" && "$(stat -c '%u:%g:%a:%h' -- "$key")" == 0:0:600:1 ]] || return 1
+        if [[ "$(head -c 8 -- "$profile")" == U2FsdGVk ]]; then encoding=(-a); fi
+        value=$(openssl enc -aes-256-cbc -d "${encoding[@]}" -md sha256 -pbkdf2 -pass "file:$key" -in "$profile" |
+            core_profile_value /dev/stdin "$field" "$default") ||
+            value=$(openssl enc -aes-256-cbc -d "${encoding[@]}" -md sha256 -pass "file:$key" -in "$profile" |
+                core_profile_value /dev/stdin "$field" "$default") || return 1
+        printf '%s\n' "$value"
+    else
+        core_profile_value "$profile" "$field" "$default"
+    fi
+)
+
 function core_secure_shred() {
     local file="${1}"
     [[ -f "${file}" ]] || return 0
