@@ -31,7 +31,7 @@ function lemper_panel_package_receipt() {
         (( BASH_REMATCH[1] <= 32768 )) || return 1
     jq -ces --arg id "$id" --arg component "$component" '
         select(length == 1) | .[0] | select(.service == $component and .request.request_id == $id and
-            (.action | IN("install","update","remove")) and ($component != "modsec" or .action != "remove") and
+            (.action | IN("install","update","remove")) and
             (.state | IN("queued","running","succeeded","rejected","unconfirmed","interrupted")) and
             (.created_at | type == "number" and floor == . and . > 0) and
             (.request.subject | type == "string" and test("\\A[a-z][a-z0-9_-]{0,63}\\z")) and
@@ -134,7 +134,6 @@ function lemper_panel_package_job() (
         "$verb" =~ ^(restic|quota|imagemagick|bun|modsec)-(review-)?(install|update|remove)(-status)?$ ]] || return 3
     component="${BASH_REMATCH[1]}"
     action="${BASH_REMATCH[3]}"
-    [[ "$component" != modsec || "$action" != remove ]] || return 3
     if [[ -n "${BASH_REMATCH[2]}" ]]; then mode=review; fi
     if [[ -n "${BASH_REMATCH[4]}" ]]; then
         [[ "$mode" == submit ]] || return 3
@@ -199,7 +198,8 @@ function lemper_panel_package_job() (
         jq -nc --arg service "$component" --arg action "$action" --argjson generation "$generation" --arg revision "$revision" \
             --argjson pending "$pending" --argjson plan "$plan" --arg observed_at "$(date -u +'%Y-%m-%dT%H:%M:%SZ')" '
             {$service,$action,$generation,$revision,$pending,$observed_at,sites:[],health:"unknown",
-                validation:(if $revision == "" then "unchecked" else "valid" end),package:($plan | del(.owner,.sha,.cli,.selection))}'
+                validation:(if $revision == "" then "unchecked" else "valid" end),
+                package:($plan | del(.owner,.sha,.cli,.selection,.dependency_revision))}'
         return
     fi
     [[ -n "$revision" && "$revision" == "$(jq -er .revision <<< "$request")" ]] || return 4
@@ -248,7 +248,7 @@ function lemper_panel_package_worker() (
     trap 'rm -rf -- "$scratch"' EXIT
     record=$(jq -c '.state = "running"' <<< "$record") && lemper_panel_service_note "$file" "$record" || return 1
     apply_args=("$action" "$plan" "$scratch")
-    if [[ "$component" == modsec && "$action" == update ]]; then apply_args+=("$dir/$id.modsec-policy"); fi
+    if [[ "$component" == modsec && "$action" != install ]]; then apply_args+=("$dir/$id.modsec-policy"); fi
     if lemper_component_apply package "$component" "${apply_args[@]}" >/dev/null 2>&1; then state=succeeded; fi
     lemper_panel_package_finish "$file" "$record" "$state" >/dev/null || return 1
     [[ "$state" == succeeded ]]

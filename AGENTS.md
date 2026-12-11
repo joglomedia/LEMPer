@@ -219,7 +219,13 @@ shared UAT host's Nginx provenance when interpreting the panel's availability
 message. Record architectures built and exercised separately. For package jobs
 that can trigger service activation, record the serving process before and
 after the job. Exercise validation failure before activation and recovery from
-the host where the package scripts support that path.
+the host where the package scripts support that path. Confirm that a stale
+review is rejected before a receipt is created. When validation fails after
+mutation, check that the original workers keep serving and that the pending
+job persists until host acknowledgement. For connector removal, inspect the
+distribution's package manifest and removal hooks. Test active and saved
+configurations, including nested includes, and preserve policy inputs shipped
+by the connector in the recovery snapshot.
 
 CI also runs Bashate with repository-specific options; copy the current invocation
 from `.github/workflows/main.yml` when changing shell style. Fix new lint findings;

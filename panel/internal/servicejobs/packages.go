@@ -36,11 +36,11 @@ type PackageChange struct {
 }
 
 func (o ComponentOperation) IsPackage() bool {
-	if o.Component == "modsec" {
-		return o.Action == "install" || o.Action == "update"
+	switch o.Component {
+	case "restic", "quota", "imagemagick", "bun", "modsec":
+		return o.Action == "install" || o.Action == "update" || o.Action == "remove"
 	}
-	return (o.Component == "restic" || o.Component == "quota" || o.Component == "imagemagick" || o.Component == "bun") &&
-		(o.Action == "install" || o.Action == "update" || o.Action == "remove")
+	return false
 }
 
 func (o ComponentOperation) PackageStatusPath() string {
@@ -115,7 +115,8 @@ func (r Review) validPackageReview() bool {
 	case "modsec":
 		if p.PHPImagick != "" ||
 			(r.Action == "install" && !p.validModSecurityInstall()) ||
-			(r.Action == "update" && !p.validModSecurityUpdate()) {
+			(r.Action == "update" && !p.validModSecurityUpdate()) ||
+			(r.Action == "remove" && !p.validModSecurityRemoval()) {
 			return false
 		}
 	default:
@@ -225,11 +226,23 @@ func (p PackagePlan) validModSecurityUpdate() bool {
 
 func (p PackagePlan) ModSecurityRestartsNginx() bool {
 	for _, change := range p.Changes {
-		if change.Name != "modsecurity-crs" {
+		if change.Action == "update" && change.Name != "modsecurity-crs" {
 			return true
 		}
 	}
 	return false
+}
+
+func (p PackagePlan) validModSecurityRemoval() bool {
+	if !p.validAPTChanges("remove") {
+		return false
+	}
+	if p.Reason != "ready" {
+		return len(p.Changes) == 0
+	}
+	return len(p.Changes) == 1 && p.Changes[0] == (PackageChange{
+		Name: "libnginx-mod-http-modsecurity", Action: "remove", Installed: p.Installed, Arch: p.Arch,
+	})
 }
 
 func (p PackagePlan) validAPTChanges(action Action) bool {

@@ -29,7 +29,7 @@ root=$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P) || exit 1
     # shellcheck source=lib/core/loader.sh
     . "$root/lib/core/loader.sh" || exit 1
     if [[ "${2:-}" == --package-worker || "$1" == restic-* || "$1" == quota-* || "$1" == imagemagick-* ||
-        "$1" == bun-* || "$1" =~ ^modsec-(review-)?(install|update)(-status)?$ ]]; then
+        "$1" == bun-* || "$1" =~ ^modsec-(review-)?(install|update|remove)(-status)?$ ]]; then
         for module in services/panel/lifecycle services/panel/publication services/panel/inventory \
             services/panel/site-status services/panel/service-authority services/panel/service-jobs \
             services/panel/service-package runtime/components/lifecycle; do

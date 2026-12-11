@@ -583,6 +583,20 @@ to review and install any prerequisites for those two components.
   Nginx afterward. CRS-only updates use a graceful reload. Connector or engine
   updates restart Nginx and can briefly interrupt sites and the panel. Keep host
   access available to inspect and recover an interrupted update.
+- **ModSecurity connector removal** uses `service.modsec.remove`. Open
+  **Remove connector** under **Stack overview → ModSecurity**. The review checks
+  the active Nginx include tree and the saved configurations in
+  `/etc/nginx/sites-available/` and `/etc/nginx/sites-enabled/`, including their
+  nested includes and older TLS variants. References to the policy or connector,
+  unverifiable includes, and APT plans that change additional packages block
+  removal. Resolve configuration references on the host and validate and reload
+  Nginx before requesting a new review.
+
+The removal job keeps the engine, CRS, policy files, audit logs, and site
+configuration. It removes `libnginx-mod-http-modsecurity`, validates Nginx before
+its package triggers run, and confirms new workers under the existing Nginx
+master. If you later reinstall the connector, use the host package tools for
+the installed Nginx ABI and verify the retained policy before enrolling sites.
 
 The receipt shows whether the host has queued, started, completed, or rejected
 the job. Open **Latest job** from the same action after reconnecting. The
@@ -616,11 +630,14 @@ points to `/opt/bun/bun` and check its version if present. After an update,
 `/opt/bun/bun.previous` holds the previous executable for host recovery.
 
 For ModSecurity, pass `modsec` after the request ID. An unresolved package
-job pauses panel Nginx reloads and policy changes. An update stores the previous
-policy files under `modsec-packages/REQUEST_ID.modsec-policy/` beside the receipt.
-Check the reviewed package versions and `dpkg --audit`. Reconcile the packages
-and saved policy on the host and validate with `nginx -t` before processing a
-deferred Nginx reload trigger. Verify Nginx and the served sites before running
+job pauses panel Nginx reloads and policy changes. Updates and removals save
+the policy files under `modsec-packages/REQUEST_ID.modsec-policy/` beside the
+receipt. A removal snapshot also contains the Unicode map referenced by the
+policy, since the connector can supply that file. Check the reviewed package
+versions and `dpkg --audit`. Reconcile the packages and saved policy on the
+host and validate with `nginx -t` before processing a deferred Nginx reload
+trigger. For a removal, reconcile the LEMPer ownership marker with the final
+connector state. Verify Nginx and the served sites before running
 `lemperctl panel package-job acknowledge REQUEST_ID modsec`.
 
 ## ModSecurity policy
@@ -673,7 +690,7 @@ paranoia level and the CLI site controls to enroll individual sites.
 | Fail2ban | Review and start or reload the managed package unit. |
 | CrowdSec | Review and start or restart a managed local API and detection engine. |
 | Monit | Review and start or restart the dedicated LEMPer monitoring unit. |
-| ModSecurity | Review and queue connector and CRS installation or updates to the managed connector, engine and CRS. Review and switch the loaded policy between detection-only and enforcement. |
+| ModSecurity | Review and queue connector and CRS installation, updates to the managed connector, engine and CRS, or dependency-checked removal of the connector. Review and switch the loaded policy between detection-only and enforcement. |
 | nftables | Inventory. |
 | Restic | Review and queue APT package install, update or removal. The host-local job has a durable receipt and offline recovery. |
 | Quota | Review and queue APT package install, update or removal on a host without configured quotas. The host-local job has a durable receipt and offline recovery. |

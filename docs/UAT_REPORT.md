@@ -1,5 +1,21 @@
 # Podman UAT report
 
+## Reviewed ModSecurity connector removal on 2026-12-11
+
+Tested tree `4b6230e3db4acc7cfa7d959b2176b7afea94476b` used a signed Panel
+0.16.0 bundle with distribution-packaged Nginx. Debian 12 ARM64 exercised
+connector version `1.0.3-1+b2` and Ubuntu 24.04 ARM64 exercised `1.0.3-1build3`.
+
+| Case | Observed result on both distributions |
+|---|---|
+| Access and configuration checks | The removal grant was required. Active policy, nested saved-site references, explicit loader references, and an unverifiable include blocked the review. |
+| APT dependencies and stale confirmation | An installed reverse dependency blocked removal. Editing a saved include after review caused the gateway to reject the old confirmation. |
+| Connector removal | The package receipt matched the one-package review. The existing Nginx master started new workers. The test site and both HTTPS panel origins responded, and the engine, CRS, policy files, audit log and saved configurations matched the originals. The recovery snapshot included the original Unicode map. |
+| Validation failure and recovery | A fixture hook moved the test site's log directory during package removal. Native validation failed before dpkg processed the reload trigger. The original workers kept serving the site, and the receipt was unconfirmed. Restoring the directory allowed host validation, trigger processing, a graceful reload and acknowledgement. |
+
+The signed bundle contained AMD64 and ARM64 binaries. Runtime verification
+used ARM64. [ModSecurity package actions and recovery](panel/SERVICE_CONTROLS.md)
+
 ## Reviewed ModSecurity updates on 2026-12-11
 
 Tested tree `b943350e8ca6cf05ac87d15b2933a1186de7c77c` used a signed Panel 0.16.0

@@ -109,10 +109,30 @@ function lemper_modsec_package_update_profile() {
         printf '%s\n' "$profile"
 }
 
+function lemper_modsec_package_simulate_remove() {
+    local arch="$1" installed="$2" changes audit
+    audit=$(timeout -k 1s 5s dpkg --audit) && [[ -z "$audit" ]] &&
+        changes=$(lemper_apt_transaction_simulate "$arch" remove libnginx-mod-http-modsecurity) &&
+        changes=$(lemper_apt_transaction_state "$changes" before "$arch") || return 1
+    jq -ce --arg installed "$installed" --arg arch "$arch" '
+        select(. == [{name:"libnginx-mod-http-modsecurity",action:"remove",$installed,candidate:"",$arch}])
+    ' <<< "$changes"
+}
+
+function lemper_modsec_package_remove_dependencies() {
+    local tree="$1" scratch="$2" removed="$1/etc/nginx/modules-enabled/50-mod-http-modsecurity.conf.removed"
+    [[ ! -e "$removed" && ! -L "$removed" ]] &&
+        lemper_panel_service_package_files "$tree" "$tree/var/lib/dpkg/info/libnginx-mod-http-modsecurity.md5sums" \
+            "$tree/usr/lib/nginx/modules/ngx_http_modsecurity_module.so" \
+            "$tree/usr/share/nginx/modules-available/mod-http-modsecurity.conf" || return 3
+    lemper_panel_service_config_graph "$tree" "$scratch" --check-modsec
+}
+
 function lemper_modsec_package_plan() (
     local tree="$1" action="$2" distro='' release='' arch='' installed='' candidate='' owner='' reason=unsupported
-    local platform crs installed_crs pristine scratch nginx changes='[]' digests='{}' observed verified module
-    [[ "$action" == install || "$action" == update ]] || return 1
+    local platform crs installed_crs pristine scratch nginx changes='[]' digests='{}' observed verified module rc=0
+    local dependency_revision=''
+    [[ "$action" =~ ^(install|update|remove)$ ]] || return 1
     for module in apt/component-package apt/component-transaction panel/service-config panel/service-nginx panel/service-modsec; do
         lemper_load_module "services/$module" || return 1
     done
@@ -132,18 +152,36 @@ function lemper_modsec_package_plan() (
                 fi
             elif [[ -z "$installed" ]]; then
                 reason=absent
-            elif [[ -n "$installed_crs" && "$owner" == managed* ]] &&
-                pristine=$(lemper_modsec_package_update_profile "$tree"); then
-                reason=eligible
+            elif [[ "$owner" == managed* ]]; then
+                if [[ "$action" == remove ]]; then
+                    if pristine=$(lemper_panel_modsec_profile "$tree"); then reason=eligible; fi
+                elif [[ -n "$installed_crs" ]] && pristine=$(lemper_modsec_package_update_profile "$tree"); then
+                    reason=eligible
+                fi
             fi
         fi
         if [[ "$reason" == eligible ]]; then
             scratch=$(lemper_exec mktemp -d /tmp/.lemper-modsec-review.XXXXXXXX) || return 1
             trap 'rm -rf -- "$scratch"' EXIT
+            if [[ "$action" == remove ]]; then
+                dependency_revision=$(lemper_modsec_package_remove_dependencies "$tree" "$scratch") || rc=$?
+                case "$rc" in
+                    0) ;;
+                    6) reason=in-use ;;
+                    *) reason=blocked ;;
+                esac
+            fi
+        fi
+        if [[ "$reason" == eligible ]]; then
             reason='nginx-required'
             if nginx=$(lemper_modsec_package_nginx "$tree" "$arch" "$scratch"); then
-                reason='no-candidate' owner="$owner:$pristine:$nginx"
-                if candidate=$(lemper_apt_component_candidate_version libnginx-mod-http-modsecurity); then
+                owner="$owner:$pristine:$nginx" reason='no-candidate'
+                if [[ "$action" == remove ]]; then
+                    reason=blocked
+                    if observed=$(lemper_modsec_package_simulate_remove "$arch" "$installed"); then
+                        changes="$observed" reason=ready
+                    fi
+                elif candidate=$(lemper_apt_component_candidate_version libnginx-mod-http-modsecurity); then
                     observed=''
                     if [[ "$action" == install ]]; then
                         if crs=$(lemper_apt_component_candidate_version modsecurity-crs); then
@@ -167,9 +205,10 @@ function lemper_modsec_package_plan() (
         fi
     fi
     jq -ncS --arg distro "$distro" --arg release "$release" --arg arch "$arch" --arg installed "$installed" \
-        --arg candidate "$candidate" --arg owner "$owner" --arg reason "$reason" \
+        --arg candidate "$candidate" --arg owner "$owner" --arg reason "$reason" --arg dependency_revision "$dependency_revision" \
         --argjson changes "$changes" --argjson sha "$digests" \
-        '{$distro,$release,$arch,$installed,$candidate,$owner,$reason,$changes,$sha}'
+        '{$distro,$release,$arch,$installed,$candidate,$owner,$reason,$changes,$sha} +
+            (if $dependency_revision == "" then {} else {$dependency_revision} end)'
 )
 
 function lemper_modsec_package_write_policy() {
@@ -266,12 +305,38 @@ function lemper_modsec_package_update() {
     fi
 }
 
+function lemper_modsec_package_remove() {
+    local scratch="$1" snapshot="$2" changes="$3" arch="$4" instance="$5" master="$6" before="$7" dependencies="$8"
+    local loader=/etc/nginx/modules-enabled/50-mod-http-modsecurity.conf marker=/etc/lemper/installed/modsec
+    local module=/usr/lib/nginx/modules/ngx_http_modsecurity_module.so mapping audit status=0
+    [[ "$dependencies" =~ ^[a-f0-9]{64}$ ]] &&
+        lemper_modsec_package_policy_snapshot save "$snapshot" &&
+        mapping=$(lemper_panel_modsec_unicode_map /etc/modsecurity/modsecurity.conf) &&
+        lemper_panel_root_file "$mapping" &&
+        lemper_exec cp -p -- "$mapping" "$snapshot/unicode.mapping" &&
+        lemper_exec sync -- "$snapshot/unicode.mapping" "$snapshot" || return 1
+    # The connector post-removal hook schedules an Nginx reload trigger.
+    lemper_exec dpkg --no-triggers --remove "libnginx-mod-http-modsecurity:$arch" || status=$?
+    lemper_modsec_package_policy_snapshot restore "$snapshot" && ((status == 0)) &&
+        [[ ! -e "$loader" && ! -L "$loader" && ! -e "$module" && ! -L "$module" ]] &&
+        lemper_apt_transaction_state "$changes" after "$arch" >/dev/null &&
+        [[ "$(lemper_panel_service_config_graph '' "$scratch" --check-modsec)" == "$dependencies" ]] &&
+        lemper_panel_service_candidate '' "$scratch" >/dev/null &&
+        [[ "$(lemper_panel_service_instance '')" == "$instance" ]] &&
+        lemper_exec dpkg --triggers-only --pending &&
+        audit=$(timeout -k 1s 5s dpkg --audit) && [[ -z "$audit" && "$(lemper_panel_service_instance '')" == "$instance" ]] || return 1
+    if ! lemper_panel_service_confirm '' "$master" "$before" "$instance"; then
+        lemper_panel_service_signal '' && lemper_panel_service_confirm '' "$master" "$before" "$instance" || return 1
+    fi
+    lemper_exec rm -- "$marker" && lemper_exec sync -- "${marker%/*}"
+}
+
 function lemper_modsec_package_apply() (
     set -o pipefail
-    local action="$1" plan="$2" scratch="$3" snapshot="${4:-}" arch changes digests files current instance before master
+    local action="$1" plan="$2" scratch="$3" snapshot="${4:-}" arch changes digests files current instance before master dependencies
     local marker=/etc/lemper/installed/modsec
     local -a archives=() automatic=()
-    [[ "$EUID" == 0 && "${DRYRUN:-false}" != true && "$action" =~ ^(install|update)$ ]] &&
+    [[ "$EUID" == 0 && "${DRYRUN:-false}" != true && "$action" =~ ^(install|update|remove)$ ]] &&
         jq -e '.reason == "ready"' <<< "$plan" >/dev/null &&
         lemper_load_module services/apt/component-transaction &&
         lemper_load_module services/security/modsec_install &&
@@ -279,11 +344,12 @@ function lemper_modsec_package_apply() (
         lemper_load_module services/panel/service-config &&
         lemper_load_module services/panel/service-modsec || return 1
     arch=$(jq -er '.arch | select(IN("amd64","arm64"))' <<< "$plan") &&
-        changes=$(jq -ce '.changes | select(type == "array" and length > 0 and length <= 64)' <<< "$plan") &&
+        changes=$(jq -ce '.changes | select(type == "array" and length > 0 and length <= 64)' <<< "$plan") || return 1
+    if [[ "$action" != remove ]]; then
         digests=$(jq -ce '.sha | select(type == "object")' <<< "$plan") &&
-        files=$(lemper_apt_transaction_download "$scratch" "$changes" "$digests") && [[ -n "$files" ]] || return 1
-    mapfile -t archives <<< "$files"
-    mapfile -t automatic < <(jq -r '.[] | select(.name != "libnginx-mod-http-modsecurity" and .name != "modsecurity-crs") | .name' <<< "$changes")
+            files=$(lemper_apt_transaction_download "$scratch" "$changes" "$digests") && [[ -n "$files" ]] || return 1
+        mapfile -t archives <<< "$files"
+    fi
     current=$(lemper_modsec_package_plan '' "$action") && [[ "$current" == "$plan" ]] &&
         instance=$(lemper_panel_service_instance '') && [[ "$instance" == active\ * ]] || return 1
     read -r _ master _ <<< "$instance"
@@ -291,6 +357,11 @@ function lemper_modsec_package_apply() (
 
     umask 022
     export DEBIAN_FRONTEND=noninteractive
+    if [[ "$action" == remove ]]; then
+        dependencies=$(jq -er .dependency_revision <<< "$plan") &&
+            lemper_modsec_package_remove "$scratch" "$snapshot" "$changes" "$arch" "$instance" "$master" "$before" "$dependencies"
+        return
+    fi
     if [[ "$action" == update ]]; then
         lemper_modsec_package_update "$scratch" "$snapshot" "$changes" "$arch" "$instance" "$master" "$before" "${archives[@]}"
         return
@@ -303,6 +374,7 @@ function lemper_modsec_package_apply() (
     if ! lemper_panel_service_confirm '' "$master" "$before" "$instance"; then
         lemper_panel_service_signal '' && lemper_panel_service_confirm '' "$master" "$before" "$instance" || return 1
     fi
+    mapfile -t automatic < <(jq -r '.[] | select(.name != "libnginx-mod-http-modsecurity" and .name != "modsecurity-crs") | .name' <<< "$changes")
     if (( ${#automatic[@]} )); then lemper_exec apt-mark auto "${automatic[@]}" || return 1; fi
     lemper_exec timeout -k 1s 12s systemctl try-restart lemper-panel-services.service || return 1
     lemper_directory_trusted "${marker%/*}" && [[ ! -e "$marker" && ! -L "$marker" ]] || return 1

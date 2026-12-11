@@ -106,6 +106,12 @@ func (*packageServiceBackend) ComponentReview(_ context.Context, o servicejobs.C
 				{Name: "libnginx-mod-http-modsecurity", Action: "update", Installed: plan.Installed, Candidate: plan.Candidate, Arch: "arm64"},
 			}
 		}
+		if o.Action == "remove" {
+			plan.Installed, plan.Candidate = plan.Candidate, ""
+			plan.Changes = []servicejobs.PackageChange{
+				{Name: "libnginx-mod-http-modsecurity", Action: "remove", Installed: plan.Installed, Arch: "arm64"},
+			}
+		}
 	}
 	return servicejobs.Review{Service: o.Component, Action: o.Action, Generation: 4, Sites: []string{},
 		Health: "unknown", Validation: "valid", Revision: strings.Repeat("a", 64), ObservedAt: observedAt,
@@ -157,10 +163,8 @@ func TestPackageReviewAndReceiptAreActionScoped(t *testing.T) {
 			if fixture.name == "modsec" {
 				requireResponse(t, getAccess(h, install, session), 200,
 					"APT package changes", "libnginx-mod-http-modsecurity", "modsecurity-crs", "detection-only policy")
-				requireResponse(t, getAccess(h, service+"/remove/jobs", session), 404)
-			} else {
-				requireResponse(t, getAccess(h, service+"/remove/jobs", session), 403)
 			}
+			requireResponse(t, getAccess(h, service+"/remove/jobs", session), 403)
 			requireRedirect(t, getAccess(h, install+"/jobs"), "/login")
 			requireResponse(t, getAccess(h, "/services/"+fixture.other+"/install/jobs", session), 403)
 			requireResponse(t, getAccess(h, install+"/jobs/invalid", session), 404)
@@ -193,6 +197,26 @@ func TestModSecurityPackageUpdateReviewsNginxRestart(t *testing.T) {
 		"restarts Nginx", "briefly unavailable")
 	requireResponse(t, getAccess(h, update+"/jobs", session), 200, "Package job running")
 	requireResponse(t, getAccess(h, "/services/modsec/install", session), 403)
+}
+
+func TestModSecurityRemoveConnectorHasItsOwnGrantAndReceipt(t *testing.T) {
+	store := openStore(t, filepath.Join(t.TempDir(), "admin.db"), Admin)
+	session := stackSession(t, store, Admin)
+	_, dashboard, nginx := nginxFixture(t, store)
+	dashboard.Catalog = []inventory.AdminCatalogEntry{{Name: "modsec"}}
+	dashboard.ServiceActions = []string{"service.modsec.remove"}
+	backend := &packageServiceBackend{nginxBackend: nginx, state: "succeeded", health: "absent"}
+	h, err := NewAdminServicesHandler(store, func(s string) bool { return s == operatorID },
+		func(string) (*inventory.AdminDashboard, error) { return dashboard, nil }, nil, nil, backend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const remove = "/services/modsec/remove"
+	requireResponse(t, getAccess(h, "/stack", session), 200, "Remove connector", remove)
+	requireResponse(t, getAccess(h, remove, session), 200, "libnginx-mod-http-modsecurity", "graceful Nginx reload",
+		"ModSecurity engine, CRS, policy files, and audit logs")
+	requireResponse(t, getAccess(h, remove+"/jobs", session), 200, "ModSecurity package operation completed")
+	requireResponse(t, getAccess(h, "/services/modsec/update", session), 403)
 }
 
 func (b *postgresServiceBackend) ComponentReview(_ context.Context, operation servicejobs.ComponentOperation, _ string) (servicejobs.Review, error) {

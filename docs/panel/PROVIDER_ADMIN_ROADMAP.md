@@ -106,6 +106,9 @@ Its reviewed installation job adds the packaged connector and CRS to managed
 distribution Nginx and validates a detection-only starter policy.
 Its reviewed update job preserves the active policy files and confirms a
 graceful reload for rules updates or a new Nginx master for binary updates.
+Its connector removal job checks active and saved Nginx configuration and
+APT dependencies, retains the policy and audit data, and confirms a graceful
+Nginx reload.
 Restic, quota tools and distro-packaged ImageMagick provide reviewed package
 install, update and removal. ImageMagick reviews show the package versions and
 dependency changes and show whether PHP Imagick is detected.
@@ -122,10 +125,10 @@ Close the remaining lifecycle gaps in this order:
 1. Extend host-local package jobs to additional components one driver at a
    time. Reuse the registered lifecycle entry points and document each
    component's platform, dependencies, retained data and recovery.
-2. Extend ModSecurity controls to dependency-checked removal, CRS maintenance,
-   and per-site enrollment. Add controls for the other components without a dedicated
-   long-running service. Use each component's install, update, configuration
-   and removal contracts.
+2. Extend ModSecurity controls to CRS maintenance and per-site enrollment.
+   Add controls for the other components without a dedicated long-running
+   service. Use each component's install, update, configuration and removal
+   contracts.
 
 Review any operation that could interrupt the panel or
 remote administration, and require an independent host recovery path for changes that

@@ -224,6 +224,37 @@ func TestModSecurityPackageUpdateImpact(t *testing.T) {
 	}
 }
 
+func TestModSecurityRemovalReviewOffersOnlyTheConnector(t *testing.T) {
+	o := ComponentOperation{"modsec", "remove"}
+	if !o.IsPackage() || ComponentGrantOperation(o.Grant()) != o || PackageStatusOperation(o.PackageStatusPath()) != o {
+		t.Fatal("missing ModSecurity connector removal route")
+	}
+	connector := PackageChange{Name: "libnginx-mod-http-modsecurity", Action: "remove", Installed: "1.0.3-1build3", Arch: "arm64"}
+	p := PackagePlan{Distro: "ubuntu", Release: "24.04", Arch: connector.Arch, Installed: connector.Installed,
+		Reason: "ready", Changes: []PackageChange{connector}}
+	review := Review{Service: o.Component, Action: o.Action, Generation: 1, Sites: []string{}, Health: "unknown",
+		Validation: "valid", Revision: strings.Repeat("b", 64), ObservedAt: "2026-12-11T00:00:00Z", Package: &p}
+	if !review.Valid() || p.ModSecurityRestartsNginx() {
+		t.Fatal("connector-only removal should offer a graceful reload")
+	}
+	for _, operation := range [][]PackageChange{
+		nil,
+		{{Name: "modsecurity-crs", Action: "remove", Installed: "3.3.5-2", Arch: "all"}},
+		{connector, {Name: "libmodsecurity3t64", Action: "remove", Installed: "3.0.12-1", Arch: connector.Arch}},
+		{{Name: connector.Name, Action: "remove", Installed: "1.0.3-1build2", Arch: connector.Arch}},
+	} {
+		p.Changes = operation
+		if review.Valid() {
+			t.Fatalf("accepted a different removal plan: %#v", operation)
+		}
+	}
+	p.Changes, p.Reason = nil, "in-use"
+	review.Revision, review.Validation = "", "unchecked"
+	if !review.Valid() {
+		t.Fatal("a dependency should block a confirmation")
+	}
+}
+
 func TestImageMagickReviewValidatesTheWholePackageTransaction(t *testing.T) {
 	pkg := PackageChange{Name: "imagemagick-6-common", Action: "update", Installed: "8:6.9.12-1",
 		Candidate: "8:6.9.12-2", Arch: "all"}

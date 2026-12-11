@@ -40,6 +40,15 @@ function lemper_panel_modsec_snippet() {
         [[ "$layout" == $'modsecurity on;\nmodsecurity_rules_file /etc/modsecurity/modsecurity.conf;' ]]
 }
 
+function lemper_panel_modsec_unicode_map() {
+    local path
+    path=$(awk 'tolower($1) == "secunicodemapfile" {if (NF != 3 || $3 != 20127) exit 1; print $2}' "$1") || return 1
+    case "$path" in
+        /etc/modsecurity/unicode.mapping|/usr/share/nginx/docs/modsecurity/unicode.mapping) printf '%s\n' "$path" ;;
+        *) return 1 ;;
+    esac
+}
+
 # Recognize the generated profile managed by the panel.
 function lemper_panel_modsec_profile() (
     set -o pipefail
@@ -68,11 +77,7 @@ function lemper_panel_modsec_profile() (
             rules="$tree/etc/modsecurity/crs/rules" ;;
         *) return 1 ;;
     esac
-    unicode=$(awk 'tolower($1) == "secunicodemapfile" {if (NF != 3 || $3 != 20127) exit 1; print $2}' "$main") || return 1
-    case "$unicode" in
-        /etc/modsecurity/unicode.mapping|/usr/share/nginx/docs/modsecurity/unicode.mapping) ;;
-        *) return 1 ;;
-    esac
+    unicode=$(lemper_panel_modsec_unicode_map "$main") || return 1
     audit=$(awk 'tolower($1) == "secauditlog" {if (NF != 2) exit 1; print $2}' "$main") &&
         [[ "$audit" == /var/log/modsecurity/modsec_audit.log ]] || return 1
     lemper_directory_trusted "$rules" && [[ -d "$rules" ]] || return 1

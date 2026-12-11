@@ -902,6 +902,92 @@ CONF
     [[ "$status" == 0 ]]
 }
 
+@test "ModSecurity removal checks nested active and saved configuration and permits the stock loader only" {
+    local scratch="$BATS_TEST_TMPDIR/graph" share="$tree/usr/share/nginx" installed="$tree/var/lib/dpkg/info"
+    local loader="$nginx_dir/modules-enabled/50-mod-http-modsecurity.conf" baseline
+    local saved="$nginx_dir/sites-available/disabled.example.ssl-conf" nested="$nginx_dir/includes/fixture.conf"
+    modsec_fixture
+    lemper_load_module services/security/modsec_package
+    install -d "$scratch" "$installed" "$nginx_dir/modules-enabled" "$nginx_dir/conf.d"
+    ln -s /usr/share/nginx/modules-available/mod-http-modsecurity.conf "$loader"
+    ln -s ../../lib/nginx/modules "$share/modules"
+    touch "$tree/usr/lib/nginx/modules/ndk_http_module.so"
+    printf 'load_module modules/ndk_http_module.so;\n' > "$nginx_dir/modules-enabled/10-ndk.conf"
+    (cd "$tree" && md5sum usr/{lib/nginx/modules/ngx_http_modsecurity_module.so,share/nginx/modules-available/mod-http-modsecurity.conf}) \
+        > "$installed/libnginx-mod-http-modsecurity.md5sums"
+    cat > "$nginx_dir/nginx.conf" <<'CONF'
+pid /run/nginx.pid;
+include modules-enabled/*.conf;
+http {
+    include sites-enabled/*;
+    include conf.d/*.conf;
+}
+CONF
+    touch "$nginx_dir/sites-available/default"
+    printf '# modsecurity on;\nserver { return 200 "modsecurity"; }\n' > "$saved"
+    baseline=$(lemper_modsec_package_remove_dependencies "$tree" "$scratch")
+    [[ "$baseline" =~ ^[a-f0-9]{64}$ ]]
+
+    printf 'include includes/fixture.conf;\n' > "$nginx_dir/conf.d/active.conf"
+    printf 'include includes/modsec.conf;\n' > "$nested"
+    run lemper_modsec_package_remove_dependencies "$tree" "$scratch"
+    [[ "$status" == 6 ]]
+    rm -- "$nginx_dir/conf.d/active.conf"
+
+    printf 'server { "include"\n"includes/fixture.conf"; }\n' >> "$saved"
+    printf "'modsecurity_rules_file' /etc/modsecurity/modsecurity.conf;\n" > "$nested"
+    run lemper_modsec_package_remove_dependencies "$tree" "$scratch"
+    [[ "$status" == 6 ]]
+    printf 'load_module modules/ngx_http_modsecurity_module.so;\n' > "$nested"
+    run lemper_modsec_package_remove_dependencies "$tree" "$scratch"
+    [[ "$status" == 6 ]]
+    printf 'include /tmp/unverified/*.conf;\n' > "$nested"
+    run lemper_modsec_package_remove_dependencies "$tree" "$scratch"
+    [[ "$status" == 3 ]]
+
+    printf '# modsecurity on;\nserver { return 200 "modsecurity"; }\n' > "$saved"
+    printf 'include modules-enabled/50-mod-http-modsecurity.conf;\n' >> "$saved"
+    run lemper_modsec_package_remove_dependencies "$tree" "$scratch"
+    [[ "$status" == 6 ]]
+    printf 'include modules-enabled/*;\n' > "$saved"
+    run lemper_modsec_package_remove_dependencies "$tree" "$scratch"
+    [[ "$status" == 6 ]]
+
+    printf '# modsecurity on;\nserver { return 200 "modsecurity"; }\n' > "$saved"
+    mv -- "$loader" "$loader.removed"
+    rm -- "$share/modules-available/mod-http-modsecurity.conf"
+    run lemper_panel_service_config_graph "$tree" "$scratch" --check-modsec
+    [[ "$status" == 0 && "$output" == "$baseline" ]]
+}
+
+@test "ModSecurity removal requires one exact native package and a clean dpkg state" {
+    local installed=1.0.3-1build3 changes rows
+    lemper_load_module services/security/modsec_package
+    lemper_load_module services/apt/component-transaction
+    changes='[{"name":"libnginx-mod-http-modsecurity","action":"remove","installed":"1.0.3-1build3","candidate":"","arch":""}]'
+    rows='[{"name":"libnginx-mod-http-modsecurity","arch":"arm64","status":"install ok installed","version":"1.0.3-1build3"}]'
+    lemper_apt_transaction_simulate() { [[ "$*" == 'arm64 remove libnginx-mod-http-modsecurity' ]] && printf '%s\n' "$changes"; }
+    lemper_apt_transaction_packages() { printf '%s\n' "$rows"; }
+    timeout() {
+        [[ "$*" == '-k 1s 5s dpkg --audit' ]] || return 1
+        if [[ -e "$tree/pending-dpkg" ]]; then printf 'A package needs configuration.\n'; fi
+    }
+
+    run lemper_modsec_package_simulate_remove arm64 "$installed"
+    [[ "$status" == 0 ]] && jq -e 'length == 1 and .[0].arch == "arm64"' <<< "$output"
+    touch "$tree/pending-dpkg"
+    run lemper_modsec_package_simulate_remove arm64 "$installed"
+    [[ "$status" != 0 ]]
+    rm -- "$tree/pending-dpkg"
+    run lemper_modsec_package_simulate_remove arm64 1.0.3-1build2
+    [[ "$status" != 0 ]]
+
+    changes=$(jq -c '. + [{name:"nginx-extras",action:"remove",installed:"1.24.0-2",candidate:"",arch:""}]' <<< "$changes")
+    rows=$(jq -c '. + [{name:"nginx-extras",arch:"arm64",status:"install ok installed",version:"1.24.0-2"}]' <<< "$rows")
+    run lemper_modsec_package_simulate_remove arm64 "$installed"
+    [[ "$status" != 0 ]]
+}
+
 @test "An unresolved ModSecurity package job fences panel Nginx reload and policy changes" {
     local job_dir="$state/$LEMPER_PANEL_INSTALLATION/modsec-packages"
     modsec_fixture
