@@ -150,7 +150,10 @@ function lemper_panel_service_acknowledge() {
             (del(.action,.cluster_identity) | keys) == ["generation","login","outcome","request_id","revision","stack","subject","uid"]
             and (if $service | startswith("postgres-") then (.cluster_identity | type == "string" and test("\\A[a-f0-9]{64}\\z"))
                  else has("cluster_identity") | not end)
-            and (if $service == "nginx" then (has("action") | not) and valid_outcome("reloaded")
+            and (if $service == "nginx" then
+                     if has("action") then (.action | IN("detect","enforce")) and
+                         (valid_outcome("reloaded") or .outcome == "reverted")
+                     else valid_outcome("reloaded") end
                  elif $service == "dns" then valid_outcome({start:"started",stop:"stopped",restart:"restarted",reload:"reloaded",
                      enable:"enabled",disable:"disabled"}[.action])
                  elif $service == "fail2ban" then valid_outcome({start:"started",reload:"reloaded"}[.action])
@@ -180,7 +183,9 @@ function lemper_panel_service_replay() {
     lemper_panel_publication_private_file "$receipt" && [[ "$(stat -c %s -- "$receipt")" -le 2048 ]] || return 1
     previous=$(jq -ces 'select(length == 1) | .[0] | select(type == "object")' "$receipt") || return 1
     jq -e --argjson claim "$claim" 'del(.outcome) == $claim' <<< "$previous" >/dev/null || return 4
-    outcome=$(jq -er --arg success "$success" '.outcome | select(. == $success or . == "unconfirmed")' <<< "$previous") || return 1
+    outcome=$(jq -er --arg success "$success" --arg service "$service" '
+        .outcome | select(. == $success or . == "unconfirmed" or ($service == "modsec" and . == "reverted"))
+    ' <<< "$previous") || return 1
     if [[ "$service" != nginx ]]; then
         case "$success" in
             started|restarted|reloaded) [[ "$current_health" == active ]] || outcome=unconfirmed ;;
@@ -192,20 +197,29 @@ function lemper_panel_service_replay() {
     lemper_panel_service_result "$request_id" "$outcome" "$current_health" "$service" "$action" "$boot"
 }
 
-function lemper_panel_service_transaction() {
-    local tree="$1" directory="$2" claim="$3" request_id="$4" master="$5" before="$6" instance="$7"
-    local pending="$directory/pending" receipt="$directory/$request_id.json" outcome=unconfirmed current_health=unknown
-    local data live
+function lemper_panel_service_begin() {
+    local directory="$1" request_id="$2" claim="$3" pending="$1/pending" data
     if [[ -e "$pending" || -L "$pending" ]]; then return 4; fi
     data=$(jq -c '. + {outcome:"unconfirmed"}' <<< "$claim") &&
-        lemper_panel_service_note "$receipt" "$data" &&
-        lemper_panel_service_note "$pending" "$request_id" || return 1
+        lemper_panel_service_note "$directory/$request_id.json" "$data" &&
+        lemper_panel_service_note "$pending" "$request_id"
+}
+
+function lemper_panel_service_finish() {
+    local directory="$1" request_id="$2" claim="$3" outcome="$4" data
+    data=$(jq -c --arg outcome "$outcome" '. + {$outcome}' <<< "$claim") &&
+        lemper_panel_service_note "$directory/$request_id.json" "$data" &&
+        lemper_exec rm -- "$directory/pending" && lemper_exec sync -- "$directory"
+}
+
+function lemper_panel_service_transaction() {
+    local tree="$1" directory="$2" claim="$3" request_id="$4" master="$5" before="$6" instance="$7"
+    local outcome=unconfirmed current_health=unknown live
+    lemper_panel_service_begin "$directory" "$request_id" "$claim" || return "$?"
     if lemper_panel_service_signal "$tree" >/dev/null 2>&1 &&
         lemper_panel_service_confirm "$tree" "$master" "$before" "$instance"; then
         outcome=reloaded current_health=active
-        data=$(jq -c '. + {outcome:"reloaded"}' <<< "$claim") &&
-            lemper_panel_service_note "$receipt" "$data" &&
-            lemper_exec rm -- "$pending" && lemper_exec sync -- "$directory" || return 1
+        lemper_panel_service_finish "$directory" "$request_id" "$claim" "$outcome" || return 1
     elif live=$(lemper_panel_service_instance "$tree"); then
         current_health="${live%% *}"
     fi
@@ -265,7 +279,7 @@ function lemper_panel_service_job() (
     [[ $# == 3 && "$EUID" == 0 && "${DRYRUN:-false}" != true ]] || return 3
     case "$verb" in
         review|reload|dns-*|redis-*|valkey-*|mariadb-*|postgres-*|mongodb-*|memcached-*|pureftpd-*|vsftpd-*|postfix-*|\
-        dovecot-*|opendkim-*|lemper-mail-author-*|fail2ban-*|crowdsec-*|monit-*) ;;
+        dovecot-*|opendkim-*|lemper-mail-author-*|fail2ban-*|crowdsec-*|monit-*|modsec-*) ;;
         php-*) php_service=php83 ;;
         php8[245]-*) php_service="${verb%%-*}"; verb="php-${verb#*-}" ;;
         *) return 3 ;;
@@ -273,7 +287,7 @@ function lemper_panel_service_job() (
     local existing='review|reload|php-review|php-(review-)?(start|restart|enable|disable)|dns-(review-)?(start|stop|restart|reload|enable|disable)'
     local runtime='(redis|valkey|mariadb|postgres|mongodb|memcached-memcache|memcached-www-data|pureftpd|vsftpd|postfix|dovecot|opendkim|lemper-mail-author|crowdsec|monit)-(review-)?(start|restart)'
     local cluster='postgres-[1-9][0-9]{0,2}-[a-z0-9][a-z0-9_]{0,31}-(review-)?(start|restart|stop|disable)'
-    [[ "$verb" =~ ^($existing|$runtime|$cluster|fail2ban-(review-)?(start|reload))$ ]] || return 3
+    [[ "$verb" =~ ^($existing|$runtime|$cluster|fail2ban-(review-)?(start|reload)|modsec-(review-)?(detect|enforce))$ ]] || return 3
     request=$(lemper_panel_service_request "$verb") || return "$?"
     lemper_lock_path "$lock" && exec {fd}>>"$lock" || return 1
     flock -n -E 5 "$fd" || { [[ $? == 5 ]] && return 5; return 1; }
@@ -286,6 +300,7 @@ function lemper_panel_service_job() (
         lemper-mail-author-*|fail2ban-*|crowdsec-*|monit-*)
             lemper_panel_runtime_service_locked "$tree" "$verb" "$request" "$scratch" ;;
         dns-*) lemper_panel_dns_service_locked "$tree" "$verb" "$request" "$scratch" ;;
+        modsec-*) lemper_panel_modsec_locked "$tree" "$verb" "$request" "$scratch" ;;
         php-*) lemper_panel_php_locked "$tree" "$verb" "$request" "$scratch" "$php_service" ;;
         *) lemper_panel_service_locked "$tree" "$verb" "$request" "$scratch" ;;
     esac

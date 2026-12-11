@@ -43,10 +43,8 @@ function init_modsec_install() {
             return 0
         fi
 
-        # libmodsecurity3 provides the engine, libnginx-mod-http-modsecurity the
-        # nginx connector (which also enables itself in modules-enabled), and
-        # modsecurity-crs the OWASP Core Rule Set.
-        run apt-get install -q -y libmodsecurity3 libnginx-mod-http-modsecurity modsecurity-crs
+        # The connector depends on the engine package for the distro's ABI.
+        run apt-get install -q -y libnginx-mod-http-modsecurity modsecurity-crs
 
         if [[ "${DRYRUN}" != true ]]; then
             local CRS_DIR="/etc/modsecurity/crs"
@@ -96,10 +94,10 @@ EOL
 # CRS setup, then LEMPer tuning overrides, then the rule set itself.
 Include /etc/modsecurity/crs/crs-setup.conf
 Include /etc/modsecurity/lemper-tuning.conf
-Include /etc/modsecurity/crs/rules/*.conf
+Include /usr/share/modsecurity-crs/rules/*.conf
 
 # Unicode mapping used by CRS transformations.
-SecUnicodeMapFile /etc/modsecurity/unicode.mapping 20127
+SecUnicodeMapFile /usr/share/nginx/docs/modsecurity/unicode.mapping 20127
 
 # Request body access for POST inspection.
 SecRequestBodyAccess On

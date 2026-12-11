@@ -42,6 +42,39 @@ type postgresServiceBackend struct {
 	reviewed []servicejobs.ComponentOperation
 }
 
+type modsecServiceBackend struct {
+	*nginxBackend
+}
+
+func (*modsecServiceBackend) ComponentReview(_ context.Context, o servicejobs.ComponentOperation, _ string) (servicejobs.Review, error) {
+	return servicejobs.Review{Service: "modsec", Action: o.Action, Generation: 4, Sites: []string{},
+		Health: "active", Validation: "valid", Revision: strings.Repeat("a", 64), ObservedAt: observedAt,
+		WAFMode: "DetectionOnly", Ownership: "verified", Version: "1.0.3-1build3", Source: "libnginx-mod-http-modsecurity"}, nil
+}
+
+func (*modsecServiceBackend) ComponentSubmit(context.Context, servicejobs.ComponentOperation, servicejobs.Submission) (servicejobs.Result, error) {
+	return servicejobs.Result{}, servicejobs.ErrUnavailable
+}
+
+func TestModSecurityReviewUsesTheModeGrant(t *testing.T) {
+	store := openStore(t, filepath.Join(t.TempDir(), "admin.db"), Admin)
+	session := stackSession(t, store, Admin)
+	_, dashboard, nginx := nginxFixture(t, store)
+	dashboard.Catalog = []inventory.AdminCatalogEntry{{Name: "modsec"}}
+	dashboard.ServiceActions = []string{"service.modsec.enforce"}
+	h, err := NewAdminServicesHandler(store, func(s string) bool { return s == operatorID },
+		func(string) (*inventory.AdminDashboard, error) { return dashboard, nil }, nil, nil, &modsecServiceBackend{nginx})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const enforce = "/services/modsec/enforce"
+	requireResponse(t, getAccess(h, "/stack", session), 200, "Enforce rules", enforce)
+	requireResponse(t, getAccess(h, enforce, session), 200, "Configured mode", "Detection only", "Proposed mode",
+		"Enforcement", "Enforce rules")
+	requireResponse(t, getAccess(h, "/services/modsec/detect", session), 403)
+	requireResponse(t, getAccess(h, "/services/modsec/off", session), 404)
+}
+
 type packageServiceBackend struct {
 	*nginxBackend
 	statusRequests []servicejobs.PackageStatusRequest

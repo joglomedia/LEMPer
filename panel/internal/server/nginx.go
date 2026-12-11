@@ -25,6 +25,7 @@ type nginxPage struct {
 	Component        string
 	LocalEndpoint    string
 	PostgresCluster  string
+	TargetWAFMode    string
 	PackageOperation bool
 	Grant            string
 	WireAction       servicejobs.Action
@@ -119,6 +120,12 @@ func componentServiceLinks(d *inventory.AdminDashboard, component string) []pane
 			if component == "postgres" && cluster != "" {
 				label += " " + cluster
 			}
+			switch o.TargetWAFMode() {
+			case "DetectionOnly":
+				label = "Detection only"
+			case "On":
+				label = "Enforce rules"
+			}
 			links = append(links, panelLink{action, label, componentServicePath(o)})
 		}
 	}
@@ -194,6 +201,8 @@ func servicePage(php servicejobs.PHPService, action servicejobs.PHPAction, compo
 			view.Title, view.PackageOperation = "ImageMagick", true
 		case "bun":
 			view.Title, view.PackageOperation = "Bun", true
+		case "modsec":
+			view.Title, view.TargetWAFMode = "ModSecurity", component.TargetWAFMode()
 		}
 		view.Grant, view.WireAction, view.PostURL = component.Grant(), component.Action, componentServicePath(component)
 	}
@@ -445,7 +454,7 @@ func (h *accessHandler) submitService(w http.ResponseWriter, r *http.Request, se
 		return
 	}
 	status := http.StatusOK
-	if result.State == "unconfirmed" {
+	if result.State == "unconfirmed" || result.State == "reverted" {
 		status = http.StatusServiceUnavailable
 	}
 	view.Result = &result

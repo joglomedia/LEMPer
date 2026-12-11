@@ -88,7 +88,7 @@ function lemper_load_module() {
         services/panel/inventory | services/panel/lifecycle | services/panel/publication | services/panel/mail-authority | services/panel/mail-jobs | services/panel/dns-authority | runtime/panel/commands) ;;
         services/panel/cache-authority | services/panel/cache-control) ;;
         services/panel/service-ftp | services/panel/service-mail | services/panel/service-mail-filter | services/panel/service-fail2ban) ;;
-        services/panel/service-crowdsec | services/panel/service-monit | services/panel/service-postgres-lifecycle) ;;
+        services/panel/service-crowdsec | services/panel/service-monit | services/panel/service-postgres-lifecycle | services/panel/service-modsec) ;;
         services/panel/service-package | services/apt/component-package | services/apt/component-transaction) ;;
         services/restic/package | services/hosting/quota-package | services/imagemagick/package | services/bun/package) ;;
         services/hosting/sites | services/hosting/apps | services/hosting/database | services/hosting/mail) ;;

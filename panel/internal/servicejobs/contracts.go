@@ -150,6 +150,7 @@ func ComponentOperations() []ComponentOperation {
 		{"quota", "install"}, {"quota", "update"}, {"quota", "remove"},
 		{"imagemagick", "install"}, {"imagemagick", "update"}, {"imagemagick", "remove"},
 		{"bun", "install"}, {"bun", "update"}, {"bun", "remove"},
+		{"modsec", "detect"}, {"modsec", "enforce"},
 	}
 }
 
@@ -183,6 +184,18 @@ func (o ComponentOperation) MemcachedInstance() string {
 		return "memcache"
 	case "memcached-www-data":
 		return "www-data"
+	}
+	return ""
+}
+
+func (o ComponentOperation) TargetWAFMode() string {
+	if o.Component == "modsec" {
+		switch o.Action {
+		case "detect":
+			return "DetectionOnly"
+		case "enforce":
+			return "On"
+		}
 	}
 	return ""
 }
@@ -250,7 +263,7 @@ func (o ComponentOperation) eligible(health, boot string, zones int) bool {
 		return health == "stopped"
 	case "stop":
 		return health == "active" && zones == 0
-	case "reload", "restart":
+	case "reload", "restart", "detect", "enforce":
 		return health == "active"
 	case "enable":
 		return boot == "disabled" && (health == "active" || health == "stopped")
@@ -324,6 +337,7 @@ type Review struct {
 	Action     Action          `json:"action,omitempty"`
 	Impact     *PostgresImpact `json:"impact,omitempty"`
 	Package    *PackagePlan    `json:"package,omitempty"`
+	WAFMode    string          `json:"waf_mode,omitempty"`
 }
 
 // An invalid configuration has an explicit empty revision. A missing or null
@@ -347,6 +361,24 @@ func (r Review) Valid() bool {
 		return false
 	}
 	operation := ComponentOperation{r.Service, r.Action}
+	if target := operation.TargetWAFMode(); target != "" {
+		if r.Boot != "" || (r.Ownership != "absent" && r.Source != "libnginx-mod-http-modsecurity") {
+			return false
+		}
+		switch r.Ownership {
+		case "managed", "verified":
+			if (r.WAFMode != "Off" && r.WAFMode != "On" && r.WAFMode != "DetectionOnly") ||
+				(r.WAFMode == target && (r.Revision != "" || r.Validation != "unchecked")) {
+				return false
+			}
+		default:
+			if r.WAFMode != "" {
+				return false
+			}
+		}
+	} else if r.WAFMode != "" {
+		return false
+	}
 	if (r.Impact != nil) != operation.reviewsWorkloads() || (r.Impact != nil && !r.Impact.valid()) {
 		return false
 	}
@@ -474,6 +506,10 @@ func (r Result) Valid() bool {
 	if o := (ComponentOperation{r.Service, r.Action}); o.Valid() {
 		if o.IsPackage() {
 			return r.validPackageResult()
+		}
+		if o.TargetWAFMode() != "" {
+			return r.Boot == "" && r.Health != "absent" &&
+				(r.State == "unconfirmed" || r.State == "reverted" || (r.State == "reloaded" && r.Health == "active"))
 		}
 		state := string(o.Action) + "ed"
 		health := "active"

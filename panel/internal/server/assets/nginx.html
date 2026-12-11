@@ -12,6 +12,8 @@
     {{if eq .Action "install"}}{{$button = printf "Install %s" $title}}{{end}}
     {{if eq .Action "update"}}{{$button = printf "Update %s" $title}}{{end}}
     {{if eq .Action "remove"}}{{$button = printf "Remove %s" $title}}{{end}}
+    {{if eq .Action "detect"}}{{$button = "Use detection only"}}{{end}}
+    {{if eq .Action "enforce"}}{{$button = "Enforce rules"}}{{end}}
 {{end}}
 <!DOCTYPE html>
 <html lang="en">
@@ -51,9 +53,11 @@
                         <dt>Current health</dt><dd><span class="status-badge" data-state="{{.Health}}">{{template "stack-component-state" .Health}}</span></dd>
                         {{if or $.PHP $.Component}}
                             {{if .Version}}<dt>Installed version</dt><dd>{{.Version}}</dd><dt>Source package</dt><dd>{{.Source}}</dd>{{end}}
+                            {{if .WAFMode}}<dt>Configured mode</dt><dd>{{if eq .WAFMode "On"}}Enforcement{{else if eq .WAFMode "DetectionOnly"}}Detection only{{else}}Off{{end}}</dd>{{end}}
+                            {{if $.TargetWAFMode}}<dt>Proposed mode</dt><dd>{{if eq $.TargetWAFMode "On"}}Enforcement{{else}}Detection only{{end}}</dd>{{end}}
                             {{if and (eq $.Component "postgres") (eq .Ownership "verified")}}<dt>Cluster</dt><dd>main</dd>{{end}}
                             {{if .Boot}}<dt>{{if .Impact}}Cluster startup policy{{else}}Boot activation{{end}}</dt><dd>{{.Boot}}</dd>{{end}}
-                            <dt>Management</dt><dd>{{if eq .Ownership "verified"}}LEMPer-managed, verified unit{{else if eq .Ownership "managed"}}LEMPer-managed, custom or unverified unit{{else if eq .Ownership "absent"}}Absent{{else}}Externally managed{{end}}</dd>
+                            <dt>Management</dt><dd>{{if $.TargetWAFMode}}{{if eq .Ownership "verified"}}Verified LEMPer policy{{else if eq .Ownership "managed"}}LEMPer policy{{else if eq .Ownership "absent"}}Connector absent{{else}}Host-managed policy{{end}}{{else if eq .Ownership "verified"}}LEMPer-managed, verified unit{{else if eq .Ownership "managed"}}LEMPer-managed, custom or unverified unit{{else if eq .Ownership "absent"}}Absent{{else}}Externally managed{{end}}</dd>
                             <dt>Observed</dt><dd><time datetime="{{.ObservedAt}}">{{.ObservedAt}}</time></dd>
                         {{end}}
                         {{end}}
@@ -76,6 +80,8 @@
                         {{end}}
                     {{else if $endpoint}}
                         <p>Supported endpoint <code>{{$endpoint}}</code></p>
+                    {{else if $.TargetWAFMode}}
+                        <p>The policy applies wherever Nginx loads the LEMPer ModSecurity include.</p>
                     {{else}}
                     <h3>{{if $.Component}}Published DNS zones{{else}}Affected registered sites{{end}}</h3>
                     {{if .Sites}}
@@ -103,6 +109,14 @@
                         {{else if eq $.Component "bun"}}<p>The host-local job installs the reviewed Bun executable system-wide.</p>
                         {{else if eq $.Action "remove"}}<p>Check that independently scheduled backups have moved off this package before confirming.</p>
                         {{else}}<p>LEMPer will apply the reviewed package version in a host-local job.</p>{{end}}
+                    {{else if $.TargetWAFMode}}
+                        {{if .Pending}}<p class="error">An earlier Nginx operation needs reconciliation on the host.</p>
+                        {{else if eq .Ownership "absent"}}<p>Install the distribution’s ModSecurity connector on the host.</p>
+                        {{else if eq .WAFMode $.TargetWAFMode}}<p>The policy is already configured for this mode.</p>
+                        {{else if eq .Validation "invalid"}}<p>Fix the Nginx configuration and review the policy again.</p>
+                        {{else if not .Revision}}<p>Check that managed Nginx is running and loads the packaged connector and LEMPer policy.</p>
+                        {{else if eq $.TargetWAFMode "On"}}<p>Enforcement applies the configured blocking rules. Nginx will reload the reviewed policy.</p>
+                        {{else}}<p>Detection only evaluates requests in audit mode. Nginx will reload the reviewed policy.</p>{{end}}
                     {{else if $.PHP}}
                         {{if eq $.Action "restart"}}<p>Restarting replaces the PHP-FPM process. PHP requests across its pools may be interrupted.</p>
                         {{else if eq $.Action "enable"}}<p>PHP-FPM will be scheduled to start at boot. Its current running state stays the same.</p>
@@ -229,9 +243,16 @@
                     {{else if eq .State "disabled"}}
                         <h2 id="result-title">{{$title}} disabled at boot</h2>
                     {{else if eq .State "reloaded"}}
-                        <h2 id="result-title">{{if $.Component}}{{$title}}{{else}}Nginx{{end}} reloaded</h2>
+                        {{if $.TargetWAFMode}}<h2 id="result-title">{{if eq $.TargetWAFMode "On"}}ModSecurity enforcement enabled{{else}}ModSecurity detection only enabled{{end}}</h2>
+                        {{else}}<h2 id="result-title">{{if $.Component}}{{$title}}{{else}}Nginx{{end}} reloaded</h2>{{end}}
+                    {{else if eq .State "reverted"}}
+                        <h2 id="result-title">Previous ModSecurity policy restored</h2>
+                        <p>Check the Nginx configuration on the host before reviewing again.</p>
                     {{else if eq .State "stopped"}}
                         <h2 id="result-title">{{$title}} stopped</h2>
+                    {{else if $.TargetWAFMode}}
+                        <h2 id="result-title">ModSecurity reload unconfirmed</h2>
+                        <p>Verify Nginx and the ModSecurity policy on the host before acknowledging this request.</p>
                     {{else if $.Component}}
                         <h2 id="result-title">Operation unconfirmed</h2>
                         <p>Check the service on the host before acknowledging this request.</p>

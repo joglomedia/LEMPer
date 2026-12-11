@@ -600,6 +600,38 @@ version, native archive and published checksum. Verify `/usr/local/bin/bun`
 points to `/opt/bun/bun` and check its version if present. After an update,
 `/opt/bun/bun.previous` holds the previous executable for host recovery.
 
+## ModSecurity policy
+
+Under **Stack overview → ModSecurity**, **Detection only** applies the CRS
+in audit mode and **Enforce rules** applies the configured blocking rules.
+Both actions edit the shared `SecRuleEngine` directive in the generated
+`/etc/modsecurity/lemper-tuning.conf`. The policy applies wherever Nginx loads
+the LEMPer ModSecurity include. The review shows the configured and proposed
+modes.
+
+Grant `service.modsec.detect` and `service.modsec.enforce` separately on the
+operator's localhost Stack resource alongside `health.read`. Advance the grant
+generation, republish inventory, and confirm with a fresh administrator session
+and authenticator code. The panel requires the distribution connector and CRS,
+the LEMPer-generated policy, and a running managed Nginx instance that loads
+the connector and policy. Use `lemperctl modsec status` and `nginx -t` to inspect
+the installation on the host.
+
+The worker validates the replacement policy with Nginx before sending a graceful
+reload and confirms that the same master starts new workers. If validation fails,
+the panel restores the previous policy before sending any reload signal. An
+unconfirmed reload pauses further ModSecurity changes and Nginx reloads from
+the panel. The previous tuning file is stored alongside the request receipt at
+`/var/lib/lemper-panel-services/INSTALLATION/REQUEST_ID.modsec-before`. Verify
+the tuning file and Nginx state on the host, validate and reload from the host
+if needed, then run `lemperctl panel acknowledge-nginx REQUEST_ID`.
+
+Use `lemperctl stack install modsec` with distribution Nginx to install the
+connector and CRS. If the panel service gateway was already active when
+ModSecurity was installed, run `systemctl try-restart lemper-panel-services.service`
+to refresh its filesystem view. Use `lemperctl modsec tune` for thresholds and
+paranoia level and the CLI site controls to enroll individual sites.
+
 ## Component lifecycle coverage
 
 | Stack components | Panel actions |
@@ -618,7 +650,8 @@ points to `/opt/bun/bun` and check its version if present. After an update,
 | Fail2ban | Review and start or reload the managed package unit. |
 | CrowdSec | Review and start or restart a managed local API and detection engine. |
 | Monit | Review and start or restart the dedicated LEMPer monitoring unit. |
-| ModSecurity, nftables | Inventory. |
+| ModSecurity | Review and switch between detection-only and enforcement for the policy loaded by managed Nginx. |
+| nftables | Inventory. |
 | Restic | Review and queue APT package install, update or removal. The host-local job has a durable receipt and offline recovery. |
 | Quota | Review and queue APT package install, update or removal on a host without configured quotas. The host-local job has a durable receipt and offline recovery. |
 | ImageMagick | Review the APT transaction and queue install, update or configuration-preserving removal for distribution Q16 packages. |

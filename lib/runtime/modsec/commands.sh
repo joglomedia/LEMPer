@@ -66,7 +66,7 @@ function init_lemper_modsec() {
             modsec_report
             ;;
         tune)
-            modsec_tune "$@"
+            lemper_with_lock modsec_tune "$@"
             ;;
         help | -h | --help)
             modsec_help

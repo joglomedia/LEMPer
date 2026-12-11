@@ -147,6 +147,39 @@ func TestNamedPostgresRouteAndGrant(t *testing.T) {
 	}
 }
 
+func TestModSecurityReviewAndResultAreBoundToMode(t *testing.T) {
+	o := ComponentOperation{"modsec", "enforce"}
+	if ComponentGrantOperation(o.Grant()) != o || ComponentGatewayOperation(o.GatewayPath(true), true) != o ||
+		(ComponentOperation{"modsec", "off"}).Valid() || o.TargetWAFMode() != "On" {
+		t.Fatal("unexpected ModSecurity operation routing")
+	}
+	review := Review{Service: "modsec", Action: "enforce", Health: "active", WAFMode: "DetectionOnly",
+		Generation: 2, Validation: "valid", Revision: strings.Repeat("a", 64), Sites: []string{},
+		Version: "1.0.3-1build3", Source: "libnginx-mod-http-modsecurity", Ownership: "verified",
+		ObservedAt: "2026-12-11T00:00:00Z"}
+	if !review.Valid() {
+		t.Fatal("reviewed enforcement should be available from detection mode")
+	}
+	for _, mode := range []string{"", "On", "custom"} {
+		bad := review
+		bad.WAFMode = mode
+		if bad.Valid() {
+			t.Fatalf("accepted a confirmation with current mode %q", mode)
+		}
+	}
+	result := Result{Service: "modsec", Action: "enforce", RequestID: strings.Repeat("b", 64), Health: "active"}
+	for _, state := range []string{"reloaded", "reverted", "unconfirmed"} {
+		result.State = state
+		if !result.Valid() {
+			t.Fatalf("ModSecurity result %q was rejected", state)
+		}
+	}
+	result.State, result.Action = "reloaded", "off"
+	if result.Valid() {
+		t.Fatal("accepted a result for an unsupported mode")
+	}
+}
+
 func TestResticPackageReceiptRequiresTheReviewedActionAndRequest(t *testing.T) {
 	o := ComponentOperation{"restic", "remove"}
 	id := strings.Repeat("a", 64)

@@ -162,5 +162,6 @@ function lemper_panel_service_config_graph() (
             queue+=("$pattern")
         done < "$scratch/includes"
     done
+    for file in "${@:3}"; do [[ -v 'seen[$file]' ]] || return 3; done
     sha256sum < "$scratch/graph" | cut -d ' ' -f 1
 )

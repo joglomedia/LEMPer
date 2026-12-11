@@ -100,6 +100,8 @@ local Milter negotiation checks. Fail2ban supports reviewed start and native
 reload for its managed package unit, with local socket and jail checks.
 CrowdSec and Monit support reviewed start and restart with authenticated
 checks against the local API and the LEMPer monitoring endpoint.
+ModSecurity supports reviewed detection-only and enforcement modes for the
+packaged connector and the LEMPer policy loaded by managed Nginx.
 Restic, quota tools and distro-packaged ImageMagick provide reviewed package
 install, update and removal. ImageMagick reviews show the package versions and
 dependency changes and show whether PHP Imagick is detected.
@@ -116,9 +118,10 @@ Close the remaining lifecycle gaps in this order:
 1. Extend host-local package jobs to additional components one driver at a
    time. Reuse the registered lifecycle entry points and document each
    component's platform, dependencies, retained data and recovery.
-2. Add controls for the remaining components without a dedicated long-running
-   service, including ModSecurity. Use the component's actual install, update,
-   configuration or removal contract.
+2. Extend ModSecurity controls to packages, CRS maintenance and per-site
+   enrollment, and add controls for the other components without a dedicated
+   long-running service. Use each component's install, update, configuration
+   and removal contracts.
 
 Review any operation that could interrupt the panel or
 remote administration, and require an independent host recovery path for changes that
