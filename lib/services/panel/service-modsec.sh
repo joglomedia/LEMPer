@@ -148,7 +148,8 @@ function lemper_panel_modsec_locked() {
     generation=$(jq -er .generation <<< "$policy") || return 1
     directory="$tree/var/lib/lemper-panel-services/$LEMPER_PANEL_INSTALLATION"
     if instance=$(lemper_panel_service_instance "$tree"); then read -r health master _ <<< "$instance"; fi
-    if [[ -e "$directory/pending" || -L "$directory/pending" ]]; then pending=true; fi
+    if [[ -e "$directory/pending" || -L "$directory/pending" ||
+        -e "$directory/modsec-packages/pending" || -L "$directory/modsec-packages/pending" ]]; then pending=true; fi
     if [[ "$review" == false ]]; then
         [[ "$generation" == "$(jq -er .generation <<< "$request")" ]] || return 4
         lemper_panel_service_state_dir "$directory" || return 1

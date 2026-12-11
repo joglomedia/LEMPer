@@ -37,7 +37,7 @@ type PackageChange struct {
 
 func (o ComponentOperation) IsPackage() bool {
 	if o.Component == "modsec" {
-		return o.Action == "install"
+		return o.Action == "install" || o.Action == "update"
 	}
 	return (o.Component == "restic" || o.Component == "quota" || o.Component == "imagemagick" || o.Component == "bun") &&
 		(o.Action == "install" || o.Action == "update" || o.Action == "remove")
@@ -113,7 +113,9 @@ func (r Review) validPackageReview() bool {
 			return false
 		}
 	case "modsec":
-		if p.PHPImagick != "" || !p.validModSecurityInstall() {
+		if p.PHPImagick != "" ||
+			(r.Action == "install" && !p.validModSecurityInstall()) ||
+			(r.Action == "update" && !p.validModSecurityUpdate()) {
 			return false
 		}
 	default:
@@ -189,6 +191,45 @@ func (p PackagePlan) validModSecurityInstall() bool {
 		}
 	}
 	return p.Reason != "ready" || (connector && rules)
+}
+
+func (p PackagePlan) validModSecurityUpdate() bool {
+	if !p.validAPTChanges("update") {
+		return false
+	}
+	connector := false
+	for _, change := range p.Changes {
+		if change.Action != "update" {
+			return false
+		}
+		switch change.Name {
+		case "modsecurity-crs":
+			if change.Arch != "all" {
+				return false
+			}
+		case "libnginx-mod-http-modsecurity":
+			if change.Arch != p.Arch || change.Installed != p.Installed || change.Candidate != p.Candidate {
+				return false
+			}
+			connector = true
+		case "libmodsecurity-dev", "libmodsecurity3", "libmodsecurity3t64":
+			if change.Arch != p.Arch {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return p.Reason != "ready" || connector || p.Candidate == p.Installed
+}
+
+func (p PackagePlan) ModSecurityRestartsNginx() bool {
+	for _, change := range p.Changes {
+		if change.Name != "modsecurity-crs" {
+			return true
+		}
+	}
+	return false
 }
 
 func (p PackagePlan) validAPTChanges(action Action) bool {

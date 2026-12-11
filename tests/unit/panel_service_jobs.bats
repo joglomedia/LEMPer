@@ -881,6 +881,40 @@ CONF
     [[ "$status" != 0 ]]
 }
 
+@test "ModSecurity update pins the current ABI and CRS major version" {
+    local changes changed filter
+    lemper_load_module services/security/modsec_package
+    changes='[
+        {"name":"libmodsecurity3t64","action":"update","installed":"3.0.12-1","candidate":"3.0.12-2","arch":"arm64"},
+        {"name":"libnginx-mod-http-modsecurity","action":"update","installed":"1.0.3-1","candidate":"1.0.3-2","arch":"arm64"},
+        {"name":"modsecurity-crs","action":"update","installed":"3.3.4-1","candidate":"3.3.5-2","arch":"all"}
+    ]'
+    run lemper_modsec_package_update_changes "$changes" libmodsecurity3t64 1.0.3-2 1.0.3-1 arm64
+    [[ "$status" == 0 ]]
+    for filter in '.[0].name="libmodsecurity3"' '.[0].action="install"' \
+        '.[0].candidate="3.0.11-1"' '.[0].arch="amd64"' '.[2].candidate="4.0.0-1"' '.[1].name="nginx"'; do
+        changed=$(jq -c "$filter" <<< "$changes")
+        run lemper_modsec_package_update_changes "$changed" libmodsecurity3t64 1.0.3-2 1.0.3-1 arm64
+        [[ "$status" != 0 ]]
+    done
+    changed=$(jq -c '.[2:]' <<< "$changes")
+    run lemper_modsec_package_update_changes "$changed" libmodsecurity3t64 1.0.3-1 1.0.3-1 arm64
+    [[ "$status" == 0 ]]
+}
+
+@test "An unresolved ModSecurity package job fences panel Nginx reload and policy changes" {
+    local job_dir="$state/$LEMPER_PANEL_INSTALLATION/modsec-packages"
+    modsec_fixture
+    form
+    install -d -m 0700 "${job_dir%/*}" "$job_dir"
+    printf '%s\n' "$request_id" > "$job_dir/pending"
+    run submit
+    [[ "$status" == 4 && ! -s "$tree/signals" ]]
+    run job modsec-review-enforce '{"subject":"oncall"}'
+    [[ "$status" == 0 ]]
+    jq -e '.pending and .revision == ""' <<< "$output"
+}
+
 @test "Knot lifecycle binds the selected action to the committed zone set and fences uncertain operations" {
     local dns="$tree/etc/knot/lemper" domain=fixture.example zone hash review revision submission stop_review
     zone="$dns/zones/$domain"

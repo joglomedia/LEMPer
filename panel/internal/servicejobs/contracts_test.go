@@ -202,6 +202,28 @@ func TestResticPackageReceiptRequiresTheReviewedActionAndRequest(t *testing.T) {
 	}
 }
 
+func TestModSecurityPackageUpdateImpact(t *testing.T) {
+	o := ComponentOperation{"modsec", "update"}
+	if !o.IsPackage() || ComponentGrantOperation(o.Grant()) != o || PackageStatusOperation(o.PackageStatusPath()) != o {
+		t.Fatal("missing ModSecurity package update route")
+	}
+	p := PackagePlan{Distro: "ubuntu", Release: "24.04", Arch: "arm64", Reason: "ready",
+		Installed: "1.0.3-1build3", Candidate: "1.0.3-1build3",
+		Changes: []PackageChange{{Name: "modsecurity-crs", Action: "update", Installed: "3.3.5-1", Candidate: "3.3.5-2", Arch: "all"}}}
+	if !p.validModSecurityUpdate() || p.ModSecurityRestartsNginx() {
+		t.Fatal("a CRS-only update should require a reload")
+	}
+	p.Changes = append(p.Changes, PackageChange{Name: "libmodsecurity3t64", Action: "update",
+		Installed: "3.0.12-1", Candidate: "3.0.12-2", Arch: "arm64"})
+	if !p.validModSecurityUpdate() || !p.ModSecurityRestartsNginx() {
+		t.Fatal("an engine update should require a restart")
+	}
+	p.Changes[1].Name = "nginx"
+	if p.validModSecurityUpdate() {
+		t.Fatal("accepted an unrelated update")
+	}
+}
+
 func TestImageMagickReviewValidatesTheWholePackageTransaction(t *testing.T) {
 	pkg := PackageChange{Name: "imagemagick-6-common", Action: "update", Installed: "8:6.9.12-1",
 		Candidate: "8:6.9.12-2", Arch: "all"}

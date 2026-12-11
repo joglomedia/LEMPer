@@ -216,7 +216,10 @@ Record the tested revision, distribution, architecture, and package provenance i
 the UAT report. For panel actions that manage an APT connector, use a disposable
 fixture running distribution-packaged Nginx with the matching ABI. Check the
 shared UAT host's Nginx provenance when interpreting the panel's availability
-message. Record architectures built and exercised separately.
+message. Record architectures built and exercised separately. For package jobs
+that can trigger service activation, record the serving process before and
+after the job. Exercise validation failure before activation and recovery from
+the host where the package scripts support that path.
 
 CI also runs Bashate with repository-specific options; copy the current invocation
 from `.github/workflows/main.yml` when changing shell style. Fix new lint findings;

@@ -1,5 +1,21 @@
 # Podman UAT report
 
+## Reviewed ModSecurity updates on 2026-12-11
+
+Tested tree `b943350e8ca6cf05ac87d15b2933a1186de7c77c` used a signed Panel 0.16.0
+bundle. The Debian 12 and Ubuntu 24.04 ARM64 fixtures used a disposable signed
+APT repository with version-suffixed copies of the distribution packages.
+Ubuntu exercised `libmodsecurity3t64` and Debian exercised `libmodsecurity3`.
+
+| Case | Observed result on both distributions |
+|---|---|
+| CRS-only upgrade | New Nginx workers served the test site under the original master. The package receipt matched the review. |
+| Connector and engine upgrade | A new Nginx master served the site. Both HTTPS panel origins responded, and the Nginx binary and backed-up policy files matched the originals. |
+| Invalid CRS candidate | Native validation stopped activation, the package reload trigger stayed pending, and the existing workers kept serving the site. The host restored the previous signed fixture packages, validated Nginx, and acknowledged the unconfirmed request. |
+
+The signed build produced AMD64 and ARM64 binaries. Runtime checks used ARM64.
+[ModSecurity package actions and recovery](panel/SERVICE_CONTROLS.md)
+
 ## Reviewed ModSecurity installation on 2026-12-11
 
 The signed Panel 0.16.0 fixture installed the reviewed connector and OWASP CRS

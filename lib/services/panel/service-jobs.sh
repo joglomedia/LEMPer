@@ -247,7 +247,8 @@ function lemper_panel_service_locked() {
         rc=0
         lemper_panel_service_replay "$directory/$request_id.json" "$claim" "$request_id" "$health" || rc=$?
         [[ "$rc" == 2 ]] || return "$rc"
-        [[ ! -e "$directory/pending" && ! -L "$directory/pending" ]] || return 4
+        [[ ! -e "$directory/pending" && ! -L "$directory/pending" &&
+            ! -e "$directory/modsec-packages/pending" && ! -L "$directory/modsec-packages/pending" ]] || return 4
     fi
     sites=$(lemper_panel_service_sites "$tree" "$scratch") && [[ -n "$sites" ]] || return 1
     if [[ "$health" == active ]]; then

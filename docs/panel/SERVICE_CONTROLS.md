@@ -575,6 +575,14 @@ to review and install any prerequisites for those two components.
   reloaded. Enroll a site separately to apply the policy to its traffic.
   Existing ModSecurity policies and transactions needing Nginx package changes
   require host maintenance.
+- **ModSecurity updates** use `service.modsec.update`. The review lists changes
+  to the connector, installed engine packages and packaged CRS on managed
+  distribution Nginx. It keeps the installed Nginx ABI and CRS major version
+  and accepts upgrades of installed packages in this set. The job saves the
+  policy, defers package triggers until native validation succeeds, and verifies
+  Nginx afterward. CRS-only updates use a graceful reload. Connector or engine
+  updates restart Nginx and can briefly interrupt sites and the panel. Keep host
+  access available to inspect and recover an interrupted update.
 
 The receipt shows whether the host has queued, started, completed, or rejected
 the job. Open **Latest job** from the same action after reconnecting. The
@@ -607,9 +615,13 @@ version, native archive and published checksum. Verify `/usr/local/bin/bun`
 points to `/opt/bun/bun` and check its version if present. After an update,
 `/opt/bun/bun.previous` holds the previous executable for host recovery.
 
-For ModSecurity installation, pass `modsec` after the request ID. Check the
-reviewed package versions, run `dpkg --audit` and `nginx -t`, and verify Nginx
-health before acknowledging an interrupted or unconfirmed job.
+For ModSecurity, pass `modsec` after the request ID. An unresolved package
+job pauses panel Nginx reloads and policy changes. An update stores the previous
+policy files under `modsec-packages/REQUEST_ID.modsec-policy/` beside the receipt.
+Check the reviewed package versions and `dpkg --audit`. Reconcile the packages
+and saved policy on the host and validate with `nginx -t` before processing a
+deferred Nginx reload trigger. Verify Nginx and the served sites before running
+`lemperctl panel package-job acknowledge REQUEST_ID modsec`.
 
 ## ModSecurity policy
 
@@ -661,7 +673,7 @@ paranoia level and the CLI site controls to enroll individual sites.
 | Fail2ban | Review and start or reload the managed package unit. |
 | CrowdSec | Review and start or restart a managed local API and detection engine. |
 | Monit | Review and start or restart the dedicated LEMPer monitoring unit. |
-| ModSecurity | Review and queue a fresh connector and CRS installation. Review and switch the policy loaded by managed Nginx between detection-only and enforcement. |
+| ModSecurity | Review and queue connector and CRS installation or updates to the managed connector, engine and CRS. Review and switch the loaded policy between detection-only and enforcement. |
 | nftables | Inventory. |
 | Restic | Review and queue APT package install, update or removal. The host-local job has a durable receipt and offline recovery. |
 | Quota | Review and queue APT package install, update or removal on a host without configured quotas. The host-local job has a durable receipt and offline recovery. |

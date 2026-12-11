@@ -100,6 +100,12 @@ func (*packageServiceBackend) ComponentReview(_ context.Context, o servicejobs.C
 			{Name: "libnginx-mod-http-modsecurity", Action: "install", Candidate: plan.Candidate, Arch: "arm64"},
 			{Name: "modsecurity-crs", Action: "install", Candidate: "3.3.5-2", Arch: "all"},
 		}
+		if o.Action == "update" {
+			plan.Installed = "1.0.3-1build2"
+			plan.Changes = []servicejobs.PackageChange{
+				{Name: "libnginx-mod-http-modsecurity", Action: "update", Installed: plan.Installed, Candidate: plan.Candidate, Arch: "arm64"},
+			}
+		}
 	}
 	return servicejobs.Review{Service: o.Component, Action: o.Action, Generation: 4, Sites: []string{},
 		Health: "unknown", Validation: "valid", Revision: strings.Repeat("a", 64), ObservedAt: observedAt,
@@ -167,6 +173,26 @@ func TestPackageReviewAndReceiptAreActionScoped(t *testing.T) {
 			requireResponse(t, getAccess(h, install+"/jobs", session), 200, fixture.title+" package operation completed")
 		})
 	}
+}
+
+func TestModSecurityPackageUpdateReviewsNginxRestart(t *testing.T) {
+	store := openStore(t, filepath.Join(t.TempDir(), "admin.db"), Admin)
+	session := stackSession(t, store, Admin)
+	_, dashboard, nginx := nginxFixture(t, store)
+	dashboard.Catalog = []inventory.AdminCatalogEntry{{Name: "modsec"}}
+	dashboard.ServiceActions = []string{"service.modsec.update"}
+	backend := &packageServiceBackend{nginxBackend: nginx, state: "running", health: "unknown"}
+	h, err := NewAdminServicesHandler(store, func(s string) bool { return s == operatorID },
+		func(string) (*inventory.AdminDashboard, error) { return dashboard, nil }, nil, nil, backend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const update = "/services/modsec/update"
+	requireResponse(t, getAccess(h, "/stack", session), 200, "Update", update)
+	requireResponse(t, getAccess(h, update, session), 200, "ModSecurity", "APT package changes", "1.0.3-1build2", "1.0.3-1build3",
+		"restarts Nginx", "briefly unavailable")
+	requireResponse(t, getAccess(h, update+"/jobs", session), 200, "Package job running")
+	requireResponse(t, getAccess(h, "/services/modsec/install", session), 403)
 }
 
 func (b *postgresServiceBackend) ComponentReview(_ context.Context, operation servicejobs.ComponentOperation, _ string) (servicejobs.Review, error) {
