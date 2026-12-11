@@ -844,6 +844,43 @@ CONF
     [[ "$status" == 0 && ! -e "$jobs/pending" && -f "$jobs/$modsec_id.modsec-before" ]]
 }
 
+@test "ModSecurity package installation accepts only new dependencies on the current Nginx ABI" {
+    local changes changed
+    lemper_load_module services/security/modsec_package
+    changes='[
+        {"name":"libnginx-mod-http-ndk","action":"install","candidate":"1:0.3.3-1","arch":"arm64"},
+        {"name":"libnginx-mod-http-modsecurity","action":"install","candidate":"1.0.3-1","arch":"arm64"},
+        {"name":"modsecurity-crs","action":"install","candidate":"3.3.5-2","arch":"all"}
+    ]'
+    run lemper_modsec_package_install_changes "$changes" 1.0.3-1 3.3.5-2 arm64
+    [[ "$status" == 0 ]]
+    changed=$(jq -c '. + [{name:"nginx",action:"install",candidate:"1.26.1",arch:"arm64"}]' <<< "$changes")
+    run lemper_modsec_package_install_changes "$changed" 1.0.3-1 3.3.5-2 arm64
+    [[ "$status" != 0 ]]
+    changed=$(jq -c '.[0] = {name:"libmodsecurity3",action:"update",candidate:"3.0.12",arch:"arm64"}' <<< "$changes")
+    run lemper_modsec_package_install_changes "$changed" 1.0.3-1 3.3.5-2 arm64
+    [[ "$status" != 0 ]]
+    run lemper_modsec_package_install_changes "$changes" 1.0.3-2 3.3.5-2 arm64
+    [[ "$status" != 0 ]]
+}
+
+@test "ModSecurity package review distinguishes the shipped include from a host policy or disabled connector" {
+    lemper_load_module services/security/modsec_package
+    install -d "$tree/etc/modsecurity" "$nginx_dir/includes" "$nginx_dir/modules-enabled"
+    cp -- "$base/etc/nginx/includes/modsec.conf" "$nginx_dir/includes/modsec.conf"
+    run lemper_modsec_package_fresh_profile "$tree"
+    [[ "$status" == 0 && "$output" =~ ^[a-f0-9]{64}$ ]]
+    printf '# Existing host policy\n' > "$tree/etc/modsecurity/modsecurity.conf"
+    run lemper_modsec_package_fresh_profile "$tree"
+    [[ "$status" != 0 ]]
+    grep -Fxq '# Existing host policy' "$tree/etc/modsecurity/modsecurity.conf"
+    rm -- "$tree/etc/modsecurity/modsecurity.conf"
+    ln -s /usr/share/nginx/modules-available/mod-http-modsecurity.conf \
+        "$nginx_dir/modules-enabled/50-mod-http-modsecurity.conf.removed"
+    run lemper_modsec_package_fresh_profile "$tree"
+    [[ "$status" != 0 ]]
+}
+
 @test "Knot lifecycle binds the selected action to the committed zone set and fences uncertain operations" {
     local dns="$tree/etc/knot/lemper" domain=fixture.example zone hash review revision submission stop_review
     zone="$dns/zones/$domain"

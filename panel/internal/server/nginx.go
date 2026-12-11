@@ -203,6 +203,7 @@ func servicePage(php servicejobs.PHPService, action servicejobs.PHPAction, compo
 			view.Title, view.PackageOperation = "Bun", true
 		case "modsec":
 			view.Title, view.TargetWAFMode = "ModSecurity", component.TargetWAFMode()
+			view.PackageOperation = component.IsPackage()
 		}
 		view.Grant, view.WireAction, view.PostURL = component.Grant(), component.Action, componentServicePath(component)
 	}

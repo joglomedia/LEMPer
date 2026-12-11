@@ -150,7 +150,7 @@ func ComponentOperations() []ComponentOperation {
 		{"quota", "install"}, {"quota", "update"}, {"quota", "remove"},
 		{"imagemagick", "install"}, {"imagemagick", "update"}, {"imagemagick", "remove"},
 		{"bun", "install"}, {"bun", "update"}, {"bun", "remove"},
-		{"modsec", "detect"}, {"modsec", "enforce"},
+		{"modsec", "detect"}, {"modsec", "enforce"}, {"modsec", "install"},
 	}
 }
 

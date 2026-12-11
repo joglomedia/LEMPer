@@ -212,6 +212,12 @@ bash scripts/test_podman.sh --lint
 bash scripts/test_podman.sh --test
 ```
 
+Record the tested revision, distribution, architecture, and package provenance in
+the UAT report. For panel actions that manage an APT connector, use a disposable
+fixture running distribution-packaged Nginx with the matching ABI. Check the
+shared UAT host's Nginx provenance when interpreting the panel's availability
+message. Record architectures built and exercised separately.
+
 CI also runs Bashate with repository-specific options; copy the current invocation
 from `.github/workflows/main.yml` when changing shell style. Fix new lint findings;
 use narrowly scoped, explained suppressions only when the construct is intentional.

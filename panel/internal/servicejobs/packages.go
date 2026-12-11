@@ -36,6 +36,9 @@ type PackageChange struct {
 }
 
 func (o ComponentOperation) IsPackage() bool {
+	if o.Component == "modsec" {
+		return o.Action == "install"
+	}
 	return (o.Component == "restic" || o.Component == "quota" || o.Component == "imagemagick" || o.Component == "bun") &&
 		(o.Action == "install" || o.Action == "update" || o.Action == "remove")
 }
@@ -104,12 +107,19 @@ func (r Review) validPackageReview() bool {
 		(r.Action == "remove" && p.Candidate != "") {
 		return false
 	}
-	if r.Service == "imagemagick" {
+	switch r.Service {
+	case "imagemagick":
 		if !p.validImageMagickChanges(r.Action) {
 			return false
 		}
-	} else if p.PHPImagick != "" || p.Changes != nil {
-		return false
+	case "modsec":
+		if p.PHPImagick != "" || !p.validModSecurityInstall() {
+			return false
+		}
+	default:
+		if p.PHPImagick != "" || p.Changes != nil {
+			return false
+		}
 	}
 	if r.Service == "bun" {
 		if !p.validBunRelease() || (r.Action == "update" && p.Reason == "ready" && p.Candidate == p.Installed) {
@@ -127,6 +137,10 @@ func (r Review) validPackageReview() bool {
 			return r.Validation == "valid" && token.MatchString(r.Revision)
 		}
 	case "absent", "installed", "unmanaged", "in-use", "no-candidate", "current", "blocked":
+	case "nginx-required":
+		if r.Service != "modsec" {
+			return false
+		}
 	default:
 		return false
 	}
@@ -148,8 +162,37 @@ func (p PackagePlan) validBunRelease() bool {
 }
 
 func (p PackagePlan) validImageMagickChanges(action Action) bool {
-	if (p.PHPImagick != "present" && p.PHPImagick != "absent" && p.PHPImagick != "unknown") ||
-		len(p.Changes) > 64 || (p.Reason == "ready" && (p.PHPImagick == "unknown" || len(p.Changes) == 0)) {
+	return (p.PHPImagick == "present" || p.PHPImagick == "absent" || (p.PHPImagick == "unknown" && p.Reason != "ready")) &&
+		p.validAPTChanges(action)
+}
+
+func (p PackagePlan) validModSecurityInstall() bool {
+	if !p.validAPTChanges("install") {
+		return false
+	}
+	var connector, rules bool
+	for _, change := range p.Changes {
+		if change.Action != "install" {
+			return false
+		}
+		switch change.Name {
+		case "libnginx-mod-http-modsecurity":
+			connector = change.Candidate == p.Candidate && change.Arch == p.Arch
+		case "modsecurity-crs":
+			rules = change.Arch == "all"
+		case "libnginx-mod-http-ndk":
+		default:
+			if change.Name == "nginx" || strings.HasPrefix(change.Name, "nginx-") ||
+				strings.HasPrefix(change.Name, "nginx.") || strings.HasPrefix(change.Name, "libnginx") {
+				return false
+			}
+		}
+	}
+	return p.Reason != "ready" || (connector && rules)
+}
+
+func (p PackagePlan) validAPTChanges(action Action) bool {
+	if len(p.Changes) > 64 || (p.Reason == "ready" && len(p.Changes) == 0) {
 		return false
 	}
 	seen := make(map[string]bool, len(p.Changes))

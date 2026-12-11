@@ -1,5 +1,24 @@
 # Podman UAT report
 
+## Reviewed ModSecurity installation on 2026-12-11
+
+The signed Panel 0.16.0 fixture installed the reviewed connector and OWASP CRS
+on distribution-packaged Nginx in Ubuntu 24.04 and Debian 12 ARM64 containers.
+The job receipt matched the package review. The fixture verified the site
+response, the existing Nginx binary and master PID, the detection-only starter
+policy, and both panel origins after the job. After a test site enrolled the
+policy, the enforcement review returned a valid revision.
+
+| Runtime fixture | Connector | CRS | Engine |
+|---|---|---|---|
+| Ubuntu 24.04 ARM64 | `1.0.3-1build3` | `3.3.5-2` | `libmodsecurity3t64` |
+| Debian 12 ARM64 | `1.0.3-1+b2` | `3.3.4-1+deb12u3` | `libmodsecurity3` |
+
+The signed build produced Linux AMD64 and ARM64 binaries. The shared live UAT
+runs source-built Nginx 1.30.8 and reports the connector as absent. The two
+distribution fixtures provide the runtime evidence for the package action.
+[ModSecurity service controls](panel/SERVICE_CONTROLS.md#modsecurity-policy)
+
 ## Hosting panel and stack on 2026-12-01
 
 The local full-profile UAT used `5ece52e` on Ubuntu 24.04 arm64 with systemd.

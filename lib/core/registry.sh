@@ -109,6 +109,8 @@ function lemper_component_driver() {
         package-review:imagemagick) printf '%s\n' 'services/imagemagick/package lemper_imagemagick_package_plan' ;;
         package:bun) printf '%s\n' 'services/bun/package lemper_bun_package_apply' ;;
         package-review:bun) printf '%s\n' 'services/bun/package lemper_bun_package_plan' ;;
+        package:modsec) printf '%s\n' 'services/security/modsec_package lemper_modsec_package_apply' ;;
+        package-review:modsec) printf '%s\n' 'services/security/modsec_package lemper_modsec_package_plan' ;;
         *:valkey) lemper_component_driver "$1" redis ;;
         *:mysql) lemper_component_driver "$1" mariadb ;;
         *:postgresql) lemper_component_driver "$1" postgres ;;

@@ -568,6 +568,13 @@ to review and install any prerequisites for those two components.
   new version. Removal requires that no Bun process is detected. Confirm that
   applications and scheduled jobs have moved off the shared executable first.
   Removal retains configuration, caches, accounts and application files.
+- **ModSecurity** supports `service.modsec.install` for an initial installation
+  on running LEMPer-managed distribution Nginx. The review lists the connector,
+  CRS, and required new packages. The job installs the approved archives,
+  validates the detection-only starter policy and confirms that Nginx has
+  reloaded. Enroll a site separately to apply the policy to its traffic.
+  Existing ModSecurity policies and transactions needing Nginx package changes
+  require host maintenance.
 
 The receipt shows whether the host has queued, started, completed, or rejected
 the job. Open **Latest job** from the same action after reconnecting. The
@@ -599,6 +606,10 @@ For Bun, pass `bun` after the request ID. The receipt records the proposed
 version, native archive and published checksum. Verify `/usr/local/bin/bun`
 points to `/opt/bun/bun` and check its version if present. After an update,
 `/opt/bun/bun.previous` holds the previous executable for host recovery.
+
+For ModSecurity installation, pass `modsec` after the request ID. Check the
+reviewed package versions, run `dpkg --audit` and `nginx -t`, and verify Nginx
+health before acknowledging an interrupted or unconfirmed job.
 
 ## ModSecurity policy
 
@@ -650,7 +661,7 @@ paranoia level and the CLI site controls to enroll individual sites.
 | Fail2ban | Review and start or reload the managed package unit. |
 | CrowdSec | Review and start or restart a managed local API and detection engine. |
 | Monit | Review and start or restart the dedicated LEMPer monitoring unit. |
-| ModSecurity | Review and switch between detection-only and enforcement for the policy loaded by managed Nginx. |
+| ModSecurity | Review and queue a fresh connector and CRS installation. Review and switch the policy loaded by managed Nginx between detection-only and enforcement. |
 | nftables | Inventory. |
 | Restic | Review and queue APT package install, update or removal. The host-local job has a durable receipt and offline recovery. |
 | Quota | Review and queue APT package install, update or removal on a host without configured quotas. The host-local job has a durable receipt and offline recovery. |

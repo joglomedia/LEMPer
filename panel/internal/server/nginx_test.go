@@ -94,6 +94,13 @@ func (*packageServiceBackend) ComponentReview(_ context.Context, o servicejobs.C
 	if o.Component == "bun" {
 		plan.Candidate, plan.Archive, plan.Checksum = "1.4.5", "bun-linux-aarch64.zip", strings.Repeat("b", 64)
 	}
+	if o.Component == "modsec" {
+		plan.Candidate = "1.0.3-1build3"
+		plan.Changes = []servicejobs.PackageChange{
+			{Name: "libnginx-mod-http-modsecurity", Action: "install", Candidate: plan.Candidate, Arch: "arm64"},
+			{Name: "modsecurity-crs", Action: "install", Candidate: "3.3.5-2", Arch: "all"},
+		}
+	}
 	return servicejobs.Review{Service: o.Component, Action: o.Action, Generation: 4, Sites: []string{},
 		Health: "unknown", Validation: "valid", Revision: strings.Repeat("a", 64), ObservedAt: observedAt,
 		Package: plan}, nil
@@ -115,6 +122,7 @@ func TestPackageReviewAndReceiptAreActionScoped(t *testing.T) {
 		{"quota", "Quota tools", "restic", "Hosting plans, account data"},
 		{"imagemagick", "ImageMagick", "quota", "ImageMagick policy"},
 		{"bun", "Bun", "quota", "Bun configuration, caches"},
+		{"modsec", "ModSecurity", "quota", "Nginx site configuration"},
 	} {
 		t.Run(fixture.name, func(t *testing.T) {
 			service := "/services/" + fixture.name
@@ -140,8 +148,14 @@ func TestPackageReviewAndReceiptAreActionScoped(t *testing.T) {
 				requireResponse(t, getAccess(h, install, session), 200,
 					"Official Bun releases", "1.4.5", "bun-linux-aarch64.zip", "Published SHA-256")
 			}
+			if fixture.name == "modsec" {
+				requireResponse(t, getAccess(h, install, session), 200,
+					"APT package changes", "libnginx-mod-http-modsecurity", "modsecurity-crs", "detection-only policy")
+				requireResponse(t, getAccess(h, service+"/remove/jobs", session), 404)
+			} else {
+				requireResponse(t, getAccess(h, service+"/remove/jobs", session), 403)
+			}
 			requireRedirect(t, getAccess(h, install+"/jobs"), "/login")
-			requireResponse(t, getAccess(h, service+"/remove/jobs", session), 403)
 			requireResponse(t, getAccess(h, "/services/"+fixture.other+"/install/jobs", session), 403)
 			requireResponse(t, getAccess(h, install+"/jobs/invalid", session), 404)
 			requireResponse(t, getAccess(h, install+"/jobs", session), 200, "Package job running", "Refresh job status")

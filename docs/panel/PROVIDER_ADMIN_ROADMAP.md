@@ -102,6 +102,8 @@ CrowdSec and Monit support reviewed start and restart with authenticated
 checks against the local API and the LEMPer monitoring endpoint.
 ModSecurity supports reviewed detection-only and enforcement modes for the
 packaged connector and the LEMPer policy loaded by managed Nginx.
+Its reviewed installation job adds the packaged connector and CRS to managed
+distribution Nginx and validates a detection-only starter policy.
 Restic, quota tools and distro-packaged ImageMagick provide reviewed package
 install, update and removal. ImageMagick reviews show the package versions and
 dependency changes and show whether PHP Imagick is detected.
@@ -118,8 +120,8 @@ Close the remaining lifecycle gaps in this order:
 1. Extend host-local package jobs to additional components one driver at a
    time. Reuse the registered lifecycle entry points and document each
    component's platform, dependencies, retained data and recovery.
-2. Extend ModSecurity controls to packages, CRS maintenance and per-site
-   enrollment, and add controls for the other components without a dedicated
+2. Extend ModSecurity controls to package updates and removal, CRS maintenance,
+   and per-site enrollment. Add controls for the other components without a dedicated
    long-running service. Use each component's install, update, configuration
    and removal contracts.
 
