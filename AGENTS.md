@@ -227,7 +227,13 @@ distribution's package manifest and removal hooks. Test active and saved
 configurations, including nested includes, and preserve policy inputs shipped
 by the connector in the recovery snapshot. For a package-specific update,
 offer other related updates in UAT and compare installed versions against the
-reviewed transaction after the job.
+reviewed transaction after the job. For a site-scoped virtual-host mutation,
+test that the review, confirmation and receipt remain bound to the exact FQDN.
+Change the vhost after review and verify the old confirmation is rejected.
+Exercise an invalid candidate that preserves the original workers, an
+unconfirmed reload that retains the operation fence, exact include removal
+without rewriting unrelated directives, and replay of an accepted request
+without a second reload.
 
 CI also runs Bashate with repository-specific options; copy the current invocation
 from `.github/workflows/main.yml` when changing shell style. Fix new lint findings;
