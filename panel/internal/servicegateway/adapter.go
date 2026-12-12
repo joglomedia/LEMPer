@@ -47,7 +47,7 @@ func (a commandAdapter) PHPSubmit(ctx context.Context, service servicejobs.PHPSe
 }
 
 func (a commandAdapter) ComponentReview(ctx context.Context, o servicejobs.ComponentOperation, subject string) (servicejobs.Review, error) {
-	if !o.Valid() {
+	if !o.Valid() || o.IsSiteBound() {
 		return servicejobs.Review{}, servicejobs.ErrDenied
 	}
 	var result servicejobs.Review
@@ -56,7 +56,26 @@ func (a commandAdapter) ComponentReview(ctx context.Context, o servicejobs.Compo
 }
 
 func (a commandAdapter) ComponentSubmit(ctx context.Context, o servicejobs.ComponentOperation, input servicejobs.Submission) (servicejobs.Result, error) {
-	if !o.Valid() {
+	if !o.Valid() || o.IsSiteBound() || !input.ValidFor(o) {
+		return servicejobs.Result{}, servicejobs.ErrDenied
+	}
+	var result servicejobs.Result
+	err := a.run(ctx, reloadTimeout, o.AdapterVerb(false), input, &result)
+	return result, err
+}
+
+func (a commandAdapter) ComponentSiteReview(ctx context.Context, o servicejobs.ComponentOperation, site, subject string) (servicejobs.Review, error) {
+	input := servicejobs.ReviewRequest{Subject: subject, Site: site}
+	if !o.IsSiteBound() || !input.ValidFor(o) {
+		return servicejobs.Review{}, servicejobs.ErrDenied
+	}
+	var result servicejobs.Review
+	err := a.run(ctx, reviewTimeout, o.AdapterVerb(true), input, &result)
+	return result, err
+}
+
+func (a commandAdapter) ComponentSiteSubmit(ctx context.Context, o servicejobs.ComponentOperation, site string, input servicejobs.Submission) (servicejobs.Result, error) {
+	if !o.IsSiteBound() || input.Site != site || !input.ValidFor(o) {
 		return servicejobs.Result{}, servicejobs.ErrDenied
 	}
 	var result servicejobs.Result

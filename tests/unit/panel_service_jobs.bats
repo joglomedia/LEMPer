@@ -19,7 +19,8 @@ setup() {
     for module in lifecycle publication inventory site-status service-authority service-config service-nginx service-php \
         service-dns service-cache service-memcached service-mariadb service-postgres service-postgres-lifecycle \
         service-mongodb service-ftp service-mail \
-        service-mail-filter service-fail2ban service-crowdsec service-monit service-modsec service-runtime service-jobs service-package; do
+        service-mail-filter service-fail2ban service-crowdsec service-monit service-modsec service-modsec-site \
+        service-runtime service-jobs service-package; do
         lemper_load_module "services/panel/$module"
     done
     lemper_load_module services/monitoring/monit
@@ -776,6 +777,40 @@ CONF
         <(jq '.+{aliases:[]}' "$inputs/current-bindings.json") oncall > "$snapshot"
 }
 
+modsec_site_fixture() {
+    modsec_site="${1:-alpha.example}"
+    local vhost="$nginx_dir/sites-available/$modsec_site.conf"
+    modsec_fixture
+    cat > "$vhost" <<CONF
+server {
+    listen 80;
+    server_name $modsec_site;
+    root /srv/$modsec_site;
+    # include /etc/nginx/includes/modsec.conf;
+}
+server {
+    listen 80;
+    server_name $modsec_site;
+    return 301 https://\$host\$request_uri;
+}
+CONF
+    chmod 0644 "$vhost"
+    # A native Nginx dump includes the selected vhost; the fixture mirrors that
+    # so the transaction can distinguish the candidate from its baseline.
+    lemper_panel_service_dump() {
+        cat -- "$nginx_dir/nginx.conf" "$nginx_dir/included" "$nginx_dir/sites-available/$modsec_site.conf"
+    }
+    lemper_panel_service_signal() {
+        echo reload >> "$tree/signals"
+        printf '2%03d:2\n' "$(wc -l < "$tree/signals")" > "$tree/workers"
+    }
+}
+
+modsec_site_grants() {
+    replace_json "$inputs/enrollments.json" '.resources[0].actions += ["service.modsec.enroll","service.modsec.unenroll"]'
+    replace_json "$snapshot" '.grants[0].actions += ["service.modsec.enroll","service.modsec.unenroll"]'
+}
+
 @test "ModSecurity review binds the loaded policy and exact mode to its own grant and receipt" {
     local actor='{"subject":"oncall"}' offered submission jobs="$state/$LEMPER_PANEL_INSTALLATION"
     local profile="$tree/etc/modsecurity/lemper-tuning.conf" rule="$tree/usr/share/modsecurity-crs/rules/baseline.conf"
@@ -842,6 +877,142 @@ CONF
     [[ "$status" == 4 && "$(wc -l < "$tree/signals")" == 1 ]]
     run lemper_panel_service_acknowledge "$tree" "$modsec_id"
     [[ "$status" == 0 && ! -e "$jobs/pending" && -f "$jobs/$modsec_id.modsec-before" ]]
+}
+
+@test "ModSecurity site scan accepts only the managed vhost shape and preserves unrelated bytes" {
+    local file="$BATS_TEST_TMPDIR/vhost.conf" enrolled unenrolled insert
+    cat > "$file" <<'CONF'
+server {
+    listen 80;
+    server_name first.example;
+    root /srv/first;
+    include /etc/nginx/includes/common.conf;
+}
+server {
+    listen 80;
+    server_name first.example;
+    return 301 https://$host$request_uri;
+}
+CONF
+    run lemper_modsec_site_scan "$file" first.example
+    [[ "$status" == 0 && "$output" == absent$'\t'* ]]
+    insert="${output#*$'\t'}"
+    [[ "$insert" == 3 ]]
+    lemper_modsec_site_render "$file" enroll "$insert" > "$BATS_TEST_TMPDIR/enrolled.conf"
+    run lemper_modsec_site_scan "$BATS_TEST_TMPDIR/enrolled.conf" first.example
+    [[ "$status" == 0 && "$output" == enrolled$'\t'* ]]
+    lemper_modsec_site_render "$BATS_TEST_TMPDIR/enrolled.conf" unenroll 0 > "$BATS_TEST_TMPDIR/unenrolled.conf"
+    cmp -s "$file" "$BATS_TEST_TMPDIR/unenrolled.conf"
+
+    cp -- "$file" "$BATS_TEST_TMPDIR/extra.conf"
+    printf 'server {\n    listen 80;\n    server_name first.example;\n}\n' >> "$BATS_TEST_TMPDIR/extra.conf"
+    run lemper_modsec_site_scan "$BATS_TEST_TMPDIR/extra.conf" first.example
+    [[ "$status" != 0 ]]
+    sed '0,/server_name first.example;/s//server_name other.example;/' "$file" > "$BATS_TEST_TMPDIR/wrong.conf"
+    run lemper_modsec_site_scan "$BATS_TEST_TMPDIR/wrong.conf" first.example
+    [[ "$status" != 0 ]]
+    sed '0,/server_name first.example;/s//server_name first.example other.example;/' "$file" > "$BATS_TEST_TMPDIR/multiple.conf"
+    run lemper_modsec_site_scan "$BATS_TEST_TMPDIR/multiple.conf" first.example
+    [[ "$status" != 0 ]]
+    sed '/return 301/i\    include /etc/nginx/includes/modsec.conf;' "$file" > "$BATS_TEST_TMPDIR/redirect.conf"
+    run lemper_modsec_site_scan "$BATS_TEST_TMPDIR/redirect.conf" first.example
+    [[ "$status" != 0 ]]
+    cp -- "$file" "$BATS_TEST_TMPDIR/braces.conf"
+    printf 'server {\n' >> "$BATS_TEST_TMPDIR/braces.conf"
+    run lemper_modsec_site_scan "$BATS_TEST_TMPDIR/braces.conf" first.example
+    [[ "$status" != 0 ]]
+    sed 's/$/\r/' "$file" > "$BATS_TEST_TMPDIR/cr.conf"
+    run lemper_modsec_site_scan "$BATS_TEST_TMPDIR/cr.conf" first.example
+    [[ "$status" != 0 ]]
+}
+
+@test "ModSecurity site enrollment binds its grant and revision to one registered vhost" {
+    local actor='{"subject":"oncall","site":"alpha.example"}' offered submission jobs="$state/$LEMPER_PANEL_INSTALLATION"
+    local vhost="$nginx_dir/sites-available/alpha.example.conf"
+    modsec_site_fixture
+    run job modsec-review-enroll "$actor"
+    [[ "$status" == 3 ]]
+    modsec_site_grants
+    run job modsec-review-enroll "$actor"
+    [[ "$status" == 0 ]]
+    jq -e '.service == "modsec" and .action == "enroll" and .sites == ["alpha.example"] and
+        .enrollment == "absent" and .ownership == "verified" and .validation == "valid" and
+        (.revision | test("^[0-9a-f]{64}$"))' <<< "$output"
+    offered="$output"
+    cp -p -- "$vhost" "$tree/site-before"
+    submission=$(jq -c --arg request_id "$request_id" --arg site alpha.example \
+        '{subject:"oncall",generation,revision,$request_id,$site}' <<< "$offered")
+    printf '# changed after review\n' >> "$vhost"
+    run job modsec-enroll "$submission"
+    [[ "$status" == 4 && ! -s "$tree/signals" ]]
+    cp -p -- "$tree/site-before" "$vhost"
+    offered=$(job modsec-review-enroll "$actor")
+    submission=$(jq -c --arg request_id "$request_id" --arg site alpha.example \
+        '{subject:"oncall",generation,revision,$request_id,$site}' <<< "$offered")
+    run job modsec-enroll "$submission"
+    [[ "$status" == 0 ]]
+    jq -e '.service == "modsec" and .action == "enroll" and .site == "alpha.example" and .state == "reloaded"' <<< "$output"
+    grep -Fxq '    include /etc/nginx/includes/modsec.conf;' "$vhost"
+    cmp -s "$tree/site-before" "$jobs/$request_id.modsec-site-before"
+    [[ "$(wc -l < "$tree/signals")" == 1 ]]
+    run job modsec-enroll "$submission"
+    [[ "$status" == 0 && "$(wc -l < "$tree/signals")" == 1 ]]
+    run job modsec-review-enroll "$actor"
+    [[ "$status" == 0 ]] && jq -e '.enrollment == "enrolled" and .revision == ""' <<< "$output"
+    run job modsec-review-enroll '{"subject":"oncall","site":"missing.example"}'
+    [[ "$status" == 0 ]] && jq -e '.enrollment == "unknown" and .revision == ""' <<< "$output"
+}
+
+@test "ModSecurity site enrollment restores a rejected vhost and unenroll removes only its include" {
+    local actor='{"subject":"oncall","site":"alpha.example"}' offered submission jobs="$state/$LEMPER_PANEL_INSTALLATION"
+    local vhost="$nginx_dir/sites-available/alpha.example.conf"
+    modsec_site_fixture
+    modsec_site_grants
+    cp -p -- "$vhost" "$tree/site-before"
+    lemper_panel_service_dump() {
+        local candidate="$nginx_dir/sites-available/$modsec_site.conf"
+        [[ ! -e "$tree/invalid-current" ]] || return 1
+        if [[ -e "$tree/reject-site" ]] && grep -Fxq '    include /etc/nginx/includes/modsec.conf;' "$candidate"; then
+            return 1
+        fi
+        cat -- "$nginx_dir/nginx.conf" "$nginx_dir/included" "$candidate"
+    }
+    touch "$tree/invalid-current"
+    run job modsec-review-enroll "$actor"
+    [[ "$status" == 0 ]] && jq -e '.validation == "invalid" and .revision == ""' <<< "$output"
+    rm -- "$tree/invalid-current"
+    offered=$(job modsec-review-enroll "$actor")
+    submission=$(jq -c --arg request_id "$request_id" --arg site alpha.example \
+        '{subject:"oncall",generation,revision,$request_id,$site}' <<< "$offered")
+    touch "$tree/reject-site"
+    run job modsec-enroll "$submission"
+    [[ "$status" == 0 && ! -s "$tree/signals" ]]
+    jq -e '.state == "reverted" and .site == "alpha.example"' <<< "$output"
+    cmp -s "$tree/site-before" "$vhost"
+    [[ -f "$jobs/$request_id.modsec-site-before" ]]
+
+    rm -- "$tree/reject-site"
+    request_id=$(printf '%064d' 3)
+    offered=$(job modsec-review-enroll "$actor")
+    submission=$(jq -c --arg request_id "$request_id" --arg site alpha.example \
+        '{subject:"oncall",generation,revision,$request_id,$site}' <<< "$offered")
+    run job modsec-enroll "$submission"
+    [[ "$status" == 0 ]] && jq -e '.state == "reloaded"' <<< "$output"
+    grep -Fxq '    include /etc/nginx/includes/modsec.conf;' "$vhost"
+
+    request_id=$(printf '%064d' 4)
+    offered=$(job modsec-review-unenroll "$actor")
+    jq -e '.action == "unenroll" and .enrollment == "enrolled" and .validation == "valid"' <<< "$offered"
+    submission=$(jq -c --arg request_id "$request_id" --arg site alpha.example \
+        '{subject:"oncall",generation,revision,$request_id,$site}' <<< "$offered")
+    run job modsec-unenroll "$submission"
+    [[ "$status" == 0 ]]
+    jq -e '.action == "unenroll" and .site == "alpha.example" and .state == "reloaded"' <<< "$output"
+    ! grep -Fxq '    include /etc/nginx/includes/modsec.conf;' "$vhost"
+    grep -Fxq '    # include /etc/nginx/includes/modsec.conf;' "$vhost"
+    [[ "$(wc -l < "$tree/signals")" == 2 ]]
+    run job modsec-unenroll "$submission"
+    [[ "$status" == 0 && "$(wc -l < "$tree/signals")" == 2 ]]
 }
 
 @test "ModSecurity package installation accepts only new dependencies on the current Nginx ABI" {

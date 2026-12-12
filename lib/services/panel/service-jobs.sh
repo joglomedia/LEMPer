@@ -18,6 +18,8 @@
 function lemper_panel_service_request() {
     local verb="$1" raw mode=submit count=4
     case "$verb" in
+        modsec-review-enroll|modsec-review-unenroll) mode=site-review count=2 ;;
+        modsec-enroll|modsec-unenroll) mode=site-submit count=5 ;;
         *-status) mode=status count=2 ;;
         review|*-review|*-review-*) mode=review count=1 ;;
     esac
@@ -32,6 +34,10 @@ function lemper_panel_service_request() {
         select(length == 1) | .[0] | select(type == "object" and
             (.subject | type == "string" and test("\\A[a-z][a-z0-9_-]{0,63}\\z")))
         | select(if $mode == "review" then keys == ["subject"]
+            elif $mode == "site-review" then keys == ["site","subject"] and (.site | test("\\A([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}\\z") and length <= 253)
+            elif $mode == "site-submit" then keys == ["generation","request_id","revision","site","subject"]
+                and (.request_id|digest) and (.revision|digest) and (.site | test("\\A([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}\\z") and length <= 253)
+                and (.generation|type == "number" and floor == . and . > 0 and . <= 2147483647)
             elif $mode == "status" then keys == ["request_id","subject"] and (.request_id == "" or (.request_id|digest))
             else keys == ["generation","request_id","revision","subject"] and (.request_id|digest) and (.revision|digest)
                 and (.generation|type == "number" and floor == . and . > 0 and . <= 2147483647) end)
@@ -40,9 +46,9 @@ function lemper_panel_service_request() {
 
 function lemper_panel_service_result() {
     jq -nc --arg request_id "$1" --arg state "$2" --arg health "$3" --arg service "${4:-nginx}" \
-        --arg action "${5:-}" --arg boot "${6:-}" \
+        --arg action "${5:-}" --arg boot "${6:-}" --arg site "${7:-}" \
         '{$service,$request_id,$state,$health} + (if $action == "" then {} else {$action} end)
-          + (if $boot == "" then {} else {$boot} end)'
+          + (if $boot == "" then {} else {$boot} end) + (if $site == "" then {} else {$site} end)'
 }
 
 function lemper_panel_service_props() {
@@ -178,7 +184,7 @@ function lemper_panel_service_acknowledge() {
 # submissions until a confirmed outcome, or explicit offline reconciliation.
 function lemper_panel_service_replay() {
     local receipt="$1" claim="$2" request_id="$3" current_health="$4" service="${5:-nginx}"
-    local success="${6:-reloaded}" action="${7:-}" boot="${8:-}" previous outcome
+    local success="${6:-reloaded}" action="${7:-}" boot="${8:-}" site="${9:-}" previous outcome
     if [[ ! -e "$receipt" && ! -L "$receipt" ]]; then return 2; fi
     lemper_panel_publication_private_file "$receipt" && [[ "$(stat -c %s -- "$receipt")" -le 2048 ]] || return 1
     previous=$(jq -ces 'select(length == 1) | .[0] | select(type == "object")' "$receipt") || return 1
@@ -194,7 +200,7 @@ function lemper_panel_service_replay() {
                 if [[ "$boot" != "$success" || ! "$current_health" =~ ^(active|stopped)$ ]]; then outcome=unconfirmed; fi ;;
         esac
     fi
-    lemper_panel_service_result "$request_id" "$outcome" "$current_health" "$service" "$action" "$boot"
+    lemper_panel_service_result "$request_id" "$outcome" "$current_health" "$service" "$action" "$boot" "$site"
 }
 
 function lemper_panel_service_begin() {
@@ -288,7 +294,7 @@ function lemper_panel_service_job() (
     local existing='review|reload|php-review|php-(review-)?(start|restart|enable|disable)|dns-(review-)?(start|stop|restart|reload|enable|disable)'
     local runtime='(redis|valkey|mariadb|postgres|mongodb|memcached-memcache|memcached-www-data|pureftpd|vsftpd|postfix|dovecot|opendkim|lemper-mail-author|crowdsec|monit)-(review-)?(start|restart)'
     local cluster='postgres-[1-9][0-9]{0,2}-[a-z0-9][a-z0-9_]{0,31}-(review-)?(start|restart|stop|disable)'
-    [[ "$verb" =~ ^($existing|$runtime|$cluster|fail2ban-(review-)?(start|reload)|modsec-(review-)?(detect|enforce))$ ]] || return 3
+    [[ "$verb" =~ ^($existing|$runtime|$cluster|fail2ban-(review-)?(start|reload)|modsec-(review-)?(detect|enforce|enroll|unenroll))$ ]] || return 3
     request=$(lemper_panel_service_request "$verb") || return "$?"
     lemper_lock_path "$lock" && exec {fd}>>"$lock" || return 1
     flock -n -E 5 "$fd" || { [[ $? == 5 ]] && return 5; return 1; }
@@ -297,6 +303,8 @@ function lemper_panel_service_job() (
     scratch=$(lemper_exec mktemp -d /tmp/.lemper-service.XXXXXXXX) || return 1
     trap 'rm -rf -- "$scratch"' EXIT
     case "$verb" in
+        modsec-review-enroll|modsec-enroll|modsec-review-unenroll|modsec-unenroll)
+            lemper_modsec_site_locked "$tree" "$verb" "$request" "$scratch" ;;
         redis-*|valkey-*|mariadb-*|postgres-*|mongodb-*|memcached-*|pureftpd-*|vsftpd-*|postfix-*|dovecot-*|opendkim-*|\
         lemper-mail-author-*|fail2ban-*|crowdsec-*|monit-*)
             lemper_panel_runtime_service_locked "$tree" "$verb" "$request" "$scratch" ;;

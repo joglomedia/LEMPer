@@ -142,20 +142,28 @@ func (h *accessHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if h.role == Admin && h.services != nil && (path == "/services/nginx" || path == "/services/nginx/reload") {
-			h.serveService(w, r, path == "/services/nginx/reload", "", "", servicejobs.ComponentOperation{})
+			h.serveService(w, r, path == "/services/nginx/reload", "", "", servicejobs.ComponentOperation{}, "")
 			return
 		}
 		if h.role == Admin && h.services != nil {
+			if path == servicejobs.ComponentSiteChooserPath {
+				h.serveEnrollmentChooser(w, r)
+				return
+			}
+			if operation, site := servicejobs.ComponentSiteServiceOperation(path); operation.IsSiteBound() {
+				h.serveService(w, r, r.Method == http.MethodPost, "", "", operation, site)
+				return
+			}
 			if operation, id := servicejobs.PackageReceiptOperation(path); operation.IsPackage() {
 				h.servePackageReceipt(w, r, operation, id)
 				return
 			}
 			if operation := servicejobs.ComponentServiceOperation(path); operation.Valid() {
-				h.serveService(w, r, r.Method == http.MethodPost, "", "", operation)
+				h.serveService(w, r, r.Method == http.MethodPost, "", "", operation, "")
 				return
 			}
 			if service, action, post := phpServiceRoute(path, r.Method); service.Valid() {
-				h.serveService(w, r, post, service, action, servicejobs.ComponentOperation{})
+				h.serveService(w, r, post, service, action, servicejobs.ComponentOperation{}, "")
 				return
 			}
 		}

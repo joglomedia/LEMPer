@@ -78,7 +78,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case path == servicejobs.ReviewPath || reviewAction.Valid() || componentReview.Valid():
 		var input servicejobs.ReviewRequest
-		if !gateway.ReadJSON(w, r, &input, servicejobs.MaxRequest) || !input.Valid() {
+		if !gateway.ReadJSON(w, r, &input, servicejobs.MaxRequest) || !input.ValidFor(componentReview) {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
@@ -94,26 +94,38 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			service = string(reviewService)
 		} else if componentReview.Valid() {
-			component, ok := h.backend.(servicejobs.ComponentBackend)
-			if !ok {
-				w.WriteHeader(http.StatusNotFound)
-				return
-			}
-			review = func(ctx context.Context, subject string) (servicejobs.Review, error) {
-				return component.ComponentReview(ctx, componentReview, subject)
+			if componentReview.IsSiteBound() {
+				component, ok := h.backend.(servicejobs.ComponentSiteBackend)
+				if !ok {
+					w.WriteHeader(http.StatusNotFound)
+					return
+				}
+				review = func(ctx context.Context, subject string) (servicejobs.Review, error) {
+					return component.ComponentSiteReview(ctx, componentReview, input.Site, subject)
+				}
+			} else {
+				component, ok := h.backend.(servicejobs.ComponentBackend)
+				if !ok {
+					w.WriteHeader(http.StatusNotFound)
+					return
+				}
+				review = func(ctx context.Context, subject string) (servicejobs.Review, error) {
+					return component.ComponentReview(ctx, componentReview, subject)
+				}
 			}
 			service, wire = componentReview.Component, componentReview.Action
 		}
 		execute = func() (any, error) {
 			result, err := review(r.Context(), input.Subject)
-			if err == nil && (result.Service != service || result.Action != wire || !result.Valid()) {
+			if err == nil && (result.Service != service || result.Action != wire || !result.Valid() ||
+				(componentReview.IsSiteBound() && (len(result.Sites) != 1 || result.Sites[0] != input.Site))) {
 				err = servicejobs.ErrUnavailable
 			}
 			return result, err
 		}
 	case path == servicejobs.ReloadPath || submitAction.Valid() || componentSubmit.Valid():
 		var input servicejobs.Submission
-		if !gateway.ReadJSON(w, r, &input, servicejobs.MaxRequest) || !input.Valid() {
+		if !gateway.ReadJSON(w, r, &input, servicejobs.MaxRequest) || !input.ValidFor(componentSubmit) {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
@@ -129,20 +141,32 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			service = string(submitService)
 		} else if componentSubmit.Valid() {
-			component, ok := h.backend.(servicejobs.ComponentBackend)
-			if !ok {
-				w.WriteHeader(http.StatusNotFound)
-				return
-			}
-			submit = func(ctx context.Context, input servicejobs.Submission) (servicejobs.Result, error) {
-				return component.ComponentSubmit(ctx, componentSubmit, input)
+			if componentSubmit.IsSiteBound() {
+				component, ok := h.backend.(servicejobs.ComponentSiteBackend)
+				if !ok {
+					w.WriteHeader(http.StatusNotFound)
+					return
+				}
+				submit = func(ctx context.Context, input servicejobs.Submission) (servicejobs.Result, error) {
+					return component.ComponentSiteSubmit(ctx, componentSubmit, input.Site, input)
+				}
+			} else {
+				component, ok := h.backend.(servicejobs.ComponentBackend)
+				if !ok {
+					w.WriteHeader(http.StatusNotFound)
+					return
+				}
+				submit = func(ctx context.Context, input servicejobs.Submission) (servicejobs.Result, error) {
+					return component.ComponentSubmit(ctx, componentSubmit, input)
+				}
 			}
 			service, wire = componentSubmit.Component, componentSubmit.Action
 		}
 		execute = func() (any, error) {
 			// Let the adapter finish recording an admitted operation on browser disconnect.
 			result, err := submit(h.lifetime, input)
-			if err == nil && (result.Service != service || result.Action != wire || !result.ValidFor(input)) {
+			if err == nil && (result.Service != service || result.Action != wire || !result.ValidFor(input) ||
+				(componentSubmit.IsSiteBound() && result.Site != input.Site)) {
 				err = servicejobs.ErrUnavailable
 			}
 			return result, err

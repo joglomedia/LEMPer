@@ -20,18 +20,18 @@ func NewClient() Backend {
 }
 
 func (c *client) Review(ctx context.Context, subject string) (Review, error) {
-	return c.review(ctx, ReviewPath, "nginx", "", subject)
+	return c.review(ctx, ReviewPath, "nginx", "", subject, "")
 }
 
 func (c *client) PHPReview(ctx context.Context, service PHPService, action PHPAction, subject string) (Review, error) {
 	if !service.Valid() || !action.Valid() {
 		return Review{}, ErrDenied
 	}
-	return c.review(ctx, service.GatewayPath(action, true), string(service), action.WireAction(), subject)
+	return c.review(ctx, service.GatewayPath(action, true), string(service), action.WireAction(), subject, "")
 }
 
-func (c *client) review(ctx context.Context, path, service string, action PHPAction, subject string) (Review, error) {
-	input := ReviewRequest{Subject: subject}
+func (c *client) review(ctx context.Context, path, service string, action PHPAction, subject, site string) (Review, error) {
+	input := ReviewRequest{Subject: subject, Site: site}
 	if !input.Valid() {
 		return Review{}, ErrDenied
 	}
@@ -93,17 +93,46 @@ func (c *client) call(ctx context.Context, path string, input, output any) error
 }
 
 func (c *client) ComponentReview(ctx context.Context, operation ComponentOperation, subject string) (Review, error) {
-	if !operation.Valid() {
+	if !operation.Valid() || operation.IsSiteBound() {
 		return Review{}, ErrDenied
 	}
-	return c.review(ctx, operation.GatewayPath(true), operation.Component, operation.Action, subject)
+	return c.review(ctx, operation.GatewayPath(true), operation.Component, operation.Action, subject, "")
 }
 
 func (c *client) ComponentSubmit(ctx context.Context, operation ComponentOperation, input Submission) (Result, error) {
-	if !operation.Valid() {
+	if !operation.Valid() || operation.IsSiteBound() {
 		return Result{}, ErrDenied
 	}
 	return c.submit(ctx, operation.GatewayPath(false), operation.Component, operation.Action, input)
+}
+
+func (c *client) ComponentSiteReview(ctx context.Context, operation ComponentOperation, site, subject string) (Review, error) {
+	input := ReviewRequest{Subject: subject, Site: site}
+	if !operation.IsSiteBound() || !input.ValidFor(operation) {
+		return Review{}, ErrDenied
+	}
+	result, err := c.review(ctx, operation.GatewayPath(true), operation.Component, operation.Action, subject, site)
+	if err != nil {
+		return Review{}, err
+	}
+	if len(result.Sites) != 1 || result.Sites[0] != site {
+		return Review{}, ErrUnavailable
+	}
+	return result, nil
+}
+
+func (c *client) ComponentSiteSubmit(ctx context.Context, operation ComponentOperation, site string, input Submission) (Result, error) {
+	if !operation.IsSiteBound() || input.Site != site || !input.ValidFor(operation) {
+		return Result{}, ErrDenied
+	}
+	result, err := c.submit(ctx, operation.GatewayPath(false), operation.Component, operation.Action, input)
+	if err != nil {
+		return Result{}, err
+	}
+	if result.Site != site {
+		return Result{}, ErrUnavailable
+	}
+	return result, nil
 }
 
 func (c *client) PackageStatus(ctx context.Context, operation ComponentOperation, input PackageStatusRequest) (Result, error) {

@@ -117,7 +117,7 @@ var allowed = map[string][]string{
 		"service.imagemagick.install", "service.imagemagick.update", "service.imagemagick.remove",
 		"service.bun.install", "service.bun.update", "service.bun.remove",
 		"service.modsec.detect", "service.modsec.enforce", "service.modsec.install", "service.modsec.update", "service.modsec.update-crs",
-		"service.modsec.remove"},
+		"service.modsec.remove", "service.modsec.enroll", "service.modsec.unenroll"},
 	"site":      {"site.read", "site.database.read", "site.backup.read", "site.app.deploy", "files.list", "files.download", "files.write"},
 	"app":       {"app.read", "app.runtime.switch", "files.list", "files.download"},
 	"directory": {"files.list", "files.download"},

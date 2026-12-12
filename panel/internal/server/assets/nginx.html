@@ -14,6 +14,8 @@
     {{if eq .Action "remove"}}{{$button = printf "Remove %s" $title}}{{end}}
     {{if eq .Action "detect"}}{{$button = "Use detection only"}}{{end}}
     {{if eq .Action "enforce"}}{{$button = "Enforce rules"}}{{end}}
+    {{if eq .Action "enroll"}}{{$button = "Enroll site"}}{{end}}
+    {{if eq .Action "unenroll"}}{{$button = "Remove enrollment"}}{{end}}
 {{end}}
 <!DOCTYPE html>
 <html lang="en">
@@ -34,10 +36,32 @@
             {{if and .PackageOperation (not .Denied)}}<p>{{if .Result}}<a href="{{.PostURL}}">Review package</a>{{else}}<a href="{{.PostURL}}/jobs">Latest job</a>{{end}}</p>{{end}}
             {{if .Message}}<p class="error" role="alert">{{.Message}}</p>{{end}}
             {{$endpoint := .LocalEndpoint}}
+            {{if .Enrollment}}
+                <section class="card" id="modsec-enrollment" aria-labelledby="enrollment-title">
+                    <h2 id="enrollment-title">Enroll a virtual host</h2>
+                    <p>Each action changes the selected site's virtual host to load or remove the LEMPer ModSecurity include. The job validates the full Nginx configuration and confirms a graceful reload.</p>
+                    {{if .Sites}}
+                        <ul class="aliases well">
+                        {{range .Sites}}
+                            <li><bdi>{{.Domain}}</bdi>{{with .Owner}} <span class="hint">({{.}})</span>{{end}}
+                                {{if $.EnrollAllowed}}<a href="/services/modsec/enroll/{{.Domain}}">Review enrollment</a>{{end}}
+                                {{if $.UnenrollAllowed}}<a href="/services/modsec/unenroll/{{.Domain}}">Review removal</a>{{end}}
+                            </li>
+                        {{end}}
+                        </ul>
+                    {{else}}
+                        <p>No registered sites were found. Create or adopt a site on the host before enrolling it.</p>
+                    {{end}}
+                </section>
+            {{end}}
             {{with .Review}}
                 <section class="card" id="nginx-review" data-validation="{{.Validation}}" data-health="{{.Health}}" aria-labelledby="review-title">
-                    <h2 id="review-title">{{if .Package}}Package review{{else if $endpoint}}Service review{{else}}Configuration review{{end}}</h2>
+                    <h2 id="review-title">{{if .Package}}Package review{{else if $.Site}}Site enrollment review{{else if $endpoint}}Service review{{else}}Configuration review{{end}}</h2>
                     <dl class="facts well">
+                        {{if $.Site}}
+                            <dt>Site</dt><dd><bdi>{{$.Site}}</bdi></dd>
+                            <dt>ModSecurity enrollment</dt><dd>{{if eq .Enrollment "enrolled"}}Enrolled{{else if eq .Enrollment "absent"}}Not enrolled{{else}}Status unavailable{{end}}</dd>
+                        {{end}}
                         {{if .Package}}
                             {{with .Package}}
                                 {{if .Distro}}<dt>Platform</dt><dd>{{if eq .Distro "ubuntu"}}Ubuntu{{else}}Debian{{end}} {{.Release}} ({{.Arch}})</dd>{{end}}
@@ -78,6 +102,16 @@
                             {{end}}
                             {{if eq .PHPImagick "present"}}<p>PHP Imagick packages are retained. Running PHP workers can keep the previous ImageMagick libraries loaded until they restart.</p>{{end}}
                         {{end}}
+                    {{else if $.Site}}
+                        {{if .Pending}}<p class="error">An earlier ModSecurity operation needs reconciliation on the host.</p>
+                        {{else if eq .Ownership "absent"}}<p>Install the distribution’s ModSecurity connector and packaged CRS before enrolling a site.</p>
+                        {{else if and (eq $.Action "enroll") (eq .Enrollment "enrolled")}}<p>This site already loads the LEMPer ModSecurity include.</p>
+                        {{else if and (eq $.Action "unenroll") (eq .Enrollment "absent")}}<p>This site does not load the LEMPer ModSecurity include.</p>
+                        {{else if eq .Enrollment "unknown"}}<p>The site’s virtual host is outside the supported managed shape. Review its server blocks, server_name directives and includes on the host before trying again.</p>
+                        {{else if eq .Validation "invalid"}}<p>The current Nginx configuration is invalid. Fix it on the host and review again.</p>
+                        {{else if not .Revision}}<p>Check that managed Nginx is running and loads the LEMPer ModSecurity policy for this registered site.</p>
+                        {{else if eq $.Action "enroll"}}<p>The job adds the LEMPer ModSecurity include to this site, validates the full configuration and confirms new Nginx workers. Other sites and listeners are unchanged.</p>
+                        {{else}}<p>The job removes the LEMPer ModSecurity include from this site, validates the full configuration and confirms new Nginx workers. Other sites and listeners are unchanged.</p>{{end}}
                     {{else if $endpoint}}
                         <p>Supported endpoint <code>{{$endpoint}}</code></p>
                     {{else if $.TargetWAFMode}}
@@ -249,8 +283,15 @@
                         <h2 id="result-title">{{$title}} enabled at boot</h2>
                     {{else if eq .State "disabled"}}
                         <h2 id="result-title">{{$title}} disabled at boot</h2>
+                    {{else if and $.Site (eq .State "reverted")}}
+                        <h2 id="result-title">Previous site configuration restored</h2>
+                        <p>Check the site virtual host and Nginx configuration on the host before reviewing again.</p>
+                    {{else if and $.Site (ne .State "reloaded")}}
+                        <h2 id="result-title">Site enrollment needs reconciliation</h2>
+                        <p>Verify the site virtual host and Nginx workers on the host before acknowledging this request.</p>
                     {{else if eq .State "reloaded"}}
                         {{if $.TargetWAFMode}}<h2 id="result-title">{{if eq $.TargetWAFMode "On"}}ModSecurity enforcement enabled{{else}}ModSecurity detection only enabled{{end}}</h2>
+                        {{else if $.Site}}<h2 id="result-title">Site ModSecurity enrollment updated</h2>
                         {{else}}<h2 id="result-title">{{if $.Component}}{{$title}}{{else}}Nginx{{end}} reloaded</h2>{{end}}
                     {{else if eq .State "reverted"}}
                         <h2 id="result-title">Previous ModSecurity policy restored</h2>

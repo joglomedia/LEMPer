@@ -56,6 +56,36 @@ func (*modsecServiceBackend) ComponentSubmit(context.Context, servicejobs.Compon
 	return servicejobs.Result{}, servicejobs.ErrUnavailable
 }
 
+type modsecSiteBackend struct {
+	*nginxBackend
+	review   servicejobs.Review
+	reviewed []servicejobs.ComponentOperation
+	sites    []string
+	submits  []servicejobs.Submission
+}
+
+func (*modsecSiteBackend) ComponentReview(context.Context, servicejobs.ComponentOperation, string) (servicejobs.Review, error) {
+	return servicejobs.Review{}, servicejobs.ErrDenied
+}
+
+func (*modsecSiteBackend) ComponentSubmit(context.Context, servicejobs.ComponentOperation, servicejobs.Submission) (servicejobs.Result, error) {
+	return servicejobs.Result{}, servicejobs.ErrDenied
+}
+
+func (b *modsecSiteBackend) ComponentSiteReview(_ context.Context, o servicejobs.ComponentOperation, site, _ string) (servicejobs.Review, error) {
+	b.reviewed = append(b.reviewed, o)
+	b.sites = append(b.sites, site)
+	review := b.review
+	review.Service, review.Action, review.Sites = o.Component, o.Action, []string{site}
+	return review, nil
+}
+
+func (b *modsecSiteBackend) ComponentSiteSubmit(_ context.Context, o servicejobs.ComponentOperation, site string, input servicejobs.Submission) (servicejobs.Result, error) {
+	b.submits = append(b.submits, input)
+	return servicejobs.Result{Service: o.Component, Action: o.Action, RequestID: input.RequestID,
+		State: "reloaded", Health: "active", Site: site}, nil
+}
+
 func TestModSecurityReviewUsesTheModeGrant(t *testing.T) {
 	store := openStore(t, filepath.Join(t.TempDir(), "admin.db"), Admin)
 	session := stackSession(t, store, Admin)
@@ -73,6 +103,74 @@ func TestModSecurityReviewUsesTheModeGrant(t *testing.T) {
 		"Enforcement", "Enforce rules")
 	requireResponse(t, getAccess(h, "/services/modsec/detect", session), 403)
 	requireResponse(t, getAccess(h, "/services/modsec/off", session), 404)
+}
+
+func TestModSecuritySiteEnrollmentUsesOneRegisteredVhost(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const chooser, sitePath = "/services/modsec/enrollment", "/services/modsec/enroll/site.example"
+		store := openStore(t, filepath.Join(t.TempDir(), "admin.db"), Admin)
+		_, dashboard, nginx := nginxFixture(t, store)
+		dashboard.Catalog = []inventory.AdminCatalogEntry{{Name: "modsec"}}
+		dashboard.Sites = []inventory.AdminSite{
+			{Domain: "site.example", Owner: "alice", State: "active"},
+			{Domain: "other.test", Owner: "bob", State: "active"},
+		}
+		backend := &modsecSiteBackend{nginxBackend: nginx, review: servicejobs.Review{
+			Service: "modsec", Action: "enroll", Generation: 4, Revision: strings.Repeat("a", 64),
+			Validation: "valid", Health: "active", Version: "1.0.3-1build3",
+			Source: "libnginx-mod-http-modsecurity", Ownership: "verified", Enrollment: "absent", ObservedAt: observedAt,
+		}}
+		h, err := NewAdminServicesHandler(store, func(s string) bool { return s == operatorID },
+			func(string) (*inventory.AdminDashboard, error) { return dashboard, nil }, nil, nil, backend)
+		if err != nil {
+			t.Fatal(err)
+		}
+		invite, secret, err := store.Issue(operatorID, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		code := func() string { return authenticatorCode(t, secret, time.Now().Unix()/30) }
+		if err := store.Redeem(operatorID, invite, firstPassword, code()); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Minute)
+		token, err := store.Login(operatorID, firstPassword, code())
+		if err != nil {
+			t.Fatal(err)
+		}
+		session := &http.Cookie{Name: "__Host-lemper-admin-session", Value: token}
+		requireResponse(t, getAccess(h, chooser, session), 403)
+		if strings.Contains(getAccess(h, "/stack", session).Body.String(), chooser) {
+			t.Fatal("the stack offered enrollment without an enrollment grant")
+		}
+		dashboard.ServiceActions = []string{"service.modsec.enroll"}
+		requireResponse(t, getAccess(h, "/stack", session), 200, `href="`+chooser+`"`)
+		requireResponse(t, getAccess(h, chooser, session), 200, "Enroll a virtual host", "site.example", "other.test",
+			"/services/modsec/enroll/site.example", "Review enrollment")
+		if strings.Contains(getAccess(h, chooser, session).Body.String(), "/services/modsec/unenroll/site.example") {
+			t.Fatal("the chooser offered unenrollment without its grant")
+		}
+		page := getAccess(h, sitePath, session)
+		requireResponse(t, page, 200, "Site enrollment review", "Not enrolled", "site.example",
+			`action="/services/modsec/enroll/site.example"`, `name="request_id"`, "Enroll site")
+		requireResponse(t, getAccess(h, "/services/modsec/enroll/missing.example", session), 403)
+		requireResponse(t, getAccess(h, "/services/modsec/enroll", session), 403)
+		form := dnsFields(t, page, sitePath)
+		csrf := responseCookie(t, page, Admin, "csrf")
+		time.Sleep(time.Minute)
+		form.Set("totp", code())
+		requireResponse(t, sendAccess(h, formRequest(sitePath, form.Encode()), session, csrf), 200,
+			`data-state="reloaded"`, "Site ModSecurity enrollment updated")
+		if len(backend.reviewed) != 1 || backend.reviewed[0] != (servicejobs.ComponentOperation{Component: "modsec", Action: "enroll"}) ||
+			len(backend.sites) != 1 || backend.sites[0] != "site.example" {
+			t.Fatal("the gateway reviewed a different operation or site")
+		}
+		want := servicejobs.Submission{Subject: operatorID, Generation: 4, Revision: strings.Repeat("a", 64),
+			RequestID: form.Get("request_id"), Site: "site.example"}
+		if len(backend.submits) != 1 || backend.submits[0] != want {
+			t.Fatal("the gateway did not receive the reviewed site-bound submission")
+		}
+	})
 }
 
 type packageServiceBackend struct {

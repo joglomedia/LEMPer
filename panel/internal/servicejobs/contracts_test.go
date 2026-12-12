@@ -287,6 +287,90 @@ func TestModSecurityRemovalReviewOffersOnlyTheConnector(t *testing.T) {
 	}
 }
 
+func TestModSecuritySiteEnrollmentReviewIsBoundToOneVhost(t *testing.T) {
+	o := ComponentOperation{"modsec", "enroll"}
+	if !o.Valid() || !o.IsSiteBound() || ComponentGrantOperation(o.Grant()) != o ||
+		o.AdapterVerb(true) != "modsec-review-enroll" || (ComponentOperation{"restic", o.Action}).Valid() {
+		t.Fatal("unexpected site enrollment routing")
+	}
+	if parsed, site := ComponentSiteServiceOperation("/services/modsec/enroll/site.example"); parsed != o || site != "site.example" {
+		t.Fatal("panel route did not preserve the operation and site")
+	}
+	for _, path := range []string{
+		"/services/modsec/enroll", "/services/modsec/enroll/Site.example", "/services/modsec/enroll/site",
+		"/services/restic/enroll/site.example", "/services/modsec/remove/site.example",
+	} {
+		if parsed, _ := ComponentSiteServiceOperation(path); parsed.Valid() {
+			t.Fatalf("accepted site route %q", path)
+		}
+	}
+	request := ReviewRequest{Subject: "oncall", Site: "site.example"}
+	if !request.ValidFor(o) || (ReviewRequest{Subject: "oncall"}).ValidFor(o) ||
+		request.ValidFor(ComponentOperation{"modsec", "detect"}) {
+		t.Fatal("site review request was not bound to its operation")
+	}
+	review := Review{Service: "modsec", Action: "enroll", Generation: 1, Sites: []string{"site.example"},
+		Health: "active", Validation: "valid", Revision: strings.Repeat("a", 64), ObservedAt: "2026-12-13T00:00:00Z",
+		Enrollment: "absent", Ownership: "verified", Version: "1.0.3-1", Source: "libnginx-mod-http-modsecurity"}
+	if !review.Valid() {
+		t.Fatal("valid site enrollment review rejected")
+	}
+	for _, mutate := range []func(*Review){
+		func(r *Review) { r.Sites = nil }, func(r *Review) { r.Sites = []string{"site.example", "other.example"} },
+		func(r *Review) { r.Enrollment = "enrolled" }, func(r *Review) { r.Enrollment = "unknown" },
+		func(r *Review) { r.Ownership = "external" }, func(r *Review) { r.Health = "stopped" },
+		func(r *Review) { r.Revision = "" }, func(r *Review) { r.Validation = "invalid" },
+		func(r *Review) { r.WAFMode = "On" }, func(r *Review) { r.Boot = "enabled" },
+	} {
+		bad := review
+		mutate(&bad)
+		if bad.Valid() {
+			t.Fatal("accepted an ineligible site enrollment review")
+		}
+	}
+	review.Pending = true
+	review.Revision, review.Validation = "", "unchecked"
+	if !review.Valid() {
+		t.Fatal("a pending operation should have a read-only review")
+	}
+
+	submission := Submission{Subject: "oncall", Generation: 1, Revision: strings.Repeat("a", 64),
+		RequestID: strings.Repeat("b", 64), Site: "site.example"}
+	if !submission.ValidFor(o) {
+		t.Fatal("valid site submission rejected")
+	}
+	for _, bad := range []Submission{
+		{Subject: "oncall", Generation: 1, Revision: submission.Revision, RequestID: submission.RequestID},
+		{Subject: "oncall", Generation: 1, Revision: submission.Revision, RequestID: submission.RequestID, Site: "Site.example"},
+	} {
+		if bad.ValidFor(o) {
+			t.Fatal("accepted a site submission without a valid domain binding")
+		}
+	}
+	result := Result{Service: "modsec", Action: "enroll", RequestID: submission.RequestID,
+		State: "reloaded", Health: "active", Site: "site.example"}
+	if !result.ValidFor(submission) {
+		t.Fatal("valid site enrollment result rejected")
+	}
+	for _, state := range []string{"unconfirmed", "reverted"} {
+		out := result
+		out.State = state
+		if !out.ValidFor(submission) {
+			t.Fatalf("site result state %q rejected", state)
+		}
+	}
+	for _, mutate := range []func(*Result){
+		func(r *Result) { r.Site = "" }, func(r *Result) { r.Site = "other.example" },
+		func(r *Result) { r.Health = "stopped" }, func(r *Result) { r.State = "started" },
+	} {
+		bad := result
+		mutate(&bad)
+		if bad.ValidFor(submission) {
+			t.Fatal("accepted a result for a different site or state")
+		}
+	}
+}
+
 func TestImageMagickReviewValidatesTheWholePackageTransaction(t *testing.T) {
 	pkg := PackageChange{Name: "imagemagick-6-common", Action: "update", Installed: "8:6.9.12-1",
 		Candidate: "8:6.9.12-2", Arch: "all"}

@@ -600,6 +600,12 @@ to review and install any prerequisites for those two components.
   unverifiable includes, and APT plans that change additional packages block
   removal. Resolve configuration references on the host and validate and reload
   Nginx before requesting a new review.
+- **ModSecurity site enrollment** uses `service.modsec.enroll` and
+  `service.modsec.unenroll`. Open **Site enrollment** under
+  **Stack overview → ModSecurity** and select a registered site. Enrollment
+  inserts the LEMPer include into one verified virtual host; unenrollment removes
+  only that exact include. A dedicated review and result are bound to the site
+  and its current virtual-host bytes.
 
 The removal job keeps the engine, CRS, policy files, audit logs, and site
 configuration. It removes `libnginx-mod-http-modsecurity`, validates Nginx before
@@ -675,11 +681,39 @@ the panel. The previous tuning file is stored alongside the request receipt at
 the tuning file and Nginx state on the host, validate and reload from the host
 if needed, then run `lemperctl panel acknowledge-nginx REQUEST_ID`.
 
+Per-site enrollment has separate grants: add `service.modsec.enroll` or
+`service.modsec.unenroll` to the operator's localhost Stack resource alongside
+`health.read`, advance the grant generation, republish inventory, and start a
+fresh administrator session. The site must also appear in the administrator's
+dashboard with an owner and must be a registered, enabled LEMPer site whose
+selector resolves to the reviewed virtual host.
+
+The supported virtual-host shape is one primary `server` block and an optional
+redirect-only block. Each block must contain exactly one `server_name` naming the
+selected FQDN or its `*.` wildcard. The primary block must have a `listen`
+directive. A redirect block must have a `return` and no `root` or include. Extra
+server blocks, additional hostnames, unbalanced syntax, a ModSecurity include in
+the redirect block, or more than one ModSecurity include are reported as an
+unsupported site and produce a read-only review. The panel does not guess how to
+enroll a virtual host that serves other names.
+
+Enrollment inserts
+`    include /etc/nginx/includes/modsec.conf;` immediately after the primary
+`server_name`. Unenrollment removes only that exact directive and preserves
+comments and unrelated includes. The job saves the prior virtual host at
+`/var/lib/lemper-panel-services/INSTALLATION/REQUEST_ID.modsec-site-before`,
+validates the full Nginx candidate, sends a graceful reload, and confirms new
+workers under the same master. Validation failure restores the saved virtual
+host and records `reverted`. An unconfirmed result fences further panel Nginx and
+ModSecurity operations until the host is reconciled and the request is
+acknowledged. Use `nginx -t` and inspect the site before acknowledging.
+
 Use `lemperctl stack install modsec` with distribution Nginx to install the
 connector and CRS. If the panel service gateway was already active when
 ModSecurity was installed, run `systemctl try-restart lemper-panel-services.service`
 to refresh its filesystem view. Use `lemperctl modsec tune` for thresholds and
-paranoia level and the CLI site controls to enroll individual sites.
+paranoia level and the panel **Site enrollment** workflow or CLI site controls
+to enroll individual sites.
 
 ## Component lifecycle coverage
 
@@ -699,7 +733,7 @@ paranoia level and the CLI site controls to enroll individual sites.
 | Fail2ban | Review and start or reload the managed package unit. |
 | CrowdSec | Review and start or restart a managed local API and detection engine. |
 | Monit | Review and start or restart the dedicated LEMPer monitoring unit. |
-| ModSecurity | Review and queue connector and CRS installation, combined ModSecurity updates, standalone OWASP CRS updates, or dependency-checked connector removal. Review and switch the loaded policy between detection-only and enforcement. |
+| ModSecurity | Review and queue connector and CRS installation, combined ModSecurity updates, standalone OWASP CRS updates, or dependency-checked connector removal. Review and switch the loaded policy between detection-only and enforcement. Review per-site enrollment or removal for one registered virtual host. |
 | nftables | Inventory. |
 | Restic | Review and queue APT package install, update or removal. The host-local job has a durable receipt and offline recovery. |
 | Quota | Review and queue APT package install, update or removal on a host without configured quotas. The host-local job has a durable receipt and offline recovery. |

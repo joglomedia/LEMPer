@@ -80,7 +80,7 @@ def permitted($kind):
            "service.imagemagick.install","service.imagemagick.update","service.imagemagick.remove",
            "service.bun.install","service.bun.update","service.bun.remove",
            "service.modsec.detect","service.modsec.enforce","service.modsec.install","service.modsec.update",
-           "service.modsec.update-crs","service.modsec.remove"] +
+           "service.modsec.update-crs","service.modsec.remove","service.modsec.enroll","service.modsec.unenroll"] +
           [("redis","valkey","mariadb","postgres","mongodb","memcached-memcache","memcached-www-data","pureftpd","vsftpd","postfix","dovecot",
             "opendkim","lemper-mail-author","crowdsec","monit") as $runtime | ("start","restart") | "service.\($runtime).\(.)"] +
           [range(2;6) as $minor | ("start","restart","enable","disable") | "service.php8\($minor).\(.)"]),

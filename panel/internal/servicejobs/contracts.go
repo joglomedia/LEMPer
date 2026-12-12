@@ -40,6 +40,7 @@ var (
 
 type ReviewRequest struct {
 	Subject string `json:"subject"`
+	Site    string `json:"site,omitempty"`
 }
 
 type Action string
@@ -151,6 +152,7 @@ func ComponentOperations() []ComponentOperation {
 		{"imagemagick", "install"}, {"imagemagick", "update"}, {"imagemagick", "remove"},
 		{"bun", "install"}, {"bun", "update"}, {"bun", "remove"},
 		{"modsec", "detect"}, {"modsec", "enforce"}, {"modsec", "install"}, {"modsec", "update"}, {"modsec", "update-crs"}, {"modsec", "remove"},
+		{"modsec", "enroll"}, {"modsec", "unenroll"},
 	}
 }
 
@@ -172,6 +174,28 @@ func (o ComponentOperation) PostgresCluster() string {
 		return ""
 	}
 	return match[1] + "/" + match[2]
+}
+
+// IsSiteBound reports operations that change one registered virtual host.
+func (o ComponentOperation) IsSiteBound() bool {
+	return o.Component == "modsec" && (o.Action == "enroll" || o.Action == "unenroll")
+}
+
+var siteServicePath = regexp.MustCompile(`^/services/modsec/(enroll|unenroll)/(([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63})$`)
+
+const ComponentSiteChooserPath = "/services/modsec/enrollment"
+
+// ComponentSiteServiceOperation parses the panel route for one managed site.
+func ComponentSiteServiceOperation(path string) (ComponentOperation, string) {
+	match := siteServicePath.FindStringSubmatch(path)
+	if match == nil || len(match[2]) > 253 {
+		return ComponentOperation{}, ""
+	}
+	o := ComponentOperation{"modsec", Action(match[1])}
+	if !o.Valid() {
+		return ComponentOperation{}, ""
+	}
+	return o, match[2]
 }
 
 func (o ComponentOperation) reviewsWorkloads() bool {
@@ -280,6 +304,16 @@ type ComponentBackend interface {
 
 func (r ReviewRequest) Valid() bool { return identifier.MatchString(r.Subject) }
 
+func (r ReviewRequest) ValidFor(o ComponentOperation) bool {
+	if !r.Valid() || (r.Site != "" && (len(r.Site) > 253 || !domain.MatchString(r.Site))) {
+		return false
+	}
+	if o.IsSiteBound() {
+		return r.Site != ""
+	}
+	return r.Site == ""
+}
+
 type PostgresImpact struct {
 	Inventory string   `json:"inventory"`
 	Bindings  []string `json:"bindings"`
@@ -338,6 +372,7 @@ type Review struct {
 	Impact     *PostgresImpact `json:"impact,omitempty"`
 	Package    *PackagePlan    `json:"package,omitempty"`
 	WAFMode    string          `json:"waf_mode,omitempty"`
+	Enrollment string          `json:"enrollment,omitempty"`
 }
 
 // An invalid configuration has an explicit empty revision. A missing or null
@@ -361,6 +396,44 @@ func (r Review) Valid() bool {
 		return false
 	}
 	operation := ComponentOperation{r.Service, r.Action}
+	if operation.IsSiteBound() {
+		if r.Package != nil || r.Impact != nil || r.Boot != "" || r.WAFMode != "" ||
+			len(r.Sites) != 1 || len(r.Sites[0]) > 253 || !domain.MatchString(r.Sites[0]) ||
+			(r.Enrollment != "" && r.Enrollment != "enrolled" && r.Enrollment != "absent" && r.Enrollment != "unknown") {
+			return false
+		}
+		if _, err := time.Parse(time.RFC3339, r.ObservedAt); err != nil {
+			return false
+		}
+		switch r.Ownership {
+		case "absent":
+			if r.Health != "absent" || r.Version != "" || r.Source != "" || r.Enrollment != "" ||
+				r.Validation != "unchecked" || r.Revision != "" {
+				return false
+			}
+			return true
+		case "verified", "managed", "external":
+			if r.Health == "absent" || !packageVersion.MatchString(r.Version) ||
+				!packageSource.MatchString(r.Source) || r.Enrollment == "" {
+				return false
+			}
+		default:
+			return false
+		}
+		if r.Pending {
+			return r.Validation == "unchecked" && r.Revision == ""
+		}
+		if r.Validation == "invalid" {
+			return r.Revision == ""
+		}
+		if r.Validation == "unchecked" {
+			return r.Revision == ""
+		}
+		eligible := r.Ownership == "verified" && r.Health == "active" &&
+			((r.Action == "enroll" && r.Enrollment == "absent") ||
+				(r.Action == "unenroll" && r.Enrollment == "enrolled"))
+		return eligible && r.Validation == "valid" && token.MatchString(r.Revision)
+	}
 	if target := operation.TargetWAFMode(); target != "" {
 		if r.Boot != "" || (r.Ownership != "absent" && r.Source != "libnginx-mod-http-modsecurity") {
 			return false
@@ -462,10 +535,22 @@ type Submission struct {
 	Generation int32  `json:"generation"`
 	Revision   string `json:"revision"`
 	RequestID  string `json:"request_id"`
+	Site       string `json:"site,omitempty"`
 }
 
 func (s Submission) Valid() bool {
-	return identifier.MatchString(s.Subject) && s.Generation > 0 && token.MatchString(s.Revision) && token.MatchString(s.RequestID)
+	return identifier.MatchString(s.Subject) && s.Generation > 0 && token.MatchString(s.Revision) && token.MatchString(s.RequestID) &&
+		(s.Site == "" || (len(s.Site) <= 253 && domain.MatchString(s.Site)))
+}
+
+func (s Submission) ValidFor(o ComponentOperation) bool {
+	if !s.Valid() {
+		return false
+	}
+	if o.IsSiteBound() {
+		return s.Site != ""
+	}
+	return s.Site == ""
 }
 
 type Result struct {
@@ -475,6 +560,7 @@ type Result struct {
 	Health    string    `json:"health"`
 	Action    PHPAction `json:"action,omitempty"`
 	Boot      string    `json:"boot,omitempty"`
+	Site      string    `json:"site,omitempty"`
 }
 
 func validPHPWireAction(action PHPAction) bool {
@@ -504,6 +590,13 @@ func (r Result) Valid() bool {
 		return false
 	}
 	if o := (ComponentOperation{r.Service, r.Action}); o.Valid() {
+		if o.IsSiteBound() {
+			return r.Boot == "" && len(r.Site) <= 253 && domain.MatchString(r.Site) &&
+				(r.State == "unconfirmed" || r.State == "reverted" || (r.State == "reloaded" && r.Health == "active"))
+		}
+		if r.Site != "" {
+			return false
+		}
 		if o.IsPackage() {
 			return r.validPackageResult()
 		}
@@ -542,7 +635,7 @@ func (r Result) Valid() bool {
 }
 
 func (r Result) ValidFor(s Submission) bool {
-	return s.Valid() && r.Valid() && r.RequestID == s.RequestID
+	return s.Valid() && r.Valid() && r.RequestID == s.RequestID && r.Site == s.Site
 }
 
 type Backend interface {
@@ -553,4 +646,9 @@ type Backend interface {
 type PHPBackend interface {
 	PHPReview(context.Context, PHPService, PHPAction, string) (Review, error)
 	PHPSubmit(context.Context, PHPService, PHPAction, Submission) (Result, error)
+}
+
+type ComponentSiteBackend interface {
+	ComponentSiteReview(context.Context, ComponentOperation, string, string) (Review, error)
+	ComponentSiteSubmit(context.Context, ComponentOperation, string, Submission) (Result, error)
 }

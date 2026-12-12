@@ -50,7 +50,8 @@ root=$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P) || exit 1
         services/panel/service-postgres services/panel/service-postgres-lifecycle services/panel/service-mongodb \
         services/panel/service-ftp services/panel/service-mail \
         services/panel/service-mail-filter services/panel/service-fail2ban services/panel/service-crowdsec \
-        services/panel/service-monit services/panel/service-modsec services/monitoring/monit services/panel/service-runtime \
+        services/panel/service-monit services/panel/service-modsec services/panel/service-modsec-site \
+        services/monitoring/monit services/panel/service-runtime \
         services/panel/service-jobs services/dns/zones; do
         lemper_load_module "$module" || exit 1
     done

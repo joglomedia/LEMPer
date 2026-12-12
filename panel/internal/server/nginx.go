@@ -23,6 +23,11 @@ var nginxHTML string
 type nginxPage struct {
 	PHP              servicejobs.PHPService
 	Component        string
+	Site             string
+	Sites            []inventory.AdminSite
+	Enrollment       bool
+	EnrollAllowed    bool
+	UnenrollAllowed  bool
 	LocalEndpoint    string
 	PostgresCluster  string
 	TargetWAFMode    string
@@ -99,6 +104,9 @@ func componentServiceLinks(d *inventory.AdminDashboard, component string) []pane
 		}
 	}
 	for _, o := range operations {
+		if o.IsSiteBound() {
+			continue
+		}
 		instance := o.MemcachedInstance()
 		cluster := o.PostgresCluster()
 		mailService := component == "mailer" && slices.Contains(
@@ -115,7 +123,7 @@ func componentServiceLinks(d *inventory.AdminDashboard, component string) []pane
 				label += " " + instance
 			}
 			if mailService {
-				label += " " + servicePage("", "", o).Title
+				label += " " + servicePage("", "", o, "").Title
 			}
 			if component == "postgres" && cluster != "" {
 				label += " " + cluster
@@ -137,11 +145,19 @@ func componentServiceLinks(d *inventory.AdminDashboard, component string) []pane
 			links = append(links, panelLink{action, label, componentServicePath(o)})
 		}
 	}
+	if component == "modsec" && (slices.Contains(d.ServiceActions, "service.modsec.enroll") ||
+		slices.Contains(d.ServiceActions, "service.modsec.unenroll")) {
+		links = append(links, panelLink{"enrollment", "Site enrollment", servicejobs.ComponentSiteChooserPath})
+	}
 	return links
 }
 
-func servicePage(php servicejobs.PHPService, action servicejobs.PHPAction, component servicejobs.ComponentOperation) nginxPage {
+func servicePage(php servicejobs.PHPService, action servicejobs.PHPAction, component servicejobs.ComponentOperation, site string) nginxPage {
 	view := nginxPage{PHP: php, Action: action, Title: "Nginx configuration", PostURL: "/services/nginx/reload", Grant: "service.nginx.reload"}
+	view.Site = site
+	if site != "" {
+		view.Title = "ModSecurity - " + site
+	}
 	if php.Valid() {
 		view.Title = "PHP " + php.Branch() + " FPM"
 		view.Grant, view.WireAction = php.Grant(action), action.WireAction()
@@ -215,11 +231,15 @@ func servicePage(php servicejobs.PHPService, action servicejobs.PHPAction, compo
 		}
 		view.Grant, view.WireAction, view.PostURL = component.Grant(), component.Action, componentServicePath(component)
 	}
+	if site != "" {
+		view.Title = "ModSecurity - " + site
+		view.PostURL = "/services/modsec/" + string(component.Action) + "/" + site
+	}
 	return view
 }
 
-func (h *accessHandler) serveService(w http.ResponseWriter, r *http.Request, post bool, php servicejobs.PHPService, action servicejobs.PHPAction, operation servicejobs.ComponentOperation) {
-	view := servicePage(php, action, operation)
+func (h *accessHandler) serveService(w http.ResponseWriter, r *http.Request, post bool, php servicejobs.PHPService, action servicejobs.PHPAction, operation servicejobs.ComponentOperation, site string) {
+	view := servicePage(php, action, operation, site)
 	service, review, submit := "nginx", h.services.Review, h.services.Reload
 	if php.Valid() {
 		backend, ok := h.services.(servicejobs.PHPBackend)
@@ -235,17 +255,31 @@ func (h *accessHandler) serveService(w http.ResponseWriter, r *http.Request, pos
 			return backend.PHPSubmit(ctx, php, action, input)
 		}
 	} else if operation.Valid() {
-		backend, ok := h.services.(servicejobs.ComponentBackend)
-		if !ok {
-			http.NotFound(w, r)
-			return
-		}
 		service = operation.Component
-		review = func(ctx context.Context, subject string) (servicejobs.Review, error) {
-			return backend.ComponentReview(ctx, operation, subject)
-		}
-		submit = func(ctx context.Context, input servicejobs.Submission) (servicejobs.Result, error) {
-			return backend.ComponentSubmit(ctx, operation, input)
+		if operation.IsSiteBound() {
+			backend, ok := h.services.(servicejobs.ComponentSiteBackend)
+			if !ok {
+				http.NotFound(w, r)
+				return
+			}
+			review = func(ctx context.Context, subject string) (servicejobs.Review, error) {
+				return backend.ComponentSiteReview(ctx, operation, site, subject)
+			}
+			submit = func(ctx context.Context, input servicejobs.Submission) (servicejobs.Result, error) {
+				return backend.ComponentSiteSubmit(ctx, operation, site, input)
+			}
+		} else {
+			backend, ok := h.services.(servicejobs.ComponentBackend)
+			if !ok {
+				http.NotFound(w, r)
+				return
+			}
+			review = func(ctx context.Context, subject string) (servicejobs.Review, error) {
+				return backend.ComponentReview(ctx, operation, subject)
+			}
+			submit = func(ctx context.Context, input servicejobs.Submission) (servicejobs.Result, error) {
+				return backend.ComponentSubmit(ctx, operation, input)
+			}
 		}
 	}
 	if !validAdminActionRequest(w, r, post) {
@@ -285,6 +319,10 @@ func (h *accessHandler) serveService(w http.ResponseWriter, r *http.Request, pos
 		h.serviceError(w, err, false, view)
 		return
 	}
+	if operation.IsSiteBound() && !dashboardSite(dashboard, site) {
+		h.serviceError(w, servicejobs.ErrDenied, false, view)
+		return
+	}
 	generation := dashboard.Generation
 	if post {
 		h.submitService(w, r, session, subject, service, generation, fresh, form, submit, view)
@@ -294,7 +332,8 @@ func (h *accessHandler) serveService(w http.ResponseWriter, r *http.Request, pos
 		return
 	}
 	observation, err := review(r.Context(), subject)
-	if err == nil && (observation.Service != service || observation.Action != view.WireAction || !observation.Valid()) {
+	if err == nil && (observation.Service != service || observation.Action != view.WireAction || !observation.Valid() ||
+		(operation.IsSiteBound() && (len(observation.Sites) != 1 || observation.Sites[0] != site))) {
 		err = servicejobs.ErrUnavailable
 	}
 	if err != nil {
@@ -328,7 +367,7 @@ func (h *accessHandler) serveService(w http.ResponseWriter, r *http.Request, pos
 			var raw [32]byte
 			rand.Read(raw[:])
 			view.RequestID = hex.EncodeToString(raw[:])
-			view.CSRF = serviceReviewCSRF(session, nonce, view.Grant, generation, observation.Revision, view.RequestID)
+			view.CSRF = serviceReviewCSRF(session, nonce, view.Grant, generation, observation.Revision, view.RequestID, view.Site)
 		} else {
 			view.Reauth, view.CSRF = true, nonce
 		}
@@ -364,7 +403,7 @@ func (h *accessHandler) servePackageReceipt(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	attempt.succeeded()
-	view := servicePage("", "", operation)
+	view := servicePage("", "", operation, "")
 	if _, err := h.serviceGrant(subject, view.Grant); err != nil {
 		h.serviceError(w, err, false, view)
 		return
@@ -412,23 +451,83 @@ func (h *accessHandler) serviceGrant(subject, grant string) (*inventory.AdminDas
 	return dashboard, nil
 }
 
+func dashboardSite(dashboard *inventory.AdminDashboard, site string) bool {
+	for _, observed := range dashboard.Sites {
+		if observed.Domain == site && observed.Owner != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func (h *accessHandler) serveEnrollmentChooser(w http.ResponseWriter, r *http.Request) {
+	if !validAdminActionRequest(w, r, false) {
+		return
+	}
+	if r.ContentLength != 0 || len(r.TransferEncoding) != 0 {
+		requestError(w, http.StatusBadRequest)
+		return
+	}
+	session := cookieValue(r.CookiesNamed(h.sessionName), 256)
+	if session == "" {
+		adminActionSignIn(w, r, false)
+		return
+	}
+	attempt, ok := h.reserve(w, r)
+	if !ok {
+		return
+	}
+	subject, _, err := h.store.AdminSession(session)
+	if err != nil {
+		adminActionSignIn(w, r, false)
+		return
+	}
+	attempt.succeeded()
+	if !h.enrolled(subject) {
+		requestError(w, http.StatusForbidden)
+		return
+	}
+	dashboard, err := h.overview(subject)
+	if err != nil || dashboard == nil || dashboard.Subject != subject || dashboard.Generation < 1 {
+		requestError(w, http.StatusServiceUnavailable)
+		return
+	}
+	enroll := slices.Contains(dashboard.ServiceActions, "service.modsec.enroll")
+	unenroll := slices.Contains(dashboard.ServiceActions, "service.modsec.unenroll")
+	if !enroll && !unenroll {
+		requestError(w, http.StatusForbidden)
+		return
+	}
+	view := nginxPage{Title: "ModSecurity site enrollment", Enrollment: true, EnrollAllowed: enroll, UnenrollAllowed: unenroll}
+	for _, site := range dashboard.Sites {
+		if site.Owner != "" {
+			view.Sites = append(view.Sites, site)
+		}
+	}
+	view.Actions = componentServiceLinks(dashboard, "modsec")
+	h.renderPage(w, http.StatusOK, "nginx", view)
+}
+
 // Bind the service, review and request ID to both the admin session and CSRF cookie.
-func serviceReviewCSRF(session, nonce, grant string, generation int32, revision, id string) string {
+func serviceReviewCSRF(session, nonce, grant string, generation int32, revision, id, site string) string {
 	scope := grant + ":"
 	scope += strconv.FormatInt(int64(generation), 10) + ":" + revision + ":" + id
+	if site != "" {
+		scope += ":" + site
+	}
 	return sessionActionCSRF(session, scope, nonce)
 }
 
 func (h *accessHandler) submitService(w http.ResponseWriter, r *http.Request, session, subject, service string, currentGeneration int32,
 	fresh bool, form url.Values, submit func(context.Context, servicejobs.Submission) (servicejobs.Result, error), view nginxPage) {
 	generation, ok := parseTLSGeneration(form.Get("generation"))
-	input := servicejobs.Submission{Subject: subject, Generation: generation, Revision: form.Get("revision"), RequestID: form.Get("request_id")}
+	input := servicejobs.Submission{Subject: subject, Generation: generation, Revision: form.Get("revision"), RequestID: form.Get("request_id"), Site: view.Site}
 	if !ok || !input.Valid() {
 		requestError(w, http.StatusBadRequest)
 		return
 	}
 	nonce := h.csrfToken(r)
-	csrf := serviceReviewCSRF(session, nonce, view.Grant, generation, input.Revision, input.RequestID)
+	csrf := serviceReviewCSRF(session, nonce, view.Grant, generation, input.Revision, input.RequestID, view.Site)
 	if nonce == "" || !hmac.Equal([]byte(csrf), []byte(form.Get("csrf"))) {
 		requestError(w, http.StatusForbidden)
 		return
