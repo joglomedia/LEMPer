@@ -38,7 +38,8 @@ type PackageChange struct {
 func (o ComponentOperation) IsPackage() bool {
 	switch o.Component {
 	case "restic", "quota", "imagemagick", "bun", "modsec":
-		return o.Action == "install" || o.Action == "update" || o.Action == "remove"
+		return o.Action == "install" || o.Action == "update" || o.Action == "remove" ||
+			(o.Component == "modsec" && o.Action == "update-crs")
 	}
 	return false
 }
@@ -116,6 +117,7 @@ func (r Review) validPackageReview() bool {
 		if p.PHPImagick != "" ||
 			(r.Action == "install" && !p.validModSecurityInstall()) ||
 			(r.Action == "update" && !p.validModSecurityUpdate()) ||
+			(r.Action == "update-crs" && !p.validModSecurityCRSUpdate()) ||
 			(r.Action == "remove" && !p.validModSecurityRemoval()) {
 			return false
 		}
@@ -222,6 +224,15 @@ func (p PackagePlan) validModSecurityUpdate() bool {
 		}
 	}
 	return p.Reason != "ready" || connector || p.Candidate == p.Installed
+}
+
+func (p PackagePlan) validModSecurityCRSUpdate() bool {
+	if p.Reason != "ready" {
+		return len(p.Changes) == 0 && (p.Reason != "current" || (p.Installed != "" && p.Installed == p.Candidate))
+	}
+	return p.validAPTChanges("update") && len(p.Changes) == 1 && p.Changes[0] == (PackageChange{
+		Name: "modsecurity-crs", Action: "update", Installed: p.Installed, Candidate: p.Candidate, Arch: "all",
+	})
 }
 
 func (p PackagePlan) ModSecurityRestartsNginx() bool {

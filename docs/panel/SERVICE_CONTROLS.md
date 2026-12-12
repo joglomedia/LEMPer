@@ -583,6 +583,15 @@ to review and install any prerequisites for those two components.
   Nginx afterward. CRS-only updates use a graceful reload. Connector or engine
   updates restart Nginx and can briefly interrupt sites and the panel. Keep host
   access available to inspect and recover an interrupted update.
+- **OWASP CRS updates** use `service.modsec.update-crs`. Open **Update OWASP CRS**
+  under **Stack overview → ModSecurity** to review the installed rules version
+  and its APT candidate. The job updates only `modsecurity-crs` within its
+  installed major version. The installed rule files must match the distribution
+  package, and the APT review must contain a single package change. Use host
+  maintenance for locally edited package rules or a major CRS upgrade.
+  The job keeps the CRS setup, site configuration, tuning, and audit logs.
+  It validates the updated rules against the saved policy before activation and
+  confirms new Nginx workers under the existing master.
 - **ModSecurity connector removal** uses `service.modsec.remove`. Open
   **Remove connector** under **Stack overview → ModSecurity**. The review checks
   the active Nginx include tree and the saved configurations in
@@ -690,7 +699,7 @@ paranoia level and the CLI site controls to enroll individual sites.
 | Fail2ban | Review and start or reload the managed package unit. |
 | CrowdSec | Review and start or restart a managed local API and detection engine. |
 | Monit | Review and start or restart the dedicated LEMPer monitoring unit. |
-| ModSecurity | Review and queue connector and CRS installation, updates to the managed connector, engine and CRS, or dependency-checked removal of the connector. Review and switch the loaded policy between detection-only and enforcement. |
+| ModSecurity | Review and queue connector and CRS installation, combined ModSecurity updates, standalone OWASP CRS updates, or dependency-checked connector removal. Review and switch the loaded policy between detection-only and enforcement. |
 | nftables | Inventory. |
 | Restic | Review and queue APT package install, update or removal. The host-local job has a durable receipt and offline recovery. |
 | Quota | Review and queue APT package install, update or removal on a host without configured quotas. The host-local job has a durable receipt and offline recovery. |

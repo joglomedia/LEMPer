@@ -106,6 +106,12 @@ func (*packageServiceBackend) ComponentReview(_ context.Context, o servicejobs.C
 				{Name: "libnginx-mod-http-modsecurity", Action: "update", Installed: plan.Installed, Candidate: plan.Candidate, Arch: "arm64"},
 			}
 		}
+		if o.Action == "update-crs" {
+			plan.Installed, plan.Candidate = "3.3.4-1", "3.3.5-2"
+			plan.Changes = []servicejobs.PackageChange{
+				{Name: "modsecurity-crs", Action: "update", Installed: plan.Installed, Candidate: plan.Candidate, Arch: "all"},
+			}
+		}
 		if o.Action == "remove" {
 			plan.Installed, plan.Candidate = plan.Candidate, ""
 			plan.Changes = []servicejobs.PackageChange{
@@ -197,6 +203,26 @@ func TestModSecurityPackageUpdateReviewsNginxRestart(t *testing.T) {
 		"restarts Nginx", "briefly unavailable")
 	requireResponse(t, getAccess(h, update+"/jobs", session), 200, "Package job running")
 	requireResponse(t, getAccess(h, "/services/modsec/install", session), 403)
+}
+
+func TestModSecurityCRSUpdateHasItsOwnGrantAndReceipt(t *testing.T) {
+	store := openStore(t, filepath.Join(t.TempDir(), "admin.db"), Admin)
+	session := stackSession(t, store, Admin)
+	_, dashboard, nginx := nginxFixture(t, store)
+	dashboard.Catalog = []inventory.AdminCatalogEntry{{Name: "modsec"}}
+	dashboard.ServiceActions = []string{"service.modsec.update-crs"}
+	backend := &packageServiceBackend{nginxBackend: nginx, state: "succeeded", health: "active"}
+	h, err := NewAdminServicesHandler(store, func(s string) bool { return s == operatorID },
+		func(string) (*inventory.AdminDashboard, error) { return dashboard, nil }, nil, nil, backend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const rules = "/services/modsec/update-crs"
+	requireResponse(t, getAccess(h, "/stack", session), 200, "Update OWASP CRS", rules)
+	requireResponse(t, getAccess(h, rules, session), 200, "Installed CRS version", "3.3.4-1", "3.3.5-2", "modsecurity-crs",
+		"graceful Nginx reload", "ModSecurity policy, CRS setup")
+	requireResponse(t, getAccess(h, rules+"/jobs", session), 200, "ModSecurity package operation completed")
+	requireResponse(t, getAccess(h, "/services/modsec/update", session), 403)
 }
 
 func TestModSecurityRemoveConnectorHasItsOwnGrantAndReceipt(t *testing.T) {

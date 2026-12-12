@@ -1,5 +1,22 @@
 # Podman UAT report
 
+## Standalone OWASP CRS updates on 2026-12-11
+
+Tested tree `85c6e91f8457ed11fc64764e2e039a12dcf3575d` used a signed Panel
+0.16.0 bundle and distribution-packaged Nginx. The Debian 12 and Ubuntu 24.04
+ARM64 fixtures offered version-suffixed copies of the distribution packages
+through a disposable signed APT repository.
+
+| Case | Observed result on both distributions |
+|---|---|
+| Authorization and local rules | The dedicated grant allowed the CRS review. Locally edited packaged rules blocked the review. |
+| Independent APT offers | With newer connector and engine packages available, the review and receipt contained only `modsecurity-crs`. Replacing the candidate after review caused the old confirmation to be rejected before queueing. |
+| Rules activation | The original Nginx master started new workers. The connector and engine versions, local policy, and audit file were retained. The test site and both HTTPS panel origins responded. |
+| Invalid rules and recovery | Native validation failed, the existing workers continued serving, and the job recorded an unconfirmed receipt. Host recovery restored the previous signed rules, validated and reloaded Nginx, and cleared the pending job. |
+
+The signed bundle contained AMD64 and ARM64 binaries. Runtime verification
+used ARM64. [ModSecurity package actions and recovery](panel/SERVICE_CONTROLS.md)
+
 ## Reviewed ModSecurity connector removal on 2026-12-11
 
 Tested tree `4b6230e3db4acc7cfa7d959b2176b7afea94476b` used a signed Panel

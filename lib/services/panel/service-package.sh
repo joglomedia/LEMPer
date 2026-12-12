@@ -31,7 +31,7 @@ function lemper_panel_package_receipt() {
         (( BASH_REMATCH[1] <= 32768 )) || return 1
     jq -ces --arg id "$id" --arg component "$component" '
         select(length == 1) | .[0] | select(.service == $component and .request.request_id == $id and
-            (.action | IN("install","update","remove")) and
+            (.action | IN("install","update","remove") or ($component == "modsec" and . == "update-crs")) and
             (.state | IN("queued","running","succeeded","rejected","unconfirmed","interrupted")) and
             (.created_at | type == "number" and floor == . and . > 0) and
             (.request.subject | type == "string" and test("\\A[a-z][a-z0-9_-]{0,63}\\z")) and
@@ -131,9 +131,10 @@ function lemper_panel_package_job() (
     local mode=submit component action request subject policy generation dir id file plan revision='' record pending=false fd inventory_fd latest
     local approved='' requested_revision
     [[ "$EUID" == 0 && "${DRYRUN:-false}" != true &&
-        "$verb" =~ ^(restic|quota|imagemagick|bun|modsec)-(review-)?(install|update|remove)(-status)?$ ]] || return 3
+        "$verb" =~ ^(restic|quota|imagemagick|bun|modsec)-(review-)?(install|update|update-crs|remove)(-status)?$ ]] || return 3
     component="${BASH_REMATCH[1]}"
     action="${BASH_REMATCH[3]}"
+    [[ "$action" != update-crs || "$component" == modsec ]] || return 3
     if [[ -n "${BASH_REMATCH[2]}" ]]; then mode=review; fi
     if [[ -n "${BASH_REMATCH[4]}" ]]; then
         [[ "$mode" == submit ]] || return 3

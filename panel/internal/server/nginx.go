@@ -126,8 +126,13 @@ func componentServiceLinks(d *inventory.AdminDashboard, component string) []pane
 			case "On":
 				label = "Enforce rules"
 			}
-			if o.Component == "modsec" && o.Action == "remove" {
-				label = "Remove connector"
+			if o.Component == "modsec" {
+				switch o.Action {
+				case "update-crs":
+					label = "Update OWASP CRS"
+				case "remove":
+					label = "Remove connector"
+				}
 			}
 			links = append(links, panelLink{action, label, componentServicePath(o)})
 		}

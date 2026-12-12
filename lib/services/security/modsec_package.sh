@@ -63,8 +63,13 @@ function lemper_modsec_package_install_changes() {
     ' <<< "$changes" >/dev/null
 }
 
+function lemper_modsec_package_crs_same_major() {
+    local old="${1#*:}" next="${2#*:}"
+    [[ "${old%%.*}" =~ ^[0-9]+$ && "${old%%.*}" == "${next%%.*}" ]]
+}
+
 function lemper_modsec_package_update_changes() {
-    local changes="$1" engine="$2" candidate="$3" installed="$4" arch="$5" name old next old_major next_major
+    local changes="$1" engine="$2" candidate="$3" installed="$4" arch="$5" name old next
     jq -e --arg engine "$engine" --arg candidate "$candidate" --arg installed "$installed" --arg arch "$arch" '
         all(.[]; .action == "update" and
             (.arch == (if .name == "modsecurity-crs" then "all" else $arch end)) and
@@ -76,8 +81,7 @@ function lemper_modsec_package_update_changes() {
     while IFS='|' read -r name old next; do
         dpkg --compare-versions "$next" gt "$old" || return 1
         if [[ "$name" == modsecurity-crs ]]; then
-            old_major="${old#*:}" next_major="${next#*:}"
-            [[ "${old_major%%.*}" =~ ^[0-9]+$ && "${old_major%%.*}" == "${next_major%%.*}" ]] || return 1
+            lemper_modsec_package_crs_same_major "$old" "$next" || return 1
         fi
     done < <(jq -r '.[] | [.name,.installed,.candidate] | join("|")' <<< "$changes")
 }
@@ -109,6 +113,32 @@ function lemper_modsec_package_update_profile() {
         printf '%s\n' "$profile"
 }
 
+function lemper_modsec_package_stock_crs() (
+    shopt -s nullglob
+    local tree="$1" manifest="$1/var/lib/dpkg/info/modsecurity-crs.md5sums" expected
+    local -a rules=("$1"/usr/share/modsecurity-crs/rules/*.conf)
+    ((${#rules[@]} > 0 && ${#rules[@]} <= 128)) &&
+        lemper_panel_root_file "$manifest" && [[ "$(stat -c %s -- "$manifest")" -le 262144 ]] &&
+        expected=$(awk '$2 ~ /^usr\/share\/modsecurity-crs\/rules\/[^/]+[.]conf$/ {count++} END {print count+0}' "$manifest") &&
+        [[ "$expected" == "${#rules[@]}" ]] &&
+        lemper_panel_service_package_files "$tree" "$manifest" "${rules[@]}"
+)
+
+function lemper_modsec_package_simulate_crs_update() {
+    local arch="$1" candidate="$2" installed="$3" changes audit
+    audit=$(timeout -k 1s 5s dpkg --audit) && [[ -z "$audit" ]] &&
+        changes=$(lemper_apt_transaction_simulate "$arch" --no-remove install --only-upgrade "modsecurity-crs=$candidate") || return 1
+    if [[ "$candidate" == "$installed" ]]; then
+        [[ "$changes" == '[]' ]] && printf '[]\n'
+        return
+    fi
+    dpkg --compare-versions "$candidate" gt "$installed" &&
+        lemper_modsec_package_crs_same_major "$installed" "$candidate" &&
+        jq -ce --arg candidate "$candidate" --arg installed "$installed" '
+            select(. == [{name:"modsecurity-crs",action:"update",$installed,$candidate,arch:"all"}])
+        ' <<< "$changes"
+}
+
 function lemper_modsec_package_simulate_remove() {
     local arch="$1" installed="$2" changes audit
     audit=$(timeout -k 1s 5s dpkg --audit) && [[ -z "$audit" ]] &&
@@ -130,33 +160,34 @@ function lemper_modsec_package_remove_dependencies() {
 
 function lemper_modsec_package_plan() (
     local tree="$1" action="$2" distro='' release='' arch='' installed='' candidate='' owner='' reason=unsupported
-    local platform crs installed_crs pristine scratch nginx changes='[]' digests='{}' observed verified module rc=0
-    local dependency_revision=''
-    [[ "$action" =~ ^(install|update|remove)$ ]] || return 1
+    local platform crs installed_crs='' pristine scratch nginx changes='[]' digests='{}' observed verified module rc=0
+    local dependency_revision='' connector_version='' target=libnginx-mod-http-modsecurity
+    [[ "$action" =~ ^(install|update|update-crs|remove)$ ]] || return 1
+    if [[ "$action" == update-crs ]]; then target=modsecurity-crs; fi
     for module in apt/component-package apt/component-transaction panel/service-config panel/service-nginx panel/service-modsec; do
         lemper_load_module "services/$module" || return 1
     done
     if platform=$(lemper_apt_component_platform "$tree"); then
         read -r distro release arch <<< "$platform"
         reason=blocked
-        if installed=$(lemper_apt_component_installed libnginx-mod-http-modsecurity) &&
+        if connector_version=$(lemper_apt_component_installed libnginx-mod-http-modsecurity) &&
             installed_crs=$(lemper_apt_component_installed modsecurity-crs) &&
             owner=$(lemper_apt_component_ownership "$tree" modsec installed); then
             reason=unmanaged
             if [[ "$action" == install ]]; then
-                if [[ -n "$installed" ]]; then
+                if [[ -n "$connector_version" ]]; then
                     reason=installed
                 elif [[ -z "$installed_crs" && "$owner" == unmarked ]] &&
                     pristine=$(lemper_modsec_package_fresh_profile "$tree"); then
                     reason=eligible
                 fi
-            elif [[ -z "$installed" ]]; then
+            elif [[ -z "$connector_version" || ( "$action" == update-crs && -z "$installed_crs" ) ]]; then
                 reason=absent
             elif [[ "$owner" == managed* ]]; then
                 if [[ "$action" == remove ]]; then
                     if pristine=$(lemper_panel_modsec_profile "$tree"); then reason=eligible; fi
                 elif [[ -n "$installed_crs" ]] && pristine=$(lemper_modsec_package_update_profile "$tree"); then
-                    reason=eligible
+                    if [[ "$action" != update-crs ]] || lemper_modsec_package_stock_crs "$tree"; then reason=eligible; fi
                 fi
             fi
         fi
@@ -178,10 +209,10 @@ function lemper_modsec_package_plan() (
                 owner="$owner:$pristine:$nginx" reason='no-candidate'
                 if [[ "$action" == remove ]]; then
                     reason=blocked
-                    if observed=$(lemper_modsec_package_simulate_remove "$arch" "$installed"); then
+                    if observed=$(lemper_modsec_package_simulate_remove "$arch" "$connector_version"); then
                         changes="$observed" reason=ready
                     fi
-                elif candidate=$(lemper_apt_component_candidate_version libnginx-mod-http-modsecurity); then
+                elif candidate=$(lemper_apt_component_candidate_version "$target"); then
                     observed=''
                     if [[ "$action" == install ]]; then
                         if crs=$(lemper_apt_component_candidate_version modsecurity-crs); then
@@ -190,11 +221,14 @@ function lemper_modsec_package_plan() (
                                 "libnginx-mod-http-modsecurity=$candidate" "modsecurity-crs=$crs") &&
                                 lemper_modsec_package_install_changes "$observed" "$candidate" "$crs" "$arch" || observed=''
                         fi
+                    elif [[ "$action" == update ]]; then
+                        reason=blocked
+                        observed=$(lemper_modsec_package_simulate_update "$arch" "$candidate" "$connector_version") || observed=''
                     else
                         reason=blocked
-                        observed=$(lemper_modsec_package_simulate_update "$arch" "$candidate" "$installed") || observed=''
+                        observed=$(lemper_modsec_package_simulate_crs_update "$arch" "$candidate" "$installed_crs") || observed=''
                     fi
-                    if [[ "$action:$observed" == 'update:[]' ]]; then
+                    if [[ "$action" != install && "$observed" == '[]' ]]; then
                         reason=current
                     elif [[ -n "$observed" ]] && observed=$(lemper_apt_transaction_state "$observed" before "$arch") &&
                         verified=$(lemper_apt_transaction_digests "$observed"); then
@@ -204,6 +238,7 @@ function lemper_modsec_package_plan() (
             fi
         fi
     fi
+    if [[ "$action" == update-crs ]]; then installed="$installed_crs"; else installed="$connector_version"; fi
     jq -ncS --arg distro "$distro" --arg release "$release" --arg arch "$arch" --arg installed "$installed" \
         --arg candidate "$candidate" --arg owner "$owner" --arg reason "$reason" --arg dependency_revision "$dependency_revision" \
         --argjson changes "$changes" --argjson sha "$digests" \
@@ -336,7 +371,7 @@ function lemper_modsec_package_apply() (
     local action="$1" plan="$2" scratch="$3" snapshot="${4:-}" arch changes digests files current instance before master dependencies
     local marker=/etc/lemper/installed/modsec
     local -a archives=() automatic=()
-    [[ "$EUID" == 0 && "${DRYRUN:-false}" != true && "$action" =~ ^(install|update|remove)$ ]] &&
+    [[ "$EUID" == 0 && "${DRYRUN:-false}" != true && "$action" =~ ^(install|update|update-crs|remove)$ ]] &&
         jq -e '.reason == "ready"' <<< "$plan" >/dev/null &&
         lemper_load_module services/apt/component-transaction &&
         lemper_load_module services/security/modsec_install &&
@@ -362,7 +397,7 @@ function lemper_modsec_package_apply() (
             lemper_modsec_package_remove "$scratch" "$snapshot" "$changes" "$arch" "$instance" "$master" "$before" "$dependencies"
         return
     fi
-    if [[ "$action" == update ]]; then
+    if [[ "$action" == update || "$action" == update-crs ]]; then
         lemper_modsec_package_update "$scratch" "$snapshot" "$changes" "$arch" "$instance" "$master" "$before" "${archives[@]}"
         return
     fi

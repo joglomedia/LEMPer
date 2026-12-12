@@ -902,6 +902,65 @@ CONF
     [[ "$status" == 0 ]]
 }
 
+@test "ModSecurity CRS maintenance accepts a single same-major rules package update" {
+    local installed=1:3.3.4-1 candidate=1:3.3.5-2 simulated outcome
+    lemper_load_module services/security/modsec_package
+    lemper_apt_transaction_simulate() {
+        [[ "$*" == "arm64 --no-remove install --only-upgrade modsecurity-crs=$candidate" ]] &&
+            printf '%s\n' "$simulated"
+    }
+    timeout() {
+        [[ "$*" == '-k 1s 5s dpkg --audit' ]] || return 1
+        if [[ -e "$tree/pending-dpkg" ]]; then printf 'A package needs configuration.\n'; fi
+    }
+
+    simulated='[{"name":"modsecurity-crs","action":"update","installed":"1:3.3.4-1","candidate":"1:3.3.5-2","arch":"all"}]'
+    run lemper_modsec_package_simulate_crs_update arm64 "$candidate" "$installed"
+    [[ "$status" == 0 ]]
+    jq -e 'length == 1 and .[0].name == "modsecurity-crs"' <<< "$output"
+    touch "$tree/pending-dpkg"
+    run lemper_modsec_package_simulate_crs_update arm64 "$candidate" "$installed"
+    [[ "$status" != 0 ]]
+    rm -- "$tree/pending-dpkg"
+
+    local stock_plan="$simulated"
+    for outcome in '.[0].arch="arm64"' '.[0].installed="1:3.3.4-2"' '.[0].candidate="1:3.3.5-3"' \
+        '. + [{name:"libmodsecurity3t64",action:"update",installed:"3.0.12-1",candidate:"3.0.12-2",arch:"arm64"}]'; do
+        simulated=$(jq -c "$outcome" <<< "$stock_plan")
+        run lemper_modsec_package_simulate_crs_update arm64 "$candidate" "$installed"
+        [[ "$status" != 0 ]]
+    done
+    for candidate in 1:4.0.0-1 1:3.3.3-1; do
+        simulated=$(jq -c --arg candidate "$candidate" '.[0].candidate=$candidate' <<< "$stock_plan")
+        run lemper_modsec_package_simulate_crs_update arm64 "$candidate" "$installed"
+        [[ "$status" != 0 ]]
+    done
+    candidate="$installed" simulated='[]'
+    run lemper_modsec_package_simulate_crs_update arm64 "$candidate" "$installed"
+    [[ "$status" == 0 && "$output" == '[]' ]]
+}
+
+@test "ModSecurity CRS maintenance detects local edits, additions, and missing packaged rules" {
+    local rules="$tree/usr/share/modsecurity-crs/rules" manifest="$tree/var/lib/dpkg/info/modsecurity-crs.md5sums"
+    lemper_load_module services/security/modsec_package
+    install -d "$rules" "${manifest%/*}"
+    printf '# Packaged rules fixture\n' > "$rules/example.conf"
+    (cd "$tree" && md5sum usr/share/modsecurity-crs/rules/example.conf) > "$manifest"
+    run lemper_modsec_package_stock_crs "$tree"
+    [[ "$status" == 0 ]]
+
+    touch "$rules/custom.conf"
+    run lemper_modsec_package_stock_crs "$tree"
+    [[ "$status" != 0 ]]
+    rm -- "$rules/custom.conf"
+    printf '# Local change\n' >> "$rules/example.conf"
+    run lemper_modsec_package_stock_crs "$tree"
+    [[ "$status" != 0 ]]
+    mv -- "$rules/example.conf" "$rules/custom.conf"
+    run lemper_modsec_package_stock_crs "$tree"
+    [[ "$status" != 0 ]]
+}
+
 @test "ModSecurity removal checks nested active and saved configuration and permits the stock loader only" {
     local scratch="$BATS_TEST_TMPDIR/graph" share="$tree/usr/share/nginx" installed="$tree/var/lib/dpkg/info"
     local loader="$nginx_dir/modules-enabled/50-mod-http-modsecurity.conf" baseline

@@ -224,6 +224,38 @@ func TestModSecurityPackageUpdateImpact(t *testing.T) {
 	}
 }
 
+func TestModSecurityCRSReviewOffersOnlyTheRulesPackage(t *testing.T) {
+	o := ComponentOperation{"modsec", "update-crs"}
+	if !o.IsPackage() || ComponentGrantOperation(o.Grant()) != o || PackageStatusOperation(o.PackageStatusPath()) != o ||
+		o.AdapterVerb(true) != "modsec-review-update-crs" || (ComponentOperation{"restic", o.Action}).Valid() {
+		t.Fatal("unexpected rules update routing")
+	}
+	rules := PackageChange{Name: "modsecurity-crs", Action: "update", Installed: "3.3.4-1", Candidate: "3.3.5-2", Arch: "all"}
+	p := PackagePlan{Distro: "debian", Release: "12", Arch: "arm64", Installed: rules.Installed, Candidate: rules.Candidate,
+		Reason: "ready", Changes: []PackageChange{rules}}
+	review := Review{Service: o.Component, Action: o.Action, Generation: 1, Sites: []string{}, Health: "unknown",
+		Validation: "valid", Revision: strings.Repeat("b", 64), ObservedAt: "2026-12-11T00:00:00Z", Package: &p}
+	if !review.Valid() || p.ModSecurityRestartsNginx() {
+		t.Fatal("the rules-only update should offer a graceful reload")
+	}
+	for _, changes := range [][]PackageChange{
+		nil,
+		{rules, {Name: "libmodsecurity3", Action: "update", Installed: "3.0.12-1", Candidate: "3.0.12-2", Arch: "arm64"}},
+		{{Name: rules.Name, Action: "update", Installed: rules.Installed, Candidate: "3.3.5-3", Arch: "all"}},
+		{{Name: rules.Name, Action: "update", Installed: rules.Installed, Candidate: rules.Candidate, Arch: "arm64"}},
+	} {
+		p.Changes = changes
+		if review.Valid() {
+			t.Fatalf("accepted a different rules update: %#v", changes)
+		}
+	}
+	p.Changes, p.Reason, p.Candidate = nil, "current", p.Installed
+	review.Revision, review.Validation = "", "unchecked"
+	if !review.Valid() {
+		t.Fatal("the current rules package should have a read-only review")
+	}
+}
+
 func TestModSecurityRemovalReviewOffersOnlyTheConnector(t *testing.T) {
 	o := ComponentOperation{"modsec", "remove"}
 	if !o.IsPackage() || ComponentGrantOperation(o.Grant()) != o || PackageStatusOperation(o.PackageStatusPath()) != o {

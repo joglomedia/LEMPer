@@ -225,7 +225,9 @@ mutation, check that the original workers keep serving and that the pending
 job persists until host acknowledgement. For connector removal, inspect the
 distribution's package manifest and removal hooks. Test active and saved
 configurations, including nested includes, and preserve policy inputs shipped
-by the connector in the recovery snapshot.
+by the connector in the recovery snapshot. For a package-specific update,
+offer other related updates in UAT and compare installed versions against the
+reviewed transaction after the job.
 
 CI also runs Bashate with repository-specific options; copy the current invocation
 from `.github/workflows/main.yml` when changing shell style. Fix new lint findings;
