@@ -202,6 +202,187 @@ func TestFirewallReviewContract(t *testing.T) {
 	}
 }
 
+func TestFirewallPolicyReviewContract(t *testing.T) {
+	request := FirewallPolicyReviewRequest{Subject: "oncall", Rules: []FirewallPolicyRule{
+		{Protocol: "udp", Port: 443, Sources: []string{"0.0.0.0/0", "::/0"}},
+		{Protocol: "tcp", Port: 22, Sources: []string{"0.0.0.0/0", "::/0"}},
+	}}
+	if !request.Valid() {
+		t.Fatal("valid firewall policy request rejected")
+	}
+	ruleset := "add table inet lemper\n" +
+		"delete table inet lemper\n" +
+		"table inet lemper {\n" +
+		" chain input { type filter hook input priority 0; policy drop;\n" +
+		"  iifname \"lo\" accept\n" +
+		"  ct state established,related accept\n" +
+		"  ct state invalid drop\n" +
+		"  meta l4proto { icmp, ipv6-icmp } accept\n" +
+		"  ip saddr { 0.0.0.0/0 } tcp dport 22 accept\n" +
+		"  ip6 saddr { ::/0 } tcp dport 22 accept\n" +
+		"  ip saddr { 0.0.0.0/0 } udp dport 443 accept\n" +
+		"  ip6 saddr { ::/0 } udp dport 443 accept\n" +
+		" }\n}\n"
+	review := FirewallPolicyReview{
+		Service: "firewall", Action: "policy-review", Generation: 4, Revision: strings.Repeat("a", 64),
+		Validation: "valid", RulesetState: "valid", Ruleset: ruleset,
+		Rules: []FirewallPolicyRuleReview{
+			{Protocol: "tcp", Port: 22, Sources: []string{"0.0.0.0/0", "::/0"},
+				Reachability: FirewallReachability{IPv4: "any", IPv6: "any"},
+				Listeners:    []FirewallPolicyListener{{Address: "0.0.0.0", Port: 22, Service: "sshd"}}},
+			{Protocol: "udp", Port: 443, Sources: []string{"0.0.0.0/0", "::/0"},
+				Reachability: FirewallReachability{IPv4: "any", IPv6: "any"},
+				Listeners:    []FirewallPolicyListener{}},
+		},
+		CurrentPorts: []uint16{22}, CurrentPortsState: "available", ListenerState: "complete",
+		ManagementCovered: true, Warnings: []string{"The preview keeps loopback accepted."},
+		ObservedAt: "2026-12-13T00:00:00Z",
+	}
+	if !review.ValidFor(request) {
+		t.Fatal("valid firewall policy review rejected")
+	}
+	wire, err := json.Marshal(review)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded FirewallPolicyReview
+	if err := json.Unmarshal(wire, &decoded); err != nil || !decoded.ValidFor(request) {
+		t.Fatal("valid firewall policy review did not round trip")
+	}
+
+	for name, bad := range map[string]FirewallPolicyReviewRequest{
+		"no rules":       {Subject: "oncall"},
+		"bad protocol":   {Subject: "oncall", Rules: []FirewallPolicyRule{{Protocol: "sctp", Port: 22, Sources: []string{"0.0.0.0/0"}}}},
+		"zero port":      {Subject: "oncall", Rules: []FirewallPolicyRule{{Protocol: "tcp", Port: 0, Sources: []string{"0.0.0.0/0"}}}},
+		"no source":      {Subject: "oncall", Rules: []FirewallPolicyRule{{Protocol: "tcp", Port: 22}}},
+		"bad source":     {Subject: "oncall", Rules: []FirewallPolicyRule{{Protocol: "tcp", Port: 22, Sources: []string{"private"}}}},
+		"host bits":      {Subject: "oncall", Rules: []FirewallPolicyRule{{Protocol: "tcp", Port: 22, Sources: []string{"192.0.2.5/24"}}}},
+		"duplicate CIDR": {Subject: "oncall", Rules: []FirewallPolicyRule{{Protocol: "tcp", Port: 22, Sources: []string{"0.0.0.0/0", "0.0.0.0/0"}}}},
+		"duplicate rule": {Subject: "oncall", Rules: []FirewallPolicyRule{
+			{Protocol: "tcp", Port: 22, Sources: []string{"0.0.0.0/0"}},
+			{Protocol: "tcp", Port: 22, Sources: []string{"::/0"}},
+		}},
+	} {
+		if bad.Valid() {
+			t.Errorf("accepted invalid firewall policy request: %s", name)
+		}
+	}
+	many := make([]string, MaxPolicySources+1)
+	for i := range many {
+		many[i] = fmt.Sprintf("192.0.2.%d/32", i)
+	}
+	if (FirewallPolicyRule{Protocol: "tcp", Port: 22, Sources: many}).Valid() {
+		t.Fatal("accepted too many policy sources")
+	}
+
+	unavailable := review
+	unavailable.CurrentPorts, unavailable.CurrentPortsState = []uint16{}, "unavailable"
+	unavailable.ListenerState, unavailable.RulesetState, unavailable.Validation = "unavailable", "unchecked", "unchecked"
+	unavailable.ManagementCovered = false
+	if !unavailable.ValidFor(request) {
+		t.Fatal("unavailable probes should still produce policy evidence")
+	}
+
+	for name, mutate := range map[string]func(*FirewallPolicyReview){
+		"service":       func(r *FirewallPolicyReview) { r.Service = "nginx" },
+		"action":        func(r *FirewallPolicyReview) { r.Action = "review" },
+		"generation":    func(r *FirewallPolicyReview) { r.Generation = 0 },
+		"revision":      func(r *FirewallPolicyReview) { r.Revision = strings.Repeat("A", 64) },
+		"rules missing": func(r *FirewallPolicyReview) { r.Rules = r.Rules[:1] },
+		"rule order":    func(r *FirewallPolicyReview) { r.Rules[0], r.Rules[1] = r.Rules[1], r.Rules[0] },
+		"rule port":     func(r *FirewallPolicyReview) { r.Rules[0].Port = 2222 },
+		"source":        func(r *FirewallPolicyReview) { r.Rules[0].Sources = []string{"198.51.100.0/24", "::/0"} },
+		"reachability":  func(r *FirewallPolicyReview) { r.Rules[0].Reachability.IPv6 = "blocked" },
+		"listener port": func(r *FirewallPolicyReview) { r.Rules[0].Listeners[0].Port = 2222 },
+		"listener service": func(r *FirewallPolicyReview) {
+			r.Rules[0].Listeners[0].Service = "bad/service"
+		},
+		"management":    func(r *FirewallPolicyReview) { r.ManagementCovered = false },
+		"current empty": func(r *FirewallPolicyReview) { r.CurrentPorts = []uint16{} },
+		"ruleset state": func(r *FirewallPolicyReview) { r.RulesetState = "unknown" },
+		"ruleset table": func(r *FirewallPolicyReview) {
+			r.Ruleset = strings.Replace(r.Ruleset, "table inet lemper {", "table inet other {", 1)
+		},
+		"ruleset flush": func(r *FirewallPolicyReview) {
+			r.Ruleset += "flush ruleset\n"
+		},
+		"ruleset missing port": func(r *FirewallPolicyReview) {
+			r.Ruleset = strings.ReplaceAll(r.Ruleset, "udp dport 443 accept", "udp dport 444 accept")
+		},
+		"validation valid": func(r *FirewallPolicyReview) { r.Validation = "valid"; r.RulesetState = "unchecked" },
+		"warnings empty":   func(r *FirewallPolicyReview) { r.Warnings = nil },
+		"observed offset":  func(r *FirewallPolicyReview) { r.ObservedAt = "2026-12-13T00:00:00+07:00" },
+	} {
+		bad := review
+		bad.Rules = make([]FirewallPolicyRuleReview, len(review.Rules))
+		for i, rule := range review.Rules {
+			bad.Rules[i] = rule
+			bad.Rules[i].Sources = append([]string(nil), rule.Sources...)
+			bad.Rules[i].Listeners = append([]FirewallPolicyListener(nil), rule.Listeners...)
+		}
+		mutate(&bad)
+		if bad.ValidFor(request) {
+			t.Errorf("accepted invalid firewall policy review: %s", name)
+		}
+	}
+
+	wireReview := review
+	wireReview.Warnings = []string{"x"}
+	wire, err = json.Marshal(wireReview)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var object map[string]any
+	if err := json.Unmarshal(wire, &object); err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{"rules", "current_ports", "warnings"} {
+		removed := make(map[string]any, len(object))
+		for key, value := range object {
+			if key != field {
+				removed[key] = value
+			}
+		}
+		data, err := json.Marshal(removed)
+		if err != nil || json.Unmarshal(data, &decoded) == nil {
+			t.Errorf("accepted a firewall policy review without %s", field)
+		}
+		nulled := make(map[string]any, len(object))
+		for key, value := range object {
+			nulled[key] = value
+		}
+		nulled[field] = nil
+		data, err = json.Marshal(nulled)
+		if err != nil || json.Unmarshal(data, &decoded) == nil {
+			t.Errorf("accepted a null firewall policy review field %s", field)
+		}
+	}
+	for _, field := range []string{"sources", "listeners"} {
+		nested := make(map[string]any, len(object))
+		for key, value := range object {
+			nested[key] = value
+		}
+		rules := nested["rules"].([]any)
+		rule := make(map[string]any, len(rules[0].(map[string]any)))
+		for key, value := range rules[0].(map[string]any) {
+			rule[key] = value
+		}
+		delete(rule, field)
+		rules = append([]any(nil), rules...)
+		rules[0] = rule
+		nested["rules"] = rules
+		data, err := json.Marshal(nested)
+		if err != nil || json.Unmarshal(data, &decoded) == nil {
+			t.Errorf("accepted a firewall policy rule without %s", field)
+		}
+	}
+	object["private"] = "value"
+	private, err := json.Marshal(object)
+	if err != nil || json.Unmarshal(private, &decoded) == nil {
+		t.Fatal("accepted an unknown firewall policy review field")
+	}
+}
+
 func TestSubmissionAndResult(t *testing.T) {
 	request := Submission{Subject: "admin-one", Generation: 2, Revision: strings.Repeat("a", 64), RequestID: strings.Repeat("b", 64)}
 	result := Result{Service: "nginx", State: "reloaded", RequestID: request.RequestID, Health: "active"}

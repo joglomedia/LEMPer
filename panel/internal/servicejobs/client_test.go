@@ -121,3 +121,75 @@ func TestFirewallReviewClientValidatesReplies(t *testing.T) {
 		t.Fatal("invalid firewall review request accepted")
 	}
 }
+
+func TestFirewallPolicyClientValidatesReplies(t *testing.T) {
+	request := FirewallPolicyReviewRequest{Subject: "provider", Rules: []FirewallPolicyRule{
+		{Protocol: "tcp", Port: 22, Sources: []string{"0.0.0.0/0", "::/0"}},
+	}}
+	ruleset := "add table inet lemper\n" +
+		"delete table inet lemper\n" +
+		"table inet lemper {\n" +
+		" chain input { type filter hook input priority 0; policy drop;\n" +
+		"  iifname \"lo\" accept\n" +
+		"  ct state established,related accept\n" +
+		"  ct state invalid drop\n" +
+		"  meta l4proto { icmp, ipv6-icmp } accept\n" +
+		"  ip saddr { 0.0.0.0/0 } tcp dport 22 accept\n" +
+		"  ip6 saddr { ::/0 } tcp dport 22 accept\n" +
+		" }\n}\n"
+	review := FirewallPolicyReview{
+		Service: "firewall", Action: "policy-review", Generation: 7, Revision: strings.Repeat("a", 64),
+		Validation: "valid", RulesetState: "valid", Ruleset: ruleset,
+		Rules: []FirewallPolicyRuleReview{{
+			Protocol: "tcp", Port: 22, Sources: []string{"0.0.0.0/0", "::/0"},
+			Reachability: FirewallReachability{IPv4: "any", IPv6: "any"},
+			Listeners:    []FirewallPolicyListener{{Address: "0.0.0.0", Port: 22, Service: "sshd"}},
+		}},
+		CurrentPorts: []uint16{22}, CurrentPortsState: "available", ListenerState: "complete",
+		ManagementCovered: true, Warnings: []string{"review-only"}, ObservedAt: "2026-12-13T00:00:00Z",
+	}
+	body, err := json.Marshal(review)
+	if err != nil || !review.ValidFor(request) {
+		t.Fatal("the firewall policy fixture is invalid")
+	}
+	for _, tc := range []struct {
+		name, body string
+		status     int
+		want       error
+	}{
+		{"accepted", string(body), 200, nil},
+		{"mismatched port", strings.Replace(string(body), `"port":22`, `"port":2222`, 1), 200, ErrUnavailable},
+		{"unknown field", strings.Replace(string(body), `"observed_at":`, `"private":"value","observed_at":`, 1), 200, ErrUnavailable},
+		{"denied", "private", 403, ErrDenied},
+		{"conflict", "private", 409, ErrConflict},
+		{"busy", "private", 429, ErrBusy},
+		{"unavailable", "private", 500, ErrUnavailable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := &client{http: &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+				if r.Method != http.MethodPost || r.URL.String() != "http://gateway"+FirewallPolicyPath ||
+					!strings.Contains(r.Header.Get("Content-Type"), "application/json") {
+					t.Error("unexpected firewall policy request")
+				}
+				requestBody, err := io.ReadAll(r.Body)
+				if err != nil || !strings.Contains(string(requestBody), `"subject":"provider"`) ||
+					!strings.Contains(string(requestBody), `"protocol":"tcp"`) {
+					t.Error("lost the firewall policy request")
+				}
+				w := httptest.NewRecorder()
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tc.status)
+				io.WriteString(w, tc.body)
+				return w.Result(), nil
+			})}}
+			got, err := c.FirewallPolicyReview(t.Context(), request)
+			if err != tc.want || (err == nil && !got.ValidFor(request)) ||
+				(err != nil && (got.Service != "" || len(got.Rules) != 0)) {
+				t.Fatalf("unexpected firewall policy result or error for status %d", tc.status)
+			}
+		})
+	}
+	if _, err := (&client{}).FirewallPolicyReview(t.Context(), FirewallPolicyReviewRequest{Subject: "provider"}); err != ErrDenied {
+		t.Fatal("invalid firewall policy request accepted")
+	}
+}

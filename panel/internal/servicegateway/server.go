@@ -94,6 +94,24 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			return result, err
 		}
+	case path == servicejobs.FirewallPolicyPath:
+		backend, ok := h.backend.(servicejobs.FirewallPolicyBackend)
+		if !ok {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		var input servicejobs.FirewallPolicyReviewRequest
+		if !gateway.ReadJSON(w, r, &input, servicejobs.MaxPolicyRequest) || !input.Valid() {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		execute = func() (any, error) {
+			result, err := backend.FirewallPolicyReview(r.Context(), input)
+			if err == nil && !result.ValidFor(input) {
+				err = servicejobs.ErrUnavailable
+			}
+			return result, err
+		}
 	case path == servicejobs.ReviewPath || reviewAction.Valid() || componentReview.Valid():
 		var input servicejobs.ReviewRequest
 		if !gateway.ReadJSON(w, r, &input, servicejobs.MaxRequest) || !input.ValidFor(componentReview) {

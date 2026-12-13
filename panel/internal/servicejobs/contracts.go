@@ -2,12 +2,15 @@
 package servicejobs
 
 import (
+	"cmp"
 	"context"
 	"encoding/json/v2"
 	"errors"
 	"net"
+	"net/netip"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -23,9 +26,13 @@ const (
 	PHPReviewPath      = "/v1/php83/review"
 	PHPStartPath       = "/v1/php83/start"
 	FirewallReviewPath = "/v1/firewall/ssh/review"
+	FirewallPolicyPath = "/v1/firewall/policy/review"
 	MaxRequest         = 2048
+	MaxPolicyRequest   = 16 << 10
 	MaxResponse        = 128 << 10
 	MaxSites           = 256
+	MaxPolicyRules     = 32
+	MaxPolicySources   = 8
 )
 
 var (
@@ -650,6 +657,10 @@ type FirewallBackend interface {
 	FirewallReview(context.Context, FirewallReviewRequest) (FirewallReview, error)
 }
 
+type FirewallPolicyBackend interface {
+	FirewallPolicyReview(context.Context, FirewallPolicyReviewRequest) (FirewallPolicyReview, error)
+}
+
 // FirewallReviewRequest proposes TCP management ports without changing policy.
 type FirewallReviewRequest struct {
 	Subject string   `json:"subject"`
@@ -793,6 +804,312 @@ func (r FirewallReview) ValidFor(request FirewallReviewRequest) bool {
 	observed, err := time.Parse(time.RFC3339, r.ObservedAt)
 	return err == nil && observed.UTC().Format(time.RFC3339) == r.ObservedAt
 }
+
+// FirewallPolicyRule is one typed transport rule for LEMPer's own inet table.
+type FirewallPolicyRule struct {
+	Protocol string   `json:"protocol"`
+	Port     uint16   `json:"port"`
+	Sources  []string `json:"sources"`
+}
+
+func canonicalCIDR(value string) bool {
+	prefix, err := netip.ParsePrefix(value)
+	return err == nil && prefix.Addr().Zone() == "" && prefix == prefix.Masked() && prefix.String() == value
+}
+
+func (r FirewallPolicyRule) Valid() bool {
+	if (r.Protocol != "tcp" && r.Protocol != "udp") || r.Port == 0 ||
+		len(r.Sources) < 1 || len(r.Sources) > MaxPolicySources {
+		return false
+	}
+	seen := make(map[string]bool, len(r.Sources))
+	for _, source := range r.Sources {
+		if !canonicalCIDR(source) || seen[source] {
+			return false
+		}
+		seen[source] = true
+	}
+	return true
+}
+
+// FirewallPolicyReviewRequest proposes LEMPer-table transport rules without changing policy.
+type FirewallPolicyReviewRequest struct {
+	Subject string               `json:"subject"`
+	Rules   []FirewallPolicyRule `json:"rules"`
+}
+
+func (r FirewallPolicyReviewRequest) Valid() bool {
+	if !identifier.MatchString(r.Subject) || len(r.Rules) < 1 || len(r.Rules) > MaxPolicyRules {
+		return false
+	}
+	seen := make(map[string]bool, len(r.Rules))
+	for _, rule := range r.Rules {
+		if !rule.Valid() {
+			return false
+		}
+		key := rule.Protocol + "/" + strconv.Itoa(int(rule.Port))
+		if seen[key] {
+			return false
+		}
+		seen[key] = true
+	}
+	return true
+}
+
+func canonicalPolicyRules(rules []FirewallPolicyRule) []FirewallPolicyRule {
+	out := make([]FirewallPolicyRule, len(rules))
+	for i, rule := range rules {
+		out[i] = rule
+		out[i].Sources = slices.Clone(rule.Sources)
+		slices.Sort(out[i].Sources)
+	}
+	slices.SortFunc(out, func(a, b FirewallPolicyRule) int {
+		return cmp.Or(cmp.Compare(a.Port, b.Port), cmp.Compare(a.Protocol, b.Protocol))
+	})
+	return out
+}
+
+// FirewallReachability summarizes the addressed families for one proposed rule.
+type FirewallReachability struct {
+	IPv4 string `json:"ipv4"`
+	IPv6 string `json:"ipv6"`
+}
+
+func policyReachability(sources []string) FirewallReachability {
+	var v4, v6, any4, any6 bool
+	for _, source := range sources {
+		prefix, err := netip.ParsePrefix(source)
+		if err != nil {
+			continue
+		}
+		if prefix.Addr().Is4() {
+			v4 = true
+			any4 = any4 || prefix.Bits() == 0
+		} else {
+			v6 = true
+			any6 = any6 || prefix.Bits() == 0
+		}
+	}
+	reach := FirewallReachability{IPv4: "blocked", IPv6: "blocked"}
+	if v4 {
+		reach.IPv4 = "restricted"
+		if any4 {
+			reach.IPv4 = "any"
+		}
+	}
+	if v6 {
+		reach.IPv6 = "restricted"
+		if any6 {
+			reach.IPv6 = "any"
+		}
+	}
+	return reach
+}
+
+type FirewallPolicyListener struct {
+	Address string `json:"address"`
+	Port    uint16 `json:"port"`
+	Service string `json:"service"`
+}
+
+type FirewallPolicyRuleReview struct {
+	Protocol     string                   `json:"protocol"`
+	Port         uint16                   `json:"port"`
+	Sources      []string                 `json:"sources"`
+	Reachability FirewallReachability     `json:"reachability"`
+	Listeners    []FirewallPolicyListener `json:"listeners"`
+}
+
+func (r *FirewallPolicyRuleReview) UnmarshalJSON(data []byte) error {
+	type rule FirewallPolicyRuleReview
+	var wire struct {
+		rule      `json:",inline"`
+		Sources   *[]string                 `json:"sources"`
+		Listeners *[]FirewallPolicyListener `json:"listeners"`
+	}
+	if err := json.Unmarshal(data, &wire, json.RejectUnknownMembers(true)); err != nil ||
+		wire.Sources == nil || wire.Listeners == nil {
+		return ErrUnavailable
+	}
+	*r = FirewallPolicyRuleReview(wire.rule)
+	r.Sources = *wire.Sources
+	r.Listeners = *wire.Listeners
+	return nil
+}
+
+// FirewallPolicyReview is read-only evidence for typed rules in inet lemper only.
+type FirewallPolicyReview struct {
+	Service           string                     `json:"service"`
+	Action            Action                     `json:"action"`
+	Generation        int32                      `json:"generation"`
+	Revision          string                     `json:"revision"`
+	Validation        string                     `json:"validation"`
+	RulesetState      string                     `json:"ruleset_state"`
+	Ruleset           string                     `json:"ruleset"`
+	Rules             []FirewallPolicyRuleReview `json:"rules"`
+	CurrentPorts      []uint16                   `json:"current_ports"`
+	CurrentPortsState string                     `json:"current_ports_state"`
+	ListenerState     string                     `json:"listener_state"`
+	ManagementCovered bool                       `json:"management_covered"`
+	Warnings          []string                   `json:"warnings"`
+	ObservedAt        string                     `json:"observed_at"`
+}
+
+func (r *FirewallPolicyReview) UnmarshalJSON(data []byte) error {
+	type review FirewallPolicyReview
+	var wire struct {
+		review   `json:",inline"`
+		Rules    *[]FirewallPolicyRuleReview `json:"rules"`
+		Current  *[]uint16                   `json:"current_ports"`
+		Warnings *[]string                   `json:"warnings"`
+	}
+	if err := json.Unmarshal(data, &wire, json.RejectUnknownMembers(true)); err != nil ||
+		wire.Rules == nil || wire.Current == nil || wire.Warnings == nil {
+		return ErrUnavailable
+	}
+	*r = FirewallPolicyReview(wire.review)
+	r.Rules = *wire.Rules
+	r.CurrentPorts = *wire.Current
+	r.Warnings = *wire.Warnings
+	return nil
+}
+
+func (r FirewallPolicyReview) ValidFor(request FirewallPolicyReviewRequest) bool {
+	if !request.Valid() || r.Service != "firewall" || r.Action != "policy-review" || r.Generation < 1 ||
+		!token.MatchString(r.Revision) {
+		return false
+	}
+	want := canonicalPolicyRules(request.Rules)
+	if len(r.Rules) != len(want) {
+		return false
+	}
+	for i, expected := range want {
+		got := r.Rules[i]
+		if got.Protocol != expected.Protocol || got.Port != expected.Port {
+			return false
+		}
+		sources := slices.Clone(got.Sources)
+		slices.Sort(sources)
+		if !slices.Equal(sources, expected.Sources) || !(FirewallPolicyRule{Protocol: got.Protocol, Port: got.Port, Sources: sources}).Valid() ||
+			got.Reachability != policyReachability(sources) {
+			return false
+		}
+		if len(got.Listeners) > 16 {
+			return false
+		}
+		for j, listener := range got.Listeners {
+			if listener.Port != got.Port || (listener.Address != "*" && net.ParseIP(listener.Address) == nil) ||
+				!listenerName.MatchString(listener.Service) {
+				return false
+			}
+			if j > 0 {
+				previous := got.Listeners[j-1]
+				if previous.Address > listener.Address ||
+					(previous.Address == listener.Address && (previous.Port > listener.Port ||
+						(previous.Port == listener.Port && previous.Service >= listener.Service))) {
+					return false
+				}
+			}
+		}
+	}
+	switch r.CurrentPortsState {
+	case "available":
+		if !sortedUniquePorts(r.CurrentPorts, 20) {
+			return false
+		}
+	case "unavailable":
+		if len(r.CurrentPorts) != 0 {
+			return false
+		}
+	default:
+		return false
+	}
+	switch r.ListenerState {
+	case "complete", "unavailable":
+	default:
+		return false
+	}
+	switch r.RulesetState {
+	case "valid", "unchecked":
+	default:
+		return false
+	}
+	switch r.Validation {
+	case "valid":
+		if r.CurrentPortsState != "available" || r.ListenerState != "complete" || r.RulesetState != "valid" {
+			return false
+		}
+	case "unchecked":
+		if r.CurrentPortsState == "available" && r.ListenerState == "complete" && r.RulesetState == "valid" {
+			return false
+		}
+	default:
+		return false
+	}
+	covered := make(map[uint16]bool, len(want))
+	for _, rule := range want {
+		if rule.Protocol == "tcp" {
+			covered[rule.Port] = true
+		}
+	}
+	management := false
+	if r.CurrentPortsState == "available" {
+		management = true
+		for _, port := range r.CurrentPorts {
+			if !covered[port] {
+				management = false
+				break
+			}
+		}
+	}
+	if r.ManagementCovered != management {
+		return false
+	}
+	if len(r.Ruleset) < 1 || len(r.Ruleset) > 64<<10 ||
+		strings.IndexFunc(r.Ruleset, func(value rune) bool { return value != '\n' && value != '\t' && unicode.IsControl(value) }) >= 0 {
+		return false
+	}
+	tables := 0
+	for _, line := range strings.Split(r.Ruleset, "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "table ") {
+			tables++
+			if line != "table inet lemper {" {
+				return false
+			}
+		}
+		if strings.HasPrefix(line, "flush ") {
+			return false
+		}
+	}
+	if tables != 1 || !strings.Contains(r.Ruleset, "iifname \"lo\" accept") ||
+		!strings.Contains(r.Ruleset, "ct state established,related accept") ||
+		!strings.Contains(r.Ruleset, "ipv6-icmp") {
+		return false
+	}
+	for _, rule := range want {
+		if !strings.Contains(r.Ruleset, rule.Protocol+" dport "+strconv.Itoa(int(rule.Port))+" accept") {
+			return false
+		}
+		for _, source := range rule.Sources {
+			if !strings.Contains(r.Ruleset, source) {
+				return false
+			}
+		}
+	}
+	if len(r.Warnings) < 1 || len(r.Warnings) > 16 {
+		return false
+	}
+	for _, warning := range r.Warnings {
+		if len(warning) == 0 || len(warning) > 240 || strings.IndexFunc(warning, unicode.IsControl) >= 0 {
+			return false
+		}
+	}
+	observed, err := time.Parse(time.RFC3339, r.ObservedAt)
+	return err == nil && observed.UTC().Format(time.RFC3339) == r.ObservedAt
+}
+
+var listenerName = regexp.MustCompile(`^[A-Za-z0-9._+-]{0,64}$`)
 
 type PHPBackend interface {
 	PHPReview(context.Context, PHPService, PHPAction, string) (Review, error)

@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -44,10 +45,14 @@ func securityDashboard() *inventory.AdminDashboard {
 
 type firewallBackend struct {
 	*nginxBackend
-	review   servicejobs.FirewallReview
-	err      error
-	after    func()
-	requests []servicejobs.FirewallReviewRequest
+	review         servicejobs.FirewallReview
+	err            error
+	after          func()
+	requests       []servicejobs.FirewallReviewRequest
+	policy         servicejobs.FirewallPolicyReview
+	policyErr      error
+	policyAfter    func()
+	policyRequests []servicejobs.FirewallPolicyReviewRequest
 }
 
 func (b *firewallBackend) FirewallReview(_ context.Context, input servicejobs.FirewallReviewRequest) (servicejobs.FirewallReview, error) {
@@ -56,6 +61,14 @@ func (b *firewallBackend) FirewallReview(_ context.Context, input servicejobs.Fi
 		b.after()
 	}
 	return b.review, b.err
+}
+
+func (b *firewallBackend) FirewallPolicyReview(_ context.Context, input servicejobs.FirewallPolicyReviewRequest) (servicejobs.FirewallPolicyReview, error) {
+	b.policyRequests = append(b.policyRequests, input)
+	if b.policyAfter != nil {
+		b.policyAfter()
+	}
+	return b.policy, b.policyErr
 }
 
 func firewallReview(ports []uint16) servicejobs.FirewallReview {
@@ -71,11 +84,39 @@ func firewallReview(ports []uint16) servicejobs.FirewallReview {
 	}
 }
 
+func firewallPolicyReview() servicejobs.FirewallPolicyReview {
+	ruleset := "add table inet lemper\n" +
+		"delete table inet lemper\n" +
+		"table inet lemper {\n" +
+		" chain input { type filter hook input priority 0; policy drop;\n" +
+		"  iifname \"lo\" accept\n" +
+		"  ct state established,related accept\n" +
+		"  ct state invalid drop\n" +
+		"  meta l4proto { icmp, ipv6-icmp } accept\n" +
+		"  ip saddr { 203.0.113.0/24 } tcp dport 22 accept\n" +
+		"  ip6 saddr { ::/0 } tcp dport 22 accept\n" +
+		" }\n}\n"
+	return servicejobs.FirewallPolicyReview{
+		Service: "firewall", Action: "policy-review", Generation: 4, Revision: strings.Repeat("a", 64),
+		Validation: "valid", RulesetState: "valid", Ruleset: ruleset,
+		Rules: []servicejobs.FirewallPolicyRuleReview{{
+			Protocol: "tcp", Port: 22, Sources: []string{"203.0.113.0/24", "::/0"},
+			Reachability: servicejobs.FirewallReachability{IPv4: "restricted", IPv6: "any"},
+			Listeners:    []servicejobs.FirewallPolicyListener{{Address: "0.0.0.0", Port: 22, Service: "sshd"}},
+		}},
+		CurrentPorts: []uint16{22}, CurrentPortsState: "available", ListenerState: "complete",
+		ManagementCovered: true,
+		Warnings:          []string{"The preview keeps loopback, established/related connections and ICMP accepted."},
+		ObservedAt:        "2026-12-13T00:00:00Z",
+	}
+}
+
 func firewallFixture(t *testing.T, store *auth.Store) (http.Handler, *inventory.AdminDashboard, *firewallBackend) {
 	t.Helper()
 	dashboard := securityDashboard()
 	dashboard.FirewallReview = true
 	backend := &firewallBackend{nginxBackend: &nginxBackend{}, review: firewallReview([]uint16{22, 2222})}
+	backend.policy = firewallPolicyReview()
 	handler, err := NewAdminServicesHandler(store, func(subject string) bool { return subject == operatorID },
 		func(string) (*inventory.AdminDashboard, error) { return dashboard, nil }, nil, nil, backend)
 	if err != nil {
@@ -366,5 +407,157 @@ func TestSecurityFirewallReviewEvidenceAndFailures(t *testing.T) {
 		t.Fatal(err)
 	}
 	requireResponse(t, postAccess(noBackend, "/security/firewall", url.Values{"ports": {"22"}}, csrf, session),
+		http.StatusServiceUnavailable, "The firewall review is unavailable.")
+}
+
+func TestSecurityFirewallPolicyParsing(t *testing.T) {
+	rules, ok := parseFirewallPolicy("tcp 22 203.0.113.5/24,::/0\nudp 443 0.0.0.0/0")
+	if !ok || len(rules) != 2 {
+		t.Fatal("valid typed policy was rejected")
+	}
+	if rules[0].Protocol != "tcp" || rules[0].Port != 22 ||
+		!slices.Equal(rules[0].Sources, []string{"203.0.113.0/24", "::/0"}) ||
+		rules[1].Protocol != "udp" || rules[1].Port != 443 ||
+		!slices.Equal(rules[1].Sources, []string{"0.0.0.0/0"}) {
+		t.Fatalf("unexpected normalized policy: %+v", rules)
+	}
+	eight := make([]string, servicejobs.MaxPolicySources)
+	for i := range eight {
+		eight[i] = fmt.Sprintf("192.0.2.%d/32", i)
+	}
+	tooManySources := "tcp 22 " + strings.Join(eight, ",") + ",198.51.100.0/24"
+	var tooManyRules strings.Builder
+	for i := 1; i <= servicejobs.MaxPolicyRules+1; i++ {
+		fmt.Fprintf(&tooManyRules, "tcp %d 0.0.0.0/0\n", i)
+	}
+	for _, policy := range []string{
+		"", "tcp", "tcp 22", "tcp 22 0.0.0.0/0 extra",
+		"sctp 22 0.0.0.0/0", "tcp 0 0.0.0.0/0", "tcp 022 0.0.0.0/0", "tcp 65536 0.0.0.0/0",
+		"tcp 22 private", "tcp 22 0.0.0.0/33", "tcp 22 ::/129", "tcp 22 fe80::1%eth0/64",
+		"tcp 22 0.0.0.0/0;rm", "tcp 22 203.0.113.5/24,203.0.113.0/24",
+		"tcp 22 0.0.0.0/0\nTCP 22 ::/0", tooManySources, tooManyRules.String(),
+	} {
+		if _, ok := parseFirewallPolicy(policy); ok {
+			t.Errorf("accepted malformed typed policy %q", policy)
+		}
+	}
+}
+
+func TestSecurityFirewallPolicyReviewAuthorizationAndEvidence(t *testing.T) {
+	store := openStore(t, filepath.Join(t.TempDir(), "admin.db"), Admin)
+	session := stackSession(t, store, Admin)
+	handler, dashboard, backend := firewallFixture(t, store)
+	policy := "tcp 22 203.0.113.5/24,::/0"
+
+	dashboard.FirewallReview = false
+	view := getAccess(handler, "/security", session)
+	requireResponse(t, view, http.StatusOK, "Security")
+	if strings.Contains(view.Body.String(), "Typed policy review") || strings.Contains(view.Body.String(), `action="/security/firewall/policy"`) {
+		t.Fatal("the typed policy form appeared without the firewall review grant")
+	}
+	csrf := responseCookie(t, view, Admin, "csrf")
+	requireResponse(t, postAccess(handler, "/security/firewall/policy", url.Values{"policy": {policy}}, csrf, session),
+		http.StatusForbidden)
+	if len(backend.policyRequests) != 0 {
+		t.Fatal("an unauthorized policy review reached the service gateway")
+	}
+
+	dashboard.FirewallReview = true
+	view = getAccess(handler, "/security", session)
+	csrf = responseCookie(t, view, Admin, "csrf")
+	requireResponse(t, view, http.StatusOK, "Typed policy review", `action="/security/firewall/policy"`,
+		`name="policy"`, `name="csrf"`, "Review typed policy", "does not change policy")
+	requireMatchingHead(t, handler, "/security", view, session)
+	for _, control := range []string{`name="confirm"`, `value="apply"`, "/security/firewall/policy/apply",
+		"Rollback firewall", "Apply firewall"} {
+		if strings.Contains(view.Body.String(), control) {
+			t.Fatalf("the typed policy review rendered a mutation control %q", control)
+		}
+	}
+
+	missing := sendAccess(handler, formRequest("/security/firewall/policy",
+		url.Values{"csrf": {csrf.Value}, "policy": {policy}}.Encode()))
+	requireRedirect(t, missing, "/login")
+	badOrigin := formRequest("/security/firewall/policy", url.Values{"csrf": {csrf.Value}, "policy": {policy}}.Encode())
+	badOrigin.Header.Set("Origin", "https://other.test")
+	requireResponse(t, sendAccess(handler, badOrigin, session, csrf), http.StatusForbidden)
+	wrongCSRF := formRequest("/security/firewall/policy", url.Values{"csrf": {"wrong"}, "policy": {policy}}.Encode())
+	requireResponse(t, sendAccess(handler, wrongCSRF, session, csrf), http.StatusForbidden)
+	jsonRequest := formRequest("/security/firewall/policy", url.Values{"csrf": {csrf.Value}, "policy": {policy}}.Encode())
+	jsonRequest.Header.Set("Content-Type", "application/json")
+	requireResponse(t, sendAccess(handler, jsonRequest, session, csrf), http.StatusUnsupportedMediaType)
+	extra := url.Values{"csrf": {csrf.Value}, "policy": {policy}, "extra": {"value"}}
+	requireResponse(t, sendAccess(handler, formRequest("/security/firewall/policy", extra.Encode()), session, csrf),
+		http.StatusBadRequest)
+	for _, value := range []string{"", "tcp 22", "tcp 22 private", "tcp 22 0.0.0.0/0\nsctp 53 ::/0"} {
+		requireResponse(t, postAccess(handler, "/security/firewall/policy", url.Values{"policy": {value}}, csrf, session),
+			http.StatusBadRequest)
+	}
+	if len(backend.policyRequests) != 0 {
+		t.Fatal("a malformed policy review reached the service gateway")
+	}
+
+	view = postAccess(handler, "/security/firewall/policy", url.Values{"policy": {policy}}, csrf, session)
+	requireResponse(t, view, http.StatusOK, "Typed policy review", "Validated", "restricted", "any",
+		"sshd", "Candidate inet lemper ruleset", "table inet lemper", "203.0.113.0/24",
+		"Established and related connections", "Apply the reviewed policy from the host CLI")
+	if len(backend.policyRequests) != 1 || backend.policyRequests[0].Subject != operatorID ||
+		len(backend.policyRequests[0].Rules) != 1 ||
+		backend.policyRequests[0].Rules[0].Port != 22 ||
+		!slices.Equal(backend.policyRequests[0].Rules[0].Sources, []string{"203.0.113.0/24", "::/0"}) {
+		t.Fatalf("unexpected policy review request: %+v", backend.policyRequests)
+	}
+	if view.Header().Get("Cache-Control") != "no-store" ||
+		!strings.Contains(view.Header().Get("Content-Security-Policy"), "form-action 'self'") {
+		t.Fatal("the policy review response lacked private form headers")
+	}
+
+	backend.policy = firewallPolicyReview()
+	backend.policy.Rules[0].Port = 2222
+	requireResponse(t, postAccess(handler, "/security/firewall/policy", url.Values{"policy": {policy}}, csrf, session),
+		http.StatusServiceUnavailable, "The firewall review is unavailable.")
+	backend.policy = firewallPolicyReview()
+	for _, tc := range []struct {
+		err     error
+		status  int
+		message string
+	}{
+		{servicejobs.ErrDenied, http.StatusForbidden, "Firewall review access is unavailable for this account."},
+		{servicejobs.ErrConflict, http.StatusConflict, "The published stack inventory changed during the review. Reload and try again."},
+		{servicejobs.ErrBusy, http.StatusTooManyRequests, "Another host operation is running. Try the review again shortly."},
+		{servicejobs.ErrUnavailable, http.StatusServiceUnavailable, "The firewall review is unavailable."},
+		{errors.New("private adapter diagnostics"), http.StatusServiceUnavailable, "The firewall review is unavailable."},
+	} {
+		backend.policyErr = tc.err
+		response := postAccess(handler, "/security/firewall/policy", url.Values{"policy": {policy}}, csrf, session)
+		requireResponse(t, response, tc.status, tc.message, "Typed policy review", `role="alert"`)
+		if strings.Contains(response.Body.String(), "private adapter diagnostics") {
+			t.Fatal("a policy review failure exposed adapter diagnostics")
+		}
+	}
+	backend.policyErr = nil
+	backend.policy = firewallPolicyReview()
+	backend.policy.Generation = 5
+	requireResponse(t, postAccess(handler, "/security/firewall/policy", url.Values{"policy": {policy}}, csrf, session),
+		http.StatusConflict, "The published stack inventory changed during the review. Reload and try again.")
+	backend.policy = firewallPolicyReview()
+
+	backend.policyAfter = func() { dashboard.Generation++ }
+	requireResponse(t, postAccess(handler, "/security/firewall/policy", url.Values{"policy": {policy}}, csrf, session),
+		http.StatusConflict, "The published stack inventory changed during the review. Reload and try again.")
+	backend.policyAfter = nil
+	dashboard.Generation = 4
+	backend.policyAfter = func() { dashboard.FirewallReview = false }
+	requireResponse(t, postAccess(handler, "/security/firewall/policy", url.Values{"policy": {policy}}, csrf, session),
+		http.StatusConflict, "The published stack inventory changed during the review. Reload and try again.")
+	dashboard.FirewallReview = true
+	backend.policyAfter = nil
+
+	noBackend, err := NewAdminServicesHandler(store, func(subject string) bool { return subject == operatorID },
+		func(string) (*inventory.AdminDashboard, error) { return dashboard, nil }, nil, nil, &nginxBackend{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireResponse(t, postAccess(noBackend, "/security/firewall/policy", url.Values{"policy": {policy}}, csrf, session),
 		http.StatusServiceUnavailable, "The firewall review is unavailable.")
 }

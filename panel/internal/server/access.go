@@ -150,6 +150,10 @@ func (h *accessHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				h.serveSecurityFirewall(w, r)
 				return
 			}
+			if path == "/security/firewall/policy" {
+				h.serveSecurityFirewallPolicy(w, r)
+				return
+			}
 		}
 		if h.role == Admin && h.services != nil && (path == "/services/nginx" || path == "/services/nginx/reload") {
 			h.serveService(w, r, path == "/services/nginx/reload", "", "", servicejobs.ComponentOperation{}, "")

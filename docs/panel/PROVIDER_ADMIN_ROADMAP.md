@@ -171,12 +171,20 @@ probes and stale generations are surfaced instead of producing actionable eviden
 The review never edits nftables, UFW, systemd or configuration; apply, confirmation
 and rollback remain on the host CLI.
 
-The next slice adds scoped validation and typed policy edits for LEMPer-managed
-nftables, with port and protocol, allowed source ranges, affected services, and a
-preview of IPv4 and IPv6 reachability. Keep IPv6, established connections and the
-management path visible in the review. Constrain writes to LEMPer's own table and
-preserve provider and third-party tables. Display UFW status and keep backend migration
-on its existing CLI workflow until a browser path passes migration and recovery tests.
+Scoped typed policy review is implemented for the same `firewall.review` grant. The
+operator submits up to 32 TCP/UDP rules with one port and 1–8 IPv4/IPv6 CIDR sources
+each. The preview reports the candidate `table inet lemper` ruleset, IPv4 and IPv6
+reachability, affected non-loopback services, current sshd coverage, and warnings when
+the proposed policy drops a configured management port. Established and related
+connections, loopback and ICMP remain visible in the candidate; nft rejects a malformed
+ruleset. It is read-only and never edits nftables, UFW, systemd, provider or unrelated
+tables. Display UFW status and keep backend migration on its existing CLI workflow.
+
+The next slice enables browser apply only after proving an explicit pending state,
+out-of-band confirmation and timer recovery with the panel stopped. Constrain writes to
+LEMPer's own table, preserve provider and third-party tables, and require a fresh SSH
+session or provider console before confirmation. Keep UFW migration and emergency
+rollback on the host recovery path until the disposable-host matrix passes.
 [Native firewall and backend migration](../FIREWALL.md)
 
 Reuse the native timed rollback path. A browser-initiated apply needs an explicit

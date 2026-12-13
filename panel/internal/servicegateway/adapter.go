@@ -17,6 +17,7 @@ const (
 type commandAdapter struct{ installation string }
 
 var _ servicejobs.FirewallBackend = commandAdapter{}
+var _ servicejobs.FirewallPolicyBackend = commandAdapter{}
 
 func (a commandAdapter) Review(ctx context.Context, subject string) (servicejobs.Review, error) {
 	var result servicejobs.Review
@@ -103,7 +104,20 @@ func (a commandAdapter) FirewallReview(ctx context.Context, input servicejobs.Fi
 	return result, err
 }
 
+func (a commandAdapter) FirewallPolicyReview(ctx context.Context, input servicejobs.FirewallPolicyReviewRequest) (servicejobs.FirewallPolicyReview, error) {
+	if !input.Valid() {
+		return servicejobs.FirewallPolicyReview{}, servicejobs.ErrDenied
+	}
+	var result servicejobs.FirewallPolicyReview
+	err := a.runLimit(ctx, reviewTimeout, "firewall-policy-review", input, &result, servicejobs.MaxPolicyRequest)
+	return result, err
+}
+
 func (a commandAdapter) run(ctx context.Context, timeout time.Duration, action string, input, result any) error {
+	return a.runLimit(ctx, timeout, action, input, result, servicejobs.MaxRequest)
+}
+
+func (a commandAdapter) runLimit(ctx context.Context, timeout time.Duration, action string, input, result any, maxRequest int) error {
 	if a.installation == "" || gateway.ReadInstallation(gateway.InstallationPath) != a.installation {
 		return servicejobs.ErrDenied
 	}
@@ -111,11 +125,15 @@ func (a commandAdapter) run(ctx context.Context, timeout time.Duration, action s
 	if path == "" {
 		return servicejobs.ErrUnavailable
 	}
-	return a.runCommand(ctx, timeout, path, action, input, result)
+	return a.runCommandLimit(ctx, timeout, path, action, input, result, maxRequest)
 }
 
 func (a commandAdapter) runCommand(ctx context.Context, timeout time.Duration, path, action string, input, result any) error {
-	switch gateway.RunAdapter(ctx, timeout, path, action, "LEMPER_PANEL_INSTALLATION="+a.installation, input, result, servicejobs.MaxRequest, servicejobs.MaxResponse) {
+	return a.runCommandLimit(ctx, timeout, path, action, input, result, servicejobs.MaxRequest)
+}
+
+func (a commandAdapter) runCommandLimit(ctx context.Context, timeout time.Duration, path, action string, input, result any, maxRequest int) error {
+	switch gateway.RunAdapter(ctx, timeout, path, action, "LEMPER_PANEL_INSTALLATION="+a.installation, input, result, maxRequest, servicejobs.MaxResponse) {
 	case 0:
 		return nil
 	case 3:

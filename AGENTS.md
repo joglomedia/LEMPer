@@ -251,6 +251,17 @@ review when the published generation or grant changes before the response is
 rendered. Probe and parser tests do not establish browser apply or UAT
 acceptance.
 
+For a typed firewall policy preview, accept only a bounded list of protocol,
+port and IPv4/IPv6 CIDR rules; reject duplicate rule keys, duplicate sources,
+out-of-range CIDRs and invalid ports before dispatch, and normalize valid source
+networks. Render a
+candidate for `table inet lemper` only, keep loopback, established/related
+connections and ICMP visible, and never emit `flush ruleset` or another table.
+Validate the candidate with `nft -c` when available and treat missing probes or
+nft checks as incomplete evidence. Show IPv4/IPv6 reachability, affected
+listeners and services, and whether current sshd ports remain covered. Keep
+apply, confirmation and rollback out of the preview.
+
 CI also runs Bashate with repository-specific options; copy the current invocation
 from `.github/workflows/main.yml` when changing shell style. Fix new lint findings;
 use narrowly scoped, explained suppressions only when the construct is intentional.

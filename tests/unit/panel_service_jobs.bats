@@ -2611,7 +2611,8 @@ teardown() {
 }
 
 firewall_grant() {
-    replace_json "$inputs/enrollments.json" '.resources[0].actions += ["security.read","firewall.review"]'
+    replace_json "$inputs/enrollments.json" \
+        '.resources[0].actions = ((.resources[0].actions + ["security.read","firewall.review"]) | unique)'
     lemper_panel_inventory "$inputs/enrollments.json" \
         <(jq '.+{aliases:[]}' "$inputs/current-bindings.json") oncall > "$snapshot"
     chgrp 22001 "$snapshot"
@@ -2708,4 +2709,127 @@ firewall_review() { lemper_panel_firewall_job "$tree" "$lock" review <<< "$1"; }
     chmod +x "$bin/sshd"
     run lemper_panel_firewall_ssh_current_ports
     [ "$status" -ne 0 ]
+}
+
+firewall_policy() { lemper_panel_firewall_policy_job "$tree" "$lock" review <<< "$1"; }
+
+firewall_policy_tools() {
+    local bin="$BATS_TEST_TMPDIR/bin"
+    mkdir -p "$bin"
+    printf '#!/bin/sh\nprintf "port 22\\n"\n' > "$bin/sshd"
+    printf '#!/bin/sh\nexit 0\n' > "$bin/nft"
+    chmod +x "$bin/sshd" "$bin/nft"
+    PATH="$bin:$PATH"
+}
+
+@test "firewall policy review previews typed IPv4 and IPv6 rules for only inet lemper" {
+    firewall_grant
+    firewall_policy_tools
+    lemper_panel_firewall_policy_sockets() {
+        printf 'tcp\t0.0.0.0\t22\tsshd\nudp\t0.0.0.0\t443\tnginx\n'
+    }
+    local policy='{"subject":"oncall","rules":[{"protocol":"tcp","port":22,"sources":["0.0.0.0/0","::/0"]},{"protocol":"udp","port":443,"sources":["203.0.113.0/24"]}]}'
+    run firewall_policy "$policy"
+    [ "$status" -eq 0 ]
+    jq -e '.service == "firewall" and .action == "policy-review" and .generation == 7 and
+        .validation == "valid" and .ruleset_state == "valid" and .listener_state == "complete" and
+        .current_ports == [22] and .current_ports_state == "available" and .management_covered == true and
+        .rules[0].protocol == "tcp" and .rules[0].port == 22 and
+        .rules[0].reachability == {ipv4:"any",ipv6:"any"} and
+        .rules[0].listeners == [{address:"0.0.0.0",port:22,service:"sshd"}] and
+        .rules[1].protocol == "udp" and .rules[1].port == 443 and
+        .rules[1].reachability == {ipv4:"restricted",ipv6:"blocked"} and
+        .rules[1].listeners == [{address:"0.0.0.0",port:443,service:"nginx"}] and
+        (.ruleset | contains("table inet lemper") and contains("ip saddr") and contains("ip6 saddr") and
+            contains("ct state established,related accept") and contains("ipv6-icmp") and
+            (contains("flush ruleset") | not) and (contains("table inet other") | not)) and
+        (.revision | test("^[a-f0-9]{64}$")) and (.warnings | length >= 1) and
+        (.observed_at | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"))' <<< "$output"
+    [[ "$output" != *private* ]]
+}
+
+@test "firewall policy review marks missing probes and nft checks as incomplete" {
+    firewall_grant
+    lemper_panel_firewall_ssh_current_ports() { return 1; }
+    lemper_panel_firewall_policy_sockets() { return 1; }
+    local policy='{"subject":"oncall","rules":[{"protocol":"tcp","port":22,"sources":["0.0.0.0/0"]}]}'
+    run firewall_policy "$policy"
+    [ "$status" -eq 0 ]
+    jq -e '.validation == "unchecked" and .ruleset_state == "unchecked" and
+        .current_ports_state == "unavailable" and .current_ports == [] and
+        .listener_state == "unavailable" and .management_covered == false and
+        (.warnings | map(select(test("could not be verified"))) | length == 2) and
+        (.warnings | map(select(test("could not be checked by nft"))) | length == 1)' <<< "$output"
+}
+
+@test "firewall policy review rejects ambiguous typed policy and invalid CIDRs" {
+    firewall_grant
+    firewall_policy_tools
+    lemper_panel_firewall_ssh_current_ports() { printf '22\n'; }
+    lemper_panel_firewall_policy_sockets() { return 0; }
+    local body
+    for body in '' 'null' '[]' '{"subject":"oncall"}' '{"subject":"oncall","rules":[]}' \
+        '{"subject":"oncall","rules":[{"protocol":"sctp","port":22,"sources":["0.0.0.0/0"]}]}' \
+        '{"subject":"oncall","rules":[{"protocol":"tcp","port":0,"sources":["0.0.0.0/0"]}]}' \
+        '{"subject":"oncall","rules":[{"protocol":"tcp","port":"22","sources":["0.0.0.0/0"]}]}' \
+        '{"subject":"oncall","rules":[{"protocol":"tcp","port":22,"sources":["private"]}]}' \
+        '{"subject":"oncall","rules":[{"protocol":"tcp","port":22,"sources":["0.0.0.0/33"]}]}' \
+        '{"subject":"oncall","rules":[{"protocol":"tcp","port":22,"sources":["::/129"]}]}' \
+        '{"subject":"oncall","rules":[{"protocol":"tcp","port":22,"sources":["0.0.0.0/0","0.0.0.0/0"]}]}' \
+        '{"subject":"oncall","rules":[{"protocol":"tcp","port":22,"sources":["0.0.0.0/0"]},{"protocol":"tcp","port":22,"sources":["::/0"]}]}' \
+        '{"subject":"oncall","rules":[{"protocol":"tcp","port":22,"sources":["0.0.0.0/0"],"extra":1}]}' \
+        '{"subject":"bad/user","rules":[{"protocol":"tcp","port":22,"sources":["0.0.0.0/0"]}]}' \
+        '{"subject":"oncall","subject":"oncall","rules":[{"protocol":"tcp","port":22,"sources":["0.0.0.0/0"]}]}'; do
+        run firewall_policy "$body"
+        [ "$status" -eq 3 ]
+    done
+    local many
+    many=$(jq -nc '{subject:"oncall",rules:[range(1;34) | {protocol:"tcp",port:.,sources:["0.0.0.0/0"]}]}')
+    run firewall_policy "$many"
+    [ "$status" -eq 3 ]
+    many=$(jq -nc '{subject:"oncall",rules:[{protocol:"tcp",port:22,sources:[range(0;9) | "192.0.2.\(.)/32"]}]}')
+    run firewall_policy "$many"
+    [ "$status" -eq 3 ]
+}
+
+@test "firewall policy review requires its own current grant and respects the shared lock" {
+    firewall_policy_tools
+    lemper_panel_firewall_ssh_current_ports() { printf '22\n'; }
+    lemper_panel_firewall_policy_sockets() { return 0; }
+    local policy='{"subject":"oncall","rules":[{"protocol":"tcp","port":22,"sources":["0.0.0.0/0"]}]}'
+    run firewall_policy "$policy"
+    [ "$status" -eq 3 ]
+    firewall_grant
+    run firewall_policy "$policy"
+    [ "$status" -eq 0 ]
+    replace_json "$snapshot" '.grants[0].actions -= ["firewall.review"]'
+    run firewall_policy "$policy"
+    [ "$status" -eq 3 ]
+    firewall_grant
+    local fd
+    exec {fd}>>"$lock"
+    flock -n "$fd"
+    run firewall_policy "$policy"
+    flock -u "$fd"
+    exec {fd}>&-
+    [ "$status" -eq 5 ]
+}
+
+@test "firewall policy review refuses a candidate nft rejects and warns when sshd is dropped" {
+    firewall_grant
+    local bin="$BATS_TEST_TMPDIR/bin"
+    mkdir -p "$bin"
+    printf '#!/bin/sh\nexit 1\n' > "$bin/nft"
+    printf '#!/bin/sh\nprintf "port 22\\n"\n' > "$bin/sshd"
+    chmod +x "$bin/nft" "$bin/sshd"
+    PATH="$bin:$PATH"
+    lemper_panel_firewall_policy_sockets() { return 0; }
+    run firewall_policy '{"subject":"oncall","rules":[{"protocol":"tcp","port":2222,"sources":["0.0.0.0/0"]}]}'
+    [ "$status" -eq 1 ]
+    printf '#!/bin/sh\nexit 0\n' > "$bin/nft"
+    chmod +x "$bin/nft"
+    run firewall_policy '{"subject":"oncall","rules":[{"protocol":"tcp","port":2222,"sources":["0.0.0.0/0"]}]}'
+    [ "$status" -eq 0 ]
+    jq -e '.management_covered == false and
+        (.warnings | map(select(test("sshd port.*22.*not in the proposed policy"))) | length == 1)' <<< "$output"
 }

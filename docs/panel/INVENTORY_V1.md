@@ -189,6 +189,13 @@ review accepts at most 20 proposed TCP ports and reports current sshd ports, obs
 non-loopback listeners, warnings, validation state, generation and a revision bound to the
 publication. It does not edit nftables, UFW, systemd or configuration, and apply, confirmation
 and rollback remain host CLI operations.
+The same action also permits a typed policy preview of up to 32 TCP/UDP rules with one port
+and 1–8 IPv4/IPv6 CIDR sources each; the consumer normalizes each source to its canonical
+network. It reports the candidate `table inet lemper`
+ruleset, IPv4/IPv6 reachability, affected listeners and services, current sshd coverage and
+warnings when the proposed policy drops a management port. A candidate rejected by `nft -c`
+is refused; unavailable probes make the evidence incomplete. No firewall or unrelated table
+is modified.
 
 The overview always includes Nginx, MariaDB, PHP-FPM discovery, Knot, Postfix and Dovecot.
 The catalog uses the core registry to include optional components as well. Its installation

@@ -95,6 +95,56 @@
                     {{end}}
                 </section>
                 {{end}}
+                {{if .PolicyError}}<p class="error" role="alert">{{.PolicyError}}</p>{{end}}
+                {{if .FirewallReview}}
+                <section class="card" aria-labelledby="policy-review">
+                    <h2 id="policy-review">Typed policy review</h2>
+                    <p>Preview typed TCP and UDP rules against observed listeners. The candidate covers only <code>table inet lemper</code>; loopback, established/related connections, ICMP and every unrelated table remain outside the preview. Apply, confirmation and rollback remain on the host CLI.</p>
+                    <form method="post" action="/security/firewall/policy">
+                        {{template "csrf" .}}
+                        <label for="policy">Proposed rules</label>
+                        <textarea id="policy" name="policy" rows="6" autocomplete="off" spellcheck="false" aria-describedby="policy-help" required>{{.Policy}}</textarea>
+                        <small id="policy-help">One rule per line: <code>tcp 22 0.0.0.0/0,::/0</code>. Use <code>tcp</code> or <code>udp</code>, one port and 1–8 comma-separated CIDRs. Up to 32 rules. This review does not change policy.</small>
+                        <button type="submit">Review typed policy</button>
+                    </form>
+                    {{with .PolicyReview}}
+                        <dl class="facts well">
+                            <dt>Generation</dt><dd>{{.Generation}}</dd>
+                            <dt>Validation</dt><dd>{{if eq .Validation "valid"}}Validated{{else}}Unchecked{{end}}</dd>
+                            <dt>Ruleset check</dt><dd>{{if eq .RulesetState "valid"}}Validated by nft{{else}}Unavailable{{end}}</dd>
+                            <dt>Management path</dt><dd>{{if .ManagementCovered}}Current sshd ports are covered{{else}}Current sshd ports are not fully covered{{end}}</dd>
+                            <dt>Observed</dt><dd><time datetime="{{.ObservedAt}}">{{.ObservedAt}}</time></dd>
+                            <dt>Revision</dt><dd><code>{{.Revision}}</code></dd>
+                        </dl>
+                        <p>Established and related connections, loopback traffic and IPv4/IPv6 ICMP remain accepted by the candidate. UFW, CSF, APF and provider rules are not evaluated.</p>
+                        <h3>Current sshd ports</h3>
+                        {{if eq .CurrentPortsState "unavailable"}}
+                            <p>Unavailable. The management path could not be verified.</p>
+                        {{else}}
+                            <ul class="aliases">{{range .CurrentPorts}}<li>{{.}}</li>{{end}}</ul>
+                        {{end}}
+                        <h3>Proposed rules</h3>
+                        <table class="stack-table" aria-labelledby="policy-review">
+                            <thead><tr><th scope="col">Protocol</th><th scope="col">Port</th><th scope="col">Sources</th><th scope="col">IPv4</th><th scope="col">IPv6</th><th scope="col">Affected services</th></tr></thead>
+                            <tbody>
+                                {{range .Rules}}
+                                    <tr>
+                                        <td>{{.Protocol}}</td><td>{{.Port}}</td>
+                                        <td><bdi>{{range $index, $source := .Sources}}{{if $index}}, {{end}}{{$source}}{{end}}</bdi></td>
+                                        <td>{{.Reachability.IPv4}}</td><td>{{.Reachability.IPv6}}</td>
+                                        <td>{{if .Listeners}}{{range .Listeners}}<div><bdi>{{if .Service}}{{.Service}}{{else}}unidentified{{end}}</bdi> <bdi>{{.Address}}:{{.Port}}</bdi></div>{{end}}{{else}}None observed{{end}}</td>
+                                    </tr>
+                                {{end}}
+                            </tbody>
+                        </table>
+                        <h3>Warnings</h3>
+                        <ul>{{range .Warnings}}<li>{{.}}</li>{{end}}</ul>
+                        <h3>Candidate inet lemper ruleset</h3>
+                        <pre class="well"><code>{{.Ruleset}}</code></pre>
+                        <p>This preview does not edit nftables, UFW, systemd or firewall configuration. Apply the reviewed policy from the host CLI and verify IPv4, IPv6 and a fresh SSH connection before confirming.</p>
+                    {{end}}
+                </section>
+                {{end}}
                 <section class="card" aria-labelledby="protections">
                     <h2 id="protections">Protection services</h2>
                     {{if .Protections}}

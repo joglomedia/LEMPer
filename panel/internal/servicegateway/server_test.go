@@ -30,6 +30,7 @@ type stub struct {
 type firewallStub struct {
 	stub
 	firewall func(context.Context, servicejobs.FirewallReviewRequest) (servicejobs.FirewallReview, error)
+	policy   func(context.Context, servicejobs.FirewallPolicyReviewRequest) (servicejobs.FirewallPolicyReview, error)
 }
 
 func (a stub) Review(ctx context.Context, subject string) (servicejobs.Review, error) {
@@ -42,6 +43,10 @@ func (a stub) Reload(ctx context.Context, s servicejobs.Submission) (servicejobs
 
 func (a firewallStub) FirewallReview(ctx context.Context, input servicejobs.FirewallReviewRequest) (servicejobs.FirewallReview, error) {
 	return a.firewall(ctx, input)
+}
+
+func (a firewallStub) FirewallPolicyReview(ctx context.Context, input servicejobs.FirewallPolicyReviewRequest) (servicejobs.FirewallPolicyReview, error) {
+	return a.policy(ctx, input)
 }
 
 func request(ctx context.Context, path, body string) *http.Request {
@@ -229,6 +234,131 @@ func TestServiceGatewayFirewallReview(t *testing.T) {
 			}}
 			if got := response(h, request(t.Context(), servicejobs.FirewallReviewPath, `{"subject":"provider","ports":[2222,22]}`)); got.Code != tc.code || got.Body.Len() != 0 {
 				t.Fatalf("firewall review returned %d", got.Code)
+			}
+		})
+	}
+}
+
+func TestServiceGatewayFirewallPolicyReview(t *testing.T) {
+	ruleset := "add table inet lemper\n" +
+		"delete table inet lemper\n" +
+		"table inet lemper {\n" +
+		" chain input { type filter hook input priority 0; policy drop;\n" +
+		"  iifname \"lo\" accept\n" +
+		"  ct state established,related accept\n" +
+		"  ct state invalid drop\n" +
+		"  meta l4proto { icmp, ipv6-icmp } accept\n" +
+		"  ip saddr { 0.0.0.0/0 } tcp dport 22 accept\n" +
+		"  ip6 saddr { ::/0 } tcp dport 22 accept\n" +
+		" }\n}\n"
+	valid := servicejobs.FirewallPolicyReview{
+		Service: "firewall", Action: "policy-review", Generation: 7, Revision: strings.Repeat("a", 64),
+		Validation: "valid", RulesetState: "valid", Ruleset: ruleset,
+		Rules: []servicejobs.FirewallPolicyRuleReview{{
+			Protocol: "tcp", Port: 22, Sources: []string{"0.0.0.0/0", "::/0"},
+			Reachability: servicejobs.FirewallReachability{IPv4: "any", IPv6: "any"},
+			Listeners:    []servicejobs.FirewallPolicyListener{{Address: "0.0.0.0", Port: 22, Service: "sshd"}},
+		}},
+		CurrentPorts: []uint16{22}, CurrentPortsState: "available", ListenerState: "complete",
+		ManagementCovered: true, Warnings: []string{"review-only"}, ObservedAt: "2026-12-13T00:00:00Z",
+	}
+	input := servicejobs.FirewallPolicyReviewRequest{Subject: "provider", Rules: []servicejobs.FirewallPolicyRule{{
+		Protocol: "tcp", Port: 22, Sources: []string{"0.0.0.0/0", "::/0"},
+	}}}
+	if !valid.ValidFor(input) {
+		t.Fatal("the firewall policy fixture is invalid")
+	}
+	wire, err := json.Marshal(valid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := `{"subject":"provider","rules":[{"protocol":"tcp","port":22,"sources":["0.0.0.0/0","::/0"]}]}`
+	var received []servicejobs.FirewallPolicyReviewRequest
+	h := &handler{lifetime: t.Context(), active: make(chan struct{}, 1), backend: firewallStub{
+		policy: func(_ context.Context, input servicejobs.FirewallPolicyReviewRequest) (servicejobs.FirewallPolicyReview, error) {
+			received = append(received, input)
+			return valid, nil
+		},
+	}}
+	got := response(h, request(t.Context(), servicejobs.FirewallPolicyPath, body))
+	if got.Code != 200 || got.Header().Get("Content-Type") != "application/json" || got.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("valid firewall policy review returned %d", got.Code)
+	}
+	var result servicejobs.FirewallPolicyReview
+	if err := json.Unmarshal(got.Body.Bytes(), &result, json.RejectUnknownMembers(true)); err != nil || !result.ValidFor(input) {
+		t.Fatal("gateway returned an invalid firewall policy review")
+	}
+	if len(received) != 1 || received[0].Subject != "provider" || len(received[0].Rules) != 1 ||
+		received[0].Rules[0].Port != 22 || !slices.Equal(received[0].Rules[0].Sources, []string{"0.0.0.0/0", "::/0"}) {
+		t.Fatal("gateway did not forward the typed firewall policy request")
+	}
+
+	for _, body := range []string{
+		`{}`, `{"subject":"provider"}`, `{"subject":"provider","rules":[]}`,
+		`{"subject":"provider","rules":[{"protocol":"tcp"}]}`,
+		`{"subject":"provider","rules":[{"protocol":"sctp","port":22,"sources":["0.0.0.0/0"]}]}`,
+		`{"subject":"provider","rules":[{"protocol":"tcp","port":0,"sources":["0.0.0.0/0"]}]}`,
+		`{"subject":"provider","rules":[{"protocol":"tcp","port":22,"sources":["private"]}]}`,
+		`{"subject":"provider","rules":[{"protocol":"tcp","port":22,"sources":["192.0.2.5/24"]}]}`,
+		`{"subject":"provider","rules":[{"protocol":"tcp","port":22,"sources":["0.0.0.0/0"]},{"protocol":"tcp","port":22,"sources":["::/0"]}]}`,
+		`{"subject":"provider","rules":[{"protocol":"tcp","port":22,"sources":["0.0.0.0/0"],"private":1}]}`,
+		`{"subject":"bad/user","rules":[{"protocol":"tcp","port":22,"sources":["0.0.0.0/0"]}]}`,
+	} {
+		if got := response(h, request(t.Context(), servicejobs.FirewallPolicyPath, body)); got.Code != 400 || got.Body.Len() != 0 {
+			t.Errorf("malformed firewall policy %q returned %d", body, got.Code)
+		}
+	}
+	oversized := strings.Replace(body, `"::/0"`, `"::/0"`+strings.Repeat(" ", servicejobs.MaxPolicyRequest), 1)
+	if got := response(h, request(t.Context(), servicejobs.FirewallPolicyPath, oversized)); got.Code != 400 {
+		t.Error("oversized firewall policy request was accepted")
+	}
+	for _, tc := range []struct {
+		path string
+		code int
+	}{
+		{servicejobs.FirewallPolicyPath + "?", 400},
+		{"/v1/firewall/policy/%72eview", 404},
+		{"/v1/firewall/policy/review/", 404},
+	} {
+		if got := response(h, request(t.Context(), tc.path, body)); got.Code != tc.code {
+			t.Errorf("path %q returned %d", tc.path, got.Code)
+		}
+	}
+	unsigned := request(t.Context(), servicejobs.FirewallPolicyPath, body)
+	unsigned.Method = http.MethodGet
+	if got := response(h, unsigned); got.Code != 405 || got.Header().Get("Allow") != "POST" {
+		t.Fatal("accepted a non-POST firewall policy review")
+	}
+	if got := response(&handler{lifetime: t.Context(), active: make(chan struct{}, 1), backend: stub{}}, request(t.Context(), servicejobs.FirewallPolicyPath, body)); got.Code != 404 {
+		t.Fatal("served firewall policy review without a policy backend")
+	}
+
+	for _, tc := range []struct {
+		name string
+		body string
+		err  error
+		code int
+	}{
+		{"mismatched port", strings.Replace(string(wire), `"port":22`, `"port":2222`, 1), nil, 503},
+		{"unavailable", "", servicejobs.ErrUnavailable, 503},
+		{"denied", "", servicejobs.ErrDenied, 403},
+		{"conflict", "", servicejobs.ErrConflict, 409},
+		{"busy", "", servicejobs.ErrBusy, 429},
+		{"private diagnostic", "", errors.New("private adapter diagnostics"), 503},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h.backend = firewallStub{policy: func(context.Context, servicejobs.FirewallPolicyReviewRequest) (servicejobs.FirewallPolicyReview, error) {
+				if tc.err != nil {
+					return servicejobs.FirewallPolicyReview{}, tc.err
+				}
+				var unexpected servicejobs.FirewallPolicyReview
+				if err := json.Unmarshal([]byte(tc.body), &unexpected); err != nil {
+					return servicejobs.FirewallPolicyReview{}, err
+				}
+				return unexpected, nil
+			}}
+			if got := response(h, request(t.Context(), servicejobs.FirewallPolicyPath, body)); got.Code != tc.code || got.Body.Len() != 0 {
+				t.Fatalf("firewall policy review returned %d", got.Code)
 			}
 		})
 	}

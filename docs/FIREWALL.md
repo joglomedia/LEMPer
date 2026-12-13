@@ -53,6 +53,15 @@ current publication. The review does not edit nftables, UFW, systemd or
 configuration. Apply, confirmation and rollback remain available only through the
 host CLI paths above, including when the panel is unavailable.
 
+The same `firewall.review` action permits a review-only typed policy preview. The
+operator enters up to 32 TCP or UDP rules, each with one port and 1–8 IPv4/IPv6 CIDR
+sources. The preview reports the candidate `table inet lemper` ruleset, IPv4 and IPv6
+reachability, affected non-loopback listeners and services, current sshd coverage and
+warnings when the proposed management path drops a configured SSH port. It preserves
+loopback, established/related connections and ICMP in the candidate, refuses a ruleset
+that nft rejects, and never edits nftables, UFW, systemd, provider or unrelated tables.
+Unavailable probes mark the evidence incomplete. Apply remains a host CLI operation.
+
 ## UFW migration
 
 ```bash
