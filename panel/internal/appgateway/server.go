@@ -170,6 +170,27 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			return result, err
 		}
+	case databasejobs.DeletePath:
+		backend, ok := h.backend.(databasejobs.Backend)
+		if !ok {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		var input databasejobs.DeleteRequest
+		if !gateway.ReadJSON(w, r, &input, databasejobs.MaxRequest) || !input.Valid() {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		maxResponse = databasejobs.MaxResponse
+		execute = func() (any, error) {
+			// Deletion records a pending receipt before dropping the schema, so
+			// finish reconciliation after admission even if the browser leaves.
+			result, err := backend.DatabaseDelete(h.lifetime, input)
+			if err == nil && !result.ValidFor(input) {
+				err = databasejobs.ErrUnavailable
+			}
+			return result, err
+		}
 	case backupjobs.RestorePath:
 		backend, ok := h.backend.(backupjobs.Backend)
 		if !ok {

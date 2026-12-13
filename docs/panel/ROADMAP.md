@@ -1,8 +1,8 @@
 # LEMPer hosting panel delivery roadmap
 
 **Source pilot 0.16.0.** Tasks 01–16 have implementation, and Task 17 delivers staged
-SnappyMail deployment, plan-limited tenant database creation, database-login rotation and
-verified site restore to isolated staging. The remaining work covers
+SnappyMail deployment, plan-limited tenant database creation, database-login rotation,
+managed database deletion and verified site restore to isolated staging. The remaining work covers
 provider cutover, a wider action catalog and
 browser and resource validation. The sections below describe the delivered milestones and their
 acceptance criteria. [Task status](TASKS.md) · [Local Podman UAT](../UAT_REPORT.md#hosting-panel-and-stack-on-2026-12-01)
@@ -123,6 +123,12 @@ account-owned login. The gateway rechecks the site generation, active claim and 
 records a pending receipt before `ALTER USER`, and verifies the new credential. The new password
 is returned once; retries return the same recorded password. Rotation changes every database that
 shares the login and consumes no plan capacity. [Database login rotation](../DATABASE.md#rotate-a-panel-managed-database-login)
+
+A `site.database.delete` grant lets the hosting user remove one active panel-managed schema. The
+gateway requires the current site binding and account claim, refuses a schema still recorded by a
+registered site, drops only the exact name and releases the claim after the live catalog confirms
+the deletion. A private receipt makes an interrupted drop retryable. Logins, grants, backups and
+site ownership metadata are unchanged. [Managed database deletion](../DATABASE.md#delete-a-panel-managed-database)
 
 The tenant mail view follows current alias routing and supports password rotation for an
 explicitly bound mailbox.

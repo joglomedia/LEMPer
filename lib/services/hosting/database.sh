@@ -282,6 +282,38 @@ function lemper_hosting_database_provision() {
     success "Managed database resources provisioned for $owner."
 }
 
+# Drop one active managed schema and release its claim. The caller records
+# intent separately; this driver is safe to replay after an interrupted drop.
+function lemper_hosting_database_drop() {
+    local owner="$1" schema="$2" uid root file="" row
+    local -A live=()
+    is_valid_username "$owner" && [[ "$owner" != root ]] && uid=$(id -u -- "$owner") &&
+        [[ "$uid" =~ ^[1-9][0-9]{0,9}$ ]] && lemper_hosting_database_key database "$schema" &&
+        [[ "$schema" == "${schema,,}" ]] || return 1
+    root=$(lemper_hosting_root) && lemper_directory_trusted "$root/database-claims" &&
+        lemper_load_module services/hosting/sites || return 1
+    file="$root/database-claims/database.$schema.conf"
+    if [[ -e "$file" || -L "$file" ]]; then
+        row=$(lemper_hosting_database_record "$file") || return 1
+        [[ "$row" == "database $schema $owner $uid active" ]] || return 4
+    fi
+    lemper_hosting_database_catalog live || return 1
+    if [[ -n "${live[database $schema]:-}" ]]; then
+        [[ -e "$file" && ! -L "$file" ]] || return 4
+        if [[ "${DRYRUN:-false}" == true ]]; then info "Would delete managed database $schema."; return 0; fi
+        lemper_hosting_database_sql -e "DROP DATABASE \`$schema\`;" || return 1
+        live=()
+        lemper_hosting_database_catalog live || return 1
+        [[ -z "${live[database $schema]:-}" ]] || return 4
+    elif [[ "${DRYRUN:-false}" == true ]]; then
+        info "Would release the managed database claim for $schema."
+        return 0
+    fi
+    if [[ -e "$file" || -L "$file" ]]; then
+        lemper_exec rm -- "$file" && lemper_exec sync -- "${file%/*}" || return 1
+    fi
+}
+
 # Verify the rotated login through the local socket without exposing the
 # password in process arguments. A missing grant still permits SELECT 1.
 function lemper_hosting_database_login_probe() (

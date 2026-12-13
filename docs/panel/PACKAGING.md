@@ -150,9 +150,10 @@ from its private receipt while the original request is pending or applied.
 The catalog lists recorded database and login claims and their state, never
 credentials. Existing or partially created SQL objects fail closed, so the
 operator must inspect them with `lemperctl hosting db-usage USER` and reconcile
-before the user retries. Deletion, credential rotation and arbitrary SQL are
-outside this grant. Grant `site.database.rotate` separately when a customer may
-replace an active login password.
+before the user retries. Deletion, credential rotation and arbitrary SQL require
+their own grants. Grant `site.database.rotate` separately when a customer may
+replace an active login password, and `site.database.delete` when the customer
+may remove a panel-managed schema.
 [Database workflow and recovery](../DATABASE.md#let-a-hosting-user-create-a-database-in-the-panel)
 
 ### Rotate a panel-managed database login
@@ -170,6 +171,23 @@ instead of generating another one. Rotation consumes no plan capacity and does
 not change database names, grants or reservations. It cannot target `root`,
 `lemper` or a login outside the account's active claims.
 [Rotation and recovery](../DATABASE.md#rotate-a-panel-managed-database-login)
+
+### Delete a panel-managed database
+
+Add `site.database.delete` alongside `site.read` on the enrolled site, advance
+its generation and publish the inventory. The account must own an active
+panel-created database claim. The tenant sees only those managed databases in
+the deletion form, selects the granted site and must confirm the permanent
+deletion.
+
+The panel records a private pending receipt, rechecks the current site binding,
+account claim and live catalog, drops the exact schema and confirms it is gone
+before releasing the claim. The same request ID resumes an interrupted drop.
+The login, its grants, backups and any site `DATABASE` record are not changed.
+A schema that a registered site still references is refused. Because MariaDB
+can retain schema grants after a drop, the existing unused-grant check still
+blocks re-creating the same name until an operator reviews those grants.
+[Deletion and recovery](../DATABASE.md#delete-a-panel-managed-database)
 
 ## Give an administrator read-only stack access
 

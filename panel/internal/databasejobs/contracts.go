@@ -16,6 +16,7 @@ const (
 	CatalogPath   = "/v1/database/catalog"
 	CreatePath    = "/v1/database/create"
 	RotatePath    = "/v1/database/rotate"
+	DeletePath    = "/v1/database/delete"
 	MaxRequest    = 4 << 10
 	MaxResponse   = 16 << 10
 )
@@ -47,22 +48,24 @@ type Site struct {
 }
 
 type Resource struct {
-	Kind  string `json:"kind"`
-	Name  string `json:"name"`
-	State string `json:"state"`
+	Kind    string `json:"kind"`
+	Name    string `json:"name"`
+	State   string `json:"state"`
+	Managed bool   `json:"managed,omitempty"`
 }
 
 type Catalog struct {
 	Sites       []Site     `json:"sites"`
 	RotateSites []Site     `json:"rotate_sites"`
+	DeleteSites []Site     `json:"delete_sites"`
 	Resources   []Resource `json:"resources"`
 }
 
 func (c Catalog) Valid() bool {
-	if c.Sites == nil || c.RotateSites == nil || c.Resources == nil {
+	if c.Sites == nil || c.RotateSites == nil || c.DeleteSites == nil || c.Resources == nil {
 		return false
 	}
-	if !validSites(c.Sites) || !validSites(c.RotateSites) {
+	if !validSites(c.Sites) || !validSites(c.RotateSites) || !validSites(c.DeleteSites) {
 		return false
 	}
 	resources := make(map[string]bool, len(c.Resources))
@@ -146,8 +149,32 @@ func (r RotateResult) ValidFor(request RotateRequest) bool {
 		utf8.ValidString(r.Password) && !strings.ContainsAny(r.Password, "\x00\r\n")
 }
 
+type DeleteRequest struct {
+	Subject    string `json:"subject"`
+	Site       string `json:"site"`
+	Generation int32  `json:"generation"`
+	RequestID  string `json:"request_id"`
+	Database   string `json:"database"`
+}
+
+func (r DeleteRequest) Valid() bool {
+	return identifier.MatchString(r.Subject) && identifier.MatchString(r.Site) && r.Generation > 0 &&
+		requestID.MatchString(r.RequestID) && database.MatchString(r.Database) && r.Database == strings.ToLower(r.Database)
+}
+
+type DeleteResult struct {
+	Database  string `json:"database"`
+	RequestID string `json:"request_id"`
+	State     string `json:"state"`
+}
+
+func (r DeleteResult) ValidFor(request DeleteRequest) bool {
+	return request.Valid() && r.Database == request.Database && r.RequestID == request.RequestID && r.State == "applied"
+}
+
 type Backend interface {
 	DatabaseCatalog(context.Context, string) (Catalog, error)
 	DatabaseCreate(context.Context, CreateRequest) (Result, error)
 	DatabaseRotate(context.Context, RotateRequest) (RotateResult, error)
+	DatabaseDelete(context.Context, DeleteRequest) (DeleteResult, error)
 }

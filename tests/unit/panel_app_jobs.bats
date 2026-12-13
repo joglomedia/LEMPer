@@ -179,7 +179,7 @@ enable_database_site() {
     ln -s "../sites-available/$db_domain.conf" "$nginx/sites-enabled/$db_domain.conf"
     jq --arg domain "$db_domain" --arg root "$db_root" '
         .resources += [{id:"site-db", kind:"site", key:$domain, owner:"owner-app", root:$root,
-                        generation:4, actions:["site.read","site.database.create","site.database.rotate"]}]
+                        generation:4, actions:["site.read","site.database.create","site.database.rotate","site.database.delete"]}]
     ' "$enrollment" > "$enrollment.new"
     jq --arg domain "$db_domain" --arg root "$db_root" '
         .resources += [{id:"site-db", kind:"site", key:$domain, owner:"owner-app", root:$root}]
@@ -221,6 +221,11 @@ install_database_sql_stub() {
                 *'CREATE USER'*)
                     printf 'login\t%s\n' "$db_login" >> "$db_live"
                     printf 'CREATE USER\n' >> "$db_sql_calls" ;;
+                *'DROP DATABASE'*)
+                    [[ "${db_fail_drop:-false}" != true ]] || return 1
+                    grep -Fxv "database	$db_database" "$db_live" > "$db_live.next"
+                    mv -T "$db_live.next" "$db_live"
+                    printf 'DROP DATABASE\n' >> "$db_sql_calls" ;;
                 *) printf 'statement\n' >> "$db_sql_calls" ;;
             esac
             return 0
@@ -261,6 +266,14 @@ database_rotate_request() {
 }
 
 db_rotate() { lemper_panel_app_job "$tree" "$lock" database-rotate <<< "${1:-$(database_rotate_request)}"; }
+
+database_delete_request() {
+    jq -nc --arg site "${1:-site-db}" --arg database "${2:-app_db}" \
+        --arg request_id "$request_id" --argjson generation "${3:-4}" \
+        '{subject:"owner-app", $site, generation:$generation, $request_id, $database}'
+}
+
+db_delete() { lemper_panel_app_job "$tree" "$lock" database-delete <<< "${1:-$(database_delete_request)}"; }
 
 @test "app adapter catalogs live authority and switches only the reviewed Laravel mount" {
     local others
@@ -490,6 +503,12 @@ db_rotate() { lemper_panel_app_job "$tree" "$lock" database-rotate <<< "${1:-$(d
     [ "$status" -eq 3 ]
     run lemper_panel_app_job "$tree" "$lock" database-rotate <<< "$(database_rotate_request)$(printf '%4096s' '')"
     [ "$status" -eq 3 ]
+    run lemper_panel_app_job "$tree" "$lock" database-delete <<< '{"subject":"owner-app","site":"site-db","generation":4,"request_id":"0123456789abcdef0123456789abcdef","database":"App_db"}'
+    [ "$status" -eq 3 ]
+    run lemper_panel_app_job "$tree" "$lock" database-delete <<< "$(database_delete_request) $(database_delete_request)"
+    [ "$status" -eq 3 ]
+    run lemper_panel_app_job "$tree" "$lock" database-delete <<< "$(database_delete_request)$(printf '%4096s' '')"
+    [ "$status" -eq 3 ]
 }
 
 @test "database catalog exposes only the current site grant and account claims" {
@@ -497,7 +516,8 @@ db_rotate() { lemper_panel_app_job "$tree" "$lock" database-rotate <<< "${1:-$(d
     run db_catalog
     [ "$status" -eq 0 ]
     jq -e '.sites == [{id:"site-db",name:"db.example",generation:4}] and
-        .rotate_sites == [{id:"site-db",name:"db.example",generation:4}] and .resources == []' <<< "$output"
+        .rotate_sites == [{id:"site-db",name:"db.example",generation:4}] and
+        .delete_sites == [{id:"site-db",name:"db.example",generation:4}] and .resources == []' <<< "$output"
 
     printf 'database foreign foreign_user 4242 active\n' > "$hosting_root/database-claims/database.foreign.conf"
     chmod 0600 "$hosting_root/database-claims/database.foreign.conf"
@@ -512,6 +532,8 @@ db_rotate() { lemper_panel_app_job "$tree" "$lock" database-rotate <<< "${1:-$(d
     run db_create "$(database_request site-other app_db app.user 4)"
     [ "$status" -eq 3 ]
     run db_rotate "$(database_rotate_request site-other app.user 4)"
+    [ "$status" -eq 3 ]
+    run db_delete "$(database_delete_request site-other app_db 4)"
     [ "$status" -eq 3 ]
 }
 
@@ -543,8 +565,8 @@ db_rotate() { lemper_panel_app_job "$tree" "$lock" database-rotate <<< "${1:-$(d
 
     run db_catalog
     [ "$status" -eq 0 ]
-    jq -e '.resources == [{kind:"database",name:"app_db",state:"active"},
-        {kind:"login",name:"app.user",state:"active"}]' <<< "$output"
+    jq -e '.resources == [{kind:"database",name:"app_db",state:"active",managed:true},
+        {kind:"login",name:"app.user",state:"active",managed:true}]' <<< "$output"
     [[ "$output" != *"$password"* ]]
 }
 
@@ -658,4 +680,81 @@ db_rotate() { lemper_panel_app_job "$tree" "$lock" database-rotate <<< "${1:-$(d
     jq -e '.state == "pending"' "$receipt"
     [ ! -s "$db_sql_calls" ]
     [ "$(cat "$hosting_root/database-claims/database.app_db.conf" 2>/dev/null || true)" != "database app_db daemon $app_uid active" ]
+}
+
+@test "database deletion drops one managed schema and replays its receipt" {
+    enable_database_site
+    install_database_sql_stub app_db app.user
+    run db_create
+    [ "$status" -eq 0 ]
+    : > "$db_sql_calls"
+
+    run db_delete
+    [ "$status" -eq 0 ]
+    jq -e '.database == "app_db" and .state == "applied" and
+        .request_id == $request_id' --arg request_id "$request_id" <<< "$output"
+    receipt="$state/database/$LEMPER_PANEL_APPS_INSTALLATION/delete-$request_id.json"
+    [ -f "$receipt" ]
+    [ "$(stat -c '%u:%g:%a' "$receipt")" = 0:0:600 ]
+    jq -e --arg request_id "$request_id" '
+        .state == "applied" and .request.request_id == $request_id
+    ' "$receipt"
+    [ ! -e "$hosting_root/database-claims/database.app_db.conf" ]
+    ! grep -Fxq "database	app_db" "$db_live"
+    [ "$(grep -c '^DROP DATABASE$' "$db_sql_calls")" -eq 1 ]
+
+    run db_catalog
+    [ "$status" -eq 0 ]
+    jq -e '.resources == [{kind:"login",name:"app.user",state:"active",managed:true}]' <<< "$output"
+
+    run db_delete
+    [ "$status" -eq 0 ]
+    jq -e '.database == "app_db" and .state == "applied"' <<< "$output"
+    [ "$(grep -c '^DROP DATABASE$' "$db_sql_calls")" -eq 1 ]
+    jq -e '.state == "applied"' "$receipt"
+}
+
+@test "database deletion refuses a site-bound schema and resumes a pending drop" {
+    enable_database_site
+    install_database_sql_stub app_db app.user
+    run db_delete
+    [ "$status" -eq 4 ]
+    [ ! -e "$state/database/$LEMPER_PANEL_APPS_INSTALLATION/delete-$request_id.json" ]
+
+    run db_create
+    [ "$status" -eq 0 ]
+    : > "$db_sql_calls"
+    cp "$states/db.example.conf" "$BATS_TEST_TMPDIR/site-state"
+    sed -i 's/^DATABASE=$/DATABASE=app_db/' "$states/db.example.conf"
+    printf 'APP_DB_NAME=app_db\nAPP_DB_USER=app.user\n' > "$legacy/db.example.conf"
+    chmod 0600 "$legacy/db.example.conf"
+    run db_delete
+    [ "$status" -eq 4 ]
+    [ ! -s "$db_sql_calls" ]
+    [ -f "$hosting_root/database-claims/database.app_db.conf" ]
+    mv -T "$BATS_TEST_TMPDIR/site-state" "$states/db.example.conf"
+    rm -f "$legacy/db.example.conf"
+
+    db_fail_drop=true
+    run db_delete
+    [ "$status" -eq 4 ]
+    receipt="$state/database/$LEMPER_PANEL_APPS_INSTALLATION/delete-$request_id.json"
+    jq -e '.state == "pending"' "$receipt"
+    [ -f "$hosting_root/database-claims/database.app_db.conf" ]
+    grep -Fxq "database	app_db" "$db_live"
+
+    db_fail_drop=false
+    run db_delete
+    [ "$status" -eq 0 ]
+    jq -e '.state == "applied"' "$receipt"
+    [ ! -e "$hosting_root/database-claims/database.app_db.conf" ]
+    [ "$(grep -c '^DROP DATABASE$' "$db_sql_calls")" -eq 1 ]
+
+    jq '.resources[] |= if .id == "site-db" then .actions -= ["site.database.delete"] else . end' \
+        "$enrollment" > "$enrollment.next"
+    chmod 0600 "$enrollment.next"
+    mv -T "$enrollment.next" "$enrollment"
+    lemper_panel_publish_inventory "$tree"
+    run db_delete
+    [ "$status" -eq 3 ]
 }

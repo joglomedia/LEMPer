@@ -85,6 +85,28 @@ catalog continues to show only login names and claim states. Rotation does not
 change database names, grants, reservations or plan capacity, and it cannot
 address `root`, `lemper` or a login the account does not actively own.
 
+### Delete a panel-managed database
+
+Add `site.database.delete` to an enrolled site's existing `actions`, keep
+`site.read`, advance its generation and publish the inventory. The account must
+already own an active database claim created through the panel or the managed
+provisioning CLI. A hosting user opens **Databases**, chooses a granted site,
+selects a database marked **panel-managed** and confirms the permanent removal.
+
+The panel records a root-private pending receipt before `DROP DATABASE`, then
+rechecks the site binding, active claim and live MariaDB catalog. It drops only
+the exact schema and releases the claim only after the catalog confirms the
+schema is gone. Retrying the same request ID resumes an interrupted drop; an
+applied receipt returns the same result.
+
+Deletion refuses a schema that a registered site still records as its
+`DATABASE`, or that has no matching active panel-managed claim. It does not
+delete the database login, revoke grants, remove backups or edit site ownership
+metadata. MariaDB may retain schema grants after the drop, so the creation path
+continues to reject reuse of that name until an operator reviews the grants.
+This action never runs arbitrary SQL and cannot address another account's
+objects. [Grant and browser workflow](panel/PACKAGING.md#delete-a-panel-managed-database)
+
 ## SQL backups and restoration
 
 Owned sites also support domain shortcuts:

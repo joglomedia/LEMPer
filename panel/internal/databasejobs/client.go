@@ -64,6 +64,20 @@ func (c *client) DatabaseRotate(ctx context.Context, input RotateRequest) (Rotat
 	return result, nil
 }
 
+func (c *client) DatabaseDelete(ctx context.Context, input DeleteRequest) (DeleteResult, error) {
+	if !input.Valid() {
+		return DeleteResult{}, ErrDenied
+	}
+	var result DeleteResult
+	if err := c.call(ctx, DeletePath, input, &result); err != nil {
+		return DeleteResult{}, err
+	}
+	if !result.ValidFor(input) {
+		return DeleteResult{}, ErrUnavailable
+	}
+	return result, nil
+}
+
 func (c *client) call(ctx context.Context, route string, input, output any) error {
 	switch gateway.PostJSON(ctx, c.http, route, input, output, MaxRequest, MaxResponse) {
 	case http.StatusOK:

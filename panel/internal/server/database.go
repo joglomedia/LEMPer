@@ -36,20 +36,33 @@ type databaseRotateForm struct {
 	Login      string
 }
 
+type databaseDeleteForm struct {
+	CSRF       string
+	Site       string
+	SiteName   string
+	Generation int32
+	RequestID  string
+	Database   string
+}
+
 type databasePage struct {
 	List        bool
 	Sites       []databaseForm
 	RotateSites []databaseRotateForm
+	Deletes     []databaseDeleteForm
+	CanDelete   bool
 	Resources   []databasejobs.Resource
 	Message     string
 	Applied     *databasejobs.Result
 	Rotated     *databasejobs.RotateResult
+	Deleted     *databasejobs.DeleteResult
 	RequestID   string
 	Retry       *databaseForm
 	RotateRetry *databaseRotateForm
+	DeleteRetry *databaseDeleteForm
 }
 
-func (h *accessHandler) serveDatabase(w http.ResponseWriter, r *http.Request, rotate bool) {
+func (h *accessHandler) serveDatabase(w http.ResponseWriter, r *http.Request, action string) {
 	post := r.Method == http.MethodPost
 	session, subject, ok := h.tenantActionSession(w, r, post)
 	if !ok {
@@ -60,14 +73,17 @@ func (h *accessHandler) serveDatabase(w http.ResponseWriter, r *http.Request, ro
 		return
 	}
 	if post {
-		if rotate {
+		switch action {
+		case "rotate":
 			h.rotateDatabase(w, r, session, subject)
-		} else {
+		case "delete":
+			h.deleteDatabase(w, r, session, subject)
+		default:
 			h.createDatabase(w, r, session, subject)
 		}
 		return
 	}
-	if rotate {
+	if action != "" {
 		methodNotAllowed(w, http.MethodPost)
 		return
 	}
@@ -87,7 +103,7 @@ func (h *accessHandler) serveDatabase(w http.ResponseWriter, r *http.Request, ro
 		return
 	}
 	nonce := h.actionCSRF(w, r)
-	view := databasePage{List: true, Resources: catalog.Resources}
+	view := databasePage{List: true, Resources: catalog.Resources, CanDelete: len(catalog.DeleteSites) > 0}
 	var logins []string
 	for _, resource := range catalog.Resources {
 		if resource.Kind == "login" && resource.State == "active" {
@@ -111,6 +127,21 @@ func (h *accessHandler) serveDatabase(w http.ResponseWriter, r *http.Request, ro
 		view.RotateSites = append(view.RotateSites, databaseRotateForm{CSRF: siteActionToken(session, nonce, "database-rotate",
 			input.Subject, input.Site, input.Generation, input.RequestID),
 			Site: site.ID, SiteName: site.Name, Generation: site.Generation, RequestID: input.RequestID, Logins: logins})
+	}
+	for _, site := range catalog.DeleteSites {
+		for _, resource := range catalog.Resources {
+			if resource.Kind != "database" || resource.State != "active" || !resource.Managed {
+				continue
+			}
+			var id [16]byte
+			rand.Read(id[:])
+			input := databasejobs.DeleteRequest{Subject: subject, Site: site.ID, Generation: site.Generation,
+				RequestID: hex.EncodeToString(id[:]), Database: resource.Name}
+			view.Deletes = append(view.Deletes, databaseDeleteForm{CSRF: siteDatabaseDeleteToken(session, nonce,
+				input.Subject, input.Site, input.Generation, input.RequestID, input.Database),
+				Site: site.ID, SiteName: site.Name, Generation: site.Generation, RequestID: input.RequestID,
+				Database: input.Database})
+		}
 	}
 	h.renderPage(w, http.StatusOK, "database", view)
 }
@@ -148,7 +179,7 @@ func (h *accessHandler) createDatabase(w http.ResponseWriter, r *http.Request, s
 		err = databasejobs.ErrUnavailable
 	}
 	if err != nil {
-		view := databasePage{Message: databaseError(err, false), RequestID: input.RequestID}
+		view := databasePage{Message: databaseError(err, "create"), RequestID: input.RequestID}
 		if errors.Is(err, databasejobs.ErrUnavailable) || errors.Is(err, databasejobs.ErrBusy) {
 			view.Retry = &databaseForm{CSRF: form.Get("csrf"), Site: input.Site, Generation: input.Generation,
 				RequestID: input.RequestID, Database: input.Database, Login: input.Login}
@@ -192,7 +223,7 @@ func (h *accessHandler) rotateDatabase(w http.ResponseWriter, r *http.Request, s
 		err = databasejobs.ErrUnavailable
 	}
 	if err != nil {
-		view := databasePage{Message: databaseError(err, true), RequestID: input.RequestID}
+		view := databasePage{Message: databaseError(err, "rotate"), RequestID: input.RequestID}
 		if errors.Is(err, databasejobs.ErrUnavailable) || errors.Is(err, databasejobs.ErrBusy) {
 			view.RotateRetry = &databaseRotateForm{CSRF: form.Get("csrf"), Site: input.Site,
 				Generation: input.Generation, RequestID: input.RequestID, Login: input.Login}
@@ -201,6 +232,54 @@ func (h *accessHandler) rotateDatabase(w http.ResponseWriter, r *http.Request, s
 		return
 	}
 	h.renderPage(w, http.StatusOK, "database", databasePage{Rotated: &result})
+}
+
+func (h *accessHandler) deleteDatabase(w http.ResponseWriter, r *http.Request, session, subject string) {
+	fields := []string{"csrf", "site", "generation", "request_id", "database", "confirm"}
+	form, status := parseBoundedForm(w, r, fields, false, true, maxFormBytes)
+	if status != 0 {
+		requestError(w, status)
+		return
+	}
+	raw := form.Get("generation")
+	generation, err := strconv.ParseInt(raw, 10, 32)
+	input := databasejobs.DeleteRequest{Subject: subject, Site: form.Get("site"), Generation: int32(generation),
+		RequestID: form.Get("request_id"), Database: form.Get("database")}
+	nonce := h.csrfToken(r)
+	if form.Get("confirm") != "delete" {
+		requestError(w, http.StatusBadRequest)
+		return
+	}
+	if err != nil || raw != strconv.FormatInt(generation, 10) || nonce == "" ||
+		!hmac.Equal([]byte(siteDatabaseDeleteToken(session, nonce, input.Subject, input.Site, input.Generation,
+			input.RequestID, input.Database)), []byte(form.Get("csrf"))) {
+		requestError(w, http.StatusForbidden)
+		return
+	}
+	if !input.Valid() {
+		requestError(w, http.StatusBadRequest)
+		return
+	}
+	if !h.tenantSessionCurrent(w, r, session, subject) {
+		return
+	}
+	result, err := h.db.DatabaseDelete(r.Context(), input)
+	if !h.tenantSessionCurrent(w, r, session, subject) {
+		return
+	}
+	if err == nil && !result.ValidFor(input) {
+		err = databasejobs.ErrUnavailable
+	}
+	if err != nil {
+		view := databasePage{Message: databaseError(err, "delete"), RequestID: input.RequestID}
+		if errors.Is(err, databasejobs.ErrUnavailable) || errors.Is(err, databasejobs.ErrBusy) {
+			view.DeleteRetry = &databaseDeleteForm{CSRF: form.Get("csrf"), Site: input.Site,
+				Generation: input.Generation, RequestID: input.RequestID, Database: input.Database}
+		}
+		h.renderDatabaseError(w, err, view)
+		return
+	}
+	h.renderPage(w, http.StatusOK, "database", databasePage{Deleted: &result})
 }
 
 func (h *accessHandler) renderDatabaseError(w http.ResponseWriter, err error, view databasePage) {
@@ -219,25 +298,34 @@ func (h *accessHandler) renderDatabaseError(w http.ResponseWriter, err error, vi
 	h.renderPage(w, status, "database", view)
 }
 
-func databaseError(err error, rotate bool) string {
+func databaseError(err error, action string) string {
 	switch {
 	case errors.Is(err, databasejobs.ErrDenied):
-		if rotate {
+		switch action {
+		case "rotate":
 			return "Database login rotation is not available to this site."
+		case "delete":
+			return "Database deletion is not available to this site."
 		}
 		return "Database creation is not available to this site."
 	case errors.Is(err, databasejobs.ErrCapacity):
 		return "The hosting plan has no database or database-user capacity left."
 	case errors.Is(err, databasejobs.ErrConflict):
-		if rotate {
+		switch action {
+		case "rotate":
 			return "That login is no longer available for rotation. Refresh the page and try again."
+		case "delete":
+			return "That database is no longer available for deletion or is still referenced by a site. Refresh the page and try again."
 		}
 		return "Those names are no longer available. Refresh the page and choose different names."
 	case errors.Is(err, databasejobs.ErrBusy):
 		return "Another hosting operation is in progress. Try again in a moment."
 	default:
-		if rotate {
+		switch action {
+		case "rotate":
 			return "The panel could not confirm whether the login was rotated. Retry the same request before using a different one."
+		case "delete":
+			return "The panel could not confirm whether the database was deleted. Retry the same request before reusing that name."
 		}
 		return "The panel could not confirm whether the database was created. Check the database list before retrying."
 	}
@@ -248,4 +336,9 @@ func siteActionToken(session, nonce, action, subject, site string, generation in
 	// generation and request ID that the page presented.
 	review := fmt.Sprintf("%s:%s:%s:%d:%s", nonce, subject, site, generation, requestID)
 	return sessionActionCSRF(session, action, review)
+}
+
+func siteDatabaseDeleteToken(session, nonce, subject, site string, generation int32, requestID, database string) string {
+	review := fmt.Sprintf("%s:%s:%s:%d:%s:%s", nonce, subject, site, generation, requestID, database)
+	return sessionActionCSRF(session, "database-delete", review)
 }

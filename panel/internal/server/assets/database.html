@@ -9,7 +9,7 @@
         {{template "panel-navigation" $nav}}
         <main id="main" class="hosting" tabindex="-1">
             <h1>Databases</h1>
-            {{if .List}}<p class="page-intro">Create a database and login inside your hosting plan. The panel generates the password and shows it once.</p>{{end}}
+            {{if .List}}<p class="page-intro">Create a database and login inside your hosting plan. The panel generates the password and shows it once. Deleting a panel-managed database is permanent.</p>{{end}}
             {{if .Message}}<p class="error" role="alert">{{.Message}}</p>{{end}}
             {{if .Applied}}
                 <section id="database-result" class="card" aria-labelledby="database-created">
@@ -36,6 +36,18 @@
                         <p>Store this password now. It will not be shown again. The previous password no longer works.</p>
                     </div>
                     <p>Request ID <code>{{.Rotated.RequestID}}</code></p>
+                </section>
+            {{end}}
+            {{if .Deleted}}
+                <section id="database-deleted" class="card" aria-labelledby="database-deleted-title">
+                    <div role="status">
+                        <h2 id="database-deleted-title">Database deleted</h2>
+                        <dl class="facts">
+                            <dt>Database</dt><dd><code>{{.Deleted.Database}}</code></dd>
+                        </dl>
+                        <p>The schema and its data were permanently removed. The login, backups and site ownership records are unchanged.</p>
+                    </div>
+                    <p>Request ID <code>{{.Deleted.RequestID}}</code></p>
                 </section>
             {{end}}
             {{if .RequestID}}<p>Request ID <code>{{.RequestID}}</code></p>{{end}}
@@ -71,6 +83,22 @@
                     </form>
                 </section>
             {{end}}
+            {{with .DeleteRetry}}
+                <section class="card" aria-labelledby="database-delete-retry">
+                    <h2 id="database-delete-retry">Retry this deletion</h2>
+                    <p>The database is fixed for this request. Retry until the panel confirms the deletion.</p>
+                    <form action="/database/delete" method="post">
+                        {{template "csrf" .}}
+                        <input type="hidden" name="site" value="{{.Site}}">
+                        <input type="hidden" name="generation" value="{{.Generation}}">
+                        <input type="hidden" name="request_id" value="{{.RequestID}}">
+                        <input type="hidden" name="database" value="{{.Database}}">
+                        <input type="hidden" name="confirm" value="delete">
+                        <p>Database <code>{{.Database}}</code></p>
+                        <button type="submit">Retry database deletion</button>
+                    </form>
+                </section>
+            {{end}}
             {{if .List}}
                 <section class="card" aria-labelledby="database-resources">
                     <h2 id="database-resources">Managed databases and logins</h2>
@@ -78,7 +106,7 @@
                         <dl class="facts well">
                             {{range .Resources}}
                                 <dt>{{if eq .Kind "database"}}Database{{else}}Login{{end}}</dt>
-                                <dd><code>{{.Name}}</code>{{if eq .State "pending"}} <strong>pending</strong>{{end}}</dd>
+                                <dd><code>{{.Name}}</code>{{if eq .State "pending"}} <strong>pending</strong>{{else if .Managed}} <strong>panel-managed</strong>{{end}}</dd>
                             {{end}}
                         </dl>
                     {{else}}
@@ -131,6 +159,26 @@
                             {{end}}
                         </section>
                     {{end}}
+                {{end}}
+                {{if .Deletes}}
+                    <h2>Delete a managed database</h2>
+                    {{range .Deletes}}
+                        <section class="card" aria-labelledby="database-delete-{{.Site}}-{{.Database}}">
+                            <h2 id="database-delete-{{.Site}}-{{.Database}}">Site <bdi>{{.SiteName}}</bdi></h2>
+                            <p>Delete <code>{{.Database}}</code>. The schema and all of its data are removed permanently. Logins, backups and site database records are not changed.</p>
+                            <form action="/database/delete" method="post">
+                                {{template "csrf" .}}
+                                <input type="hidden" name="site" value="{{.Site}}">
+                                <input type="hidden" name="generation" value="{{.Generation}}">
+                                <input type="hidden" name="request_id" value="{{.RequestID}}">
+                                <input type="hidden" name="database" value="{{.Database}}">
+                                <label><input name="confirm" type="checkbox" value="delete" required> I understand this permanently deletes the database and its data.</label>
+                                <button type="submit">Delete database permanently</button>
+                            </form>
+                        </section>
+                    {{end}}
+                {{else if .CanDelete}}
+                    <p class="card">No panel-managed active database is available to delete.</p>
                 {{end}}
             {{end}}
         </main>

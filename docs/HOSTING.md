@@ -130,7 +130,12 @@ replay receipt, so a retried browser request does not consume a second pair.
 The separate `site.database.rotate` action can replace the password of an
 active account-owned login. Rotation consumes no capacity but affects every
 database that shares the login.
+The `site.database.delete` action removes one active panel-managed schema after
+rechecking its claim and the live catalog. It frees the database slot but leaves
+the login, its grants, backups and site ownership metadata in place. A schema
+still recorded by a registered site is refused.
 [Tenant database creation](DATABASE.md#let-a-hosting-user-create-a-database-in-the-panel)
+[Tenant database deletion](DATABASE.md#delete-a-panel-managed-database)
 
 Use `sudo lemperctl hosting db-usage USER` to view the counts and pending names.
 The provider can confirm an interrupted operation after verifying the live
