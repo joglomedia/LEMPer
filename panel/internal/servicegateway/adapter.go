@@ -16,6 +16,8 @@ const (
 
 type commandAdapter struct{ installation string }
 
+var _ servicejobs.FirewallBackend = commandAdapter{}
+
 func (a commandAdapter) Review(ctx context.Context, subject string) (servicejobs.Review, error) {
 	var result servicejobs.Review
 	err := a.run(ctx, reviewTimeout, "review", servicejobs.ReviewRequest{Subject: subject}, &result)
@@ -89,6 +91,15 @@ func (a commandAdapter) PackageStatus(ctx context.Context, o servicejobs.Compone
 	}
 	var result servicejobs.Result
 	err := a.run(ctx, reviewTimeout, o.AdapterVerb(false)+"-status", input, &result)
+	return result, err
+}
+
+func (a commandAdapter) FirewallReview(ctx context.Context, input servicejobs.FirewallReviewRequest) (servicejobs.FirewallReview, error) {
+	if !input.Valid() {
+		return servicejobs.FirewallReview{}, servicejobs.ErrDenied
+	}
+	var result servicejobs.FirewallReview
+	err := a.run(ctx, reviewTimeout, "firewall-review", input, &result)
 	return result, err
 }
 

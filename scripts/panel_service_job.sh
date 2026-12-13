@@ -51,10 +51,15 @@ root=$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P) || exit 1
         services/panel/service-ftp services/panel/service-mail \
         services/panel/service-mail-filter services/panel/service-fail2ban services/panel/service-crowdsec \
         services/panel/service-monit services/panel/service-modsec services/panel/service-modsec-site \
-        services/monitoring/monit services/panel/service-runtime \
+        services/panel/service-firewall services/monitoring/monit services/panel/service-runtime \
         services/panel/service-jobs services/dns/zones; do
         lemper_load_module "$module" || exit 1
     done
+    if [[ "$1" == firewall-review ]]; then
+        [[ $# == 1 ]] || exit 3
+        lemper_panel_firewall_job '' /run/lemper/operation.lock review
+        exit "$?"
+    fi
     if [[ "$1" == postgres-*-disable ]] && lemper_panel_postgres_cluster_target "${1%-disable}" >/dev/null; then
         if [[ $# == 1 ]]; then
             lemper_panel_postgres_boot_worker "$root/scripts/panel_service_job.sh" "$1" "${LEMPER_PANEL_INSTALLATION:-}"

@@ -20,7 +20,7 @@ setup() {
         service-dns service-cache service-memcached service-mariadb service-postgres service-postgres-lifecycle \
         service-mongodb service-ftp service-mail \
         service-mail-filter service-fail2ban service-crowdsec service-monit service-modsec service-modsec-site \
-        service-runtime service-jobs service-package; do
+        service-firewall service-runtime service-jobs service-package; do
         lemper_load_module "services/panel/$module"
     done
     lemper_load_module services/monitoring/monit
@@ -2608,4 +2608,104 @@ teardown() {
         fi
         rm -rf -- "$native"
     fi
+}
+
+firewall_grant() {
+    replace_json "$inputs/enrollments.json" '.resources[0].actions += ["security.read","firewall.review"]'
+    lemper_panel_inventory "$inputs/enrollments.json" \
+        <(jq '.+{aliases:[]}' "$inputs/current-bindings.json") oncall > "$snapshot"
+    chgrp 22001 "$snapshot"
+    chmod 0640 "$snapshot"
+}
+
+firewall_review() { lemper_panel_firewall_job "$tree" "$lock" review <<< "$1"; }
+
+@test "firewall review binds proposed SSH ports to the localhost grant and observed evidence" {
+    firewall_grant
+    lemper_panel_firewall_ssh_current_ports() { printf '22\n2222\n'; }
+    lemper_panel_firewall_ssh_sockets() {
+        [[ "$1" == "22,2222" ]] || return 1
+        printf '0.0.0.0\t22\n'
+    }
+    run firewall_review '{"subject":"oncall","ports":[2222,22]}'
+    [ "$status" -eq 0 ]
+    jq -e '.service == "firewall" and .action == "ssh-review" and .generation == 7 and
+        .proposed_ports == [22,2222] and .current_ports == [22,2222] and
+        .current_ports_state == "available" and .listener_state == "complete" and
+        .listeners == [{address:"0.0.0.0",port:22}] and .validation == "valid" and
+        (.revision | test("^[a-f0-9]{64}$")) and (.warnings | length >= 1) and
+        (.observed_at | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"))' <<< "$output"
+    [[ "$output" != *private* ]]
+}
+
+@test "firewall review reports unavailable probes as incomplete evidence" {
+    firewall_grant
+    lemper_panel_firewall_ssh_current_ports() { return 1; }
+    lemper_panel_firewall_ssh_sockets() { return 1; }
+    run firewall_review '{"subject":"oncall","ports":[22]}'
+    [ "$status" -eq 0 ]
+    jq -e '.current_ports_state == "unavailable" and .current_ports == [] and
+        .listener_state == "unavailable" and .listeners == [] and .validation == "unchecked" and
+        (.warnings | map(select(test("could not be verified"))) | length == 2)' <<< "$output"
+}
+
+@test "firewall review rejects ambiguous or malformed port policy" {
+    firewall_grant
+    lemper_panel_firewall_ssh_current_ports() { printf '22\n'; }
+    lemper_panel_firewall_ssh_sockets() { return 0; }
+    local body
+    for body in '' 'null' '[]' '{"subject":"oncall"}' '{"subject":"oncall","ports":[]}' \
+        '{"subject":"oncall","ports":[22,22]}' '{"subject":"oncall","ports":[0]}' \
+        '{"subject":"oncall","ports":[65536]}' '{"subject":"oncall","ports":["22"]}' \
+        '{"subject":"oncall","ports":[22],"extra":1}' '{"subject":"bad/user","ports":[22]}' \
+        '{"subject":"oncall","subject":"oncall","ports":[22]}' \
+        '{"subject":"oncall","ports":[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21]}'; do
+        run firewall_review "$body"
+        [ "$status" -eq 3 ]
+    done
+}
+
+@test "firewall review requires its own current grant and the published generation" {
+    lemper_panel_firewall_ssh_current_ports() { printf '22\n'; }
+    lemper_panel_firewall_ssh_sockets() { return 0; }
+    run firewall_review '{"subject":"oncall","ports":[22]}'
+    [ "$status" -eq 3 ]
+    firewall_grant
+    run firewall_review '{"subject":"oncall","ports":[22]}'
+    [ "$status" -eq 0 ]
+    replace_json "$snapshot" '.grants[0].actions -= ["firewall.review"]'
+    run firewall_review '{"subject":"oncall","ports":[22]}'
+    [ "$status" -eq 3 ]
+}
+
+@test "firewall review refuses a concurrent host operation" {
+    firewall_grant
+    lemper_panel_firewall_ssh_current_ports() { printf '22\n'; }
+    lemper_panel_firewall_ssh_sockets() { return 0; }
+    local fd
+    exec {fd}>>"$lock"
+    flock -n "$fd"
+    run firewall_review '{"subject":"oncall","ports":[22]}'
+    flock -u "$fd"
+    exec {fd}>&-
+    [ "$status" -eq 5 ]
+}
+
+@test "firewall current sshd ports deduplicate, sort and fail closed" {
+    local bin="$BATS_TEST_TMPDIR/bin"
+    mkdir -p "$bin"
+    printf '#!/bin/sh\nprintf "port 2222\\nport 22\\nport 22\\nport nope\\nport 70000\\n"\n' > "$bin/sshd"
+    chmod +x "$bin/sshd"
+    PATH="$bin:$PATH"
+    run lemper_panel_firewall_ssh_current_ports
+    [ "$status" -eq 0 ]
+    [ "$output" == $'22\n2222' ]
+    printf '#!/bin/sh\nexit 1\n' > "$bin/sshd"
+    run lemper_panel_firewall_ssh_current_ports
+    [ "$status" -ne 0 ]
+    for port in $(seq 1 21); do printf 'port %s\n' "$port"; done > "$bin/ports"
+    printf '#!/bin/sh\ncat %s\n' "$bin/ports" > "$bin/sshd"
+    chmod +x "$bin/sshd"
+    run lemper_panel_firewall_ssh_current_ports
+    [ "$status" -ne 0 ]
 }

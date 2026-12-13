@@ -242,6 +242,15 @@ verify generated evidence rejects ambiguous input such as loopback or
 unparseable listeners. Do not record a browser acceptance claim without the
 disposable-host check.
 
+For a firewall management-path review, require the localhost stack grant to
+include `health.read`, `security.read` and `firewall.review`. Keep apply,
+confirmation and rollback controls out of the view. Reject missing, duplicate,
+zero, oversized or otherwise malformed port lists before dispatch. Treat
+unavailable sshd or listener evidence as incomplete, not valid, and reject a
+review when the published generation or grant changes before the response is
+rendered. Probe and parser tests do not establish browser apply or UAT
+acceptance.
+
 CI also runs Bashate with repository-specific options; copy the current invocation
 from `.github/workflows/main.yml` when changing shell style. Fix new lint findings;
 use narrowly scoped, explained suppressions only when the construct is intentional.

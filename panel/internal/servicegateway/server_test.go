@@ -2,12 +2,14 @@ package servicegateway
 
 import (
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -25,12 +27,21 @@ type stub struct {
 	reload func(context.Context, servicejobs.Submission) (servicejobs.Result, error)
 }
 
+type firewallStub struct {
+	stub
+	firewall func(context.Context, servicejobs.FirewallReviewRequest) (servicejobs.FirewallReview, error)
+}
+
 func (a stub) Review(ctx context.Context, subject string) (servicejobs.Review, error) {
 	return a.review(ctx, subject)
 }
 
 func (a stub) Reload(ctx context.Context, s servicejobs.Submission) (servicejobs.Result, error) {
 	return a.reload(ctx, s)
+}
+
+func (a firewallStub) FirewallReview(ctx context.Context, input servicejobs.FirewallReviewRequest) (servicejobs.FirewallReview, error) {
+	return a.firewall(ctx, input)
 }
 
 func request(ctx context.Context, path, body string) *http.Request {
@@ -118,6 +129,108 @@ func TestServiceGatewayRedactsUnexpectedRepliesAndErrors(t *testing.T) {
 	}}
 	if got := response(h, request(t.Context(), servicejobs.ReviewPath, reviewBody)); got.Code != 503 || got.Body.Len() != 0 {
 		t.Fatal("gateway exposed invalid review")
+	}
+}
+
+func TestServiceGatewayFirewallReview(t *testing.T) {
+	valid := servicejobs.FirewallReview{
+		Service: "firewall", Action: "ssh-review", Generation: 7, Revision: strings.Repeat("a", 64),
+		Validation: "valid", ProposedPorts: []uint16{22, 2222},
+		CurrentPorts: []uint16{22}, CurrentPortsState: "available",
+		ListenerState: "complete", Listeners: []servicejobs.FirewallListener{{Address: "0.0.0.0", Port: 22}},
+		Warnings: []string{"review-only"}, ObservedAt: "2026-12-13T00:00:00Z",
+	}
+	wire, err := json.Marshal(valid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := servicejobs.FirewallReviewRequest{Subject: "provider", Ports: []uint16{2222, 22}}
+	if !valid.ValidFor(input) {
+		t.Fatal("the firewall review fixture is invalid")
+	}
+	var received []servicejobs.FirewallReviewRequest
+	h := &handler{lifetime: t.Context(), active: make(chan struct{}, 1), backend: firewallStub{
+		firewall: func(_ context.Context, input servicejobs.FirewallReviewRequest) (servicejobs.FirewallReview, error) {
+			received = append(received, input)
+			return valid, nil
+		},
+	}}
+	got := response(h, request(t.Context(), servicejobs.FirewallReviewPath, `{"subject":"provider","ports":[2222,22]}`))
+	if got.Code != 200 || got.Header().Get("Content-Type") != "application/json" || got.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("valid firewall review returned %d", got.Code)
+	}
+	var result servicejobs.FirewallReview
+	if err := json.Unmarshal(got.Body.Bytes(), &result, json.RejectUnknownMembers(true)); err != nil || !result.ValidFor(input) {
+		t.Fatal("gateway returned an invalid firewall review")
+	}
+	if len(received) != 1 || received[0].Subject != "provider" || !slices.Equal(received[0].Ports, []uint16{2222, 22}) {
+		t.Fatal("gateway did not forward the typed firewall review request")
+	}
+
+	oversized, err := json.Marshal(map[string]any{"subject": "provider", "ports": make([]uint16, 21)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, body := range []string{
+		`{}`, `{"subject":"provider"}`, `{"subject":"provider","ports":[]}`,
+		`{"subject":"provider","ports":[0]}`, `{"subject":"provider","ports":[22,22]}`,
+		`{"subject":"provider","ports":[65536]}`, `{"subject":"provider","ports":["22"]}`,
+		`{"subject":"provider","ports":[22],"private":1}`, `{"subject":"provider","subject":"provider","ports":[22]}`,
+		`{"subject":"bad/user","ports":[22]}`, string(oversized),
+	} {
+		if got := response(h, request(t.Context(), servicejobs.FirewallReviewPath, body)); got.Code != 400 || got.Body.Len() != 0 {
+			t.Errorf("malformed firewall review %q returned %d", body, got.Code)
+		}
+	}
+	for _, tc := range []struct {
+		path string
+		code int
+	}{
+		{servicejobs.FirewallReviewPath + "?", 400},
+		{"/v1/firewall/ssh/%72eview", 404},
+		{"/v1/firewall/ssh/review/", 404},
+	} {
+		if got := response(h, request(t.Context(), tc.path, `{"subject":"provider","ports":[22]}`)); got.Code != tc.code {
+			t.Errorf("path %q returned %d", tc.path, got.Code)
+		}
+	}
+	unsigned := request(t.Context(), servicejobs.FirewallReviewPath, `{"subject":"provider","ports":[22]}`)
+	unsigned.Method = http.MethodGet
+	if got := response(h, unsigned); got.Code != 405 || got.Header().Get("Allow") != "POST" {
+		t.Fatal("accepted a non-POST firewall review")
+	}
+	if got := response(&handler{lifetime: t.Context(), active: make(chan struct{}, 1), backend: stub{}}, request(t.Context(), servicejobs.FirewallReviewPath, `{"subject":"provider","ports":[22]}`)); got.Code != 404 {
+		t.Fatal("served firewall review without a firewall backend")
+	}
+
+	for _, tc := range []struct {
+		name string
+		body string
+		err  error
+		code int
+	}{
+		{"mismatched ports", string(strings.Replace(string(wire), `"proposed_ports":[22,2222]`, `"proposed_ports":[22]`, 1)), nil, 503},
+		{"unavailable", "", servicejobs.ErrUnavailable, 503},
+		{"denied", "", servicejobs.ErrDenied, 403},
+		{"conflict", "", servicejobs.ErrConflict, 409},
+		{"busy", "", servicejobs.ErrBusy, 429},
+		{"private diagnostic", "", errors.New("private adapter diagnostics"), 503},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h.backend = firewallStub{firewall: func(context.Context, servicejobs.FirewallReviewRequest) (servicejobs.FirewallReview, error) {
+				if tc.err != nil {
+					return servicejobs.FirewallReview{}, tc.err
+				}
+				var unexpected servicejobs.FirewallReview
+				if err := json.Unmarshal([]byte(tc.body), &unexpected); err != nil {
+					return servicejobs.FirewallReview{}, err
+				}
+				return unexpected, nil
+			}}
+			if got := response(h, request(t.Context(), servicejobs.FirewallReviewPath, `{"subject":"provider","ports":[2222,22]}`)); got.Code != tc.code || got.Body.Len() != 0 {
+				t.Fatalf("firewall review returned %d", got.Code)
+			}
+		})
 	}
 }
 

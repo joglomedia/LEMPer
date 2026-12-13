@@ -1,14 +1,19 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/joglomedia/LEMPer/panel/internal/auth"
 	"github.com/joglomedia/LEMPer/panel/internal/inventory"
+	"github.com/joglomedia/LEMPer/panel/internal/servicejobs"
 )
 
 func securityDashboard() *inventory.AdminDashboard {
@@ -35,6 +40,55 @@ func securityDashboard() *inventory.AdminDashboard {
 			{Name: "modsec", State: "installed"}, {Name: "nginx", State: "active"},
 		},
 	}
+}
+
+type firewallBackend struct {
+	*nginxBackend
+	review   servicejobs.FirewallReview
+	err      error
+	after    func()
+	requests []servicejobs.FirewallReviewRequest
+}
+
+func (b *firewallBackend) FirewallReview(_ context.Context, input servicejobs.FirewallReviewRequest) (servicejobs.FirewallReview, error) {
+	b.requests = append(b.requests, input)
+	if b.after != nil {
+		b.after()
+	}
+	return b.review, b.err
+}
+
+func firewallReview(ports []uint16) servicejobs.FirewallReview {
+	proposed := slices.Clone(ports)
+	slices.Sort(proposed)
+	return servicejobs.FirewallReview{
+		Service: "firewall", Action: "ssh-review", Generation: 4, Revision: strings.Repeat("a", 64),
+		Validation: "valid", ProposedPorts: proposed,
+		CurrentPorts: []uint16{22}, CurrentPortsState: "available",
+		ListenerState: "complete", Listeners: []servicejobs.FirewallListener{{Address: "0.0.0.0", Port: 22}},
+		Warnings:   []string{"This review covers TCP management ports only. Source restrictions remain unrestricted."},
+		ObservedAt: "2026-12-13T00:00:00Z",
+	}
+}
+
+func firewallFixture(t *testing.T, store *auth.Store) (http.Handler, *inventory.AdminDashboard, *firewallBackend) {
+	t.Helper()
+	dashboard := securityDashboard()
+	dashboard.FirewallReview = true
+	backend := &firewallBackend{nginxBackend: &nginxBackend{}, review: firewallReview([]uint16{22, 2222})}
+	handler, err := NewAdminServicesHandler(store, func(subject string) bool { return subject == operatorID },
+		func(string) (*inventory.AdminDashboard, error) { return dashboard, nil }, nil, nil, backend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return handler, dashboard, backend
+}
+
+func securityCSRF(t *testing.T, handler http.Handler, session *http.Cookie) *http.Cookie {
+	t.Helper()
+	page := getAccess(handler, "/security", session)
+	requireResponse(t, page, http.StatusOK)
+	return responseCookie(t, page, Admin, "csrf")
 }
 
 func TestSecurityViewAuthorizationAndNavigation(t *testing.T) {
@@ -134,4 +188,183 @@ func TestSecurityViewFailuresAndValidation(t *testing.T) {
 	dashboard.ObservedAt = observedAt
 	dashboard = nil
 	requireResponse(t, getAccess(handler, "/security", session), http.StatusServiceUnavailable)
+}
+
+func TestSecurityFirewallReviewAuthorizationAndRequestChecks(t *testing.T) {
+	store := openStore(t, filepath.Join(t.TempDir(), "admin.db"), Admin)
+	session := stackSession(t, store, Admin)
+	handler, dashboard, backend := firewallFixture(t, store)
+
+	dashboard.FirewallReview = false
+	view := getAccess(handler, "/security", session)
+	requireResponse(t, view, http.StatusOK, "Security")
+	if strings.Contains(view.Body.String(), "Management path review") || strings.Contains(view.Body.String(), `action="/security/firewall"`) {
+		t.Fatal("the review form appeared without the firewall review grant")
+	}
+	view = getAccess(handler, "/security/firewall", session)
+	requireResponse(t, view, http.StatusOK, "Security")
+	if strings.Contains(view.Body.String(), `action="/security/firewall"`) {
+		t.Fatal("the firewall route rendered a review form without its grant")
+	}
+	csrf := responseCookie(t, view, Admin, "csrf")
+	denied := postAccess(handler, "/security/firewall", url.Values{"ports": {"22"}}, csrf, session)
+	requireResponse(t, denied, http.StatusForbidden)
+	if len(backend.requests) != 0 {
+		t.Fatal("an unauthorized review reached the service gateway")
+	}
+
+	dashboard.FirewallReview = true
+	view = getAccess(handler, "/security/firewall", session)
+	csrf = responseCookie(t, view, Admin, "csrf")
+	requireResponse(t, view, http.StatusOK, "Management path review", `action="/security/firewall"`,
+		`name="ports"`, `name="csrf"`, `value="`+csrf.Value+`"`, "Review management path", "read-only evidence")
+	requireMatchingHead(t, handler, "/security/firewall", view, session)
+	for _, control := range []string{`name="confirm"`, `value="apply"`, "/security/firewall/apply", "Rollback firewall", "Apply firewall"} {
+		if strings.Contains(view.Body.String(), control) {
+			t.Fatalf("the management-path review rendered a mutation control %q", control)
+		}
+	}
+	missing := sendAccess(handler, formRequest("/security/firewall",
+		url.Values{"csrf": {csrf.Value}, "ports": {"22"}}.Encode()))
+	requireRedirect(t, missing, "/login")
+
+	badOrigin := formRequest("/security/firewall", url.Values{"csrf": {csrf.Value}, "ports": {"22"}}.Encode())
+	badOrigin.Header.Set("Origin", "https://other.test")
+	requireResponse(t, sendAccess(handler, badOrigin, session, csrf), http.StatusForbidden)
+
+	wrongCSRF := formRequest("/security/firewall", url.Values{"csrf": {"wrong"}, "ports": {"22"}}.Encode())
+	requireResponse(t, sendAccess(handler, wrongCSRF, session, csrf), http.StatusForbidden)
+
+	requireResponse(t, getAccess(handler, "/security/firewall?subject=other", session), http.StatusBadRequest)
+	for _, method := range []string{http.MethodPut, http.MethodDelete} {
+		response := sendAccess(handler, httptest.NewRequest(method, panelOrigin+"/security/firewall", nil), session)
+		requireResponse(t, response, http.StatusMethodNotAllowed)
+		if allow := response.Header().Get("Allow"); allow != "GET, HEAD, POST" {
+			t.Errorf("Allow = %q", allow)
+		}
+	}
+	jsonRequest := formRequest("/security/firewall", url.Values{"csrf": {csrf.Value}, "ports": {"22"}}.Encode())
+	jsonRequest.Header.Set("Content-Type", "application/json")
+	requireResponse(t, sendAccess(handler, jsonRequest, session, csrf), http.StatusUnsupportedMediaType)
+
+	extra := url.Values{"csrf": {csrf.Value}, "ports": {"22"}, "extra": {"value"}}
+	requireResponse(t, sendAccess(handler, formRequest("/security/firewall", extra.Encode()), session, csrf), http.StatusBadRequest)
+	requireResponse(t, sendAccess(handler, formRequest("/security/firewall", "csrf="+csrf.Value+"&ports"), session, csrf), http.StatusBadRequest)
+	if len(backend.requests) != 0 {
+		t.Fatal("a malformed review reached the service gateway")
+	}
+
+	if err := store.Logout(session.Value); err != nil {
+		t.Fatal(err)
+	}
+	requireRedirect(t, postAccess(handler, "/security/firewall", url.Values{"ports": {"22"}}, csrf, session), "/login")
+}
+
+func TestSecurityFirewallReviewEvidenceAndFailures(t *testing.T) {
+	store := openStore(t, filepath.Join(t.TempDir(), "admin.db"), Admin)
+	session := stackSession(t, store, Admin)
+	handler, dashboard, backend := firewallFixture(t, store)
+	csrf := securityCSRF(t, handler, session)
+
+	view := postAccess(handler, "/security/firewall", url.Values{"ports": {"2222, 22"}}, csrf, session)
+	requireResponse(t, view, http.StatusOK, "Management path review", "Validated",
+		"Proposed ports", "Current sshd ports", "Observed non-loopback TCP listeners", "Warnings",
+		"0.0.0.0", "2222", "22", `<time datetime="2026-12-13T00:00:00Z">`,
+		"This review does not change nftables", "does not change nftables, UFW")
+	if len(backend.requests) != 1 || backend.requests[0].Subject != operatorID ||
+		!slices.Equal(backend.requests[0].Ports, []uint16{22, 2222}) {
+		t.Fatalf("unexpected review request: %+v", backend.requests)
+	}
+	if view.Header().Get("Cache-Control") != "no-store" ||
+		!strings.Contains(view.Header().Get("Content-Security-Policy"), "form-action 'self'") {
+		t.Fatal("the review response lacked private form headers")
+	}
+
+	backend.review = firewallReview([]uint16{22, 2222})
+	backend.review.Validation = "unchecked"
+	backend.review.CurrentPorts = []uint16{}
+	backend.review.CurrentPortsState = "unavailable"
+	backend.review.ListenerState = "unavailable"
+	backend.review.Listeners = []servicejobs.FirewallListener{}
+	backend.review.Warnings = []string{
+		"Current sshd ports could not be verified; this review is incomplete.",
+		"Listening sockets could not be verified; the reachability review is incomplete.",
+	}
+	view = postAccess(handler, "/security/firewall", url.Values{"ports": {"22,2222"}}, csrf, session)
+	requireResponse(t, view, http.StatusOK, "Unchecked", "Unavailable. The current sshd configuration could not be verified.",
+		"Listening sockets could not be verified", "incomplete")
+
+	for _, ports := range []string{
+		"", "22,22", "0", "65536", "abc", "022", "-1", "+22", "22,2222,extra",
+		"1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21",
+	} {
+		before := len(backend.requests)
+		response := postAccess(handler, "/security/firewall", url.Values{"ports": {ports}}, csrf, session)
+		requireResponse(t, response, http.StatusBadRequest)
+		if len(backend.requests) != before {
+			t.Fatalf("invalid ports %q reached the service gateway", ports)
+		}
+	}
+	backend.review = firewallReview([]uint16{22, 2222})
+	requireResponse(t, postAccess(handler, "/security/firewall", url.Values{"ports": {"2222,22"}}, csrf, session),
+		http.StatusOK, "Validated")
+
+	backend.review = firewallReview([]uint16{22})
+	requireResponse(t, postAccess(handler, "/security/firewall", url.Values{"ports": {"22,2222"}}, csrf, session),
+		http.StatusServiceUnavailable, "The firewall review is unavailable.")
+	backend.review = firewallReview([]uint16{22, 2222})
+
+	for _, tc := range []struct {
+		err     error
+		status  int
+		message string
+	}{
+		{servicejobs.ErrDenied, http.StatusForbidden, "Firewall review access is unavailable for this account."},
+		{servicejobs.ErrConflict, http.StatusConflict, "The published stack inventory changed during the review. Reload and try again."},
+		{servicejobs.ErrBusy, http.StatusTooManyRequests, "Another host operation is running. Try the review again shortly."},
+		{servicejobs.ErrUnavailable, http.StatusServiceUnavailable, "The firewall review is unavailable."},
+		{errors.New("private adapter diagnostics"), http.StatusServiceUnavailable, "The firewall review is unavailable."},
+	} {
+		backend.err = tc.err
+		response := postAccess(handler, "/security/firewall", url.Values{"ports": {"22,2222"}}, csrf, session)
+		requireResponse(t, response, tc.status, tc.message, "Management path review", `role="alert"`)
+		if strings.Contains(response.Body.String(), "private adapter diagnostics") {
+			t.Fatal("a firewall review failure exposed adapter diagnostics")
+		}
+	}
+	backend.err = nil
+
+	backend.review = firewallReview([]uint16{22, 2222})
+	backend.review.Generation = 5
+	requireResponse(t, postAccess(handler, "/security/firewall", url.Values{"ports": {"22,2222"}}, csrf, session),
+		http.StatusConflict, "The published stack inventory changed during the review. Reload and try again.")
+	backend.review = firewallReview([]uint16{22, 2222})
+
+	backend.after = func() { dashboard.Generation++ }
+	requireResponse(t, postAccess(handler, "/security/firewall", url.Values{"ports": {"22,2222"}}, csrf, session),
+		http.StatusConflict, "The published stack inventory changed during the review. Reload and try again.")
+	backend.after = nil
+	dashboard.Generation = 4
+
+	backend.after = func() { dashboard.FirewallReview = false }
+	requireResponse(t, postAccess(handler, "/security/firewall", url.Values{"ports": {"22,2222"}}, csrf, session),
+		http.StatusConflict, "The published stack inventory changed during the review. Reload and try again.")
+	dashboard.FirewallReview = true
+	backend.after = nil
+
+	dashboard.Subject = "other-operator"
+	requireResponse(t, getAccess(handler, "/security", session), http.StatusServiceUnavailable,
+		"The published security inventory is unavailable.")
+	dashboard.Subject = operatorID
+	dashboard.Generation = 0
+	requireResponse(t, getAccess(handler, "/security", session), http.StatusServiceUnavailable)
+	dashboard.Generation = 4
+
+	noBackend, err := NewAdminServicesHandler(store, func(subject string) bool { return subject == operatorID },
+		func(string) (*inventory.AdminDashboard, error) { return dashboard, nil }, nil, nil, &nginxBackend{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireResponse(t, postAccess(noBackend, "/security/firewall", url.Values{"ports": {"22"}}, csrf, session),
+		http.StatusServiceUnavailable, "The firewall review is unavailable.")
 }

@@ -163,6 +163,14 @@ evidence from the last inventory publication. It does not expose apply, confirma
 or rollback controls. Available patch information remains part of the proposed
 consolidated updates workflow.
 
+A review-only SSH management-path preview is implemented when the same localhost
+stack grant also includes `firewall.review`. The operator submits 1–20 proposed TCP
+ports and receives the current sshd ports, observed non-loopback listeners, warnings,
+validation state, generation and a revision bound to the publication. Unavailable
+probes and stale generations are surfaced instead of producing actionable evidence.
+The review never edits nftables, UFW, systemd or configuration; apply, confirmation
+and rollback remain on the host CLI.
+
 The next slice adds scoped validation and typed policy edits for LEMPer-managed
 nftables, with port and protocol, allowed source ranges, affected services, and a
 preview of IPv4 and IPv6 reachability. Keep IPv6, established connections and the

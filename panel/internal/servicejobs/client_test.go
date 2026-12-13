@@ -1,6 +1,7 @@
 package servicejobs
 
 import (
+	"encoding/json/v2"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -63,5 +64,60 @@ func TestClientOnlyReturnsValidatedReplies(t *testing.T) {
 	}
 	if _, err := (&client{}).Reload(t.Context(), Submission{}); err != ErrConflict {
 		t.Fatal("invalid reload request accepted")
+	}
+}
+
+func TestFirewallReviewClientValidatesReplies(t *testing.T) {
+	request := FirewallReviewRequest{Subject: "provider", Ports: []uint16{2222, 22}}
+	review := FirewallReview{
+		Service: "firewall", Action: "ssh-review", Generation: 7, Revision: strings.Repeat("a", 64),
+		Validation: "valid", ProposedPorts: []uint16{22, 2222},
+		CurrentPorts: []uint16{22}, CurrentPortsState: "available",
+		ListenerState: "complete", Listeners: []FirewallListener{{Address: "0.0.0.0", Port: 22}},
+		Warnings: []string{"review-only"}, ObservedAt: "2026-12-13T00:00:00Z",
+	}
+	body, err := json.Marshal(review)
+	if err != nil || !review.ValidFor(request) {
+		t.Fatal("the firewall review fixture is invalid")
+	}
+	for _, tc := range []struct {
+		name, body string
+		status     int
+		want       error
+	}{
+		{"accepted", string(body), 200, nil},
+		{"mismatched ports", strings.Replace(string(body), `"proposed_ports":[22,2222]`, `"proposed_ports":[22]`, 1), 200, ErrUnavailable},
+		{"unknown field", strings.Replace(string(body), `"observed_at":`, `"private":"value","observed_at":`, 1), 200, ErrUnavailable},
+		{"denied", "private", 403, ErrDenied},
+		{"conflict", "private", 409, ErrConflict},
+		{"busy", "private", 429, ErrBusy},
+		{"unavailable", "private", 500, ErrUnavailable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := &client{http: &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+				if r.Method != http.MethodPost || r.URL.String() != "http://gateway"+FirewallReviewPath ||
+					!strings.Contains(r.Header.Get("Content-Type"), "application/json") {
+					t.Error("unexpected firewall review request")
+				}
+				requestBody, err := io.ReadAll(r.Body)
+				if err != nil || !strings.Contains(string(requestBody), `"subject":"provider"`) ||
+					!strings.Contains(string(requestBody), `"ports":[2222,22]`) {
+					t.Error("lost the firewall review request")
+				}
+				w := httptest.NewRecorder()
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tc.status)
+				io.WriteString(w, tc.body)
+				return w.Result(), nil
+			})}}
+			got, err := c.FirewallReview(t.Context(), request)
+			if err != tc.want || (err == nil && !got.ValidFor(request)) ||
+				(err != nil && (got.Service != "" || len(got.ProposedPorts) != 0)) {
+				t.Fatalf("unexpected firewall review result or error for status %d", tc.status)
+			}
+		})
+	}
+	if _, err := (&client{}).FirewallReview(t.Context(), FirewallReviewRequest{Subject: "provider"}); err != ErrDenied {
+		t.Fatal("invalid firewall review request accepted")
 	}
 }

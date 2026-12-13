@@ -20,6 +20,7 @@ type AdminDashboard struct {
 	// Service permissions come from the matching grant in the primary publication.
 	CanReloadNginx bool           `json:"-"`
 	SecurityRead   bool           `json:"-"`
+	FirewallReview bool           `json:"-"`
 	ServiceActions []string       `json:"-"`
 	Security       *AdminSecurity `json:"-"`
 }

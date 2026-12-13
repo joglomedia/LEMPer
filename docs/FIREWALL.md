@@ -45,8 +45,12 @@ prevents a second pending change from replacing the recovery snapshot.
 
 An operator whose localhost stack grant includes `security.read` can inspect the
 last published firewall backend, LEMPer policy state, pending rollback deadline
-and observed non-loopback listeners at the panel's **Security** view. That view is
-read-only: apply, confirmation and rollback remain available only through the
+and observed non-loopback listeners at the panel's **Security** view. A separate
+`firewall.review` action permits a read-only SSH management-path review: the
+operator submits 1–20 proposed TCP ports and receives current sshd ports, observed
+non-loopback listeners, warnings, validation state and a revision bound to the
+current publication. The review does not edit nftables, UFW, systemd or
+configuration. Apply, confirmation and rollback remain available only through the
 host CLI paths above, including when the panel is unavailable.
 
 ## UFW migration

@@ -55,6 +55,153 @@ func TestReviewContract(t *testing.T) {
 	}
 }
 
+func TestFirewallReviewContract(t *testing.T) {
+	request := FirewallReviewRequest{Subject: "oncall", Ports: []uint16{2222, 22}}
+	if !request.Valid() {
+		t.Fatal("valid firewall review request rejected")
+	}
+	review := FirewallReview{
+		Service: "firewall", Action: "ssh-review", Generation: 4, Revision: strings.Repeat("a", 64),
+		Validation: "valid", ProposedPorts: []uint16{22, 2222},
+		CurrentPorts: []uint16{22, 2222}, CurrentPortsState: "available",
+		ListenerState: "complete",
+		Listeners:     []FirewallListener{{Address: "0.0.0.0", Port: 22}, {Address: "::", Port: 2222}},
+		Warnings:      []string{"This review covers TCP management ports only."},
+		ObservedAt:    "2026-12-13T00:00:00Z",
+	}
+	if !review.ValidFor(request) || !review.ValidFor(FirewallReviewRequest{Subject: "oncall", Ports: []uint16{22, 2222}}) {
+		t.Fatal("valid firewall review rejected")
+	}
+	wire, err := json.Marshal(review)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded FirewallReview
+	if err := json.Unmarshal(wire, &decoded); err != nil || !decoded.ValidFor(request) {
+		t.Fatal("valid firewall review did not round trip")
+	}
+
+	twentyOne := make([]uint16, 21)
+	for i := range twentyOne {
+		twentyOne[i] = uint16(i + 1)
+	}
+	for _, ports := range [][]uint16{nil, {}, {0}, {22, 22}, twentyOne} {
+		if (FirewallReviewRequest{Subject: "oncall", Ports: ports}).Valid() {
+			t.Errorf("accepted invalid proposed ports %v", ports)
+		}
+	}
+	if (FirewallReviewRequest{Subject: "bad/user", Ports: []uint16{22}}).Valid() {
+		t.Fatal("accepted an invalid review subject")
+	}
+
+	unavailable := review
+	unavailable.CurrentPorts = []uint16{}
+	unavailable.CurrentPortsState = "unavailable"
+	unavailable.ListenerState = "unavailable"
+	unavailable.Listeners = []FirewallListener{}
+	unavailable.Validation = "unchecked"
+	if !unavailable.ValidFor(request) {
+		t.Fatal("unavailable probes should still produce review evidence")
+	}
+	oneUnavailable := unavailable
+	oneUnavailable.CurrentPortsState, oneUnavailable.Validation = "available", "unchecked"
+	oneUnavailable.CurrentPorts = []uint16{22}
+	if !oneUnavailable.ValidFor(request) {
+		t.Fatal("a complete current-port probe with unavailable listeners was rejected")
+	}
+
+	for name, mutate := range map[string]func(*FirewallReview){
+		"service":           func(r *FirewallReview) { r.Service = "nginx" },
+		"action":            func(r *FirewallReview) { r.Action = "review" },
+		"generation":        func(r *FirewallReview) { r.Generation = 0 },
+		"revision":          func(r *FirewallReview) { r.Revision = strings.Repeat("A", 64) },
+		"proposed order":    func(r *FirewallReview) { r.ProposedPorts = []uint16{2222, 22} },
+		"proposed extra":    func(r *FirewallReview) { r.ProposedPorts = []uint16{22} },
+		"current empty":     func(r *FirewallReview) { r.CurrentPorts = []uint16{} },
+		"current order":     func(r *FirewallReview) { r.CurrentPorts = []uint16{2222, 22} },
+		"current duplicate": func(r *FirewallReview) { r.CurrentPorts = []uint16{22, 22} },
+		"current state":     func(r *FirewallReview) { r.CurrentPortsState = "unknown" },
+		"current mismatch": func(r *FirewallReview) {
+			r.CurrentPortsState = "unavailable"
+		},
+		"listener state": func(r *FirewallReview) { r.ListenerState = "unknown" },
+		"listener address": func(r *FirewallReview) {
+			r.Listeners = []FirewallListener{{Address: "private", Port: 22}}
+		},
+		"listener port": func(r *FirewallReview) {
+			r.Listeners = []FirewallListener{{Address: "0.0.0.0", Port: 0}}
+		},
+		"listener order": func(r *FirewallReview) {
+			r.Listeners = []FirewallListener{{Address: "::", Port: 2222}, {Address: "0.0.0.0", Port: 22}}
+		},
+		"listener duplicate": func(r *FirewallReview) {
+			r.Listeners = []FirewallListener{{Address: "0.0.0.0", Port: 22}, {Address: "0.0.0.0", Port: 22}}
+		},
+		"listener unavailable": func(r *FirewallReview) {
+			r.ListenerState = "unavailable"
+		},
+		"warnings empty": func(r *FirewallReview) { r.Warnings = nil },
+		"warnings oversized": func(r *FirewallReview) {
+			r.Warnings = make([]string, 17)
+			for i := range r.Warnings {
+				r.Warnings[i] = "warning"
+			}
+		},
+		"warning length":  func(r *FirewallReview) { r.Warnings = []string{strings.Repeat("a", 241)} },
+		"warning control": func(r *FirewallReview) { r.Warnings = []string{"private\nvalue"} },
+		"validation valid": func(r *FirewallReview) {
+			r.CurrentPortsState, r.CurrentPorts, r.ListenerState, r.Listeners, r.Validation = "unavailable", []uint16{}, "unavailable", []FirewallListener{}, "valid"
+		},
+		"validation unchecked": func(r *FirewallReview) { r.Validation = "unchecked" },
+		"validation unknown":   func(r *FirewallReview) { r.Validation = "unknown" },
+		"observed offset":      func(r *FirewallReview) { r.ObservedAt = "2026-12-13T00:00:00+07:00" },
+		"observed format":      func(r *FirewallReview) { r.ObservedAt = "2026-12-13 00:00:00" },
+	} {
+		bad := review
+		mutate(&bad)
+		if bad.ValidFor(request) {
+			t.Errorf("accepted invalid firewall review: %s", name)
+		}
+	}
+
+	wireReview := review
+	wireReview.Warnings = []string{"x"}
+	wire, err = json.Marshal(wireReview)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var object map[string]any
+	if err := json.Unmarshal(wire, &object); err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{"proposed_ports", "current_ports", "listeners", "warnings"} {
+		removed := make(map[string]any, len(object))
+		for key, value := range object {
+			if key != field {
+				removed[key] = value
+			}
+		}
+		data, err := json.Marshal(removed)
+		if err != nil || json.Unmarshal(data, &decoded) == nil {
+			t.Errorf("accepted a firewall review without %s", field)
+		}
+		nulled := make(map[string]any, len(object))
+		for key, value := range object {
+			nulled[key] = value
+		}
+		nulled[field] = nil
+		data, err = json.Marshal(nulled)
+		if err != nil || json.Unmarshal(data, &decoded) == nil {
+			t.Errorf("accepted a null firewall review field %s", field)
+		}
+	}
+	object["private"] = "value"
+	private, err := json.Marshal(object)
+	if err != nil || json.Unmarshal(private, &decoded) == nil {
+		t.Fatal("accepted an unknown firewall review field")
+	}
+}
+
 func TestSubmissionAndResult(t *testing.T) {
 	request := Submission{Subject: "admin-one", Generation: 2, Revision: strings.Repeat("a", 64), RequestID: strings.Repeat("b", 64)}
 	result := Result{Service: "nginx", State: "reloaded", RequestID: request.RequestID, Health: "active"}

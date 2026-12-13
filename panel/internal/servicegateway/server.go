@@ -76,6 +76,24 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	componentSubmit := servicejobs.ComponentGatewayOperation(path, false)
 	packageStatus := servicejobs.PackageStatusOperation(path)
 	switch {
+	case path == servicejobs.FirewallReviewPath:
+		backend, ok := h.backend.(servicejobs.FirewallBackend)
+		if !ok {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		var input servicejobs.FirewallReviewRequest
+		if !gateway.ReadJSON(w, r, &input, servicejobs.MaxRequest) || !input.Valid() {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		execute = func() (any, error) {
+			result, err := backend.FirewallReview(r.Context(), input)
+			if err == nil && !result.ValidFor(input) {
+				err = servicejobs.ErrUnavailable
+			}
+			return result, err
+		}
 	case path == servicejobs.ReviewPath || reviewAction.Valid() || componentReview.Valid():
 		var input servicejobs.ReviewRequest
 		if !gateway.ReadJSON(w, r, &input, servicejobs.MaxRequest) || !input.ValidFor(componentReview) {

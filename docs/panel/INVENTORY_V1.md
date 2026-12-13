@@ -183,6 +183,12 @@ The optional `security` object is absent unless the same local stack grant inclu
 the live managed table; the panel does not edit unrelated tables. `listener_state` is `complete`
 or `unavailable`, and an unavailable probe publishes no listener rows. Listener addresses and
 ports describe observed sockets, not service health or provider-firewall reachability.
+The separate `firewall.review` action permits a read-only SSH management-path review for the
+same localhost stack. It requires `health.read`, `security.read` and `firewall.review`; the
+review accepts at most 20 proposed TCP ports and reports current sshd ports, observed
+non-loopback listeners, warnings, validation state, generation and a revision bound to the
+publication. It does not edit nftables, UFW, systemd or configuration, and apply, confirmation
+and rollback remain host CLI operations.
 
 The overview always includes Nginx, MariaDB, PHP-FPM discovery, Knot, Postfix and Dovecot.
 The catalog uses the core registry to include optional components as well. Its installation
@@ -213,7 +219,7 @@ are labels. The consumer resolves by ID.
 
 | Kind | v1 actions |
 |---|---|
-| stack (operator only) | `health.read`, `security.read`, `service.nginx.reload`, `service.dns.start`, `service.dns.stop`, `service.dns.restart`, `service.dns.reload`, `service.dns.enable`, `service.dns.disable`, `service.redis.start`, `service.redis.restart`, `service.valkey.start`, `service.valkey.restart`, `service.memcached-memcache.start`, `service.memcached-memcache.restart`, `service.memcached-www-data.start`, `service.memcached-www-data.restart`, `service.mariadb.start`, `service.mariadb.restart`, `service.postgres.start`, `service.postgres.restart`, `service.mongodb.start`, `service.mongodb.restart`, `service.pureftpd.start`, `service.pureftpd.restart`, `service.vsftpd.start`, `service.vsftpd.restart`, `service.postfix.start`, `service.postfix.restart`, `service.dovecot.start`, `service.dovecot.restart`, `service.opendkim.start`, `service.opendkim.restart`, `service.lemper-mail-author.start`, `service.lemper-mail-author.restart`, `service.fail2ban.start`, `service.fail2ban.reload`, `service.crowdsec.start`, `service.crowdsec.restart`, `service.monit.start`, `service.monit.restart`, and `service.php82.*` through `service.php85.*` with an explicit `start`, `restart`, `enable` or `disable` suffix. Service and security actions require `health.read`, a localhost stack and, where applicable, a supported locally managed instance. |
+| stack (operator only) | `health.read`, `security.read`, `firewall.review`, `service.nginx.reload`, `service.dns.start`, `service.dns.stop`, `service.dns.restart`, `service.dns.reload`, `service.dns.enable`, `service.dns.disable`, `service.redis.start`, `service.redis.restart`, `service.valkey.start`, `service.valkey.restart`, `service.memcached-memcache.start`, `service.memcached-memcache.restart`, `service.memcached-www-data.start`, `service.memcached-www-data.restart`, `service.mariadb.start`, `service.mariadb.restart`, `service.postgres.start`, `service.postgres.restart`, `service.mongodb.start`, `service.mongodb.restart`, `service.pureftpd.start`, `service.pureftpd.restart`, `service.vsftpd.start`, `service.vsftpd.restart`, `service.postfix.start`, `service.postfix.restart`, `service.dovecot.start`, `service.dovecot.restart`, `service.opendkim.start`, `service.opendkim.restart`, `service.lemper-mail-author.start`, `service.lemper-mail-author.restart`, `service.fail2ban.start`, `service.fail2ban.reload`, `service.crowdsec.start`, `service.crowdsec.restart`, `service.monit.start`, `service.monit.restart`, and `service.php82.*` through `service.php85.*` with an explicit `start`, `restart`, `enable` or `disable` suffix. Service and security actions require `health.read` and a localhost stack. `firewall.review` also requires `security.read`, and service actions require a supported locally managed instance where applicable. |
 | site | `site.read`, `site.database.read`, `site.backup.read`, `files.list`, `files.download`, `files.write` |
 | app | `app.read`, `app.runtime.switch`, `files.list`, `files.download` |
 | directory | `files.list`, `files.download` |

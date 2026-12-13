@@ -51,6 +51,22 @@ func (c *client) Reload(ctx context.Context, input Submission) (Result, error) {
 	return c.submit(ctx, ReloadPath, "nginx", "", input)
 }
 
+func (c *client) FirewallReview(ctx context.Context, input FirewallReviewRequest) (FirewallReview, error) {
+	if !input.Valid() {
+		return FirewallReview{}, ErrDenied
+	}
+	ctx, cancel := context.WithTimeout(ctx, ReviewTimeout)
+	defer cancel()
+	var result FirewallReview
+	if err := c.call(ctx, FirewallReviewPath, input, &result); err != nil {
+		return FirewallReview{}, err
+	}
+	if !result.ValidFor(input) {
+		return FirewallReview{}, ErrUnavailable
+	}
+	return result, nil
+}
+
 func (c *client) PHPSubmit(ctx context.Context, service PHPService, action PHPAction, input Submission) (Result, error) {
 	if !service.Valid() || !action.Valid() {
 		return Result{}, ErrDenied

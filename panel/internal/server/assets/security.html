@@ -16,6 +16,7 @@
             {{else}}
                 <p class="page-intro">Local host · Last observed <time datetime="{{.Dashboard.ObservedAt}}">{{.Observed}}</time></p>
                 <p class="page-intro">This read-only view reflects the last inventory publication. Firewall changes and patch actions remain on the host CLI.</p>
+                {{if .ReviewError}}<p class="error" role="alert">{{.ReviewError}}</p>{{end}}
                 {{with .Security}}
                 {{if eq .FirewallPending "armed"}}
                     <p class="error" role="alert">A firewall change is pending confirmation{{with $.Deadline}} until {{.}}{{end}}. Verify access from a fresh SSH connection or the provider console before confirming; otherwise the timer restores the previous policy.</p>
@@ -49,6 +50,50 @@
                         <p>Addresses and ports show the last observed listening sockets. The list does not prove that a service is healthy or reachable through an upstream provider firewall.</p>
                     </section>
                 </div>
+                {{end}}
+                {{if .FirewallReview}}
+                <section class="card" aria-labelledby="management-path">
+                    <h2 id="management-path">Management path review</h2>
+                    <p>Review proposed SSH TCP ports against the current sshd configuration and observed non-loopback listeners. This is read-only evidence: apply, confirmation and rollback remain on the host CLI.</p>
+                    <form method="post" action="/security/firewall">
+                        {{template "csrf" .}}
+                        <label for="ports">Proposed SSH TCP ports</label>
+                        <input id="ports" name="ports" value="{{.Ports}}" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="22, 2222" aria-describedby="ports-help" required>
+                        <small id="ports-help">Enter 1–20 distinct TCP ports separated by commas or spaces. This form reviews the proposed management path and does not change policy.</small>
+                        <button type="submit">Review management path</button>
+                    </form>
+                    {{with .Review}}
+                        <dl class="facts well">
+                            <dt>Generation</dt><dd>{{.Generation}}</dd>
+                            <dt>Validation</dt><dd>{{if eq .Validation "valid"}}Validated{{else}}Unchecked{{end}}</dd>
+                            <dt>Observed</dt><dd><time datetime="{{.ObservedAt}}">{{.ObservedAt}}</time></dd>
+                            <dt>Revision</dt><dd><code>{{.Revision}}</code></dd>
+                        </dl>
+                        <p>{{if eq .Validation "valid"}}Current sshd ports and listeners were observed for this review.{{else}}One or more probes were unavailable. Treat this evidence as incomplete.{{end}}</p>
+                        <h3>Proposed ports</h3>
+                        <ul class="aliases">{{range .ProposedPorts}}<li>{{.}}</li>{{end}}</ul>
+                        <h3>Current sshd ports</h3>
+                        {{if eq .CurrentPortsState "unavailable"}}
+                            <p>Unavailable. The current sshd configuration could not be verified.</p>
+                        {{else}}
+                            <ul class="aliases">{{range .CurrentPorts}}<li>{{.}}</li>{{end}}</ul>
+                        {{end}}
+                        <h3>Observed non-loopback TCP listeners</h3>
+                        {{if eq .ListenerState "unavailable"}}
+                            <p>Unavailable. Listening sockets could not be verified.</p>
+                        {{else if .Listeners}}
+                            <table class="stack-table" aria-labelledby="management-path">
+                                <thead><tr><th scope="col">Bind address</th><th scope="col">Port</th></tr></thead>
+                                <tbody>{{range .Listeners}}<tr><td><bdi>{{.Address}}</bdi></td><td>{{.Port}}</td></tr>{{end}}</tbody>
+                            </table>
+                        {{else}}
+                            <p>No non-loopback TCP listener was observed on the proposed ports.</p>
+                        {{end}}
+                        <h3>Warnings</h3>
+                        <ul>{{range .Warnings}}<li>{{.}}</li>{{end}}</ul>
+                        <p>This review does not change nftables, UFW, systemd or firewall configuration. Apply and confirm the policy from the host CLI, then verify access from a fresh SSH connection or the provider console.</p>
+                    {{end}}
+                </section>
                 {{end}}
                 <section class="card" aria-labelledby="protections">
                     <h2 id="protections">Protection services</h2>

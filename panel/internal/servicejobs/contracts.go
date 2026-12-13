@@ -5,24 +5,27 @@ import (
 	"context"
 	"encoding/json/v2"
 	"errors"
+	"net"
 	"regexp"
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 )
 
 var postgresClusterComponent = regexp.MustCompile(`^postgres-([1-9][0-9]{0,2})-([a-z0-9][a-z0-9_]{0,31})$`)
 var postgresWorkload = regexp.MustCompile(`^(unit:[A-Za-z0-9_][A-Za-z0-9_.@:-]{0,119}[.](service|timer|socket|target|mount|path)|external:[a-z0-9][a-z0-9._-]{0,63})$`)
 
 const (
-	GatewaySocket = "/run/lemper-panel-services/admin.sock"
-	ReviewPath    = "/v1/nginx/review"
-	ReloadPath    = "/v1/nginx/reload"
-	PHPReviewPath = "/v1/php83/review"
-	PHPStartPath  = "/v1/php83/start"
-	MaxRequest    = 2048
-	MaxResponse   = 128 << 10
-	MaxSites      = 256
+	GatewaySocket      = "/run/lemper-panel-services/admin.sock"
+	ReviewPath         = "/v1/nginx/review"
+	ReloadPath         = "/v1/nginx/reload"
+	PHPReviewPath      = "/v1/php83/review"
+	PHPStartPath       = "/v1/php83/start"
+	FirewallReviewPath = "/v1/firewall/ssh/review"
+	MaxRequest         = 2048
+	MaxResponse        = 128 << 10
+	MaxSites           = 256
 )
 
 var (
@@ -641,6 +644,154 @@ func (r Result) ValidFor(s Submission) bool {
 type Backend interface {
 	Review(context.Context, string) (Review, error)
 	Reload(context.Context, Submission) (Result, error)
+}
+
+type FirewallBackend interface {
+	FirewallReview(context.Context, FirewallReviewRequest) (FirewallReview, error)
+}
+
+// FirewallReviewRequest proposes TCP management ports without changing policy.
+type FirewallReviewRequest struct {
+	Subject string   `json:"subject"`
+	Ports   []uint16 `json:"ports"`
+}
+
+func (r FirewallReviewRequest) Valid() bool {
+	if !identifier.MatchString(r.Subject) || len(r.Ports) < 1 || len(r.Ports) > 20 {
+		return false
+	}
+	seen := make(map[uint16]bool, len(r.Ports))
+	for _, port := range r.Ports {
+		if port == 0 || seen[port] {
+			return false
+		}
+		seen[port] = true
+	}
+	return true
+}
+
+type FirewallListener struct {
+	Address string `json:"address"`
+	Port    uint16 `json:"port"`
+}
+
+// FirewallReview is read-only evidence for the proposed management path.
+type FirewallReview struct {
+	Service           string             `json:"service"`
+	Action            Action             `json:"action"`
+	Generation        int32              `json:"generation"`
+	Revision          string             `json:"revision"`
+	Validation        string             `json:"validation"`
+	ProposedPorts     []uint16           `json:"proposed_ports"`
+	CurrentPorts      []uint16           `json:"current_ports"`
+	CurrentPortsState string             `json:"current_ports_state"`
+	ListenerState     string             `json:"listener_state"`
+	Listeners         []FirewallListener `json:"listeners"`
+	Warnings          []string           `json:"warnings"`
+	ObservedAt        string             `json:"observed_at"`
+}
+
+func (r *FirewallReview) UnmarshalJSON(data []byte) error {
+	type review FirewallReview
+	var wire struct {
+		review   `json:",inline"`
+		Proposed *[]uint16           `json:"proposed_ports"`
+		Current  *[]uint16           `json:"current_ports"`
+		Open     *[]FirewallListener `json:"listeners"`
+		Warnings *[]string           `json:"warnings"`
+	}
+	if err := json.Unmarshal(data, &wire, json.RejectUnknownMembers(true)); err != nil ||
+		wire.Proposed == nil || wire.Current == nil || wire.Open == nil || wire.Warnings == nil {
+		return ErrUnavailable
+	}
+	*r = FirewallReview(wire.review)
+	r.ProposedPorts = *wire.Proposed
+	r.CurrentPorts = *wire.Current
+	r.Listeners = *wire.Open
+	r.Warnings = *wire.Warnings
+	return nil
+}
+
+func sortedUniquePorts(ports []uint16, maximum int) bool {
+	if len(ports) < 1 || len(ports) > maximum {
+		return false
+	}
+	for i, port := range ports {
+		if port == 0 || (i > 0 && ports[i-1] >= port) {
+			return false
+		}
+	}
+	return true
+}
+
+func (r FirewallReview) ValidFor(request FirewallReviewRequest) bool {
+	if !request.Valid() || r.Service != "firewall" || r.Action != "ssh-review" || r.Generation < 1 ||
+		!token.MatchString(r.Revision) {
+		return false
+	}
+	proposed := slices.Clone(request.Ports)
+	slices.Sort(proposed)
+	if !slices.Equal(r.ProposedPorts, proposed) {
+		return false
+	}
+	switch r.CurrentPortsState {
+	case "available":
+		if !sortedUniquePorts(r.CurrentPorts, 20) {
+			return false
+		}
+	case "unavailable":
+		if len(r.CurrentPorts) != 0 {
+			return false
+		}
+	default:
+		return false
+	}
+	switch r.ListenerState {
+	case "complete":
+	case "unavailable":
+		if len(r.Listeners) != 0 {
+			return false
+		}
+	default:
+		return false
+	}
+	switch r.Validation {
+	case "valid":
+		if r.CurrentPortsState != "available" || r.ListenerState != "complete" {
+			return false
+		}
+	case "unchecked":
+		if r.CurrentPortsState == "available" && r.ListenerState == "complete" {
+			return false
+		}
+	default:
+		return false
+	}
+	if len(r.Listeners) > 128 {
+		return false
+	}
+	for i, listener := range r.Listeners {
+		if listener.Port == 0 || (listener.Address != "*" && net.ParseIP(listener.Address) == nil) {
+			return false
+		}
+		if i > 0 {
+			previous := r.Listeners[i-1]
+			if previous.Address > listener.Address ||
+				(previous.Address == listener.Address && previous.Port >= listener.Port) {
+				return false
+			}
+		}
+	}
+	if len(r.Warnings) < 1 || len(r.Warnings) > 16 {
+		return false
+	}
+	for _, warning := range r.Warnings {
+		if len(warning) == 0 || len(warning) > 240 || strings.IndexFunc(warning, unicode.IsControl) >= 0 {
+			return false
+		}
+	}
+	observed, err := time.Parse(time.RFC3339, r.ObservedAt)
+	return err == nil && observed.UTC().Format(time.RFC3339) == r.ObservedAt
 }
 
 type PHPBackend interface {
