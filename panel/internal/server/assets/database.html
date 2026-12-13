@@ -25,6 +25,19 @@
                     <p>Request ID <code>{{.Applied.RequestID}}</code></p>
                 </section>
             {{end}}
+            {{if .Rotated}}
+                <section id="database-rotated" class="card" aria-labelledby="database-rotated-title">
+                    <div role="status">
+                        <h2 id="database-rotated-title">Database login password rotated</h2>
+                        <dl class="facts">
+                            <dt>Login</dt><dd><code>{{.Rotated.Login}}</code></dd>
+                            <dt>New password</dt><dd><pre class="well"><code>{{.Rotated.Password}}</code></pre></dd>
+                        </dl>
+                        <p>Store this password now. It will not be shown again. The previous password no longer works.</p>
+                    </div>
+                    <p>Request ID <code>{{.Rotated.RequestID}}</code></p>
+                </section>
+            {{end}}
             {{if .RequestID}}<p>Request ID <code>{{.RequestID}}</code></p>{{end}}
             {{with .Retry}}
                 <section class="card" aria-labelledby="database-retry">
@@ -40,6 +53,21 @@
                         <label for="retry-login">Login name</label>
                         <input id="retry-login" name="login" value="{{.Login}}" readonly>
                         <button type="submit">Retry database creation</button>
+                    </form>
+                </section>
+            {{end}}
+            {{with .RotateRetry}}
+                <section class="card" aria-labelledby="database-rotate-retry">
+                    <h2 id="database-rotate-retry">Retry this rotation</h2>
+                    <p>The login is fixed for this request. Retry until the panel confirms the new password.</p>
+                    <form action="/database/rotate" method="post">
+                        {{template "csrf" .}}
+                        <input type="hidden" name="site" value="{{.Site}}">
+                        <input type="hidden" name="generation" value="{{.Generation}}">
+                        <input type="hidden" name="request_id" value="{{.RequestID}}">
+                        <label for="rotate-retry-login">Login name</label>
+                        <input id="rotate-retry-login" name="login" value="{{.Login}}" readonly>
+                        <button type="submit">Retry password rotation</button>
                     </form>
                 </section>
             {{end}}
@@ -79,6 +107,30 @@
                     {{end}}
                 {{else}}
                     <p class="card">No sites grant database creation to this account.</p>
+                {{end}}
+                {{if .RotateSites}}
+                    <h2>Rotate a database login</h2>
+                    {{range .RotateSites}}
+                        <section class="card" aria-labelledby="database-rotate-{{.Site}}">
+                            <h2 id="database-rotate-{{.Site}}">Site <bdi>{{.SiteName}}</bdi></h2>
+                            {{if .Logins}}
+                                <form action="/database/rotate" method="post">
+                                    {{template "csrf" .}}
+                                    <input type="hidden" name="site" value="{{.Site}}">
+                                    <input type="hidden" name="generation" value="{{.Generation}}">
+                                    <input type="hidden" name="request_id" value="{{.RequestID}}">
+                                    <label for="rotate-login-{{.Site}}">Managed login</label>
+                                    <select id="rotate-login-{{.Site}}" name="login" required>
+                                        {{range .Logins}}<option value="{{.}}">{{.}}</option>{{end}}
+                                    </select>
+                                    <small>Rotating a login changes the password for every database that uses it. Update each application immediately.</small>
+                                    <button type="submit">Rotate password</button>
+                                </form>
+                            {{else}}
+                                <p>No active managed login is available to rotate.</p>
+                            {{end}}
+                        </section>
+                    {{end}}
                 {{end}}
             {{end}}
         </main>

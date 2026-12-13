@@ -282,6 +282,41 @@ function lemper_hosting_database_provision() {
     success "Managed database resources provisioned for $owner."
 }
 
+# Verify the rotated login through the local socket without exposing the
+# password in process arguments. A missing grant still permits SELECT 1.
+function lemper_hosting_database_login_probe() (
+    set +x
+    local login="$1" password="$2" client
+    [[ -n "$login" && -n "$password" && "$password" != *$'\n'* && "$password" != *$'\r'* ]] || return 1
+    client=$(command -v mariadb || command -v mysql) || return 1
+    MYSQL_PWD="$password" "$client" --no-defaults --protocol=socket -u "$login" \
+        --batch --skip-column-names --raw -e 'SELECT 1' >/dev/null 2>&1
+)
+
+# Rotate one active login claimed by the hosting account. The panel records a
+# pending receipt before calling this driver so a failed probe can be retried.
+function lemper_hosting_database_password() {
+    local owner="$1" login="$2" password="$3" uid root file row
+    local -A live=()
+    is_valid_username "$owner" && [[ "$owner" != root ]] && uid=$(id -u -- "$owner") &&
+        [[ "$uid" =~ ^[1-9][0-9]{0,9}$ ]] && lemper_hosting_database_key login "$login" || return 1
+    [[ -n "$password" && "$password" != *$'\n'* && "$password" != *$'\r'* ]] || return 1
+    root=$(lemper_hosting_root) && lemper_directory_trusted "$root/database-claims" &&
+        lemper_load_module services/hosting/sites && lemper_load_module services/mariadb/database || return 1
+    file="$root/database-claims/login.$login.conf"
+    row=$(lemper_hosting_database_record "$file") || return 1
+    [[ "$row" == "login $login $owner $uid active" ]] || return 4
+    lemper_hosting_database_catalog live || return 1
+    [[ -n "${live[login $login]:-}" ]] || {
+        error "The managed database login does not exist."; return 4;
+    }
+    if [[ "${DRYRUN:-false}" == true ]]; then info "Would rotate the password for managed login $login."; return 0; fi
+    printf '%s\n' "SET SESSION sql_mode='NO_BACKSLASH_ESCAPES';
+        ALTER USER '$login'@'localhost' IDENTIFIED BY $(lemper_db_password_sql "$password");" |
+        lemper_hosting_database_sql || return 1
+    lemper_hosting_database_login_probe "$login" "$password" || return 4
+}
+
 function lemper_hosting_database_reconcile() {
     local user="$1" kind="$2" name="$3" action="$4" root file row uid
     local -A live=()

@@ -15,7 +15,7 @@ type roundTrip func(*http.Request) (*http.Response, error)
 func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestDatabaseClientValidatesCatalogAndMapsStatus(t *testing.T) {
-	const catalog = `{"sites":[{"id":"site-one","name":"shared.test","generation":2}],"resources":[{"kind":"database","name":"app_db","state":"active"}]}`
+	const catalog = `{"sites":[{"id":"site-one","name":"shared.test","generation":2}],"rotate_sites":[{"id":"site-one","name":"shared.test","generation":2}],"resources":[{"kind":"database","name":"app_db","state":"active"}]}`
 	for _, tc := range []struct {
 		body   string
 		status int
@@ -23,7 +23,7 @@ func TestDatabaseClientValidatesCatalogAndMapsStatus(t *testing.T) {
 	}{
 		{catalog, 200, nil},
 		{strings.Replace(catalog, `"active"`, `"released"`, 1), 200, ErrUnavailable},
-		{`{"sites":null,"resources":[]}`, 200, ErrUnavailable},
+		{`{"sites":null,"rotate_sites":[],"resources":[]}`, 200, ErrUnavailable},
 		{catalog + `{}`, 200, ErrUnavailable},
 		{"", 403, ErrDenied}, {"", 409, ErrConflict}, {"", 422, ErrCapacity},
 		{"", 429, ErrBusy}, {"", 503, ErrUnavailable},
@@ -54,6 +54,51 @@ func TestDatabaseClientValidatesCatalogAndMapsStatus(t *testing.T) {
 	}
 	if _, err := (&client{}).DatabaseCatalog(t.Context(), "../tenant"); err != ErrDenied {
 		t.Fatal("malformed subject reached transport")
+	}
+}
+
+func TestDatabaseClientValidatesRotateReceipt(t *testing.T) {
+	request := rotateRequest()
+	receipt := RotateResult{Login: request.Login, RequestID: request.RequestID,
+		State: "applied", Password: strings.Repeat("x", 32)}
+	encoded, err := json.Marshal(receipt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		body   string
+		status int
+		want   error
+	}{
+		{string(encoded), 200, nil},
+		{strings.Replace(string(encoded), `"applied"`, `"pending"`, 1), 200, ErrUnavailable},
+		{strings.Replace(string(encoded), `"app.user"`, `"other"`, 1), 200, ErrUnavailable},
+		{strings.Replace(string(encoded), `"password":`, `"details":"/private","password":`, 1), 200, ErrUnavailable},
+		{string(encoded) + strings.Repeat(" ", MaxResponse), 200, ErrUnavailable},
+		{"", 403, ErrDenied}, {"", 409, ErrConflict}, {"", 422, ErrCapacity}, {"", 429, ErrBusy},
+	} {
+		c := &client{http: &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+			data, err := io.ReadAll(r.Body)
+			var wire map[string]any
+			expected := map[string]any{"subject": "customer-01", "site": "site-one", "generation": float64(3),
+				"request_id": request.RequestID, "login": "app.user"}
+			if r.URL.String() != "http://gateway/v1/database/rotate" || r.Method != http.MethodPost ||
+				err != nil || json.Unmarshal(data, &wire) != nil || !maps.Equal(wire, expected) {
+				t.Fatal("unexpected rotate request")
+			}
+			w := httptest.NewRecorder()
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(tc.status)
+			io.WriteString(w, tc.body)
+			return w.Result(), nil
+		})}}
+		result, err := c.DatabaseRotate(t.Context(), request)
+		if err != tc.want || err == nil && !result.ValidFor(request) || err != nil && result != (RotateResult{}) {
+			t.Fatalf("status %d: unexpected result %+v, error %v", tc.status, result, err)
+		}
+	}
+	if _, err := (&client{}).DatabaseRotate(t.Context(), RotateRequest{}); err != ErrDenied {
+		t.Fatal("malformed request reached transport")
 	}
 }
 

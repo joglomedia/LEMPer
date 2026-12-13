@@ -135,7 +135,25 @@ The catalog lists recorded database and login claims and their state, never
 credentials. Existing or partially created SQL objects fail closed, so the
 operator must inspect them with `lemperctl hosting db-usage USER` and reconcile
 before the user retries. Deletion, credential rotation and arbitrary SQL are
-outside this grant. [Database workflow and recovery](../DATABASE.md#let-a-hosting-user-create-a-database-in-the-panel)
+outside this grant. Grant `site.database.rotate` separately when a customer may
+replace an active login password.
+[Database workflow and recovery](../DATABASE.md#let-a-hosting-user-create-a-database-in-the-panel)
+
+### Rotate a panel-managed database login
+
+Add `site.database.rotate` alongside `site.read` on the enrolled site, advance
+its generation and publish the inventory. The account must already have an
+active database-login claim. The tenant chooses the granted site and one active
+login in **Databases**.
+
+The panel generates a new password, records a private pending receipt before
+the SQL change, verifies the new credential through the local socket and shows
+the password once. A shared login changes every database that uses it. Retrying
+the same request ID reuses the recorded password and confirms the alteration
+instead of generating another one. Rotation consumes no plan capacity and does
+not change database names, grants or reservations. It cannot target `root`,
+`lemper` or a login outside the account's active claims.
+[Rotation and recovery](../DATABASE.md#rotate-a-panel-managed-database-login)
 
 ## Give an administrator read-only stack access
 

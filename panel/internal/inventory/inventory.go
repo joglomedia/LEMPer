@@ -118,7 +118,7 @@ var allowed = map[string][]string{
 		"service.bun.install", "service.bun.update", "service.bun.remove",
 		"service.modsec.detect", "service.modsec.enforce", "service.modsec.install", "service.modsec.update", "service.modsec.update-crs",
 		"service.modsec.remove", "service.modsec.enroll", "service.modsec.unenroll"},
-	"site":      {"site.read", "site.database.read", "site.database.create", "site.backup.read", "site.app.deploy", "files.list", "files.download", "files.write"},
+	"site":      {"site.read", "site.database.read", "site.database.create", "site.database.rotate", "site.backup.read", "site.app.deploy", "files.list", "files.download", "files.write"},
 	"app":       {"app.read", "app.runtime.switch", "files.list", "files.download"},
 	"directory": {"files.list", "files.download"},
 	"mailbox":   {"mailbox.read", "mailbox.password.rotate"},
@@ -178,7 +178,7 @@ func (g *Grant) decode(data json.RawMessage) error {
 	if slices.Contains(g.Actions, "app.runtime.switch") && !slices.Contains(g.Actions, "app.read") {
 		return errors.New("incomplete runtime switch grant")
 	}
-	if (slices.Contains(g.Actions, "site.database.read") || slices.Contains(g.Actions, "site.database.create") ||
+	if (slices.Contains(g.Actions, "site.database.read") || slices.Contains(g.Actions, "site.database.create") || slices.Contains(g.Actions, "site.database.rotate") ||
 		slices.Contains(g.Actions, "site.backup.read") || slices.Contains(g.Actions, "site.app.deploy")) &&
 		!slices.Contains(g.Actions, "site.read") {
 		return errors.New("incomplete site grant")

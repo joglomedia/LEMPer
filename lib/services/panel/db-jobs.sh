@@ -25,7 +25,8 @@ function lemper_panel_db_request() (
     jq -Rse 'gsub("\"(?:[^\"\\\\]|\\\\.)*\"";"S") | test("\\A(?:[S{}:,\\[\\]\\x20\\t\\r\\n]|\\b[1-9][0-9]{0,9}\\b)*\\z")' \
         <<< "$raw" >/dev/null || return 3
     jq --stream -es --arg verb "$verb" '
-        [.[] | select(length == 2)] | length == (if $verb == "database-catalog" then 1 else 6 end)
+        [.[] | select(length == 2)] | length == (if $verb == "database-catalog" then 1
+            elif $verb == "database-rotate" then 5 else 6 end)
     ' <<< "$raw" >/dev/null || return 3
     jq -cesS --arg verb "$verb" '
         def digest: type == "string" and test("\\A[0-9a-f]{32}\\z");
@@ -35,6 +36,11 @@ function lemper_panel_db_request() (
         select(length == 1) | .[0]
         | select(type == "object" and (.subject | type == "string" and test("\\A[a-z][a-z0-9_-]{0,63}\\z")))
         | select(if $verb == "database-catalog" then keys == ["subject"]
+                 elif $verb == "database-rotate" then
+                    keys == ["generation","login","request_id","site","subject"]
+                    and (.site | test("\\A[a-z][a-z0-9_-]{0,63}\\z")) and (.login | login)
+                    and (.request_id | digest)
+                    and (.generation | type == "number" and floor == . and . > 0 and . <= 2147483647)
                  else keys == ["database","generation","login","request_id","site","subject"]
                     and (.site | test("\\A[a-z][a-z0-9_-]{0,63}\\z")) and (.database | schema)
                     and (.login | login) and (.request_id | digest)
@@ -69,14 +75,25 @@ function lemper_panel_db_resources() {
 }
 
 function lemper_panel_db_catalog() {
-    local tree="$1" subject="$2" claims sites login uid resources
+    local tree="$1" subject="$2" claims sites rotate_sites login uid resources
     claims=$(lemper_panel_db_authority "$tree" "$subject") || return "$?"
     sites=$(jq -c '[.resources[] | select(.kind == "site" and
         (.actions | index("site.database.create") != null)) |
         {id, name:.key, generation}] | sort_by(.id)' <<< "$claims") || return 1
+    rotate_sites=$(jq -c '[.resources[] | select(.kind == "site" and
+        (.actions | index("site.database.rotate") != null)) |
+        {id, name:.key, generation}] | sort_by(.id)' <<< "$claims") || return 1
     login=$(jq -er .login <<< "$claims") && uid=$(jq -er .uid <<< "$claims") || return 1
     resources=$(lemper_panel_db_resources "$login" "$uid") || return 1
-    jq -nc --argjson sites "$sites" --argjson resources "$resources" '{sites:$sites, resources:$resources}'
+    jq -nc --argjson sites "$sites" --argjson rotate_sites "$rotate_sites" \
+        --argjson resources "$resources" '{sites:$sites, rotate_sites:$rotate_sites, resources:$resources}'
+}
+
+function lemper_panel_db_password() {
+    local password
+    password=$(openssl rand -base64 48 | tr -dc 'A-Za-z0-9' | cut -c1-32) &&
+        [[ ${#password} -eq 32 ]] || return 1
+    printf '%s\n' "$password"
 }
 
 function lemper_panel_db_note() (
@@ -153,8 +170,7 @@ function lemper_panel_db_create() {
                 return "$rc"
             fi
         fi
-        password=$(openssl rand -base64 48 | tr -dc 'A-Za-z0-9' | cut -c1-32) &&
-            [[ ${#password} -eq 32 ]] || return 1
+        password=$(lemper_panel_db_password) || return 1
         lemper_panel_db_note "$receipt" "$request" "$password" pending || return 1
         state=pending
     fi
@@ -170,4 +186,48 @@ function lemper_panel_db_create() {
     fi
     jq -nc --arg database "$database" --arg login "$login" --arg request_id "$request_id" \
         --arg password "$password" '{database:$database,login:$login,request_id:$request_id,state:"applied",password:$password}'
+}
+
+function lemper_panel_db_rotate() {
+    local tree="$1" subject="$2" request="$3" state_dir="$4" installation="$5"
+    local site generation request_id login claims grant owner uid domain site_root hosting_root password directory receipt saved state rc claims_rows
+    site=$(jq -er .site <<< "$request") && generation=$(jq -er .generation <<< "$request") &&
+        request_id=$(jq -er .request_id <<< "$request") && login=$(jq -er .login <<< "$request") || return 3
+    claims=$(lemper_panel_db_authority "$tree" "$subject") || return "$?"
+    grant=$(jq -ce --arg site "$site" --argjson generation "$generation" '
+        .resources[] | select(.kind == "site" and .id == $site and .generation == $generation and
+            (.actions | index("site.database.rotate") != null)) |
+        {domain:.key, root}
+    ' <<< "$claims") || return 3
+    IFS=$'\t' read -r domain site_root < <(jq -er '[.domain,.root] | @tsv' <<< "$grant") || return 1
+    owner=$(jq -er .login <<< "$claims") && uid=$(jq -er .uid <<< "$claims") || return 1
+    hosting_root=$(lemper_hosting_root) || return 1
+    lemper_panel_publication_account "$owner" "$uid" >/dev/null &&
+        lemper_panel_publication_site "$domain" "$owner" "$uid" "$site_root" "$tree" >/dev/null || return 3
+    lemper_hosting_database_key login "$login" || return 3
+    claims_rows=$(lemper_hosting_database_claims "$owner" "$uid" "$hosting_root") || return 1
+    grep -Fxq "login $login active" <<< "$claims_rows" || return 4
+    directory="$state_dir/database/$installation"
+    lemper_directory_trusted "$state_dir" && install -d -m 0700 -- "$directory" &&
+        lemper_directory_trusted "$directory" || return 1
+    receipt="$directory/rotate-$request_id.json"
+    rc=0
+    saved=$(lemper_panel_db_receipt "$receipt" "$request") || rc=$?
+    if [[ "$rc" != 2 ]]; then
+        [[ "$rc" == 0 ]] || return "$rc"
+        state="${saved%%$'\n'*}" && password="${saved#*$'\n'}" || return 1
+    else
+        state=""
+    fi
+    if [[ -z "$state" ]]; then
+        password=$(lemper_panel_db_password) || return 1
+        lemper_panel_db_note "$receipt" "$request" "$password" pending || return 1
+        state=pending
+    fi
+    if [[ "$state" == pending ]]; then
+        LEMPER_HOSTING_DB_PANEL=true lemper_hosting_database_password "$owner" "$login" "$password" || return 4
+        lemper_panel_db_note "$receipt" "$request" "$password" applied || return 1
+    fi
+    jq -nc --arg login "$login" --arg request_id "$request_id" \
+        --arg password "$password" '{login:$login,request_id:$request_id,state:"applied",password:$password}'
 }

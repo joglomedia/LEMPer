@@ -59,9 +59,31 @@ mutation. If either requested SQL object already exists, or an interrupted
 attempt left a partial object, creation fails closed with a conflict. Give the
 request ID shown in the browser to the operator, inspect the live objects and
 reservations with `lemperctl hosting db-usage USER`, then confirm or release
-each record as described above. This slice does not delete databases, rotate
-credentials or run arbitrary SQL.
+each record as described above. This creation slice does not delete databases
+or run arbitrary SQL. Credential rotation is the separate action below.
 [Site grant and browser workflow](panel/PACKAGING.md#create-a-database-within-a-site-grant)
+
+### Rotate a panel-managed database login
+
+Add `site.database.rotate` to an enrolled site's existing `actions`, keep
+`site.read`, advance its generation and publish the inventory. The account must
+already own an active database-login claim. A hosting user opens **Databases**,
+chooses a granted site and selects that login.
+
+The panel generates a new 32-character alphanumeric password on the host and
+records a root-private pending receipt before issuing `ALTER USER`. It verifies
+the new credential through the local MariaDB socket, then returns the password
+once. The previous password stops working when the alteration succeeds. A
+shared login changes access for every database that uses it, so update each
+application immediately.
+
+If the probe, response or receipt update fails after the alteration, retry the
+same request ID. The pending receipt reapplies the same password and confirms
+it without generating another credential. A successful replay returns the
+recorded password until a different request ID rotates the login again. The
+catalog continues to show only login names and claim states. Rotation does not
+change database names, grants, reservations or plan capacity, and it cannot
+address `root`, `lemper` or a login the account does not actively own.
 
 ## SQL backups and restoration
 

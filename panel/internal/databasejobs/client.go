@@ -50,6 +50,20 @@ func (c *client) DatabaseCreate(ctx context.Context, input CreateRequest) (Resul
 	return result, nil
 }
 
+func (c *client) DatabaseRotate(ctx context.Context, input RotateRequest) (RotateResult, error) {
+	if !input.Valid() {
+		return RotateResult{}, ErrDenied
+	}
+	var result RotateResult
+	if err := c.call(ctx, RotatePath, input, &result); err != nil {
+		return RotateResult{}, err
+	}
+	if !result.ValidFor(input) {
+		return RotateResult{}, ErrUnavailable
+	}
+	return result, nil
+}
+
 func (c *client) call(ctx context.Context, route string, input, output any) error {
 	switch gateway.PostJSON(ctx, c.http, route, input, output, MaxRequest, MaxResponse) {
 	case http.StatusOK:

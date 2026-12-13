@@ -127,6 +127,9 @@ vhost is unregistered. A database can share a login with another database
 owned by the same hosting account. Each schema and each local login count once.
 Panel creation reserves both slots before SQL mutation and records a private
 replay receipt, so a retried browser request does not consume a second pair.
+The separate `site.database.rotate` action can replace the password of an
+active account-owned login. Rotation consumes no capacity but affects every
+database that shares the login.
 [Tenant database creation](DATABASE.md#let-a-hosting-user-create-a-database-in-the-panel)
 
 Use `sudo lemperctl hosting db-usage USER` to view the counts and pending names.

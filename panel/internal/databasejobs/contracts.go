@@ -15,6 +15,7 @@ const (
 	GatewaySocket = "/run/lemper-panel-apps/tenant.sock"
 	CatalogPath   = "/v1/database/catalog"
 	CreatePath    = "/v1/database/create"
+	RotatePath    = "/v1/database/rotate"
 	MaxRequest    = 4 << 10
 	MaxResponse   = 16 << 10
 )
@@ -52,21 +53,17 @@ type Resource struct {
 }
 
 type Catalog struct {
-	Sites     []Site     `json:"sites"`
-	Resources []Resource `json:"resources"`
+	Sites       []Site     `json:"sites"`
+	RotateSites []Site     `json:"rotate_sites"`
+	Resources   []Resource `json:"resources"`
 }
 
 func (c Catalog) Valid() bool {
-	if c.Sites == nil || c.Resources == nil {
+	if c.Sites == nil || c.RotateSites == nil || c.Resources == nil {
 		return false
 	}
-	sites := make(map[string]bool, len(c.Sites))
-	for _, site := range c.Sites {
-		if !identifier.MatchString(site.ID) || len(site.Name) > 253 || !domain.MatchString(site.Name) ||
-			site.Generation < 1 || sites[site.ID] {
-			return false
-		}
-		sites[site.ID] = true
+	if !validSites(c.Sites) || !validSites(c.RotateSites) {
+		return false
 	}
 	resources := make(map[string]bool, len(c.Resources))
 	for _, resource := range c.Resources {
@@ -78,6 +75,18 @@ func (c Catalog) Valid() bool {
 			return false
 		}
 		resources[key] = true
+	}
+	return true
+}
+
+func validSites(sites []Site) bool {
+	seen := make(map[string]bool, len(sites))
+	for _, site := range sites {
+		if !identifier.MatchString(site.ID) || len(site.Name) > 253 || !domain.MatchString(site.Name) ||
+			site.Generation < 1 || seen[site.ID] {
+			return false
+		}
+		seen[site.ID] = true
 	}
 	return true
 }
@@ -111,7 +120,34 @@ func (r Result) ValidFor(request CreateRequest) bool {
 		utf8.ValidString(r.Password) && !strings.ContainsAny(r.Password, "\x00\r\n")
 }
 
+type RotateRequest struct {
+	Subject    string `json:"subject"`
+	Site       string `json:"site"`
+	Generation int32  `json:"generation"`
+	RequestID  string `json:"request_id"`
+	Login      string `json:"login"`
+}
+
+func (r RotateRequest) Valid() bool {
+	return identifier.MatchString(r.Subject) && identifier.MatchString(r.Site) && r.Generation > 0 &&
+		requestID.MatchString(r.RequestID) && login.MatchString(r.Login) && r.Login != "root" && r.Login != "lemper"
+}
+
+type RotateResult struct {
+	Login     string `json:"login"`
+	RequestID string `json:"request_id"`
+	State     string `json:"state"`
+	Password  string `json:"password"`
+}
+
+func (r RotateResult) ValidFor(request RotateRequest) bool {
+	return request.Valid() && r.Login == request.Login && r.RequestID == request.RequestID &&
+		r.State == "applied" && len(r.Password) >= 24 && len(r.Password) <= 128 &&
+		utf8.ValidString(r.Password) && !strings.ContainsAny(r.Password, "\x00\r\n")
+}
+
 type Backend interface {
 	DatabaseCatalog(context.Context, string) (Catalog, error)
 	DatabaseCreate(context.Context, CreateRequest) (Result, error)
+	DatabaseRotate(context.Context, RotateRequest) (RotateResult, error)
 }

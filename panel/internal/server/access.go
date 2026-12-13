@@ -131,8 +131,8 @@ func (h *accessHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			h.serveMail(w, r, path == "/mail/password")
 			return
 		}
-		if h.role == Tenant && h.db != nil && path == "/database" {
-			h.serveDatabase(w, r)
+		if h.role == Tenant && h.db != nil && (path == "/database" || path == "/database/rotate") {
+			h.serveDatabase(w, r, path == "/database/rotate")
 			return
 		}
 		if h.role == Tenant && h.apps != nil && (path == "/apps" || path == "/apps/runtime" || path == "/apps/deploy") {

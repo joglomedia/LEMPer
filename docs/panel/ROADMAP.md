@@ -1,7 +1,7 @@
 # LEMPer hosting panel delivery roadmap
 
 **Source pilot 0.16.0.** Tasks 01–16 have implementation, and Task 17 delivers staged
-SnappyMail deployment and plan-limited tenant database creation. The remaining work covers
+SnappyMail deployment, plan-limited tenant database creation and database-login rotation. The remaining work covers
 provider cutover, a wider action catalog and
 browser and resource validation. The sections below describe the delivered milestones and their
 acceptance criteria. [Task status](TASKS.md) · [Local Podman UAT](../UAT_REPORT.md#hosting-panel-and-stack-on-2026-12-01)
@@ -116,6 +116,12 @@ reserves both plan slots before mutation, and returns a generated password once.
 receipt makes the same request idempotent. Existing or partial SQL objects fail closed for
 operator reconciliation, and the slice exposes no deletion, credential rotation or arbitrary
 SQL. [Tenant database creation](../DATABASE.md#let-a-hosting-user-create-a-database-in-the-panel)
+
+A separate `site.database.rotate` grant lets the hosting user replace the password of an active
+account-owned login. The gateway rechecks the site generation, active claim and live catalog,
+records a pending receipt before `ALTER USER`, and verifies the new credential. The new password
+is returned once; retries return the same recorded password. Rotation changes every database that
+shares the login and consumes no plan capacity. [Database login rotation](../DATABASE.md#rotate-a-panel-managed-database-login)
 
 The tenant mail view follows current alias routing and supports password rotation for an
 explicitly bound mailbox.

@@ -19,6 +19,7 @@ const databaseRoute = "/database"
 type testDatabase struct {
 	catalog func(string) (databasejobs.Catalog, error)
 	create  func(databasejobs.CreateRequest) (databasejobs.Result, error)
+	rotate  func(databasejobs.RotateRequest) (databasejobs.RotateResult, error)
 }
 
 func (b testDatabase) DatabaseCatalog(_ context.Context, subject string) (databasejobs.Catalog, error) {
@@ -29,12 +30,18 @@ func (b testDatabase) DatabaseCreate(_ context.Context, input databasejobs.Creat
 	return b.create(input)
 }
 
+func (b testDatabase) DatabaseRotate(_ context.Context, input databasejobs.RotateRequest) (databasejobs.RotateResult, error) {
+	return b.rotate(input)
+}
+
 func databaseCatalog() databasejobs.Catalog {
 	return databasejobs.Catalog{
-		Sites: []databasejobs.Site{{ID: "site-one", Name: "shared.test", Generation: 2}},
+		Sites:       []databasejobs.Site{{ID: "site-one", Name: "shared.test", Generation: 2}},
+		RotateSites: []databasejobs.Site{{ID: "site-one", Name: "shared.test", Generation: 2}},
 		Resources: []databasejobs.Resource{
 			{Kind: "database", Name: "app_db", State: "active"},
 			{Kind: "login", Name: "app.user", State: "pending"},
+			{Kind: "login", Name: "rotator", State: "active"},
 		},
 	}
 }
@@ -67,6 +74,27 @@ func reviewedDatabase(t *testing.T, h http.Handler, session *http.Cookie) (url.V
 
 func submitDatabase(h http.Handler, form url.Values, csrf *http.Cookie, session *http.Cookie) *httptest.ResponseRecorder {
 	return sendAccess(h, formRequest(databaseRoute, form.Encode()), session, csrf)
+}
+
+func reviewedRotation(t *testing.T, h http.Handler, session *http.Cookie) (url.Values, *http.Cookie) {
+	t.Helper()
+	page := getAccess(h, databaseRoute, session)
+	requireResponse(t, page, http.StatusOK, "Rotate a database login", "rotator", `action="/database/rotate"`)
+	body := page.Body.String()
+	body = body[strings.Index(body, `action="/database/rotate"`):]
+	form := url.Values{"login": {"rotator"}}
+	for _, name := range []string{"csrf", "site", "generation", "request_id"} {
+		field := regexp.MustCompile(`name="` + name + `" value="([^"]+)"`).FindStringSubmatch(body)
+		if len(field) != 2 {
+			t.Fatalf("rotation form did not include %s", name)
+		}
+		form.Set(name, field[1])
+	}
+	return form, responseCookie(t, page, Tenant, "csrf")
+}
+
+func submitRotation(h http.Handler, form url.Values, csrf *http.Cookie, session *http.Cookie) *httptest.ResponseRecorder {
+	return sendAccess(h, formRequest("/database/rotate", form.Encode()), session, csrf)
 }
 
 func TestDatabaseRoutesAuthorizationAndCatalog(t *testing.T) {
@@ -237,6 +265,94 @@ func TestDatabaseCreateSessionRevocationDiscardsPassword(t *testing.T) {
 	if w.Code != http.StatusUnauthorized || strings.Contains(w.Body.String(), strings.Repeat("z", 32)) {
 		t.Fatal("revoked session received the generated password")
 	}
+}
+
+func TestDatabaseRotateShowsPasswordOnce(t *testing.T) {
+	store := openStore(t, filepath.Join(t.TempDir(), "tenant.db"), Tenant)
+	session := appTenantSession(t, store)
+	var reviewed databasejobs.RotateRequest
+	calls := 0
+	backend := testDatabase{
+		catalog: func(string) (databasejobs.Catalog, error) { return databaseCatalog(), nil },
+		rotate: func(input databasejobs.RotateRequest) (databasejobs.RotateResult, error) {
+			calls++
+			reviewed = input
+			return databasejobs.RotateResult{Login: input.Login, RequestID: input.RequestID,
+				State: "applied", Password: strings.Repeat("r", 32)}, nil
+		},
+	}
+	h := databaseHandler(t, store, func(string) bool { return true }, backend)
+	form, nonce := reviewedRotation(t, h, session)
+	w := submitRotation(h, form, nonce, session)
+	requireResponse(t, w, http.StatusOK, "Database login password rotated", "rotator", strings.Repeat("r", 32))
+	if reviewed.Subject != customerID || reviewed.Site != "site-one" || reviewed.Generation != 2 || reviewed.Login != "rotator" {
+		t.Fatalf("unexpected rotation %+v", reviewed)
+	}
+	if calls != 1 {
+		t.Fatalf("rotate called %d times, want 1", calls)
+	}
+	again := getAccess(h, databaseRoute, session)
+	if strings.Contains(again.Body.String(), strings.Repeat("r", 32)) {
+		t.Fatal("catalog repeated the rotated password")
+	}
+	replay := submitRotation(h, form, nonce, session)
+	requireResponse(t, replay, http.StatusOK, strings.Repeat("r", 32))
+	if calls != 2 {
+		t.Fatalf("replay rotate calls = %d, want 2", calls)
+	}
+}
+
+func TestDatabaseRotateFailuresAndRetry(t *testing.T) {
+	store := openStore(t, filepath.Join(t.TempDir(), "tenant.db"), Tenant)
+	session := appTenantSession(t, store)
+	var failure error
+	var reviewed databasejobs.RotateRequest
+	backend := testDatabase{
+		catalog: func(string) (databasejobs.Catalog, error) { return databaseCatalog(), nil },
+		rotate: func(input databasejobs.RotateRequest) (databasejobs.RotateResult, error) {
+			reviewed = input
+			return databasejobs.RotateResult{Login: input.Login, RequestID: input.RequestID,
+				State: "applied", Password: strings.Repeat("s", 32)}, failure
+		},
+	}
+	h := databaseHandler(t, store, func(string) bool { return true }, backend)
+	form, nonce := reviewedRotation(t, h, session)
+	failure = databasejobs.ErrUnavailable
+	pending := submitRotation(h, form, nonce, session)
+	requireResponse(t, pending, http.StatusServiceUnavailable, "Retry this rotation", "rotator",
+		"Retry password rotation")
+	if strings.Contains(pending.Body.String(), strings.Repeat("s", 32)) {
+		t.Fatal("rotation retry exposed a password")
+	}
+	if regexp.MustCompile(`name="request_id" value="`+regexp.QuoteMeta(reviewed.RequestID)+`"`).FindString(pending.Body.String()) == "" {
+		t.Fatal("rotation retry did not retain the request ID")
+	}
+	failure = nil
+	requireResponse(t, submitRotation(h, form, nonce, session), http.StatusOK,
+		"Database login password rotated", strings.Repeat("s", 32))
+	for _, tc := range []struct {
+		status  int
+		failure error
+		message string
+	}{
+		{http.StatusConflict, databasejobs.ErrConflict, "no longer available for rotation"},
+		{http.StatusForbidden, databasejobs.ErrDenied, "rotation is not available"},
+		{http.StatusTooManyRequests, databasejobs.ErrBusy, "in progress"},
+	} {
+		failure = tc.failure
+		requireResponse(t, submitRotation(h, form, nonce, session), tc.status, tc.message)
+	}
+	failure = nil
+	invalid := cloneValues(form)
+	invalid.Set("login", "root")
+	requireResponse(t, submitRotation(h, invalid, nonce, session), http.StatusBadRequest)
+	tampered := cloneValues(form)
+	tampered.Set("site", "site-two")
+	requireResponse(t, submitRotation(h, tampered, nonce, session), http.StatusForbidden)
+	tampered = cloneValues(form)
+	tampered.Set("csrf", strings.Repeat("A", 43))
+	requireResponse(t, submitRotation(h, tampered, nonce, session), http.StatusForbidden)
+	requireResponse(t, getAccess(h, "/database/rotate", session), http.StatusMethodNotAllowed)
 }
 
 func TestDatabaseCatalogErrorsFailClosed(t *testing.T) {

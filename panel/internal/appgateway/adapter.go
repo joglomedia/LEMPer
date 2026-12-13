@@ -50,6 +50,12 @@ func (a commandAdapter) DatabaseCreate(ctx context.Context, input databasejobs.C
 	return result, err
 }
 
+func (a commandAdapter) DatabaseRotate(ctx context.Context, input databasejobs.RotateRequest) (databasejobs.RotateResult, error) {
+	var result databasejobs.RotateResult
+	err := a.runDatabase(ctx, mutationTimeout, "database-rotate", input, &result)
+	return result, err
+}
+
 func (a commandAdapter) run(ctx context.Context, timeout time.Duration, action string, input, result any) error {
 	if a.installation == "" || gateway.ReadInstallation(gateway.InstallationPath) != a.installation {
 		return appjobs.ErrDenied

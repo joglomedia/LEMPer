@@ -148,6 +148,27 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			return result, err
 		}
+	case databasejobs.RotatePath:
+		backend, ok := h.backend.(databasejobs.Backend)
+		if !ok {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		var input databasejobs.RotateRequest
+		if !gateway.ReadJSON(w, r, &input, databasejobs.MaxRequest) || !input.Valid() {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		maxResponse = databasejobs.MaxResponse
+		execute = func() (any, error) {
+			// Rotation is idempotent through its request receipt. Finish the
+			// bounded operation after admission even if the browser disconnects.
+			result, err := backend.DatabaseRotate(h.lifetime, input)
+			if err == nil && !result.ValidFor(input) {
+				err = databasejobs.ErrUnavailable
+			}
+			return result, err
+		}
 	default:
 		w.WriteHeader(http.StatusNotFound)
 		return

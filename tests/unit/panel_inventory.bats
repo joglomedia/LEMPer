@@ -109,7 +109,7 @@ setup() {
 
 @test "site status and deployment actions require an explicit site read on the same resource" {
     local action
-    for action in site.database.read site.database.create site.backup.read site.app.deploy; do
+    for action in site.database.read site.database.create site.database.rotate site.backup.read site.app.deploy; do
         jq --arg action "$action" '.resources[1].actions += [$action]' "$enrollment" > "$changed"
         run lemper_panel_inventory "$changed" "$observed" person-02
         [ "$status" -eq 0 ]

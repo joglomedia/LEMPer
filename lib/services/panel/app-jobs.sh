@@ -257,7 +257,7 @@ function lemper_panel_app_job() (
     local store="$1/run/lemper-panel-inventory" state_dir="$1/var/lib/lemper-panel-apps"
     local installation="${LEMPER_PANEL_APPS_INSTALLATION:-}" fence="$1/var/lib/lemper-panel-installation"
     [[ $# == 3 && "$EUID" == 0 && "${DRYRUN:-false}" != true &&
-        "$verb" =~ ^(catalog|switch|deploy|database-catalog|database-create)$ ]] || return 3
+        "$verb" =~ ^(catalog|switch|deploy|database-catalog|database-create|database-rotate)$ ]] || return 3
     set -o pipefail
     umask 077
     case "$verb" in
@@ -277,6 +277,8 @@ function lemper_panel_app_job() (
     lemper_directory_trusted "$state_dir" && [[ -d "$state_dir" && "$(stat -c '%u:%g:%a' -- "$state_dir")" == 0:0:700 ]] || return 1
     if [[ "$verb" == database-create ]]; then
         lemper_panel_db_create "$tree" "$subject" "$request" "$state_dir" "$installation"
+    elif [[ "$verb" == database-rotate ]]; then
+        lemper_panel_db_rotate "$tree" "$subject" "$request" "$state_dir" "$installation"
     elif [[ "$verb" == deploy ]]; then
         lemper_panel_deploy_job "$tree" "$subject" "$request" "$state_dir" "$installation"
     else

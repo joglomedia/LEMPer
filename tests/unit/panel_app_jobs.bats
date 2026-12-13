@@ -179,7 +179,7 @@ enable_database_site() {
     ln -s "../sites-available/$db_domain.conf" "$nginx/sites-enabled/$db_domain.conf"
     jq --arg domain "$db_domain" --arg root "$db_root" '
         .resources += [{id:"site-db", kind:"site", key:$domain, owner:"owner-app", root:$root,
-                        generation:4, actions:["site.read","site.database.create"]}]
+                        generation:4, actions:["site.read","site.database.create","site.database.rotate"]}]
     ' "$enrollment" > "$enrollment.new"
     jq --arg domain "$db_domain" --arg root "$db_root" '
         .resources += [{id:"site-db", kind:"site", key:$domain, owner:"owner-app", root:$root}]
@@ -205,6 +205,8 @@ install_database_sql_stub() {
     : > "$db_sql_calls"
     db_database=$1
     db_login=$2
+    db_probe="$BATS_TEST_TMPDIR/sql-probe"
+    : > "$db_probe"
     # shellcheck disable=SC2329 # Called by the sourced hosting database module.
     lemper_hosting_database_sql() {
         local statement
@@ -229,8 +231,16 @@ install_database_sql_stub() {
                 [[ "${db_fail_user:-false}" != true ]] || return 1
                 printf 'login\t%s\n' "$db_login" >> "$db_live"
                 printf 'CREATE USER\n' >> "$db_sql_calls" ;;
+            *'ALTER USER'*)
+                [[ "${db_fail_alter:-false}" != true ]] || return 1
+                printf 'ALTER USER\n' >> "$db_sql_calls" ;;
             *) printf 'statement\n' >> "$db_sql_calls" ;;
         esac
+    }
+    # shellcheck disable=SC2329 # Called by the sourced hosting database module.
+    lemper_hosting_database_login_probe() {
+        printf '%s\n' "$2" > "$db_probe"
+        [[ "${db_fail_probe:-false}" != true ]]
     }
 }
 
@@ -243,6 +253,14 @@ database_request() {
 db_catalog() { lemper_panel_app_job "$tree" "$lock" database-catalog <<< '{"subject":"owner-app"}'; }
 
 db_create() { lemper_panel_app_job "$tree" "$lock" database-create <<< "${1:-$(database_request)}"; }
+
+database_rotate_request() {
+    jq -nc --arg site "${1:-site-db}" --arg login "${2:-app.user}" \
+        --arg request_id "$request_id" --argjson generation "${3:-4}" \
+        '{subject:"owner-app", $site, generation:$generation, $request_id, $login}'
+}
+
+db_rotate() { lemper_panel_app_job "$tree" "$lock" database-rotate <<< "${1:-$(database_rotate_request)}"; }
 
 @test "app adapter catalogs live authority and switches only the reviewed Laravel mount" {
     local others
@@ -464,13 +482,22 @@ db_create() { lemper_panel_app_job "$tree" "$lock" database-create <<< "${1:-$(d
     [ "$status" -eq 3 ]
     run lemper_panel_app_job "$tree" "$lock" database-create <<< "$(database_request)$(printf '%4096s' '')"
     [ "$status" -eq 3 ]
+    run lemper_panel_app_job "$tree" "$lock" database-rotate <<< "$(database_rotate_request | jq -c '.generation="4"')"
+    [ "$status" -eq 3 ]
+    run lemper_panel_app_job "$tree" "$lock" database-rotate <<< "$(database_rotate_request | jq -c '.login="root"')"
+    [ "$status" -eq 3 ]
+    run lemper_panel_app_job "$tree" "$lock" database-rotate <<< "$(database_rotate_request) $(database_rotate_request)"
+    [ "$status" -eq 3 ]
+    run lemper_panel_app_job "$tree" "$lock" database-rotate <<< "$(database_rotate_request)$(printf '%4096s' '')"
+    [ "$status" -eq 3 ]
 }
 
 @test "database catalog exposes only the current site grant and account claims" {
     enable_database_site
     run db_catalog
     [ "$status" -eq 0 ]
-    jq -e '.sites == [{id:"site-db",name:"db.example",generation:4}] and .resources == []' <<< "$output"
+    jq -e '.sites == [{id:"site-db",name:"db.example",generation:4}] and
+        .rotate_sites == [{id:"site-db",name:"db.example",generation:4}] and .resources == []' <<< "$output"
 
     printf 'database foreign foreign_user 4242 active\n' > "$hosting_root/database-claims/database.foreign.conf"
     chmod 0600 "$hosting_root/database-claims/database.foreign.conf"
@@ -483,6 +510,8 @@ db_create() { lemper_panel_app_job "$tree" "$lock" database-create <<< "${1:-$(d
     run db_create "$(database_request site-db app_db app.user 3)"
     [ "$status" -eq 3 ]
     run db_create "$(database_request site-other app_db app.user 4)"
+    [ "$status" -eq 3 ]
+    run db_rotate "$(database_rotate_request site-other app.user 4)"
     [ "$status" -eq 3 ]
 }
 
@@ -517,6 +546,73 @@ db_create() { lemper_panel_app_job "$tree" "$lock" database-create <<< "${1:-$(d
     jq -e '.resources == [{kind:"database",name:"app_db",state:"active"},
         {kind:"login",name:"app.user",state:"active"}]' <<< "$output"
     [[ "$output" != *"$password"* ]]
+}
+
+@test "database login rotation reuses a receipt and changes one claimed login" {
+    enable_database_site
+    install_database_sql_stub app_db app.user
+    run db_create
+    [ "$status" -eq 0 ]
+    : > "$db_sql_calls"
+
+    run db_rotate
+    [ "$status" -eq 0 ]
+    jq -e '.login == "app.user" and .state == "applied" and
+        .request_id == $request_id and (.password | test("^[A-Za-z0-9]{32}$"))' \
+        --arg request_id "$request_id" <<< "$output"
+    password=$(jq -r .password <<< "$output")
+    [ "$(cat "$db_probe")" = "$password" ]
+    receipt="$state/database/$LEMPER_PANEL_APPS_INSTALLATION/rotate-$request_id.json"
+    [ -f "$receipt" ]
+    [ "$(stat -c '%u:%g:%a' "$receipt")" = 0:0:600 ]
+    jq -e --arg request_id "$request_id" --arg password "$password" '
+        .state == "applied" and .password == $password and .request.request_id == $request_id
+    ' "$receipt"
+    [ "$(grep -c '^ALTER USER$' "$db_sql_calls")" -eq 1 ]
+    [ "$(grep -c '^CREATE USER$' "$db_sql_calls")" -eq 0 ]
+
+    run db_rotate
+    [ "$status" -eq 0 ]
+    [ "$(jq -r .password <<< "$output")" = "$password" ]
+    [ "$(grep -c '^ALTER USER$' "$db_sql_calls")" -eq 1 ]
+
+    run db_catalog
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"$password"* ]]
+}
+
+@test "database login rotation fails closed and retries a pending receipt" {
+    enable_database_site
+    install_database_sql_stub app_db app.user
+    run db_create
+    [ "$status" -eq 0 ]
+    : > "$db_sql_calls"
+
+    db_fail_probe=true
+    run db_rotate
+    [ "$status" -eq 4 ]
+    receipt="$state/database/$LEMPER_PANEL_APPS_INSTALLATION/rotate-$request_id.json"
+    jq -e '.state == "pending" and (.password | test("^[A-Za-z0-9]{32}$"))' "$receipt"
+    password=$(jq -r .password "$receipt")
+    [ "$(grep -c '^ALTER USER$' "$db_sql_calls")" -eq 1 ]
+
+    db_fail_probe=false
+    run db_rotate
+    [ "$status" -eq 0 ]
+    [ "$(jq -r .password <<< "$output")" = "$password" ]
+    jq -e '.state == "applied"' "$receipt"
+    [ "$(grep -c '^ALTER USER$' "$db_sql_calls")" -eq 2 ]
+
+    bad_id=11111111111111111111111111111111
+    run db_rotate "$(database_rotate_request site-db foreign.user 4 | jq -c --arg id "$bad_id" '.request_id=$id')"
+    [ "$status" -eq 4 ]
+    run db_rotate "$(database_rotate_request site-db app.user 3 | jq -c --arg id "$bad_id" '.request_id=$id')"
+    [ "$status" -eq 3 ]
+
+    grep -v '^login	app.user$' "$db_live" > "$db_live.next"
+    mv -T "$db_live.next" "$db_live"
+    run db_rotate "$(database_rotate_request site-db app.user 4 | jq -c --arg id "$bad_id" '.request_id=$id')"
+    [ "$status" -eq 4 ]
 }
 
 @test "database creation reuses a pending receipt after an interrupted attempt" {

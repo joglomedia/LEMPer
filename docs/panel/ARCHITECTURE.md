@@ -19,13 +19,15 @@ The gateway accepts a site ID and a reviewed revision. It rechecks authority and
 the prepared project to that site's empty document root. [Deployment contract](WEB_APPS.md#deploy-snappymail)
 [Web app authorization and recovery](WEB_APPS.md)
 
-The same tenant application gateway exposes database catalog and creation routes. The
-fixed adapter rechecks the current site grant, generation and binding, validates both names,
-and reserves one schema and one login slot through the shared hosting capacity driver before
-mutating MariaDB. A root-private receipt records the server-generated password and request
-state so a retry is idempotent. The browser response contains the password once; the catalog
-and inventory snapshots contain only resource names. Existing or partially created SQL
-objects fail closed for operator reconciliation. [Database workflow and recovery](../DATABASE.md#let-a-hosting-user-create-a-database-in-the-panel)
+The same tenant application gateway exposes database catalog, creation and rotation routes.
+The fixed adapter rechecks the current site grant, generation and binding. Creation validates
+both names and reserves one schema and one login slot through the shared hosting capacity driver
+before mutating MariaDB. Rotation accepts only an active account-owned login and rechecks the
+live catalog before changing its password. A root-private receipt records the server-generated
+password and request state so a retry is idempotent. The browser response contains the password
+once; the catalog and inventory snapshots contain only resource names. Existing or partially
+created SQL objects fail closed for operator reconciliation.
+[Database workflow and recovery](../DATABASE.md#let-a-hosting-user-create-a-database-in-the-panel)
 
 For mail, the tenant service connects to `/run/lemper-panel-mail/tenant.sock`.
 Both peers check Unix credentials. The fixed root adapter serializes against the core

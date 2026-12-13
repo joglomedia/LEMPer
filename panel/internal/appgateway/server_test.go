@@ -33,6 +33,7 @@ type databaseStub struct {
 	stubAdapter
 	databaseCatalog func(context.Context, string) (databasejobs.Catalog, error)
 	databaseCreate  func(context.Context, databasejobs.CreateRequest) (databasejobs.Result, error)
+	databaseRotate  func(context.Context, databasejobs.RotateRequest) (databasejobs.RotateResult, error)
 }
 
 func (a databaseStub) DatabaseCatalog(ctx context.Context, subject string) (databasejobs.Catalog, error) {
@@ -41,6 +42,10 @@ func (a databaseStub) DatabaseCatalog(ctx context.Context, subject string) (data
 
 func (a databaseStub) DatabaseCreate(ctx context.Context, input databasejobs.CreateRequest) (databasejobs.Result, error) {
 	return a.databaseCreate(ctx, input)
+}
+
+func (a databaseStub) DatabaseRotate(ctx context.Context, input databasejobs.RotateRequest) (databasejobs.RotateResult, error) {
+	return a.databaseRotate(ctx, input)
 }
 
 func (a stubAdapter) Catalog(ctx context.Context, subject string) (appjobs.Catalog, error) {
@@ -94,6 +99,7 @@ func TestAppsGatewayStrictProtocol(t *testing.T) {
 		{appjobs.CatalogPath, validCatalog + strings.Repeat(" ", appjobs.MaxRequest), 400},
 		{databasejobs.CatalogPath, validCatalog, 404},
 		{databasejobs.CreatePath, validCatalog, 404},
+		{databasejobs.RotatePath, validCatalog, 404},
 		{appjobs.SwitchPath, strings.Replace(validSwitch, `"generation":2`, `"generation":"2"`, 1), 400},
 		{appjobs.SwitchPath, strings.Replace(validSwitch, `"generation":2`, `"generation":2.0`, 1), 400},
 		{appjobs.SwitchPath, strings.Replace(validSwitch, `"generation":2`, `"generation":2e0`, 1), 400},
@@ -121,14 +127,23 @@ func TestDatabaseGatewayContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	rotate := databasejobs.RotateRequest{Subject: "tenant-one", Site: "site-one", Generation: 2,
+		RequestID: strings.Repeat("c", 32), Login: "app.user"}
+	validRotate, err := json.Marshal(rotate)
+	if err != nil {
+		t.Fatal(err)
+	}
 	catalog := databasejobs.Catalog{Sites: []databasejobs.Site{{ID: "site-one", Name: "shared.test", Generation: 2}},
-		Resources: []databasejobs.Resource{{Kind: "database", Name: "app_db", State: "active"}}}
+		RotateSites: []databasejobs.Site{{ID: "site-one", Name: "shared.test", Generation: 2}},
+		Resources:   []databasejobs.Resource{{Kind: "database", Name: "app_db", State: "active"}}}
 	receipt := databasejobs.Result{Database: request.Database, Login: request.Login, RequestID: request.RequestID,
 		State: "applied", Password: strings.Repeat("x", 32)}
+	rotated := databasejobs.RotateResult{Login: rotate.Login, RequestID: rotate.RequestID,
+		State: "applied", Password: strings.Repeat("y", 32)}
 	lifetime, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	calls := 0
-	var catalogFailure, createFailure error
+	var catalogFailure, createFailure, rotateFailure error
 	h := &handler{lifetime: lifetime, active: make(chan struct{}, 1), backend: databaseStub{
 		databaseCatalog: func(ctx context.Context, subject string) (databasejobs.Catalog, error) {
 			calls++
@@ -144,6 +159,13 @@ func TestDatabaseGatewayContract(t *testing.T) {
 			}
 			return receipt, createFailure
 		},
+		databaseRotate: func(ctx context.Context, input databasejobs.RotateRequest) (databasejobs.RotateResult, error) {
+			calls++
+			if ctx != lifetime || input != rotate {
+				t.Fatal("rotate lost the reviewed request or gateway lifetime")
+			}
+			return rotated, rotateFailure
+		},
 	}}
 	if w := gatewayRequest(h, t.Context(), databasejobs.CatalogPath, `{"subject":"tenant-one"}`); w.Code != 200 ||
 		!strings.Contains(w.Body.String(), `"shared.test"`) {
@@ -152,6 +174,10 @@ func TestDatabaseGatewayContract(t *testing.T) {
 	if w := gatewayRequest(h, t.Context(), databasejobs.CreatePath, string(validCreate)); w.Code != 200 ||
 		!strings.Contains(w.Body.String(), `"password":"`+receipt.Password+`"`) {
 		t.Fatalf("create response %d: %s", w.Code, w.Body.String())
+	}
+	if w := gatewayRequest(h, t.Context(), databasejobs.RotatePath, string(validRotate)); w.Code != 200 ||
+		!strings.Contains(w.Body.String(), `"password":"`+rotated.Password+`"`) {
+		t.Fatalf("rotate response %d: %s", w.Code, w.Body.String())
 	}
 	for _, invalid := range []string{
 		strings.Replace(string(validCreate), `"subject":"tenant-one"`, `"Subject":"tenant-one"`, 1),
@@ -167,8 +193,19 @@ func TestDatabaseGatewayContract(t *testing.T) {
 			t.Fatalf("invalid request returned %d", w.Code)
 		}
 	}
-	if calls != 2 {
-		t.Fatalf("adapter called %d times, want 2", calls)
+	for _, invalid := range []string{
+		strings.Replace(string(validRotate), `"login":"app.user"`, `"login":"root"`, 1),
+		strings.Replace(string(validRotate), `"generation":2`, `"generation":0`, 1),
+		strings.Replace(string(validRotate), `"subject":"tenant-one"`, `"subject":"Tenant"`, 1),
+		strings.Replace(string(validRotate), `"request_id":`, `"password":"from-browser",`, 1),
+		string(validRotate) + strings.Repeat(" ", databasejobs.MaxRequest),
+	} {
+		if w := gatewayRequest(h, t.Context(), databasejobs.RotatePath, invalid); w.Code != http.StatusBadRequest {
+			t.Fatalf("invalid rotate request returned %d", w.Code)
+		}
+	}
+	if calls != 3 {
+		t.Fatalf("adapter called %d times, want 3", calls)
 	}
 	for _, tc := range []struct {
 		failure error
@@ -178,12 +215,15 @@ func TestDatabaseGatewayContract(t *testing.T) {
 		{databasejobs.ErrCapacity, 422}, {databasejobs.ErrBusy, 429},
 		{databasejobs.ErrUnavailable, 503},
 	} {
-		catalogFailure, createFailure = tc.failure, tc.failure
+		catalogFailure, createFailure, rotateFailure = tc.failure, tc.failure, tc.failure
 		if w := gatewayRequest(h, t.Context(), databasejobs.CatalogPath, `{"subject":"tenant-one"}`); w.Code != tc.status {
 			t.Errorf("catalog %v status %d, want %d", tc.failure, w.Code, tc.status)
 		}
 		if w := gatewayRequest(h, t.Context(), databasejobs.CreatePath, string(validCreate)); w.Code != tc.status {
 			t.Errorf("create %v status %d, want %d", tc.failure, w.Code, tc.status)
+		}
+		if w := gatewayRequest(h, t.Context(), databasejobs.RotatePath, string(validRotate)); w.Code != tc.status {
+			t.Errorf("rotate %v status %d, want %d", tc.failure, w.Code, tc.status)
 		}
 	}
 }
