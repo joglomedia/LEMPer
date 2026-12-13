@@ -85,6 +85,106 @@ function lemper_panel_stack_modsec_present() {
         [[ "$connector" == installed ]]
 }
 
+function lemper_panel_stack_security_firewall() {
+    local tree="$1" root="$1/etc/lemper/firewall" backend=none managed=absent pending=none
+    if [[ -L "$root" ]]; then
+        printf 'unknown\tunknown\tunknown\n'
+        return
+    fi
+    if [[ -e "$root/pending" || -L "$root/pending" ]]; then
+        pending=armed
+        [[ -f "$root/pending" && ! -L "$root/pending" ]] || pending=unknown
+    fi
+    if [[ -e "$root/current.nft" || -e "$root/managed" || -e "$root/previous.nft" || -e "$root/pending" ]]; then
+        backend=nftables
+        if command -v nft >/dev/null 2>&1; then
+            if nft list table inet lemper >/dev/null 2>&1; then
+                managed=unmanaged
+                [[ ! -f "$root/managed" ]] || managed=active
+            else
+                managed=inactive
+            fi
+        else
+            managed=unknown
+        fi
+    elif command -v ufw >/dev/null 2>&1; then
+        backend=ufw managed=not-managed
+        if ! LC_ALL=C ufw status 2>/dev/null | grep -qx 'Status: active'; then
+            LC_ALL=C ufw status 2>/dev/null | grep -qx 'Status: inactive' || {
+                backend=unknown managed=unknown
+            }
+        fi
+    elif command -v csf >/dev/null 2>&1; then
+        backend=csf managed=not-managed
+    elif command -v apf >/dev/null 2>&1; then
+        backend=apf managed=not-managed
+    elif command -v nft >/dev/null 2>&1 && nft list table inet lemper >/dev/null 2>&1; then
+        backend=nftables managed=unmanaged
+    fi
+    printf '%s\t%s\t%s\n' "$backend" "$managed" "$pending"
+}
+
+function lemper_panel_stack_security_deadline() {
+    local value
+    value=$(timeout -k 1s 2s systemctl show --no-pager --property=NextElapseUSecRealtime --value \
+        lemper-firewall-rollback.timer 2>/dev/null) || return 1
+    [[ "$value" =~ ^[1-9][0-9]{14,18}$ || "$value" == *[0-9][0-9]:[0-9][0-9]:[0-9][0-9]* ]] || return 1
+    if [[ "$value" =~ ^[1-9][0-9]{14,18}$ ]]; then
+        date -u -d "@$((value / 1000000))" '+%Y-%m-%dT%H:%M:%SZ'
+    else
+        date -u -d "$value" '+%Y-%m-%dT%H:%M:%SZ'
+    fi
+}
+
+function lemper_panel_stack_security_parse_listeners() {
+    awk '
+        BEGIN { count = 0 }
+        {
+            protocol = $1
+            local = $5
+            if (protocol != "tcp" && protocol != "udp") next
+            position = match(local, /:[0-9]+$/)
+            if (position == 0) next
+            port = substr(local, position + 1) + 0
+            address = substr(local, 1, position - 1)
+            if (address ~ /^\[.*\]$/) address = substr(address, 2, length(address) - 2)
+            if (address ~ /%/ || address == "::1" || address ~ /^127[.]/ || address ~ /^::ffff:127[.]/) next
+            if (address != "*" && address !~ /^[0-9A-Fa-f:.]+$/) next
+            if (port < 1 || port > 65535) next
+            key = protocol "\t" address "\t" port
+            if (seen[key]++) next
+            if (++count > 128) next
+            print key
+        }
+    ' | LC_ALL=C sort
+}
+
+function lemper_panel_stack_security_listeners() (
+    set -o pipefail
+    timeout -k 1s 2s /usr/bin/ss -H -lntu 2>/dev/null | lemper_panel_stack_security_parse_listeners
+)
+
+function lemper_panel_stack_security() {
+    local tree="$1" backend managed pending deadline='' listener_state=complete listeners listeners_json
+    IFS=$'\t' read -r backend managed pending < <(lemper_panel_stack_security_firewall "$tree") || return 1
+    [[ "$backend" =~ ^(nftables|ufw|csf|apf|none|unknown)$ &&
+        "$managed" =~ ^(active|inactive|absent|unmanaged|not-managed|unknown)$ &&
+        "$pending" =~ ^(none|armed|unknown)$ ]] || return 1
+    if [[ "$pending" == armed ]]; then deadline=$(lemper_panel_stack_security_deadline || true); fi
+    if listeners=$(lemper_panel_stack_security_listeners); then
+        listeners_json=$(printf '%s\n' "$listeners" | jq -Rsc '
+            split("\n") | map(select(length > 0) | split("\t") | select(length == 3)
+                | {protocol:.[0], address:.[1], port:(.[2] | tonumber)})
+        ') || return 1
+    else
+        listener_state=unavailable listeners_json='[]'
+    fi
+    jq -nc --arg backend "$backend" --arg managed "$managed" --arg pending "$pending" --arg deadline "$deadline" \
+        --arg listener_state "$listener_state" --argjson listeners "$listeners_json" \
+        '{firewall_backend:$backend,firewall_managed:$managed,firewall_pending:$pending,
+          firewall_deadline:$deadline,listener_state:$listener_state,listeners:$listeners}'
+}
+
 function lemper_panel_stack_components() {
     local tree="$1" ids component units unit state clusters primary _installer _remover _options
     local -a unit_list=()
@@ -226,16 +326,22 @@ function lemper_panel_stack_sites() (
 )
 
 function lemper_panel_stack_collect() {
-    local tree="$1" stage="$2" enrollment="$3" observed_at
+    local tree="$1" stage="$2" enrollment="$3" security="${4:-false}" observed_at
     lemper_panel_stack_components "$tree" > "$stage/stack-components" &&
         lemper_panel_stack_catalog "$tree" "$stage/stack-components" > "$stage/stack-catalog" &&
         lemper_panel_stack_accounts "$tree" "$stage" > "$stage/stack-accounts" &&
         lemper_panel_stack_sites "$tree" "$stage" "$enrollment" > "$stage/stack-sites" || return 1
+    if [[ "$security" == true ]]; then
+        lemper_panel_stack_security "$tree" > "$stage/stack-security" || return 1
+    else
+        printf 'null\n' > "$stage/stack-security" || return 1
+    fi
     observed_at=$(LC_ALL=C date -u '+%Y-%m-%dT%H:%M:%SZ') &&
         [[ "$observed_at" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || return 1
     jq -ne --arg observed_at "$observed_at" --rawfile components "$stage/stack-components" \
         --rawfile catalog "$stage/stack-catalog" --rawfile accounts "$stage/stack-accounts" --rawfile sites "$stage/stack-sites" \
-        --slurpfile en "$enrollment" --slurpfile bound "$stage/bindings" --slurpfile live "$stage/observations" '
+        --slurpfile en "$enrollment" --slurpfile bound "$stage/bindings" --slurpfile live "$stage/observations" \
+        --slurpfile security "$stage/stack-security" '
         def rows: split("\n")[] | select(length > 0) | split("\t");
         def sites_by_domain: INDEX(.[] | select(.kind == "site"); .key);
         INDEX($en[0].subjects[] | select(.role == "hosting"); .login) as $hosting
@@ -245,7 +351,7 @@ function lemper_panel_stack_collect() {
         | ($live[0].resources | sites_by_domain) as $current_sites
         | ([$components | rows | {name:.[0], state:.[1], component:.[2]}] | sort_by(.name)) as $units
         | ($units | group_by(.component) | INDEX(.[]; .[0].component)) as $by_component
-        | {observed_at:$observed_at,
+        | ({observed_at:$observed_at,
            components:[$units[] | del(.component)],
            catalog:[$catalog | rows | .[0] as $name
              | {name:$name, installation:.[1], ownership:.[2], units:[$by_component[$name][]? | .name]}] | sort_by(.name),
@@ -268,21 +374,23 @@ function lemper_panel_stack_collect() {
                then {domain:$domain, owner:"", state:"unverified"}
                else {domain:$domain, owner:$owner,
                      state:(if ($approval.actions | length) > 0 then "verified" else "unenrolled" end)}
-               end))}
+               end))})
+          + (if $security[0] == null then {} else {security:$security[0]} end)
     '
 }
 
 function lemper_panel_publication_stack_dashboard() {
-    local tree="$1" stage="$2" enrollment="$3" subject="$4" gid="$5"
+    local tree="$1" stage="$2" enrollment="$3" subject="$4" gid="$5" security
     jq -c '
         .grants[] | select(.kind == "stack" and .name == "localhost" and (.actions | index("health.read")))
-        | {stack:.id, generation}
+        | {stack:.id, generation, security:((.actions | index("security.read")) != null)}
     ' "$stage/snapshot" > "$stage/stack-grant" || return 1
     [[ -s "$stage/stack-grant" ]] || return 0
+    security=$(jq -r '.security | tostring | select(. == "true" or . == "false")' "$stage/stack-grant") || return 1
     # Preserve authorized primary inventories when any dashboard scan is incomplete.
-    lemper_panel_stack_collect "$tree" "$stage" "$enrollment" > "$stage/stack-payload" || return 0
+    lemper_panel_stack_collect "$tree" "$stage" "$enrollment" "$security" > "$stage/stack-payload" || return 0
     jq --slurpfile stack "$stage/stack-grant" --slurpfile health "$stage/stack-payload" '
-        {version, subject} + $stack[0] + $health[0]
+        {version, subject} + ($stack[0] | del(.security)) + $health[0]
     ' "$stage/snapshot" > "$stage/admin-dashboard" &&
         lemper_exec install -o 0 -g "$gid" -m 0640 -- "$stage/admin-dashboard" \
             "$stage/current/admin/$subject.dashboard.json"

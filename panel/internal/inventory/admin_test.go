@@ -63,3 +63,32 @@ func TestStackCatalogRequiresUniqueRegisteredObservations(t *testing.T) {
 		}
 	}
 }
+
+func TestSecurityInventoryRequiresExactReadOnlyEvidence(t *testing.T) {
+	const doc = `{"version":1,"subject":"provider","stack":"stack-host","generation":3,"observed_at":"2026-11-29T05:06:07Z","components":[],"accounts":[],"sites":[],"security":{"firewall_backend":"nftables","firewall_managed":"active","firewall_pending":"armed","firewall_deadline":"2026-11-29T05:08:07Z","listener_state":"complete","listeners":[{"protocol":"tcp","address":"0.0.0.0","port":22},{"protocol":"tcp","address":"::","port":443}]}}`
+	d, err := ParseAdminDashboard([]byte(doc), "provider")
+	if err != nil || d.Security == nil || d.Security.FirewallBackend != "nftables" ||
+		d.Security.FirewallPending != "armed" || len(d.Security.Listeners) != 2 ||
+		d.Security.Listeners[1].Address != "::" || d.Security.Listeners[1].Port != 443 {
+		t.Fatal("valid security inventory rejected")
+	}
+	for _, tc := range []struct{ old, bad string }{
+		{`"firewall_backend":"nftables"`, `"firewall_backend":"iptables"`},
+		{`"firewall_managed":"active"`, `"firewall_managed":"enabled"`},
+		{`"firewall_pending":"armed"`, `"firewall_pending":"pending"`},
+		{`"firewall_deadline":"2026-11-29T05:08:07Z"`, `"firewall_deadline":"2026-11-29T05:08:07+00:00"`},
+		{`"firewall_pending":"armed"`, `"firewall_pending":"none"`},
+		{`"listener_state":"complete"`, `"listener_state":"partial"`},
+		{`"listener_state":"complete"`, `"listener_state":"unavailable"`},
+		{`{"protocol":"tcp","address":"::","port":443}`, `{"protocol":"tcp","address":"::","port":443},{"protocol":"tcp","address":"::","port":443}`},
+		{`"port":443`, `"port":0`},
+		{`"address":"::"`, `"address":"localhost"`},
+		{`"protocol":"tcp","address":"::"`, `"protocol":"sctp","address":"::"`},
+		{`"listener_state"`, `"path":"/private","listener_state"`},
+		{`"security":{`, `"security":{"unexpected":true,`},
+	} {
+		if _, err := ParseAdminDashboard([]byte(strings.Replace(doc, tc.old, tc.bad, 1)), "provider"); err == nil {
+			t.Errorf("accepted invalid security change %s", tc.bad)
+		}
+	}
+}

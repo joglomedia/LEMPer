@@ -25,6 +25,7 @@ func currentAdmin(subject string) (*inventory.AdminDashboard, error) {
 					return server.ErrAdminUnavailable
 				}
 				dashboard.CanReloadNginx = slices.Contains(grant.Actions, "service.nginx.reload")
+				dashboard.SecurityRead = slices.Contains(grant.Actions, "security.read")
 				dashboard.ServiceActions = grant.Actions
 				return nil
 			}

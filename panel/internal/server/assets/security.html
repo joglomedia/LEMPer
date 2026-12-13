@@ -1,0 +1,90 @@
+{{define "security"}}
+{{$nav := .Navigation}}{{with .Content}}{{$ := .}}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    {{template "head" "Security"}}
+</head>
+<body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <div class="panel-layout{{if not $nav.Visible}} panel-layout-public{{end}}">
+        {{template "panel-navigation" $nav}}
+        <main id="main" class="stack" tabindex="-1">
+            <h1>Security</h1>
+            {{if .Error}}
+                <p class="error" role="alert">{{.Error}}</p>
+            {{else}}
+                <p class="page-intro">Local host · Last observed <time datetime="{{.Dashboard.ObservedAt}}">{{.Observed}}</time></p>
+                <p class="page-intro">This read-only view reflects the last inventory publication. Firewall changes and patch actions remain on the host CLI.</p>
+                {{with .Security}}
+                {{if eq .FirewallPending "armed"}}
+                    <p class="error" role="alert">A firewall change is pending confirmation{{with $.Deadline}} until {{.}}{{end}}. Verify access from a fresh SSH connection or the provider console before confirming; otherwise the timer restores the previous policy.</p>
+                {{end}}
+                <div class="stack-overview">
+                    <section class="card" aria-labelledby="firewall">
+                        <h2 id="firewall">Firewall</h2>
+                        <dl class="facts well">
+                            <dt>Backend</dt><dd><bdi>{{if eq .FirewallBackend "nftables"}}Native nftables{{else if eq .FirewallBackend "ufw"}}UFW{{else if eq .FirewallBackend "csf"}}CSF{{else if eq .FirewallBackend "apf"}}APF{{else if eq .FirewallBackend "none"}}None detected{{else}}Unknown{{end}}</bdi></dd>
+                            <dt>LEMPer policy</dt><dd><span class="status-badge" data-state="{{.FirewallManaged}}">{{template "security-state" .FirewallManaged}}</span></dd>
+                            <dt>Pending rollback</dt><dd><span class="status-badge" data-state="{{.FirewallPending}}">{{if eq .FirewallPending "armed"}}Armed{{else if eq .FirewallPending "none"}}None{{else}}Unknown{{end}}</span>{{with $.Deadline}}<br><time datetime="{{$.Security.FirewallDeadline}}">{{.}}</time>{{end}}</dd>
+                        </dl>
+                        <p>The panel owns only the marked <code>table inet lemper</code>. Unrelated firewall and NAT tables are outside this view and are preserved by the CLI transaction.</p>
+                    </section>
+                    <section class="card" aria-labelledby="listeners">
+                        <h2 id="listeners">Public listeners</h2>
+                        {{if eq .ListenerState "unavailable"}}
+                            <p>Listener inventory is unavailable on this host.</p>
+                        {{else if .Listeners}}
+                            <table class="stack-table" aria-labelledby="listeners">
+                                <thead><tr><th scope="col">Protocol</th><th scope="col">Bind address</th><th scope="col">Port</th></tr></thead>
+                                <tbody>
+                                    {{range .Listeners}}
+                                        <tr><td>{{.Protocol}}</td><td><bdi>{{.Address}}</bdi></td><td>{{.Port}}</td></tr>
+                                    {{end}}
+                                </tbody>
+                            </table>
+                        {{else}}
+                            <p>No non-loopback listeners were reported.</p>
+                        {{end}}
+                        <p>Addresses and ports show the last observed listening sockets. The list does not prove that a service is healthy or reachable through an upstream provider firewall.</p>
+                    </section>
+                </div>
+                {{end}}
+                <section class="card" aria-labelledby="protections">
+                    <h2 id="protections">Protection services</h2>
+                    {{if .Protections}}
+                        <table class="stack-table" aria-labelledby="protections">
+                            <thead><tr><th scope="col">Component</th><th scope="col">Installation</th><th scope="col">Observed instances</th></tr></thead>
+                            <tbody>
+                                {{range .Protections}}
+                                    <tr>
+                                        <th scope="row"><bdi>{{.Name}}</bdi></th>
+                                        <td><span class="status-badge" data-state="{{.Installation}}">{{template "stack-component-state" .Installation}}</span>{{if eq .Ownership "managed"}}<br>LEMPer marker present{{end}}</td>
+                                        <td>{{with .Instances}}{{range .}}<div><bdi>{{.Name}}</bdi> <span class="status-badge" data-state="{{.State}}">{{template "stack-component-state" .State}}</span></div>{{end}}{{else}}—{{end}}</td>
+                                    </tr>
+                                {{end}}
+                            </tbody>
+                        </table>
+                    {{else}}
+                        <p>No protection components were reported.</p>
+                    {{end}}
+                    <p>Rule editing, firewall apply, confirmation and rollback are not available in this read-only view.</p>
+                </section>
+            {{end}}
+        </main>
+    </div>
+</body>
+</html>
+{{end}}
+{{end}}
+{{define "security-state" -}}
+    {{if eq . "active"}}Active
+    {{- else if eq . "inactive"}}Inactive
+    {{- else if eq . "absent"}}Absent
+    {{- else if eq . "unmanaged"}}Unmanaged
+    {{- else if eq . "not-managed"}}Not managed by LEMPer
+    {{- else if eq . "armed"}}Armed
+    {{- else if eq . "none"}}None
+    {{- else}}Unknown
+    {{- end -}}
+{{end}}

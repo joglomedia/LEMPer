@@ -475,6 +475,48 @@ systemctl() {
     jq -e '.sites[0].id == "site-alice"' "$current/tenant/person-alice.dashboard.json"
 }
 
+@test "security inventory is published only for a complete localhost health and security grant" {
+    local dashboard="$current/admin/person-ops.dashboard.json"
+    bind_local_stack
+    lemper_panel_stack_security_firewall() { printf 'nftables\tactive\tarmed\n'; }
+    lemper_panel_stack_security_deadline() { printf '2026-11-29T05:08:07Z\n'; }
+    lemper_panel_stack_security_listeners() { printf 'tcp\t0.0.0.0\t22\ntcp\t::\t443\n'; }
+    lemper_panel_publish_inventory "$tree"
+    jq -e 'has("security") | not' "$dashboard"
+    edit_json "$enrollment" '(.resources[] | select(.kind == "stack")).actions += ["security.read"]'
+    lemper_panel_publish_inventory "$tree"
+    jq -e '.security == {firewall_backend:"nftables", firewall_managed:"active", firewall_pending:"armed",
+        firewall_deadline:"2026-11-29T05:08:07Z", listener_state:"complete",
+        listeners:[{protocol:"tcp", address:"0.0.0.0", port:22}, {protocol:"tcp", address:"::", port:443}]}' "$dashboard"
+
+    lemper_panel_stack_security_listeners() { return 1; }
+    lemper_panel_publish_inventory "$tree"
+    jq -e '.security.listener_state == "unavailable" and .security.listeners == []' "$dashboard"
+
+    edit_json "$enrollment" '(.resources[] | select(.kind == "stack")).actions = ["security.read"]'
+    run lemper_panel_publish_inventory "$tree"
+    [ "$status" -ne 0 ]
+}
+
+@test "security listener evidence excludes loopback, scoped and malformed sockets" {
+    local input output
+    input=$(printf '%s\n' \
+        'tcp LISTEN 0 128 0.0.0.0:22 0.0.0.0:*' \
+        'tcp LISTEN 0 128 [::]:443 [::]:*' \
+        'tcp LISTEN 0 128 0.0.0.0:22 0.0.0.0:*' \
+        'tcp LISTEN 0 128 *:80 *:*' \
+        'udp UNCONN 0 0 192.0.2.10:53 0.0.0.0:*' \
+        'tcp LISTEN 0 128 127.0.0.1:8080 0.0.0.0:*' \
+        'tcp LISTEN 0 128 [::1]:631 [::]:*' \
+        'tcp LISTEN 0 128 ::ffff:127.0.0.1:80 [::]:*' \
+        'tcp LISTEN 0 128 [fe80::1%eth0]:22 [::]:*' \
+        'udp UNCONN 0 0 andromeda:53 0.0.0.0:*' \
+        'tcp LISTEN 0 128 0.0.0.0:0 0.0.0.0:*' \
+        'tcp LISTEN 0 128 0.0.0.0:65536 0.0.0.0:*')
+    output=$(printf '%s\n' "$input" | lemper_panel_stack_security_parse_listeners)
+    [ "$output" = "$(printf 'tcp\t*\t80\ntcp\t0.0.0.0\t22\ntcp\t::\t443\nudp\t192.0.2.10\t53')" ]
+}
+
 @test "publisher stages path-free tenant dashboard and file grants with exact inode strings and permissions" {
     use_direct_export
     local vhost="$tree/etc/nginx/sites-available/alice.example.conf" worker="$current/workers/$alice_uid.json"

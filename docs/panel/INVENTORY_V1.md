@@ -163,7 +163,7 @@ rechecks the enrollment, bindings, host, and hosting snapshot on use.
 ### Administrator observations
 
 For a granted operator, `current/admin/<subject>.dashboard.json` contains companion version 1,
-the subject, the local stack ID, the grant generation, `observed_at` in UTC, and three lists.
+the subject, the local stack ID, the grant generation, `observed_at` in UTC, and evidence lists.
 The service reads it with the role directory and file protections described above, validates its
 fields and joins it to this publication's explicit local `health.read` grant. The service
 limits each input document to 2 MiB. An oversized or incomplete companion makes the overview
@@ -176,6 +176,13 @@ discards the result.
 | `components` | Unit or component name and observed state. A loaded inactive unit is `stopped`. Systemd can also report `active` or `failed`. A missing unit is `absent`. An inconclusive probe is `unknown`. A detected component without a service can be `installed`. |
 | `accounts` | Managed logins from the names of core account records. The publisher checks their file metadata and live Unix identities. It never needs the passwords in those files. |
 | `sites` | Domains from site records, Nginx registration or lifecycle claims, plus an ownership state and the verified Unix owner when available. |
+| `security` | Optional firewall and listener evidence, published only with a separate `security.read` grant. It records the detected backend, LEMPer policy state, pending rollback state and deadline, listener inventory state, and at most 128 non-loopback TCP/UDP listeners. |
+
+The optional `security` object is absent unless the same local stack grant includes both
+`health.read` and `security.read`. Firewall state is evidence from `/etc/lemper/firewall` and
+the live managed table; the panel does not edit unrelated tables. `listener_state` is `complete`
+or `unavailable`, and an unavailable probe publishes no listener rows. Listener addresses and
+ports describe observed sockets, not service health or provider-firewall reachability.
 
 The overview always includes Nginx, MariaDB, PHP-FPM discovery, Knot, Postfix and Dovecot.
 The catalog uses the core registry to include optional components as well. Its installation
@@ -206,7 +213,7 @@ are labels. The consumer resolves by ID.
 
 | Kind | v1 actions |
 |---|---|
-| stack (operator only) | `health.read`, `service.nginx.reload`, `service.dns.start`, `service.dns.stop`, `service.dns.restart`, `service.dns.reload`, `service.dns.enable`, `service.dns.disable`, `service.redis.start`, `service.redis.restart`, `service.valkey.start`, `service.valkey.restart`, `service.memcached-memcache.start`, `service.memcached-memcache.restart`, `service.memcached-www-data.start`, `service.memcached-www-data.restart`, `service.mariadb.start`, `service.mariadb.restart`, `service.postgres.start`, `service.postgres.restart`, `service.mongodb.start`, `service.mongodb.restart`, `service.pureftpd.start`, `service.pureftpd.restart`, `service.vsftpd.start`, `service.vsftpd.restart`, `service.postfix.start`, `service.postfix.restart`, `service.dovecot.start`, `service.dovecot.restart`, `service.opendkim.start`, `service.opendkim.restart`, `service.lemper-mail-author.start`, `service.lemper-mail-author.restart`, `service.fail2ban.start`, `service.fail2ban.reload`, `service.crowdsec.start`, `service.crowdsec.restart`, `service.monit.start`, `service.monit.restart`, and `service.php82.*` through `service.php85.*` with an explicit `start`, `restart`, `enable` or `disable` suffix. Service actions require `health.read` and a supported, locally managed instance. |
+| stack (operator only) | `health.read`, `security.read`, `service.nginx.reload`, `service.dns.start`, `service.dns.stop`, `service.dns.restart`, `service.dns.reload`, `service.dns.enable`, `service.dns.disable`, `service.redis.start`, `service.redis.restart`, `service.valkey.start`, `service.valkey.restart`, `service.memcached-memcache.start`, `service.memcached-memcache.restart`, `service.memcached-www-data.start`, `service.memcached-www-data.restart`, `service.mariadb.start`, `service.mariadb.restart`, `service.postgres.start`, `service.postgres.restart`, `service.mongodb.start`, `service.mongodb.restart`, `service.pureftpd.start`, `service.pureftpd.restart`, `service.vsftpd.start`, `service.vsftpd.restart`, `service.postfix.start`, `service.postfix.restart`, `service.dovecot.start`, `service.dovecot.restart`, `service.opendkim.start`, `service.opendkim.restart`, `service.lemper-mail-author.start`, `service.lemper-mail-author.restart`, `service.fail2ban.start`, `service.fail2ban.reload`, `service.crowdsec.start`, `service.crowdsec.restart`, `service.monit.start`, `service.monit.restart`, and `service.php82.*` through `service.php85.*` with an explicit `start`, `restart`, `enable` or `disable` suffix. Service and security actions require `health.read`, a localhost stack and, where applicable, a supported locally managed instance. |
 | site | `site.read`, `site.database.read`, `site.backup.read`, `files.list`, `files.download`, `files.write` |
 | app | `app.read`, `app.runtime.switch`, `files.list`, `files.download` |
 | directory | `files.list`, `files.download` |

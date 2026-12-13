@@ -235,6 +235,13 @@ unconfirmed reload that retains the operation fence, exact include removal
 without rewriting unrelated directives, and replay of an accepted request
 without a second reload.
 
+For a read-only panel observation view, publish observations only under their
+own read action and a complete matching resource grant. Test an absent, denied
+or malformed companion, require mutation controls to stay out of the view, and
+verify generated evidence rejects ambiguous input such as loopback or
+unparseable listeners. Do not record a browser acceptance claim without the
+disposable-host check.
+
 CI also runs Bashate with repository-specific options; copy the current invocation
 from `.github/workflows/main.yml` when changing shell style. Fix new lint findings;
 use narrowly scoped, explained suppressions only when the construct is intentional.

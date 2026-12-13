@@ -30,7 +30,7 @@ import (
 var indexHTML string
 
 var (
-	pages     = template.Must(template.New("index").Parse(indexHTML + hostingHTML + fileActionsHTML + stackHTML + tlsHTML + accountsHTML + contactsHTML + accountSiteHTML + plansHTML + appsHTML + mailHTML + dnsHTML + nginxHTML + cacheHTML))
+	pages     = template.Must(template.New("index").Parse(indexHTML + hostingHTML + fileActionsHTML + stackHTML + tlsHTML + accountsHTML + contactsHTML + accountSiteHTML + plansHTML + appsHTML + mailHTML + dnsHTML + nginxHTML + cacheHTML + securityHTML))
 	subjectID = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,63}$`)
 )
 
@@ -139,6 +139,10 @@ func (h *accessHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if h.overview != nil && path == "/stack" {
 			h.serveStack(w, r)
+			return
+		}
+		if h.role == Admin && h.overview != nil && path == "/security" {
+			h.serveSecurity(w, r)
 			return
 		}
 		if h.role == Admin && h.services != nil && (path == "/services/nginx" || path == "/services/nginx/reload") {

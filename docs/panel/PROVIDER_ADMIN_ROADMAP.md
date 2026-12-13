@@ -155,9 +155,15 @@ operator runbooks. [Current update and recovery workflows](../MAINTENANCE.md#upd
 
 ## Security and firewall
 
-Start with a read-only **Security** view for the firewall backend, managed rules,
-pending rollback deadline, public listeners, protection service health, and available
-patch information. Add scoped validation and typed policy edits for LEMPer-managed
+The read-only **Security** view is implemented for an operator whose localhost stack
+grant includes both `health.read` and `security.read`. It reports the detected firewall
+backend and LEMPer policy state, any pending rollback deadline, observed non-loopback
+TCP and UDP listeners, and nftables, Fail2ban, CrowdSec and ModSecurity component
+evidence from the last inventory publication. It does not expose apply, confirmation
+or rollback controls. Available patch information remains part of the proposed
+consolidated updates workflow.
+
+The next slice adds scoped validation and typed policy edits for LEMPer-managed
 nftables, with port and protocol, allowed source ranges, affected services, and a
 preview of IPv4 and IPv6 reachability. Keep IPv6, established connections and the
 management path visible in the review. Constrain writes to LEMPer's own table and

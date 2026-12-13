@@ -16,6 +16,7 @@ type panelLink struct {
 func (h *accessHandler) navigation(name string, data any) panelNavigation {
 	nav := panelNavigation{Visible: true, Role: "Hosting", Active: name}
 	filesURL, showNginx := "", false
+	showSecurity := false
 	showApps := h.apps != nil
 	switch view := data.(type) {
 	case page:
@@ -30,6 +31,10 @@ func (h *accessHandler) navigation(name string, data any) panelNavigation {
 		filesURL, nav.Active = view.FilesURL, "files"
 	case stackPage:
 		showNginx = view.ShowNginx
+		showSecurity = view.Dashboard != nil && view.Dashboard.SecurityRead
+	case securityPage:
+		nav.Active = "security"
+		showSecurity = view.Dashboard != nil && view.Dashboard.SecurityRead
 	case nginxPage:
 		showNginx = !view.PHP.Valid() && view.Component == "" && !view.Denied
 		if view.PHP.Valid() || view.Component != "" {
@@ -49,6 +54,7 @@ func (h *accessHandler) navigation(name string, data any) panelNavigation {
 	if h.role == Admin {
 		nav.Role = "Admin"
 		add(h.overview != nil, "stack", "Stack overview", "/stack")
+		add(h.overview != nil && showSecurity, "security", "Security", "/security")
 		add(h.accounts != nil, "accounts", "Hosting accounts", "/accounts")
 		_, plans := h.accounts.(accountjobs.PlansBackend)
 		add(plans, "plans", "Hosting plans", "/plans")

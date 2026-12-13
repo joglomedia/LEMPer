@@ -194,6 +194,51 @@ func TestLocalNginxReloadGrant(t *testing.T) {
 	}
 }
 
+func TestSecurityReadGrantIsStackScoped(t *testing.T) {
+	const health = `["health.read"]`
+	const both = `["health.read","security.read"]`
+	wire := string(golden(t)["person-01"])
+	current := strings.NewReplacer(health, both, `"generation":1`, `"generation":2`).Replace(wire)
+	s, err := Parse([]byte(current))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := s.Resolve("person-01", "operator", "res-01", "security.read", 2); !ok {
+		t.Fatal("security read grant was not accepted")
+	}
+	for _, query := range []struct {
+		subject, role, action string
+		generation            int32
+	}{
+		{"person-01", "hosting", "security.read", 2},
+		{"person-02", "operator", "security.read", 2},
+		{"person-01", "operator", "security.write", 2},
+		{"person-01", "operator", "security.read", 1},
+	} {
+		if _, ok := s.Resolve(query.subject, query.role, "res-01", query.action, query.generation); ok {
+			t.Errorf("accepted out-of-scope grant %+v", query)
+		}
+	}
+}
+
+func TestSecurityReadRequiresACompleteLocalhostHealthGrant(t *testing.T) {
+	const health = `["health.read"]`
+	const security = `["security.read"]`
+	const both = `["health.read","security.read"]`
+	for _, tc := range []struct {
+		name, wire string
+		accepted   bool
+	}{
+		{"both actions", strings.NewReplacer(health, both, `"generation":1`, `"generation":2`).Replace(string(golden(t)["person-01"])), true},
+		{"security only", strings.NewReplacer(health, security, `"generation":1`, `"generation":2`).Replace(string(golden(t)["person-01"])), false},
+		{"remote stack", strings.NewReplacer(health, both, `"name":"localhost"`, `"name":"remote"`).Replace(string(golden(t)["person-01"])), false},
+	} {
+		if _, err := Parse([]byte(tc.wire)); (err == nil) != tc.accepted {
+			t.Errorf("%s: accepted = %v, want %v", tc.name, err == nil, tc.accepted)
+		}
+	}
+}
+
 func TestWriteGrantRequiresCompleteSiteAccess(t *testing.T) {
 	wire := string(golden(t)["person-02"])
 	const read = `["site.read","files.list","files.download"]`

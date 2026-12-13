@@ -43,6 +43,12 @@ it unconfirmed restores the previous scoped table, persistence configuration and
 UFW state. Local-console changes confirm automatically. The shared operation lock
 prevents a second pending change from replacing the recovery snapshot.
 
+An operator whose localhost stack grant includes `security.read` can inspect the
+last published firewall backend, LEMPer policy state, pending rollback deadline
+and observed non-loopback listeners at the panel's **Security** view. That view is
+read-only: apply, confirmation and rollback remain available only through the
+host CLI paths above, including when the panel is unavailable.
+
 ## UFW migration
 
 ```bash
