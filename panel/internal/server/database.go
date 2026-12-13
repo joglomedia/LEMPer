@@ -99,7 +99,7 @@ func (h *accessHandler) serveDatabase(w http.ResponseWriter, r *http.Request, ro
 		rand.Read(id[:])
 		input := databasejobs.CreateRequest{Subject: subject, Site: site.ID, Generation: site.Generation,
 			RequestID: hex.EncodeToString(id[:])}
-		view.Sites = append(view.Sites, databaseForm{CSRF: databaseActionToken(session, nonce, "database-create",
+		view.Sites = append(view.Sites, databaseForm{CSRF: siteActionToken(session, nonce, "database-create",
 			input.Subject, input.Site, input.Generation, input.RequestID),
 			Site: site.ID, SiteName: site.Name, Generation: site.Generation, RequestID: input.RequestID})
 	}
@@ -108,7 +108,7 @@ func (h *accessHandler) serveDatabase(w http.ResponseWriter, r *http.Request, ro
 		rand.Read(id[:])
 		input := databasejobs.RotateRequest{Subject: subject, Site: site.ID, Generation: site.Generation,
 			RequestID: hex.EncodeToString(id[:])}
-		view.RotateSites = append(view.RotateSites, databaseRotateForm{CSRF: databaseActionToken(session, nonce, "database-rotate",
+		view.RotateSites = append(view.RotateSites, databaseRotateForm{CSRF: siteActionToken(session, nonce, "database-rotate",
 			input.Subject, input.Site, input.Generation, input.RequestID),
 			Site: site.ID, SiteName: site.Name, Generation: site.Generation, RequestID: input.RequestID, Logins: logins})
 	}
@@ -128,7 +128,7 @@ func (h *accessHandler) createDatabase(w http.ResponseWriter, r *http.Request, s
 		RequestID: form.Get("request_id"), Database: form.Get("database"), Login: form.Get("login")}
 	nonce := h.csrfToken(r)
 	if err != nil || raw != strconv.FormatInt(generation, 10) || nonce == "" ||
-		!hmac.Equal([]byte(databaseActionToken(session, nonce, "database-create",
+		!hmac.Equal([]byte(siteActionToken(session, nonce, "database-create",
 			input.Subject, input.Site, input.Generation, input.RequestID)), []byte(form.Get("csrf"))) {
 		requestError(w, http.StatusForbidden)
 		return
@@ -172,7 +172,7 @@ func (h *accessHandler) rotateDatabase(w http.ResponseWriter, r *http.Request, s
 		RequestID: form.Get("request_id"), Login: form.Get("login")}
 	nonce := h.csrfToken(r)
 	if err != nil || raw != strconv.FormatInt(generation, 10) || nonce == "" ||
-		!hmac.Equal([]byte(databaseActionToken(session, nonce, "database-rotate",
+		!hmac.Equal([]byte(siteActionToken(session, nonce, "database-rotate",
 			input.Subject, input.Site, input.Generation, input.RequestID)), []byte(form.Get("csrf"))) {
 		requestError(w, http.StatusForbidden)
 		return
@@ -243,9 +243,9 @@ func databaseError(err error, rotate bool) string {
 	}
 }
 
-func databaseActionToken(session, nonce, action, subject, site string, generation int32, requestID string) string {
-	// Database creation accepts free-text schema and login names. Bind both
-	// tokens to the site, generation and request ID that the page presented.
+func siteActionToken(session, nonce, action, subject, site string, generation int32, requestID string) string {
+	// Site actions accept free-text names. Bind each token to the site,
+	// generation and request ID that the page presented.
 	review := fmt.Sprintf("%s:%s:%s:%d:%s", nonce, subject, site, generation, requestID)
 	return sessionActionCSRF(session, action, review)
 }

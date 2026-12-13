@@ -38,14 +38,16 @@ func TestDashboardOptionalSiteMetadata(t *testing.T) {
 	for _, tc := range []struct {
 		fields, database string
 		verifiedAt       int64
+		restorable       bool
 	}{
-		{"", "", 0},
-		{`,"database":null`, "", 0},
-		{`,"backup":null,"database":null`, "", 0},
-		{`,"database":"app_a19"`, "app_a19", 0},
-		{"," + backup, "", 456},
-		{`,"database":"app_a19",` + backup, "app_a19", 456},
-		{`,"backup":{"backed_up_at":123,"verified_at":123}`, "", 123},
+		{"", "", 0, false},
+		{`,"database":null`, "", 0, false},
+		{`,"backup":null,"database":null`, "", 0, false},
+		{`,"database":"app_a19"`, "app_a19", 0, false},
+		{"," + backup, "", 456, false},
+		{`,"database":"app_a19",` + backup, "app_a19", 456, false},
+		{`,"backup":{"backed_up_at":123,"verified_at":123}`, "", 123, false},
+		{`,"backup":{"backed_up_at":123,"verified_at":456,"restorable":true}`, "", 456, true},
 	} {
 		d, err := ParseDashboard([]byte(prefix+tc.fields+suffix), "person-a")
 		if err != nil {
@@ -56,7 +58,7 @@ func TestDashboardOptionalSiteMetadata(t *testing.T) {
 			t.Fatalf("fields %q: unexpected metadata %+v", tc.fields, site)
 		}
 		if b := site.Backup; b != nil && (b.BackedUpAt.Unix() != 123 || b.VerifiedAt.Unix() != tc.verifiedAt ||
-			b.BackedUpAt.Location() != time.UTC || b.VerifiedAt.Location() != time.UTC) {
+			b.BackedUpAt.Location() != time.UTC || b.VerifiedAt.Location() != time.UTC || b.Restorable != tc.restorable) {
 			t.Fatalf("wrong UTC backup evidence %+v", b)
 		}
 	}
@@ -70,6 +72,7 @@ func TestDashboardOptionalSiteMetadata(t *testing.T) {
 		`"backup":{"backed_up_at":-1,"verified_at":5}`, `"backup":{"backed_up_at":5,"verified_at":4}`,
 		`"backup":{"backed_up_at":1,"verified_at":5,"verified_at":6}`,
 		`"backup":{"backed_up_at":1,"verified_at":5,"path":"/private"}`,
+		`"backup":{"backed_up_at":1,"verified_at":5,"restorable":"yes"}`,
 	} {
 		if _, err := ParseDashboard([]byte(prefix+","+invalid+suffix), "person-a"); err == nil {
 			t.Errorf("accepted invalid site metadata %s", invalid)

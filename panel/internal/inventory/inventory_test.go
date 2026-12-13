@@ -330,6 +330,33 @@ func TestSiteActionsRequireSiteRead(t *testing.T) {
 	}
 }
 
+func TestBackupRestoreRequiresReadAndBackupRead(t *testing.T) {
+	for _, tc := range []struct {
+		actions string
+		valid   bool
+	}{
+		{`"site.read","site.backup.read","site.backup.restore"`, true},
+		{`"site.read","site.backup.restore"`, false},
+		{`"site.backup.read","site.backup.restore"`, false},
+		{`"site.read","site.backup.read","site.backup.restore","files.list","files.download"`, true},
+	} {
+		wire := `{"version":1,"subject":"tenant","role":"hosting","quota":"unavailable","grants":[{"id":"resource","name":"tenant.test","generation":1,"kind":"site","actions":[` + tc.actions + `]}]}`
+		snapshot, err := Parse([]byte(wire))
+		if (err == nil) != tc.valid {
+			t.Fatalf("actions %s: %v", tc.actions, err)
+		}
+		if tc.valid {
+			if _, ok := snapshot.Resolve("tenant", "hosting", "resource", "site.backup.restore", 1); !ok {
+				t.Fatal("lost granted backup restore")
+			}
+		}
+	}
+	wire := `{"version":1,"subject":"tenant","role":"hosting","quota":"unavailable","grants":[{"id":"resource","name":"tenant.test","generation":1,"kind":"app","actions":["app.read","site.backup.read","site.backup.restore"]}]}`
+	if _, err := Parse([]byte(wire)); err == nil {
+		t.Fatal("accepted backup restore on an app grant")
+	}
+}
+
 func TestZoneEditGrantRequiresReadAndIncarnation(t *testing.T) {
 	wire := string(golden(t)["person-03"])
 	const old = `"actions":["zone.read"]`

@@ -37,6 +37,7 @@ type SiteDetails struct {
 
 type SiteBackup struct {
 	BackedUpAt, VerifiedAt time.Time
+	Restorable             bool
 }
 
 func requiredObject(data []byte, fields map[string]any, optional ...string) error {
@@ -107,11 +108,14 @@ func (s *SiteDetails) decode(data []byte) (string, error) {
 	}
 	if backup != nil && !bytes.Equal(backup, []byte("null")) {
 		var backedUpAt, verifiedAt int64
-		if err := requiredObject(backup, map[string]any{"backed_up_at": &backedUpAt, "verified_at": &verifiedAt}); err != nil ||
+		var restorable bool
+		if err := requiredObject(backup, map[string]any{"backed_up_at": &backedUpAt, "verified_at": &verifiedAt,
+			"restorable": &restorable}, "restorable"); err != nil ||
 			backedUpAt <= 0 || verifiedAt < backedUpAt {
 			return "", errDashboard
 		}
-		s.Backup = &SiteBackup{BackedUpAt: time.Unix(backedUpAt, 0).UTC(), VerifiedAt: time.Unix(verifiedAt, 0).UTC()}
+		s.Backup = &SiteBackup{BackedUpAt: time.Unix(backedUpAt, 0).UTC(), VerifiedAt: time.Unix(verifiedAt, 0).UTC(),
+			Restorable: restorable}
 	}
 	return id, nil
 }

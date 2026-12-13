@@ -13,6 +13,7 @@ import (
 	"github.com/joglomedia/LEMPer/panel/internal/activation"
 	"github.com/joglomedia/LEMPer/panel/internal/appgateway"
 	"github.com/joglomedia/LEMPer/panel/internal/appjobs"
+	"github.com/joglomedia/LEMPer/panel/internal/backupjobs"
 	"github.com/joglomedia/LEMPer/panel/internal/cacheworker"
 	"github.com/joglomedia/LEMPer/panel/internal/databasejobs"
 	"github.com/joglomedia/LEMPer/panel/internal/dnsgateway"
@@ -147,7 +148,7 @@ func run(args []string, stdout io.Writer) error {
 		defer store.Close()
 		check := func(subject string) bool { return enrolled(role, subject) }
 		if role == server.Tenant {
-			handler, err = server.NewHostingDatabaseHandler(store, check, hostingBackend{}, appsBackend{gateway: appjobs.NewClient()}, tlsjobs.NewTenantClient(), mailjobs.NewClient(), dnsjobs.NewClient(), dnsjobs.NewEditClient(), cacheworker.PanelClient{}, databasejobs.NewClient())
+			handler, err = server.NewHostingBackupHandler(store, check, hostingBackend{}, appsBackend{gateway: appjobs.NewClient()}, tlsjobs.NewTenantClient(), mailjobs.NewClient(), dnsjobs.NewClient(), dnsjobs.NewEditClient(), cacheworker.PanelClient{}, databasejobs.NewClient(), backupjobs.NewClient())
 		} else {
 			handler, err = server.NewAdminServicesHandler(store, check, currentAdmin, tlsjobs.NewClient(), accountjobs.NewClient(), servicejobs.NewClient())
 		}

@@ -24,10 +24,13 @@ read-only custom storage, and rehearses panel database recovery after a failed s
 The first Task 17 slice lets a customer deploy a provider-staged SnappyMail release to an
 empty, dedicated site. The next slice creates a plan-limited MariaDB database and login for a
 granted site and returns the generated password once. A separate grant rotates an active
-account-owned login and returns the new password once.
+account-owned login and returns the new password once. A verified site restore copies only
+that site's recorded snapshot into root-protected staging after a live quota check; it never
+promotes the copy over live files.
 [Stage and deploy webmail](WEB_APPS.md#deploy-snappymail) ·
 [Create a database](../DATABASE.md#let-a-hosting-user-create-a-database-in-the-panel) ·
-[Rotate a database login](../DATABASE.md#rotate-a-panel-managed-database-login)
+[Rotate a database login](../DATABASE.md#rotate-a-panel-managed-database-login) ·
+[Restore a verified site](../DATA_BACKUP.md#restore-a-verified-site-to-panel-staging)
 [Migration and recovery runbook](MIGRATION.md)
 [Manage DNS zones](DNS_ACCESS.md) · [Manage mailboxes](MAILBOXES.md) · [Manage web apps](WEB_APPS.md) ·
 [Manage hosting accounts](HOSTING_ACCOUNTS.md) · [Tenant and administrator TLS renewal](TLS_RENEWAL.md) ·
@@ -74,15 +77,18 @@ again. The operator runbook describes transaction and audit retention.
 | Task | Depends on | Done when |
 |---|---|---|
 | 16. Migrate TinyFileManager and rehearse recovery | 06 and verified legacy mappings | Migrate one cohort with fresh invitations. Each owner verifies their roots, including approved custom storage. Rehearse a failed panel update and rollback with sessions invalidated, then retire the old file route once all cohorts are accounted for. Confirm existing hosted sites and other admin tools still work. [Installed cutover checks](../../tests/uat/panel_package_migration.bash) · [Database recovery checks](../../tests/uat/panel_package_recovery.bash) |
-| 17. Expand the tenant and operator action catalogs | 09, 14 or 15, by action | Prioritize the next actions from pilot demand. Delivered slices deploy one catalog web app into an empty owned project, create a scoped MariaDB database and login under a site grant, and rotate an active account-owned login. Candidate slices are restoring a tenant-filtered backup to isolated staging and, for the operator, installing or updating one component at a time with impact preview, health verification and a rehearsed recovery path. Each slice ships independently. |
+| 17. Expand the tenant and operator action catalogs | 09, 14 or 15, by action | Prioritize the next actions from pilot demand. Delivered slices deploy one catalog web app into an empty owned project, create a scoped MariaDB database and login under a site grant, rotate an active account-owned login, and restore a tenant-filtered verified snapshot to isolated staging. Candidate slices are database deletion and, for the operator, installing or updating one component at a time with impact preview, health verification and a rehearsed recovery path. Each slice ships independently. |
 
 **Task 17 status.** SnappyMail is the first app deployment slice because it uses the existing
 webmail catalog entry and verified release asset, and serves customers already managing mail
 in the panel. Plan-limited MariaDB database creation reuses the managed hosting capacity and
 provisioning drivers, returns the generated password once and keeps a private replay receipt.
 Credential rotation rechecks the active claim and live catalog, verifies the replacement
-credential and reuses its own private receipt. Database deletion, isolated backup restore and
-operator component installation or update remain open for prioritization.
+credential and reuses its own private receipt. Verified site restore rechecks the same site
+binding, requires an exact version 2 snapshot, applies the live hard quota as a pre-extraction
+gate, copies only the selected site root to root-protected staging and verifies the staged tree.
+It never promotes over live files. Database deletion and operator component installation or
+update remain open for prioritization.
 [Provider administration priorities and acceptance gates](PROVIDER_ADMIN_ROADMAP.md#operator-experience-and-implementation-order)
 
 ### Implementation evidence by task
@@ -103,7 +109,7 @@ operator component installation or update remain open for prioritization.
 | 14 | Implemented | Assigned database name and verified site-files backup metadata. [Site status fixture](../../tests/uat/panel_package_site_status.bash) |
 | 15 | Implemented for Nginx | Validation, impact review and verified graceful reload. [Service fixture](../../tests/uat/panel_package_services.bash) |
 | 16 | Implemented tooling | Cohort migration and account-store rollback. Provider cutover and route retirement depend on each site's migration review. [Migration fixture](../../tests/uat/panel_package_migration.bash) · [Recovery fixture](../../tests/uat/panel_package_recovery.bash) |
-| 17 | Partial | Provider-staged SnappyMail deployment, plan-limited MariaDB database creation and database-login rotation are implemented. [Deployment fixture](../../tests/uat/panel_package_deploy.bash) · [Database adapter fixture](../../tests/unit/panel_app_jobs.bats) |
+| 17 | Partial | Provider-staged SnappyMail deployment, plan-limited MariaDB database creation, database-login rotation and verified site restore to staging are implemented. [Deployment fixture](../../tests/uat/panel_package_deploy.bash) · [Database adapter fixture](../../tests/unit/panel_app_jobs.bats) · [Restore fixture](../../tests/unit/panel_backup_jobs.bats) |
 
 For a hosting-provider pilot, demonstrate the full handoff using tasks 08, 06, 09 and 10. Repeat
 with a mail-enabled customer and a Knot-hosted zone using tasks 11–13. Providers using external

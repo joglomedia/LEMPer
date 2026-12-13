@@ -68,6 +68,31 @@ Each dashboard receives only that site's timestamps. Ordinary backups, including
 the existing daily schedule, do not refresh those timestamps.
 [Panel setup and interpretation](panel/PACKAGING.md#show-database-and-backup-status-for-a-site)
 
+## Restore a verified site to panel staging
+
+A hosting user with `site.read`, `site.backup.read` and `site.backup.restore` on
+the same site can copy that site's last verified snapshot into isolated staging
+from the panel. Version 2 verification receipts record the exact Restic snapshot
+ID. Receipts written by older releases remain timestamp-only and are not offered
+for restore until the operator repeats `lemperctl data backup-sites` for the site.
+
+The root panel adapter rechecks the current enrollment, published inventory,
+site binding and generation. It reads the snapshot manifest and refuses the copy
+if the archived regular files and inodes cannot fit the account's live hard
+quota. It then restores only that site root under
+`/var/lib/lemper-panel-restores/<installation>/<request-id>/tree<site-root>` and
+compares every archived directory, regular file and symlink with the staged tree.
+Staging is root-owned with mode `0700`. The tenant web process never reads the
+repository or the resulting tree directly.
+
+Restore does not change live files and does not promote the copy. An operator
+reviews the staging tree, ownership and application behavior before a separate
+promotion step. A private receipt under
+`/var/lib/lemper-panel-apps/backup/<installation>/restore-<request-id>.json`
+records pending or applied state, so retry the same request ID after a lost
+response rather than starting another restore. A changed site binding, missing
+snapshot or quota refusal fails closed and leaves live content untouched.
+
 ## Scheduling and retention
 
 ```bash
@@ -90,6 +115,10 @@ retention, restore and other managed mutations. Repeated schedules retain a
 previous path-list copy and refuse replacing unmarked existing systemd units.
 
 ## Restore and removal
+
+The operator restore below selects whole paths from a repository snapshot. Panel
+tenants use the site-scoped staging flow above; they cannot call this CLI path or
+promote files into a live site root.
 
 ```bash
 sudo lemperctl data restore latest --target /var/backups/lemper/data-restore

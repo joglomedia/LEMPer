@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/joglomedia/LEMPer/panel/internal/appjobs"
+	"github.com/joglomedia/LEMPer/panel/internal/backupjobs"
 	"github.com/joglomedia/LEMPer/panel/internal/databasejobs"
 	"github.com/joglomedia/LEMPer/panel/internal/gateway"
 )
@@ -169,6 +170,27 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			return result, err
 		}
+	case backupjobs.RestorePath:
+		backend, ok := h.backend.(backupjobs.Backend)
+		if !ok {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		var input backupjobs.RestoreRequest
+		if !gateway.ReadJSON(w, r, &input, backupjobs.MaxRequest) || !input.Valid() {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		maxResponse = backupjobs.MaxResponse
+		execute = func() (any, error) {
+			// The adapter records a private pending receipt before restoring, so
+			// finish a bounded staging copy even if the browser disconnects.
+			result, err := backend.BackupRestore(h.lifetime, input)
+			if err == nil && !result.ValidFor(input) {
+				err = backupjobs.ErrUnavailable
+			}
+			return result, err
+		}
 	default:
 		w.WriteHeader(http.StatusNotFound)
 		return
@@ -182,6 +204,15 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Context().Err() != nil {
 		return
+	}
+	if r.URL.EscapedPath() == backupjobs.RestorePath {
+		// A staging restore may run for minutes; extend only this admitted
+		// request beyond the gateway's normal response window.
+		if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(restoreTimeout + 2*time.Second)); err != nil &&
+			!errors.Is(err, http.ErrNotSupported) {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
 	}
 	result, err := execute()
 	if err != nil {
@@ -199,6 +230,14 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, databasejobs.ErrCapacity):
 			w.WriteHeader(http.StatusUnprocessableEntity)
 		case errors.Is(err, databasejobs.ErrBusy):
+			w.WriteHeader(http.StatusTooManyRequests)
+		case errors.Is(err, backupjobs.ErrDenied):
+			w.WriteHeader(http.StatusForbidden)
+		case errors.Is(err, backupjobs.ErrConflict):
+			w.WriteHeader(http.StatusConflict)
+		case errors.Is(err, backupjobs.ErrCapacity):
+			w.WriteHeader(http.StatusUnprocessableEntity)
+		case errors.Is(err, backupjobs.ErrBusy):
 			w.WriteHeader(http.StatusTooManyRequests)
 		case errors.Is(err, appjobs.ErrBusy):
 			w.WriteHeader(http.StatusTooManyRequests)

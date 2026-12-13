@@ -34,12 +34,12 @@ func TestInventoryListRequiresExactSubjectRoleAndBoundedDocument(t *testing.T) {
 func TestHostingMetadataRequiresCurrentSubjectGenerationAndAction(t *testing.T) {
 	const primary = `{"version":1,"subject":"person-a","role":"hosting","quota":"available","grants":[
 		{"id":"a","kind":"site","name":"a.test","generation":4,"actions":["site.read","site.database.read","files.list","files.download","files.write"]},
-		{"id":"b","kind":"site","name":"b.test","generation":2,"actions":["site.read","site.backup.read"]},
+		{"id":"b","kind":"site","name":"b.test","generation":2,"actions":["site.read","site.backup.read","site.backup.restore"]},
 		{"id":"c","kind":"site","name":"c.test","generation":2,"actions":["site.read"]},
 		{"id":"d","kind":"site","name":"d.test","generation":2,"actions":["site.read","site.database.read","site.backup.read"]}]}`
 	const companion = `{"version":1,"subject":"person-a","login":"shared","uid":1001,"quota":null,"sites":[
 		{"id":"a","generation":4,"runtime":"PHP","database":"app_a","backup":{"backed_up_at":10,"verified_at":20}},
-		{"id":"b","generation":2,"runtime":"","database":"app_b","backup":{"backed_up_at":10,"verified_at":20}},
+		{"id":"b","generation":2,"runtime":"","database":"app_b","backup":{"backed_up_at":10,"verified_at":20,"restorable":true}},
 		{"id":"c","generation":2,"runtime":"","database":"app_c","backup":{"backed_up_at":10,"verified_at":20}},
 		{"id":"d","generation":2,"runtime":""},
 		{"id":"other","generation":2,"runtime":"","database":"app_other","backup":{"backed_up_at":10,"verified_at":20}}]}`
@@ -49,8 +49,8 @@ func TestHostingMetadataRequiresCurrentSubjectGenerationAndAction(t *testing.T) 
 	}
 	want := []server.Site{
 		{ID: "a", Name: "a.test", Generation: 4, Runtime: "PHP", List: true, Download: true, Write: true, ReadDatabase: true, Database: "app_a"},
-		{ID: "b", Name: "b.test", Generation: 2, ReadBackup: true, Backup: &inventory.SiteBackup{
-			BackedUpAt: time.Unix(10, 0).UTC(), VerifiedAt: time.Unix(20, 0).UTC()}},
+		{ID: "b", Name: "b.test", Generation: 2, ReadBackup: true, RestoreBackup: true, Backup: &inventory.SiteBackup{
+			BackedUpAt: time.Unix(10, 0).UTC(), VerifiedAt: time.Unix(20, 0).UTC(), Restorable: true}},
 		{ID: "c", Name: "c.test", Generation: 2},
 		{ID: "d", Name: "d.test", Generation: 2, ReadDatabase: true, ReadBackup: true},
 	}

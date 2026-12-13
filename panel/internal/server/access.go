@@ -19,6 +19,7 @@ import (
 	"github.com/joglomedia/LEMPer/panel/internal/accountjobs"
 	"github.com/joglomedia/LEMPer/panel/internal/appjobs"
 	"github.com/joglomedia/LEMPer/panel/internal/auth"
+	"github.com/joglomedia/LEMPer/panel/internal/backupjobs"
 	"github.com/joglomedia/LEMPer/panel/internal/databasejobs"
 	"github.com/joglomedia/LEMPer/panel/internal/dnsjobs"
 	"github.com/joglomedia/LEMPer/panel/internal/inventory"
@@ -43,6 +44,7 @@ const (
 type accessBackends struct {
 	hosting   Hosting
 	cache     CacheBackend
+	backup    backupjobs.Backend
 	db        databasejobs.Backend
 	mail      mailjobs.Backend
 	dns       dnsjobs.Backend
@@ -133,6 +135,10 @@ func (h *accessHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if h.role == Tenant && h.db != nil && (path == "/database" || path == "/database/rotate") {
 			h.serveDatabase(w, r, path == "/database/rotate")
+			return
+		}
+		if h.role == Tenant && h.backup != nil && path == "/backup/restore" {
+			h.serveBackupRestore(w, r)
 			return
 		}
 		if h.role == Tenant && h.apps != nil && (path == "/apps" || path == "/apps/runtime" || path == "/apps/deploy") {

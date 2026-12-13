@@ -118,6 +118,22 @@ account backup workflow and has no site-specific verification receipt.
 Database dumps have their own backup and restore workflow.
 [Restic configuration and source requirements](../DATA_BACKUP.md)
 
+To let an authorized user copy that verified backup into isolated staging, also
+add `site.backup.restore`. It requires `site.read` and `site.backup.read` on the
+same site. New verification receipts record the exact Restic snapshot and are
+restorable; older timestamp-only receipts remain display-only until the operator
+runs `lemperctl data backup-sites` again. The restore form appears only for a
+restorable backup, and submission is bound to the reviewed site, generation and
+request ID.
+
+The tenant action checks the account's live hard block and inode quotas before
+extracting, stages only the selected site root under
+`/var/lib/lemper-panel-restores/<installation>/<request-id>/tree<site-root>`, and
+verifies each archived node. It never replaces live files. An operator reviews
+and promotes the staged copy separately. If the response is lost, retry the same
+request ID; the private receipt lets an interrupted restore resume without
+starting a second copy.
+
 ## Create a database within a site grant
 
 To let a hosting user create one managed MariaDB schema and login, add

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/joglomedia/LEMPer/panel/internal/appjobs"
+	"github.com/joglomedia/LEMPer/panel/internal/backupjobs"
 	"github.com/joglomedia/LEMPer/panel/internal/databasejobs"
 	"github.com/joglomedia/LEMPer/panel/internal/gateway"
 )
@@ -13,12 +14,14 @@ const (
 	adapterName     = "panel_app_job.sh"
 	catalogTimeout  = 17 * time.Second
 	mutationTimeout = 50 * time.Second
+	restoreTimeout  = 4 * time.Minute
 )
 
 type commandAdapter struct{ installation string }
 
 var _ appjobs.Backend = commandAdapter{}
 var _ databasejobs.Backend = commandAdapter{}
+var _ backupjobs.Backend = commandAdapter{}
 
 func (a commandAdapter) Catalog(ctx context.Context, subject string) (appjobs.Catalog, error) {
 	var result appjobs.Catalog
@@ -53,6 +56,12 @@ func (a commandAdapter) DatabaseCreate(ctx context.Context, input databasejobs.C
 func (a commandAdapter) DatabaseRotate(ctx context.Context, input databasejobs.RotateRequest) (databasejobs.RotateResult, error) {
 	var result databasejobs.RotateResult
 	err := a.runDatabase(ctx, mutationTimeout, "database-rotate", input, &result)
+	return result, err
+}
+
+func (a commandAdapter) BackupRestore(ctx context.Context, input backupjobs.RestoreRequest) (backupjobs.RestoreResult, error) {
+	var result backupjobs.RestoreResult
+	err := a.runBackup(ctx, restoreTimeout, "backup-restore", input, &result)
 	return result, err
 }
 
@@ -109,5 +118,29 @@ func (a commandAdapter) runDatabase(ctx context.Context, timeout time.Duration, 
 		return databasejobs.ErrCapacity
 	default:
 		return databasejobs.ErrUnavailable
+	}
+}
+
+func (a commandAdapter) runBackup(ctx context.Context, timeout time.Duration, action string, input, result any) error {
+	if a.installation == "" || gateway.ReadInstallation(gateway.InstallationPath) != a.installation {
+		return backupjobs.ErrDenied
+	}
+	path := gateway.TrustedAdapter(adapterName)
+	if path == "" {
+		return backupjobs.ErrUnavailable
+	}
+	switch gateway.RunAdapter(ctx, timeout, path, action, "LEMPER_PANEL_APPS_INSTALLATION="+a.installation, input, result, backupjobs.MaxRequest, backupjobs.MaxResponse) {
+	case 0:
+		return nil
+	case 3:
+		return backupjobs.ErrDenied
+	case 4:
+		return backupjobs.ErrConflict
+	case 5:
+		return backupjobs.ErrBusy
+	case 6:
+		return backupjobs.ErrCapacity
+	default:
+		return backupjobs.ErrUnavailable
 	}
 }

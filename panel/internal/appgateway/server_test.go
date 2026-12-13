@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/joglomedia/LEMPer/panel/internal/appjobs"
+	"github.com/joglomedia/LEMPer/panel/internal/backupjobs"
 	"github.com/joglomedia/LEMPer/panel/internal/databasejobs"
 )
 
@@ -34,6 +35,7 @@ type databaseStub struct {
 	databaseCatalog func(context.Context, string) (databasejobs.Catalog, error)
 	databaseCreate  func(context.Context, databasejobs.CreateRequest) (databasejobs.Result, error)
 	databaseRotate  func(context.Context, databasejobs.RotateRequest) (databasejobs.RotateResult, error)
+	backupRestore   func(context.Context, backupjobs.RestoreRequest) (backupjobs.RestoreResult, error)
 }
 
 func (a databaseStub) DatabaseCatalog(ctx context.Context, subject string) (databasejobs.Catalog, error) {
@@ -46,6 +48,10 @@ func (a databaseStub) DatabaseCreate(ctx context.Context, input databasejobs.Cre
 
 func (a databaseStub) DatabaseRotate(ctx context.Context, input databasejobs.RotateRequest) (databasejobs.RotateResult, error) {
 	return a.databaseRotate(ctx, input)
+}
+
+func (a databaseStub) BackupRestore(ctx context.Context, input backupjobs.RestoreRequest) (backupjobs.RestoreResult, error) {
+	return a.backupRestore(ctx, input)
 }
 
 func (a stubAdapter) Catalog(ctx context.Context, subject string) (appjobs.Catalog, error) {
@@ -100,6 +106,7 @@ func TestAppsGatewayStrictProtocol(t *testing.T) {
 		{databasejobs.CatalogPath, validCatalog, 404},
 		{databasejobs.CreatePath, validCatalog, 404},
 		{databasejobs.RotatePath, validCatalog, 404},
+		{backupjobs.RestorePath, validCatalog, 404},
 		{appjobs.SwitchPath, strings.Replace(validSwitch, `"generation":2`, `"generation":"2"`, 1), 400},
 		{appjobs.SwitchPath, strings.Replace(validSwitch, `"generation":2`, `"generation":2.0`, 1), 400},
 		{appjobs.SwitchPath, strings.Replace(validSwitch, `"generation":2`, `"generation":2e0`, 1), 400},
@@ -117,6 +124,62 @@ func TestAppsGatewayStrictProtocol(t *testing.T) {
 	}
 	if calls != 2 {
 		t.Fatalf("adapter called %d times, want 2", calls)
+	}
+}
+
+func TestBackupGatewayContract(t *testing.T) {
+	request := backupjobs.RestoreRequest{Subject: "tenant-one", Site: "site-one", Generation: 2,
+		RequestID: strings.Repeat("a", 32)}
+	validRestore, err := json.Marshal(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipt := backupjobs.RestoreResult{Site: request.Site, Domain: "shared.test", RequestID: request.RequestID,
+		State: "applied", Snapshot: strings.Repeat("b", 64), BackedUpAt: 1700000000, VerifiedAt: 1700000010,
+		Files: 4, Bytes: 8192, Staging: strings.Repeat("c", 64) + "/" + request.RequestID}
+	lifetime, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	calls := 0
+	var failure error
+	h := &handler{lifetime: lifetime, active: make(chan struct{}, 1), backend: databaseStub{
+		backupRestore: func(ctx context.Context, input backupjobs.RestoreRequest) (backupjobs.RestoreResult, error) {
+			calls++
+			if ctx != lifetime || input != request {
+				t.Fatal("restore lost the reviewed request or gateway lifetime")
+			}
+			return receipt, failure
+		},
+	}}
+	if w := gatewayRequest(h, t.Context(), backupjobs.RestorePath, string(validRestore)); w.Code != 200 ||
+		!strings.Contains(w.Body.String(), `"staging":"`+receipt.Staging+`"`) {
+		t.Fatalf("restore response %d: %s", w.Code, w.Body.String())
+	}
+	for _, invalid := range []string{
+		strings.Replace(string(validRestore), `"subject":"tenant-one"`, `"Subject":"tenant-one"`, 1),
+		strings.Replace(string(validRestore), `"site":"site-one"`, `"site":"../site"`, 1),
+		strings.Replace(string(validRestore), `"generation":2`, `"generation":0`, 1),
+		strings.Replace(string(validRestore), `"request_id":`, `"snapshot":"from-browser",`, 1),
+		string(validRestore) + strings.Repeat(" ", backupjobs.MaxRequest),
+	} {
+		if w := gatewayRequest(h, t.Context(), backupjobs.RestorePath, invalid); w.Code != http.StatusBadRequest {
+			t.Fatalf("invalid restore request returned %d", w.Code)
+		}
+	}
+	if calls != 1 {
+		t.Fatalf("adapter called %d times, want 1", calls)
+	}
+	for _, tc := range []struct {
+		failure error
+		status  int
+	}{
+		{backupjobs.ErrDenied, 403}, {backupjobs.ErrConflict, 409},
+		{backupjobs.ErrCapacity, 422}, {backupjobs.ErrBusy, 429},
+		{backupjobs.ErrUnavailable, 503},
+	} {
+		failure = tc.failure
+		if w := gatewayRequest(h, t.Context(), backupjobs.RestorePath, string(validRestore)); w.Code != tc.status {
+			t.Errorf("restore %v status %d, want %d", tc.failure, w.Code, tc.status)
+		}
 	}
 }
 

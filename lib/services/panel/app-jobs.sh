@@ -257,11 +257,12 @@ function lemper_panel_app_job() (
     local store="$1/run/lemper-panel-inventory" state_dir="$1/var/lib/lemper-panel-apps"
     local installation="${LEMPER_PANEL_APPS_INSTALLATION:-}" fence="$1/var/lib/lemper-panel-installation"
     [[ $# == 3 && "$EUID" == 0 && "${DRYRUN:-false}" != true &&
-        "$verb" =~ ^(catalog|switch|deploy|database-catalog|database-create|database-rotate)$ ]] || return 3
+        "$verb" =~ ^(catalog|switch|deploy|database-catalog|database-create|database-rotate|backup-restore)$ ]] || return 3
     set -o pipefail
     umask 077
     case "$verb" in
         database-*) request=$(lemper_panel_db_request "$verb") || return "$?" ;;
+        backup-restore) request=$(lemper_panel_backup_request) || return "$?" ;;
         *) request=$(lemper_panel_app_request "$verb") || return "$?" ;;
     esac
     subject=$(jq -er '.subject' <<< "$request") || return 3
@@ -279,6 +280,8 @@ function lemper_panel_app_job() (
         lemper_panel_db_create "$tree" "$subject" "$request" "$state_dir" "$installation"
     elif [[ "$verb" == database-rotate ]]; then
         lemper_panel_db_rotate "$tree" "$subject" "$request" "$state_dir" "$installation"
+    elif [[ "$verb" == backup-restore ]]; then
+        lemper_panel_backup_restore "$tree" "$subject" "$request" "$state_dir" "$installation"
     elif [[ "$verb" == deploy ]]; then
         lemper_panel_deploy_job "$tree" "$subject" "$request" "$state_dir" "$installation"
     else

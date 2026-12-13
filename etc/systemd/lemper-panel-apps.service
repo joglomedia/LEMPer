@@ -5,7 +5,7 @@ RequiresMountsFor=/home
 
 [Service]
 ExecStart=/usr/local/lib/lemper-panel/lemper-panel apps-gateway
-StateDirectory=lemper-panel-apps
+StateDirectory=lemper-panel-apps lemper-panel-restores
 StateDirectoryMode=0700
 UMask=0077
 NoNewPrivileges=yes

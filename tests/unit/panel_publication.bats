@@ -103,6 +103,14 @@ record_site_backup() {
         '{version:1,$binding,backed_up_at:1700000000,verified_at:1700000010}' > "$receipts/$site.json")
 }
 
+record_restorable_site_backup() {
+    local site="$1" binding snapshot
+    binding=$(locked_site_binding "$site") || return 1
+    snapshot=$(printf '%064d' 5)
+    (umask 077; jq -n --argjson binding "$binding" --arg snapshot "$snapshot" \
+        '{version:2,$binding,$snapshot,backed_up_at:1700000000,verified_at:1700000010}' > "$receipts/$site.json")
+}
+
 @test "optional site status fields follow independent grants and preserve the file worker manifest" {
     use_direct_export
     site_status_fixture
@@ -290,6 +298,42 @@ record_site_backup() {
     [ "$status" -ne 0 ]
     lemper_panel_publish_inventory "$tree"
     jq -e '.sites[0] | .id == "site-alice" and has("backup") and .backup == null' "$dashboard"
+}
+
+@test "a version 2 receipt publishes restorable evidence and only an exact snapshot restore point" {
+    site_status_fixture
+    edit_json "$enrollment" '.resources[0].actions += ["site.backup.read","site.backup.restore"]'
+    record_restorable_site_backup site-alice
+    local claim installation snapshot
+    claim=$(jq -c '.binding | del(.dev,.ino,.installation)' "$receipt")
+    installation=$(cat "$fence")
+    snapshot=$(printf '%064d' 5)
+    run lemper_panel_site_backup_receipt "$tree" "$claim" "$installation"
+    [ "$status" -eq 0 ]
+    jq -e --arg snapshot "$snapshot" '. == {id:"site-alice",backed_up_at:1700000000,
+        verified_at:1700000010,restorable:true}' <<< "$output"
+    run lemper_panel_site_backup_restore_point "$tree" "$claim" "$installation"
+    [ "$status" -eq 0 ]
+    jq -e --arg snapshot "$snapshot" '. == {snapshot:$snapshot,backed_up_at:1700000000,
+        verified_at:1700000010}' <<< "$output"
+    for change in 'del(.snapshot)' '.snapshot = "not-a-snapshot"' '.snapshot = (.snapshot | ascii_upcase)' \
+        '.extra = ""' '.version = 1' '.backed_up_at = 0'; do
+        jq "$change" "$receipt" > "$receipt.changed"
+        mv -- "$receipt.changed" "$receipt"
+        run lemper_panel_site_backup_restore_point "$tree" "$claim" "$installation"
+        [ "$status" -ne 0 ]
+        rm -f -- "$receipt"
+        record_restorable_site_backup site-alice
+    done
+    lemper_panel_publish_inventory "$tree"
+    jq -e '.sites[0].backup == {backed_up_at:1700000000,verified_at:1700000010,restorable:true}' "$dashboard"
+
+    rm -f -- "$receipt"
+    record_site_backup site-alice
+    run lemper_panel_site_backup_restore_point "$tree" "$claim" "$installation"
+    [ "$status" -ne 0 ]
+    lemper_panel_publish_inventory "$tree"
+    jq -e '.sites[0].backup == {backed_up_at:1700000000,verified_at:1700000010}' "$dashboard"
 }
 
 lemper_php_inventory() {

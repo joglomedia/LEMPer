@@ -16,6 +16,7 @@ import (
 
 	"github.com/joglomedia/LEMPer/panel/internal/appjobs"
 	"github.com/joglomedia/LEMPer/panel/internal/auth"
+	"github.com/joglomedia/LEMPer/panel/internal/backupjobs"
 	"github.com/joglomedia/LEMPer/panel/internal/databasejobs"
 	"github.com/joglomedia/LEMPer/panel/internal/dnsjobs"
 	"github.com/joglomedia/LEMPer/panel/internal/inventory"
@@ -48,6 +49,7 @@ type Site struct {
 	ReadDatabase      bool
 	Database          string
 	ReadBackup        bool
+	RestoreBackup     bool
 	Backup            *inventory.SiteBackup
 }
 
@@ -118,6 +120,18 @@ func NewHostingDatabaseHandler(store *auth.Store, enrolled func(string) bool, ho
 		return nil, errors.New("DNS editing requires a catalog")
 	}
 	return newAccessHandler(Tenant, store, enrolled, accessBackends{hosting: hosting, apps: apps, tls: tls, mail: mail, dns: dns, dnsEditor: editor, cache: cache, db: db})
+}
+
+// NewHostingBackupHandler adds verified site-file restores into root-protected
+// staging through the same tenant application gateway.
+func NewHostingBackupHandler(store *auth.Store, enrolled func(string) bool, hosting Hosting, apps appjobs.Backend, tls tlsjobs.Backend, mail mailjobs.Backend, dns dnsjobs.Backend, editor dnsjobs.EditBackend, cache CacheBackend, db databasejobs.Backend, backup backupjobs.Backend) (http.Handler, error) {
+	if hosting == nil {
+		return nil, errors.New("hosting dashboard requires a backend")
+	}
+	if editor != nil && dns == nil {
+		return nil, errors.New("DNS editing requires a catalog")
+	}
+	return newAccessHandler(Tenant, store, enrolled, accessBackends{hosting: hosting, apps: apps, tls: tls, mail: mail, dns: dns, dnsEditor: editor, cache: cache, db: db, backup: backup})
 }
 
 const (
@@ -299,6 +313,9 @@ type hostingPage struct {
 	UploadURL, MkdirURL, TrashURL string
 	CSRF                          string
 	MaxUploadMiB                  int
+	Restore                       *backupRestoreForm
+	Restored                      *backupRestoreView
+	RestoreRetry                  *backupRestoreForm
 }
 
 type siteLink struct {
@@ -326,7 +343,7 @@ func (h *accessHandler) serveHostingPage(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	if route == "/sites" {
-		h.serveSites(w, sites, quota, target.site)
+		h.serveSites(w, r, subject, sites, quota, target.site)
 		return
 	}
 	for _, site := range sites {
@@ -348,7 +365,7 @@ func fileURL(route string, site Site, rel string) string {
 	}).Encode()
 }
 
-func (h *accessHandler) serveSites(w http.ResponseWriter, sites []Site, quota *Quota, selected string) {
+func (h *accessHandler) serveSites(w http.ResponseWriter, r *http.Request, subject string, sites []Site, quota *Quota, selected string) {
 	data := hostingPage{Title: "Sites and directories", Route: "/sites", Quota: quota, AppCatalog: h.apps != nil}
 	if selected == "" && len(sites) > 0 {
 		selected = sites[0].ID
@@ -360,6 +377,16 @@ func (h *accessHandler) serveSites(w http.ResponseWriter, sites []Site, quota *Q
 			data.Site = &site
 			if site.List {
 				data.BrowseURL = fileURL("/files", site, "")
+			}
+			if site.RestoreBackup && site.Backup != nil && site.Backup.Restorable {
+				if session := cookieValue(r.CookiesNamed(h.sessionName), 256); session != "" {
+					input := backupjobs.RestoreRequest{Subject: subject, Site: site.ID,
+						Generation: site.Generation, RequestID: appRequestID()}
+					data.Restore = &backupRestoreForm{
+						CSRF: siteActionToken(session, h.actionCSRF(w, r), "backup-restore",
+							input.Subject, input.Site, input.Generation, input.RequestID),
+						Site: input.Site, SiteName: site.Name, Generation: input.Generation, RequestID: input.RequestID}
+				}
 			}
 		}
 	}

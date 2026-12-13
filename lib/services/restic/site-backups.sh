@@ -37,6 +37,29 @@ function lemper_restic_site_snapshot() (
     ' "$@"
 )
 
+# Read the exact snapshot members below one verified root without extracting
+# tenant files. Outputs file count, node count (inodes) and regular-file bytes.
+function lemper_restic_site_archive_facts() {
+    local snapshot="$1" root="$2"
+    [[ "$snapshot" =~ ^[a-f0-9]{64}$ && "$root" == /* && "$root" != *[[:cntrl:]]* ]] || return 1
+    lemper_restic_run ls --json --no-cache "$snapshot" "$root" | jq -ner --arg snapshot "$snapshot" --arg root "$root" '
+        input as $snap
+        | select(($snap.struct_type // $snap.message_type) == "snapshot"
+            and $snap.id == $snapshot and ($snap.tags | index("lemper-data")) != null
+            and ($snap.paths | index($root)) != null)
+        | reduce inputs as $entry ({files:0,inodes:0,bytes:0};
+            if (($entry.struct_type // $entry.message_type) == "node")
+               and ($entry.path == $root or ($entry.path | startswith($root + "/"))) then
+                .inodes += 1
+                | if $entry.type == "file" then
+                      .files += 1
+                      | .bytes += (($entry.size // 0) | if type == "number" and . >= 0 and floor == . then . else 0 end)
+                  else . end
+            else . end)
+        | select(.inodes > 0) | [.files,.inodes,.bytes] | @tsv
+    '
+}
+
 function lemper_restic_site_receipt_target() {
     [[ ! -e "$1" && ! -L "$1" ]] || {
         lemper_panel_publication_private_file "$1" && [[ "$(stat -c %g -- "$1")" == 0 ]]
@@ -111,7 +134,8 @@ function lemper_restic_backup_sites() (
     trap 'exit 143' TERM
     for site in "$@"; do
         jq -ce --argjson backed_up_at "$backed_up_at" --argjson verified_at "$verified_at" \
-            '{version:1,binding:.,$backed_up_at,$verified_at}' <<< "${bindings[$site]}" > "$stage/new.$site" &&
+            --arg snapshot "$snapshot" '{version:2,binding:.,snapshot:$snapshot,$backed_up_at,$verified_at}' \
+            <<< "${bindings[$site]}" > "$stage/new.$site" &&
             lemper_exec chown 0:0 -- "$stage/new.$site" || return 1
         if [[ -f "$store/$site.json" ]]; then
             lemper_exec cp -p -- "$store/$site.json" "$stage/old.$site" || return 1

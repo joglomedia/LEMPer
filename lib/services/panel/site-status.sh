@@ -109,7 +109,7 @@ function lemper_panel_site_backup_binding() (
         lemper_panel_site_backup_identity "$claim" "$installation"
 )
 
-function lemper_panel_site_backup_receipt() {
+function lemper_panel_site_backup_document() {
     local claim="$2" installation="$3" store="$1/var/lib/lemper-panel-site-backups" id receipt binding
     id=$(jq -er '.site' <<< "$claim") && [[ "$id" =~ ^[a-z][a-z0-9_-]{0,63}$ ]] || return 1
     receipt="$store/$id.json"
@@ -125,9 +125,29 @@ function lemper_panel_site_backup_receipt() {
     ' "$receipt" >/dev/null || return 1
     jq -ces --argjson binding "$binding" '
         def timestamp: type == "number" and . > 0 and floor == . and . <= now;
+        def snapshot: type == "string" and test("\\A[0-9a-f]{64}\\z");
         select(length == 1) | .[0] | select(type == "object"
-            and keys == ["backed_up_at","binding","verified_at","version"] and .version == 1 and .binding == $binding
+            and .binding == $binding
             and (.backed_up_at | timestamp) and (.verified_at | timestamp) and .backed_up_at <= .verified_at)
-        | {id:$binding.site, backed_up_at, verified_at}
+        | if .version == 1 and keys == ["backed_up_at","binding","verified_at","version"] then
+              {id:$binding.site, version:1, backed_up_at, verified_at}
+          elif .version == 2 and keys == ["backed_up_at","binding","snapshot","verified_at","version"]
+               and (.snapshot | snapshot) then
+              {id:$binding.site, version:2, snapshot, backed_up_at, verified_at}
+          else empty
+          end
     ' "$receipt"
+}
+
+function lemper_panel_site_backup_receipt() {
+    local document
+    document=$(lemper_panel_site_backup_document "$@") || return 1
+    jq -c 'if .version == 2 then {id, backed_up_at, verified_at, restorable:true}
+           else {id, backed_up_at, verified_at} end' <<< "$document"
+}
+
+function lemper_panel_site_backup_restore_point() {
+    local document
+    document=$(lemper_panel_site_backup_document "$@") || return 1
+    jq -ce 'select(.version == 2) | {snapshot, backed_up_at, verified_at}' <<< "$document"
 }

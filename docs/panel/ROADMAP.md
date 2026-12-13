@@ -1,7 +1,8 @@
 # LEMPer hosting panel delivery roadmap
 
 **Source pilot 0.16.0.** Tasks 01–16 have implementation, and Task 17 delivers staged
-SnappyMail deployment, plan-limited tenant database creation and database-login rotation. The remaining work covers
+SnappyMail deployment, plan-limited tenant database creation, database-login rotation and
+verified site restore to isolated staging. The remaining work covers
 provider cutover, a wider action catalog and
 browser and resource validation. The sections below describe the delivered milestones and their
 acceptance criteria. [Task status](TASKS.md) · [Local Podman UAT](../UAT_REPORT.md#hosting-panel-and-stack-on-2026-12-01)
@@ -144,15 +145,19 @@ under separate site grants. One Restic snapshot can cover several customers. Aft
 reassignment, the new owner's site needs its own verified backup. The 0.14.0 pilot
 adds administrator review and graceful reload of the managed Nginx instance,
 with configuration validation, affected registered sites and a worker-generation check.
+The next Task 17 slice lets a site with the restore grant copy its exact verified
+snapshot into root-protected staging. The action rechecks the current binding and
+live hard quota, verifies the staged tree and never replaces live files.
 [Scoped Nginx control and offline recovery](SERVICE_CONTROLS.md) ·
-[Site status enrollment](PACKAGING.md#show-database-and-backup-status-for-a-site)
+[Site status enrollment and staging restore](PACKAGING.md#show-database-and-backup-status-for-a-site)
 
 **Exit criteria.** Fixtures cover an installed and absent service, a reassigned backup resource and
 an alias routed between domains. Reassign the alias and verify both mailbox views update. A hosting
 user cannot gain database credentials, archive contents or mail routing authority from a status
-view. Switch one owned app's runtime and verify a sibling app still serves traffic. Edit a DNS
-record while an operator publishes another change through the CLI. Verify the stale edit is
-refused and unrelated records survive the reviewed retry.
+view. A staging restore cannot exceed the account quota, change live files or use another site's
+snapshot, and a retry resumes its private receipt. Switch one owned app's runtime and verify a
+sibling app still serves traffic. Edit a DNS record while an operator publishes another change
+through the CLI. Verify the stale edit is refused and unrelated records survive the reviewed retry.
 
 ## 5. Operator actions and migration
 

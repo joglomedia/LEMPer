@@ -95,6 +95,9 @@ func visibleSites(snapshot *inventory.Snapshot, dashboard *inventory.Dashboard) 
 			site.ReadBackup = true
 			site.Backup = details.Backup
 		}
+		if slices.Contains(grant.Actions, "site.backup.restore") && slices.Contains(grant.Actions, "site.backup.read") {
+			site.RestoreBackup = true
+		}
 		sites = append(sites, site)
 	}
 	return sites, quota

@@ -19,14 +19,16 @@ The gateway accepts a site ID and a reviewed revision. It rechecks authority and
 the prepared project to that site's empty document root. [Deployment contract](WEB_APPS.md#deploy-snappymail)
 [Web app authorization and recovery](WEB_APPS.md)
 
-The same tenant application gateway exposes database catalog, creation and rotation routes.
-The fixed adapter rechecks the current site grant, generation and binding. Creation validates
-both names and reserves one schema and one login slot through the shared hosting capacity driver
-before mutating MariaDB. Rotation accepts only an active account-owned login and rechecks the
-live catalog before changing its password. A root-private receipt records the server-generated
-password and request state so a retry is idempotent. The browser response contains the password
-once; the catalog and inventory snapshots contain only resource names. Existing or partially
-created SQL objects fail closed for operator reconciliation.
+The same tenant application gateway exposes database catalog, creation and rotation routes and
+the verified site backup restore route. The fixed adapter rechecks the current site grant,
+generation and binding. Creation validates both names and reserves one schema and one login slot
+through the shared hosting capacity driver before mutating MariaDB. Rotation accepts only an
+active account-owned login and rechecks the live catalog before changing its password. Restore
+accepts only the exact snapshot in a version 2 site receipt, applies the live hard quota before
+extraction and verifies the isolated staging copy. A root-private receipt records the one-time
+password or restore request state so a retry is idempotent. The browser response contains a
+generated password once; the catalog and inventory snapshots contain only resource names.
+Existing or partially created SQL objects fail closed for operator reconciliation.
 [Database workflow and recovery](../DATABASE.md#let-a-hosting-user-create-a-database-in-the-panel)
 
 For mail, the tenant service connects to `/run/lemper-panel-mail/tenant.sock`.
@@ -256,6 +258,20 @@ site, account, grant generation and root directory identity. It publishes only t
 timestamps for a matching receipt. The web process reads the dashboard alongside the
 same tenant's current grant snapshot. Restic and its repository credentials stay on
 the operator's CLI path. [Site status enrollment](PACKAGING.md#show-database-and-backup-status-for-a-site)
+
+A separate tenant route, `/backup/restore`, submits a restore request through
+`/run/lemper-panel-apps/tenant.sock`. The request needs `site.read` and
+`site.backup.read` plus `site.backup.restore`. The root adapter loads only the
+current enrollment and published inventory, rechecks the exact site binding and
+generation, and requires a version 2 receipt with an exact snapshot ID. It reads
+the snapshot manifest, refuses the copy if the site's regular files and inodes
+cannot fit the account's live hard quota, then restores only that site root under
+`/var/lib/lemper-panel-restores/<installation>/<request-id>/tree<site-root>`.
+The staged copy is root-owned and mode `0700`; every archived node is compared
+with the restored tree, and a private receipt binds the result to the request ID.
+A failed or interrupted attempt stays pending for the same request. The route
+never promotes staged files over live content; promotion remains an operator
+review.
 
 ## Release, upgrade and recovery
 

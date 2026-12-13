@@ -234,7 +234,7 @@ are labels. The consumer resolves by ID.
 | Kind | v1 actions |
 |---|---|
 | stack (operator only) | `health.read`, `security.read`, `firewall.review`, `firewall.apply`, `service.nginx.reload`, `service.dns.start`, `service.dns.stop`, `service.dns.restart`, `service.dns.reload`, `service.dns.enable`, `service.dns.disable`, `service.redis.start`, `service.redis.restart`, `service.valkey.start`, `service.valkey.restart`, `service.memcached-memcache.start`, `service.memcached-memcache.restart`, `service.memcached-www-data.start`, `service.memcached-www-data.restart`, `service.mariadb.start`, `service.mariadb.restart`, `service.postgres.start`, `service.postgres.restart`, `service.mongodb.start`, `service.mongodb.restart`, `service.pureftpd.start`, `service.pureftpd.restart`, `service.vsftpd.start`, `service.vsftpd.restart`, `service.postfix.start`, `service.postfix.restart`, `service.dovecot.start`, `service.dovecot.restart`, `service.opendkim.start`, `service.opendkim.restart`, `service.lemper-mail-author.start`, `service.lemper-mail-author.restart`, `service.fail2ban.start`, `service.fail2ban.reload`, `service.crowdsec.start`, `service.crowdsec.restart`, `service.monit.start`, `service.monit.restart`, and `service.php82.*` through `service.php85.*` with an explicit `start`, `restart`, `enable` or `disable` suffix. Service and security actions require `health.read` and a localhost stack. `firewall.review` also requires `security.read`; `firewall.apply` additionally requires `firewall.review`, and service actions require a supported locally managed instance where applicable. |
-| site | `site.read`, `site.database.read`, `site.database.create`, `site.database.rotate`, `site.backup.read`, `files.list`, `files.download`, `files.write` |
+| site | `site.read`, `site.database.read`, `site.database.create`, `site.database.rotate`, `site.backup.read`, `site.backup.restore`, `files.list`, `files.download`, `files.write` |
 | app | `app.read`, `app.runtime.switch`, `files.list`, `files.download` |
 | directory | `files.list`, `files.download` |
 | mailbox | `mailbox.read`, `mailbox.password.rotate` (requires read and a bound 32-hex-digit incarnation) |
@@ -251,6 +251,17 @@ The tenant dashboard companion can include a `database` name and a `backup`
 object with `backed_up_at` and `verified_at` in Unix seconds. An authorized field
 with unavailable evidence is null. The publisher omits each field for sites
 without its grant. [Grant status access](PACKAGING.md#show-database-and-backup-status-for-a-site)
+
+The backup object can also include `restorable: true` when the private receipt
+records an exact Restic snapshot. Only version 2 receipts carry a snapshot ID;
+version 1 receipts remain timestamp-only and are never offered for restore.
+`site.backup.restore` requires `site.read` and `site.backup.read` on the same
+site. The tenant application gateway rechecks the current subject snapshot,
+site binding, generation and action before copying that site root from the
+recorded snapshot into root-protected staging. It checks the account's live hard
+quota before extraction, verifies the staged tree against the snapshot manifest,
+and records a private replay receipt. A restore never changes live files and is
+not an implicit promotion.
 
 `site.database.create` also requires `site.read`. It admits database catalog and
 creation requests through the tenant application gateway, not a direct MariaDB

@@ -125,6 +125,21 @@ setup() {
     done
 }
 
+@test "backup restore requires site read and backup read on the same site" {
+    jq '.resources[1].actions += ["site.backup.read","site.backup.restore"]' "$enrollment" > "$changed"
+    run lemper_panel_inventory "$changed" "$observed" person-02
+    [ "$status" -eq 0 ]
+    jq -e 'any(.grants[]; .id == "res-02" and (.actions | index("site.backup.restore") != null))' <<< "$output"
+
+    jq '.resources[1].actions = ["site.read","site.backup.restore"]' "$enrollment" > "$changed"
+    run lemper_panel_inventory "$changed" "$observed" person-02
+    [ "$status" -ne 0 ]
+
+    jq '.resources[1].actions = ["site.backup.read","site.backup.restore"]' "$enrollment" > "$changed"
+    run lemper_panel_inventory "$changed" "$observed" person-02
+    [ "$status" -ne 0 ]
+}
+
 @test "service reload projects only for an independently assigned localhost stack with its health grant" {
     local approved="$BATS_TEST_TMPDIR/stack.json" filter op
     op=$(jq -er '.resources[] | select(.kind=="stack") | .owner' "$enrollment")

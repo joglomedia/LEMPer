@@ -69,6 +69,30 @@ setup() { unit_setup; }
     [[ "$output" == *'ARG <space value>'* && "$output" == *'ARG <literal;value>'* ]]
 }
 
+@test "panel app adapter loads every module needed by verified site restore" {
+    local script="$REAL_BASE_DIR/scripts/panel_app_job.sh" module
+    for module in services/hosting/plans services/hosting/quota services/panel/site-status \
+        services/restic/backup services/restic/site-backups; do
+        grep -Fq "lemper_load_module $module " "$script" || {
+            echo "panel app adapter omits $module"
+            return 1
+        }
+    done
+    run bash -c '
+        . "$1/lib/core/loader.sh"
+        . "$1/lib/services/panel/backup-jobs.sh" || exit 1
+        for module in services/hosting/plans services/hosting/quota services/panel/site-status \
+            services/restic/backup services/restic/site-backups; do
+            lemper_load_module "$module" || exit 1
+        done
+        for function in lemper_panel_site_backup_binding lemper_panel_site_backup_restore_point \
+            lemper_restic_site_archive_facts lemper_restic_restore_site lemper_panel_backup_verify_restore; do
+            declare -F "$function" >/dev/null || exit 1
+        done
+    ' _ "$REAL_BASE_DIR"
+    [ "$status" -eq 0 ]
+}
+
 @test "update help and invalid dispatch return without changing the calling shell" {
     run bash -c '
         . "$REAL_BASE_DIR/lib/core/loader.sh"
