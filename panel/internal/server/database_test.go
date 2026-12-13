@@ -1,0 +1,270 @@
+package server
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/joglomedia/LEMPer/panel/internal/auth"
+	"github.com/joglomedia/LEMPer/panel/internal/databasejobs"
+)
+
+const databaseRoute = "/database"
+
+type testDatabase struct {
+	catalog func(string) (databasejobs.Catalog, error)
+	create  func(databasejobs.CreateRequest) (databasejobs.Result, error)
+}
+
+func (b testDatabase) DatabaseCatalog(_ context.Context, subject string) (databasejobs.Catalog, error) {
+	return b.catalog(subject)
+}
+
+func (b testDatabase) DatabaseCreate(_ context.Context, input databasejobs.CreateRequest) (databasejobs.Result, error) {
+	return b.create(input)
+}
+
+func databaseCatalog() databasejobs.Catalog {
+	return databasejobs.Catalog{
+		Sites: []databasejobs.Site{{ID: "site-one", Name: "shared.test", Generation: 2}},
+		Resources: []databasejobs.Resource{
+			{Kind: "database", Name: "app_db", State: "active"},
+			{Kind: "login", Name: "app.user", State: "pending"},
+		},
+	}
+}
+
+func databaseHandler(t *testing.T, store *auth.Store, enrolled func(string) bool, backend databasejobs.Backend) http.Handler {
+	t.Helper()
+	h, err := NewHostingDatabaseHandler(store, enrolled, &testHosting{sites: func(string) ([]Site, *Quota, error) {
+		return nil, nil, nil
+	}}, nil, nil, nil, nil, nil, nil, backend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return h
+}
+
+func reviewedDatabase(t *testing.T, h http.Handler, session *http.Cookie) (url.Values, *http.Cookie) {
+	t.Helper()
+	page := getAccess(h, databaseRoute, session)
+	requireResponse(t, page, http.StatusOK, "shared.test", "app_db", "app.user", "Create a database")
+	form := url.Values{"database": {"app_db"}, "login": {"app.user"}}
+	for _, name := range []string{"csrf", "site", "generation", "request_id"} {
+		field := regexp.MustCompile(`name="` + name + `" value="([^"]+)"`).FindStringSubmatch(page.Body.String())
+		if len(field) != 2 {
+			t.Fatalf("form did not include %s", name)
+		}
+		form.Set(name, field[1])
+	}
+	return form, responseCookie(t, page, Tenant, "csrf")
+}
+
+func submitDatabase(h http.Handler, form url.Values, csrf *http.Cookie, session *http.Cookie) *httptest.ResponseRecorder {
+	return sendAccess(h, formRequest(databaseRoute, form.Encode()), session, csrf)
+}
+
+func TestDatabaseRoutesAuthorizationAndCatalog(t *testing.T) {
+	store := openStore(t, filepath.Join(t.TempDir(), "tenant.db"), Tenant)
+	session := appTenantSession(t, store)
+	enrolled := true
+	reads := 0
+	backend := testDatabase{catalog: func(subject string) (databasejobs.Catalog, error) {
+		reads++
+		if subject != customerID {
+			t.Fatal("catalog did not use the signed-in subject")
+		}
+		return databaseCatalog(), nil
+	}}
+	h := databaseHandler(t, store, func(string) bool { return enrolled }, backend)
+	adminStore := openStore(t, filepath.Join(t.TempDir(), "admin.db"), Admin)
+	admin := accessFor(t, Admin, adminStore, func(string) bool { return true })
+	adminSession := stackSession(t, adminStore, Admin)
+	requireResponse(t, getAccess(admin, databaseRoute, adminSession), http.StatusNotFound)
+	requireResponse(t, sendAccess(admin, formRequest(databaseRoute, ""), adminSession), http.StatusNotFound)
+	if strings.Contains(getAccess(admin, "/", adminSession).Body.String(), `href="/database"`) {
+		t.Fatal("admin account linked to tenant databases")
+	}
+	requireRedirect(t, getAccess(h, databaseRoute), "/login")
+	requireResponse(t, sendAccess(h, formRequest(databaseRoute, "")), http.StatusUnauthorized)
+	wrongRole := *adminSession
+	wrongRole.Name = session.Name
+	requireRedirect(t, getAccess(h, databaseRoute, &wrongRole), "/login")
+	requireResponse(t, getAccess(h, databaseRoute+"?site=other", session), http.StatusBadRequest)
+	requireResponse(t, sendAccess(h, httptest.NewRequest(http.MethodGet, panelOrigin+databaseRoute, strings.NewReader("site=other")), session), http.StatusBadRequest)
+	requireResponse(t, sendAccess(h, httptest.NewRequest(http.MethodPut, panelOrigin+databaseRoute, nil), session), http.StatusMethodNotAllowed)
+	home := getAccess(h, "/", session)
+	requireResponse(t, home, http.StatusOK, `href="/database">Manage databases`)
+	page := getAccess(h, databaseRoute, session)
+	requireResponse(t, page, http.StatusOK, "Managed databases and logins", "pending", "name=\"database\"", "name=\"login\"")
+	if page.Header().Get("Cache-Control") != "no-store" || page.Header().Get("Referrer-Policy") != "same-origin" {
+		t.Fatal("database page is missing privacy headers")
+	}
+	enrolled = false
+	requireResponse(t, getAccess(h, databaseRoute, session), http.StatusForbidden)
+	if reads != 1 {
+		t.Fatalf("catalog called %d times, want 1", reads)
+	}
+}
+
+func TestDatabaseCreateShowsPasswordOnce(t *testing.T) {
+	store := openStore(t, filepath.Join(t.TempDir(), "tenant.db"), Tenant)
+	session := appTenantSession(t, store)
+	var reviewed databasejobs.CreateRequest
+	calls := 0
+	backend := testDatabase{
+		catalog: func(string) (databasejobs.Catalog, error) { return databaseCatalog(), nil },
+		create: func(input databasejobs.CreateRequest) (databasejobs.Result, error) {
+			calls++
+			if input != reviewed {
+				t.Fatalf("create changed reviewed fields: %+v", input)
+			}
+			return databasejobs.Result{Database: input.Database, Login: input.Login, RequestID: input.RequestID,
+				State: "applied", Password: strings.Repeat("x", 32)}, nil
+		},
+	}
+	h := databaseHandler(t, store, func(string) bool { return true }, backend)
+	form, nonce := reviewedDatabase(t, h, session)
+	reviewed = databasejobs.CreateRequest{Subject: customerID, Site: form.Get("site"), Generation: 2,
+		RequestID: form.Get("request_id"), Database: "app_db", Login: "app.user"}
+	created := submitDatabase(h, form, nonce, session)
+	requireResponse(t, created, http.StatusOK, "Database created", reviewed.Database, reviewed.Login,
+		strings.Repeat("x", 32), reviewed.RequestID)
+	if strings.Count(created.Body.String(), strings.Repeat("x", 32)) != 1 {
+		t.Fatal("password was rendered more than once")
+	}
+	after := getAccess(h, databaseRoute, session)
+	requireResponse(t, after, http.StatusOK, "Managed databases and logins")
+	if strings.Contains(after.Body.String(), strings.Repeat("x", 32)) {
+		t.Fatal("password persisted into a later catalog page")
+	}
+	replay := submitDatabase(h, form, nonce, session)
+	requireResponse(t, replay, http.StatusOK, "Database created", strings.Repeat("x", 32))
+	if calls != 2 {
+		t.Fatalf("create called %d times, want 2", calls)
+	}
+}
+
+func TestDatabaseCreateFailuresAndRetry(t *testing.T) {
+	store := openStore(t, filepath.Join(t.TempDir(), "tenant.db"), Tenant)
+	session := appTenantSession(t, store)
+	var failure error
+	calls := 0
+	var reviewed databasejobs.CreateRequest
+	backend := testDatabase{
+		catalog: func(string) (databasejobs.Catalog, error) { return databaseCatalog(), nil },
+		create: func(input databasejobs.CreateRequest) (databasejobs.Result, error) {
+			calls++
+			reviewed = input
+			return databasejobs.Result{Database: input.Database, Login: input.Login, RequestID: input.RequestID,
+				State: "applied", Password: strings.Repeat("y", 32)}, failure
+		},
+	}
+	h := databaseHandler(t, store, func(string) bool { return true }, backend)
+	form, nonce := reviewedDatabase(t, h, session)
+	originalCSRF := form.Get("csrf")
+	failure = databasejobs.ErrUnavailable
+	pending := submitDatabase(h, form, nonce, session)
+	requireResponse(t, pending, http.StatusServiceUnavailable, "Retry this request", "app_db", "app.user",
+		"Retry database creation")
+	if strings.Contains(pending.Body.String(), strings.Repeat("y", 32)) || strings.Contains(pending.Body.String(), "type=\"password\"") {
+		t.Fatal("retry page exposed a password or password input")
+	}
+	if regexp.MustCompile(`name="csrf" value="`+regexp.QuoteMeta(originalCSRF)+`"`).FindString(pending.Body.String()) == "" ||
+		regexp.MustCompile(`name="request_id" value="`+regexp.QuoteMeta(reviewed.RequestID)+`"`).FindString(pending.Body.String()) == "" {
+		t.Fatal("retry form did not retain the reviewed non-secret fields")
+	}
+	failure = nil
+	retried := submitDatabase(h, form, nonce, session)
+	requireResponse(t, retried, http.StatusOK, "Database created", strings.Repeat("y", 32))
+	for _, tc := range []struct {
+		status  int
+		failure error
+		message string
+	}{
+		{http.StatusUnprocessableEntity, databasejobs.ErrCapacity, "capacity left"},
+		{http.StatusConflict, databasejobs.ErrConflict, "no longer available"},
+		{http.StatusForbidden, databasejobs.ErrDenied, "not available to this site"},
+		{http.StatusTooManyRequests, databasejobs.ErrBusy, "in progress"},
+	} {
+		failure = tc.failure
+		w := submitDatabase(h, form, nonce, session)
+		requireResponse(t, w, tc.status, tc.message)
+		if tc.status == http.StatusUnprocessableEntity || tc.status == http.StatusConflict ||
+			tc.status == http.StatusForbidden {
+			if strings.Contains(w.Body.String(), "Retry this request") {
+				t.Fatalf("%v offered a retry", tc.failure)
+			}
+		}
+	}
+	failure = nil
+	invalid := cloneValues(form)
+	invalid.Set("database", "App_db")
+	before := calls
+	requireResponse(t, submitDatabase(h, invalid, nonce, session), http.StatusBadRequest)
+	if calls != before {
+		t.Fatal("invalid names reached the backend")
+	}
+	tampered := cloneValues(form)
+	tampered.Set("site", "site-two")
+	requireResponse(t, submitDatabase(h, tampered, nonce, session), http.StatusForbidden)
+	tampered = cloneValues(form)
+	tampered.Set("csrf", strings.Repeat("A", 43))
+	requireResponse(t, submitDatabase(h, tampered, nonce, session), http.StatusForbidden)
+}
+
+func TestDatabaseCreateSessionRevocationDiscardsPassword(t *testing.T) {
+	store := openStore(t, filepath.Join(t.TempDir(), "tenant.db"), Tenant)
+	session := appTenantSession(t, store)
+	backend := testDatabase{
+		catalog: func(string) (databasejobs.Catalog, error) { return databaseCatalog(), nil },
+		create: func(input databasejobs.CreateRequest) (databasejobs.Result, error) {
+			if err := store.Disable(customerID); err != nil {
+				t.Fatal(err)
+			}
+			return databasejobs.Result{Database: input.Database, Login: input.Login, RequestID: input.RequestID,
+				State: "applied", Password: strings.Repeat("z", 32)}, nil
+		},
+	}
+	h := databaseHandler(t, store, func(string) bool { return true }, backend)
+	form, nonce := reviewedDatabase(t, h, session)
+	w := submitDatabase(h, form, nonce, session)
+	if w.Code != http.StatusUnauthorized || strings.Contains(w.Body.String(), strings.Repeat("z", 32)) {
+		t.Fatal("revoked session received the generated password")
+	}
+}
+
+func TestDatabaseCatalogErrorsFailClosed(t *testing.T) {
+	store := openStore(t, filepath.Join(t.TempDir(), "tenant.db"), Tenant)
+	session := appTenantSession(t, store)
+	for _, tc := range []struct {
+		failure error
+		status  int
+	}{
+		{nil, http.StatusOK},
+		{databasejobs.ErrUnavailable, http.StatusServiceUnavailable},
+		{databasejobs.ErrBusy, http.StatusTooManyRequests},
+	} {
+		backend := testDatabase{catalog: func(string) (databasejobs.Catalog, error) {
+			return databaseCatalog(), tc.failure
+		}}
+		h := databaseHandler(t, store, func(string) bool { return true }, backend)
+		w := getAccess(h, databaseRoute, session)
+		if tc.failure != nil && w.Code != tc.status {
+			t.Fatalf("%v returned %d, want %d", tc.failure, w.Code, tc.status)
+		}
+	}
+}
+
+func cloneValues(values url.Values) url.Values {
+	clone := make(url.Values, len(values))
+	for key, entries := range values {
+		clone[key] = append([]string(nil), entries...)
+	}
+	return clone
+}

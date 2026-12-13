@@ -19,6 +19,7 @@ import (
 	"github.com/joglomedia/LEMPer/panel/internal/accountjobs"
 	"github.com/joglomedia/LEMPer/panel/internal/appjobs"
 	"github.com/joglomedia/LEMPer/panel/internal/auth"
+	"github.com/joglomedia/LEMPer/panel/internal/databasejobs"
 	"github.com/joglomedia/LEMPer/panel/internal/dnsjobs"
 	"github.com/joglomedia/LEMPer/panel/internal/inventory"
 	"github.com/joglomedia/LEMPer/panel/internal/mailjobs"
@@ -30,7 +31,7 @@ import (
 var indexHTML string
 
 var (
-	pages     = template.Must(template.New("index").Parse(indexHTML + hostingHTML + fileActionsHTML + stackHTML + tlsHTML + accountsHTML + contactsHTML + accountSiteHTML + plansHTML + appsHTML + mailHTML + dnsHTML + nginxHTML + cacheHTML + securityHTML))
+	pages     = template.Must(template.New("index").Parse(indexHTML + hostingHTML + fileActionsHTML + stackHTML + tlsHTML + accountsHTML + contactsHTML + accountSiteHTML + plansHTML + appsHTML + mailHTML + dnsHTML + nginxHTML + cacheHTML + securityHTML + databaseHTML))
 	subjectID = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,63}$`)
 )
 
@@ -42,6 +43,7 @@ const (
 type accessBackends struct {
 	hosting   Hosting
 	cache     CacheBackend
+	db        databasejobs.Backend
 	mail      mailjobs.Backend
 	dns       dnsjobs.Backend
 	dnsEditor dnsjobs.EditBackend
@@ -127,6 +129,10 @@ func (h *accessHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if h.role == Tenant && h.mail != nil && (path == "/mail" || path == "/mail/password") {
 			h.serveMail(w, r, path == "/mail/password")
+			return
+		}
+		if h.role == Tenant && h.db != nil && path == "/database" {
+			h.serveDatabase(w, r)
 			return
 		}
 		if h.role == Tenant && h.apps != nil && (path == "/apps" || path == "/apps/runtime" || path == "/apps/deploy") {
@@ -305,6 +311,7 @@ type page struct {
 	Failed        bool
 	Dashboard     bool
 	AppCatalog    bool
+	Database      bool
 	MailCatalog   bool
 	DNSCatalog    bool
 	StackOverview bool
@@ -319,7 +326,7 @@ func (h *accessHandler) render(w http.ResponseWriter, r *http.Request, status in
 	}
 	h.renderPage(w, status, "index", page{
 		Title: h.title, View: view, Subject: subject, CSRF: token,
-		Admin: h.role == Admin, Failed: failed, Dashboard: h.hosting != nil, AppCatalog: h.apps != nil, MailCatalog: h.mail != nil,
+		Admin: h.role == Admin, Failed: failed, Dashboard: h.hosting != nil, AppCatalog: h.apps != nil, Database: h.db != nil, MailCatalog: h.mail != nil,
 		StackOverview: h.overview != nil, TLSRenewal: h.tls != nil, AccountOps: h.accounts != nil, DNSCatalog: h.dns != nil,
 	})
 }

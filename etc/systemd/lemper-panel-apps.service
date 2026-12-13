@@ -15,6 +15,8 @@ PrivateTmp=yes
 ProtectSystem=strict
 ProtectHome=read-only
 ReadWritePaths=/etc/lemper/site-apps /etc/nginx/site-apps /run/lemper
+# Tenant database creation reserves claims and grants under the hosting state.
+ReadWritePaths=/etc/lemper/hosting /run/mysqld
 # Only dedicated deployment projects live here. The service keeps other sites read-only.
 ReadWritePaths=/var/www/lemper-panel-projects
 # Nginx opens these paths when checking its active configuration.

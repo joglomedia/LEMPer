@@ -20,9 +20,13 @@ setup() {
     . "$base/lib/services/panel/app-authority.sh"
     # shellcheck source=/dev/null
     . "$base/lib/services/panel/app-jobs.sh"
+    # shellcheck source=/dev/null
+    . "$base/lib/services/panel/db-jobs.sh"
     lemper_load_module services/panel/inventory
     lemper_load_module runtime/site/state
     lemper_load_module services/nginx/apps
+    lemper_load_module services/hosting/plans
+    lemper_load_module services/hosting/database
     # shellcheck disable=SC2329 # Invoked by the sourced publication module.
     lemper_panel_publication_installed() { [[ "$1" == "$tree" ]]; }
     # shellcheck disable=SC2329 # Invoked by the sourced publication module.
@@ -142,6 +146,8 @@ logger() { :; }
 
 error() { printf '%s\n' "$*" >&2; }
 
+success() { :; }
+
 catalog() { lemper_panel_app_job "$tree" "$lock" catalog <<< '{"subject":"owner-app"}'; }
 
 switch_app() { lemper_panel_app_job "$tree" "$lock" switch <<< "${1:-$submission}"; }
@@ -155,6 +161,88 @@ expect_baseline() {
     [ "$(sha256sum -- "$fragment" "$metadata" "$vhost" "$sibling")" = "$baseline" ]
     [ "$(cat "$active")" = php@8.3 ]
 }
+
+enable_database_site() {
+    local uid uuid
+    db_domain=db.example
+    db_root="$tree/webroots/db"
+    hosting_root="$tree/etc/lemper/hosting"
+    states="$tree/etc/lemper/sites"
+    legacy="$tree/etc/lemper/vhost.d"
+    install -d -m 0755 "$db_root" "$legacy"
+    printf '<p>db fixture</p>\n' > "$db_root/index.html"
+    chown -R daemon:daemon "$db_root"
+    install -d -m 0700 "$hosting_root"/{plans,assignments,database-claims}
+    LEMPER_SITE_STATE_DIR="$states" lemper_site_record "$db_domain" daemon "$db_root" static false
+    db_vhost="$nginx/sites-available/$db_domain.conf"
+    printf '%s\n' 'server {' '    listen 80;' "    server_name $db_domain;" "    root \"$db_root\";" '}' > "$db_vhost"
+    ln -s "../sites-available/$db_domain.conf" "$nginx/sites-enabled/$db_domain.conf"
+    jq --arg domain "$db_domain" --arg root "$db_root" '
+        .resources += [{id:"site-db", kind:"site", key:$domain, owner:"owner-app", root:$root,
+                        generation:4, actions:["site.read","site.database.create"]}]
+    ' "$enrollment" > "$enrollment.new"
+    jq --arg domain "$db_domain" --arg root "$db_root" '
+        .resources += [{id:"site-db", kind:"site", key:$domain, owner:"owner-app", root:$root}]
+    ' "$bindings" > "$bindings.new"
+    chmod 0600 "$enrollment.new" "$bindings.new"
+    mv -T "$enrollment.new" "$enrollment"
+    mv -T "$bindings.new" "$bindings"
+    uid=$(id -u daemon)
+    uuid=00000000-0000-0000-0000-000000000000
+    printf '1024 2048 0 4096 databases=1 db_users=1\n' > "$hosting_root/plans/starter.conf"
+    printf '1 starter %s %s %s 0 0 0 0 0 0 0 0 1024 0 0 4096 active\n' \
+        "$uid" "$tree/home" "$uuid" > "$hosting_root/assignments/daemon.conf"
+    chmod 0600 "$hosting_root/plans/starter.conf" "$hosting_root/assignments/daemon.conf"
+    export LEMPER_HOSTING_ROOT="$hosting_root" LEMPER_HOSTING_TREE="$tree"
+    export LEMPER_SITE_STATE_DIR="$states" LEMPER_NGINX_DIR="$nginx"
+    lemper_panel_publish_inventory "$tree"
+}
+
+install_database_sql_stub() {
+    db_live="$BATS_TEST_TMPDIR/sql-live"
+    db_sql_calls="$BATS_TEST_TMPDIR/sql-calls"
+    printf 'database\tmysql\n' > "$db_live"
+    : > "$db_sql_calls"
+    db_database=$1
+    db_login=$2
+    # shellcheck disable=SC2329 # Called by the sourced hosting database module.
+    lemper_hosting_database_sql() {
+        local statement
+        if [[ "${1:-}" == -e ]]; then
+            statement="${2:-}"
+            case "$statement" in
+                *information_schema.SCHEMATA*) cat "$db_live" ;;
+                *'FROM mysql.db'*) printf '0\n' ;;
+                *'CREATE DATABASE'*)
+                    printf 'database\t%s\n' "$db_database" >> "$db_live"
+                    printf 'CREATE DATABASE\n' >> "$db_sql_calls" ;;
+                *'CREATE USER'*)
+                    printf 'login\t%s\n' "$db_login" >> "$db_live"
+                    printf 'CREATE USER\n' >> "$db_sql_calls" ;;
+                *) printf 'statement\n' >> "$db_sql_calls" ;;
+            esac
+            return 0
+        fi
+        statement=$(cat) || return 1
+        case "$statement" in
+            *'CREATE USER'*)
+                [[ "${db_fail_user:-false}" != true ]] || return 1
+                printf 'login\t%s\n' "$db_login" >> "$db_live"
+                printf 'CREATE USER\n' >> "$db_sql_calls" ;;
+            *) printf 'statement\n' >> "$db_sql_calls" ;;
+        esac
+    }
+}
+
+database_request() {
+    jq -nc --arg site "${1:-site-db}" --arg database "${2:-app_db}" --arg login "${3:-app.user}" \
+        --arg request_id "$request_id" --argjson generation "${4:-4}" \
+        '{subject:"owner-app", $site, generation:$generation, $request_id, $database, $login}'
+}
+
+db_catalog() { lemper_panel_app_job "$tree" "$lock" database-catalog <<< '{"subject":"owner-app"}'; }
+
+db_create() { lemper_panel_app_job "$tree" "$lock" database-create <<< "${1:-$(database_request)}"; }
 
 @test "app adapter catalogs live authority and switches only the reviewed Laravel mount" {
     local others
@@ -361,4 +449,117 @@ expect_baseline() {
     [ "$status" -eq 3 ]
     [ ! -s "$reloads" ]
     [ "$(cat "$active")" = php@8.4 ]
+}
+
+@test "database adapter rejects malformed, duplicate and oversized requests" {
+    run lemper_panel_app_job "$tree" "$lock" database-catalog <<< '{"subject":"owner-app","subject":"other"}'
+    [ "$status" -eq 3 ]
+    run lemper_panel_app_job "$tree" "$lock" database-catalog <<< '{"Subject":"owner-app"}'
+    [ "$status" -eq 3 ]
+    run lemper_panel_app_job "$tree" "$lock" database-create <<< "$(database_request | jq -c '.generation="4"')"
+    [ "$status" -eq 3 ]
+    run lemper_panel_app_job "$tree" "$lock" database-create <<< "$(database_request | jq -c '.database="App_db"')"
+    [ "$status" -eq 3 ]
+    run lemper_panel_app_job "$tree" "$lock" database-create <<< "$(database_request) $(database_request)"
+    [ "$status" -eq 3 ]
+    run lemper_panel_app_job "$tree" "$lock" database-create <<< "$(database_request)$(printf '%4096s' '')"
+    [ "$status" -eq 3 ]
+}
+
+@test "database catalog exposes only the current site grant and account claims" {
+    enable_database_site
+    run db_catalog
+    [ "$status" -eq 0 ]
+    jq -e '.sites == [{id:"site-db",name:"db.example",generation:4}] and .resources == []' <<< "$output"
+
+    printf 'database foreign foreign_user 4242 active\n' > "$hosting_root/database-claims/database.foreign.conf"
+    chmod 0600 "$hosting_root/database-claims/database.foreign.conf"
+    run db_catalog
+    [ "$status" -eq 0 ]
+    jq -e '.resources == []' <<< "$output"
+
+    run lemper_panel_app_job "$tree" "$lock" database-catalog <<< '{"subject":"other-app"}'
+    [ "$status" -eq 3 ]
+    run db_create "$(database_request site-db app_db app.user 3)"
+    [ "$status" -eq 3 ]
+    run db_create "$(database_request site-other app_db app.user 4)"
+    [ "$status" -eq 3 ]
+}
+
+@test "database creation reserves plan slots and replays the recorded password" {
+    enable_database_site
+    install_database_sql_stub app_db app.user
+    run db_create
+    [ "$status" -eq 0 ]
+    jq -e '.database == "app_db" and .login == "app.user" and .state == "applied" and
+        .request_id == $request_id and (.password | test("^[A-Za-z0-9]{32}$"))' \
+        --arg request_id "$request_id" <<< "$output"
+    password=$(jq -r .password <<< "$output")
+    receipt="$state/database/$LEMPER_PANEL_APPS_INSTALLATION/$request_id.json"
+    [ -f "$receipt" ]
+    [ "$(stat -c '%u:%g:%a' "$receipt")" = 0:0:600 ]
+    jq -e --arg request_id "$request_id" --arg password "$password" '
+        .state == "applied" and .password == $password and .request.request_id == $request_id
+    ' "$receipt"
+    [ "$(cat "$hosting_root/database-claims/database.app_db.conf")" = "database app_db daemon $app_uid active" ]
+    [ "$(cat "$hosting_root/database-claims/login.app.user.conf")" = "login app.user daemon $app_uid active" ]
+    [ "$(grep -c '^CREATE DATABASE$' "$db_sql_calls")" -eq 1 ]
+    [ "$(grep -c '^CREATE USER$' "$db_sql_calls")" -eq 1 ]
+
+    run db_create
+    [ "$status" -eq 0 ]
+    [ "$(jq -r .password <<< "$output")" = "$password" ]
+    [ "$(grep -c '^CREATE DATABASE$' "$db_sql_calls")" -eq 1 ]
+    [ "$(grep -c '^CREATE USER$' "$db_sql_calls")" -eq 1 ]
+
+    run db_catalog
+    [ "$status" -eq 0 ]
+    jq -e '.resources == [{kind:"database",name:"app_db",state:"active"},
+        {kind:"login",name:"app.user",state:"active"}]' <<< "$output"
+    [[ "$output" != *"$password"* ]]
+}
+
+@test "database creation reuses a pending receipt after an interrupted attempt" {
+    enable_database_site
+    install_database_sql_stub app_db app.user
+    db_fail_user=true
+    run db_create
+    [ "$status" -eq 4 ]
+    receipt="$state/database/$LEMPER_PANEL_APPS_INSTALLATION/$request_id.json"
+    jq -e '.state == "pending" and (.password | test("^[A-Za-z0-9]{32}$"))' "$receipt"
+    password=$(jq -r .password "$receipt")
+    [ "$(cat "$hosting_root/database-claims/database.app_db.conf")" = "database app_db daemon $app_uid pending" ]
+    [ "$(cat "$hosting_root/database-claims/login.app.user.conf")" = "login app.user daemon $app_uid pending" ]
+    [ ! -s "$db_sql_calls" ]
+
+    db_fail_user=false
+    run db_create
+    [ "$status" -eq 0 ]
+    [ "$(jq -r .password <<< "$output")" = "$password" ]
+    [ "$(grep -c '^CREATE DATABASE$' "$db_sql_calls")" -eq 1 ]
+    [ "$(grep -c '^CREATE USER$' "$db_sql_calls")" -eq 1 ]
+    jq -e '.state == "applied"' "$receipt"
+}
+
+@test "database creation refuses exhausted capacity and existing SQL objects" {
+    enable_database_site
+    install_database_sql_stub app_db app.user
+    printf 'database\tused_db\nlogin\tused_login\n' >> "$db_live"
+    printf 'database used_db daemon %s active\n' "$app_uid" > "$hosting_root/database-claims/database.used_db.conf"
+    printf 'login used_login daemon %s active\n' "$app_uid" > "$hosting_root/database-claims/login.used_login.conf"
+    chmod 0600 "$hosting_root/database-claims/database.used_db.conf" \
+        "$hosting_root/database-claims/login.used_login.conf"
+    run db_create
+    [ "$status" -eq 6 ]
+    [ ! -e "$state/database/$LEMPER_PANEL_APPS_INSTALLATION/$request_id.json" ]
+
+    rm -f "$hosting_root/database-claims/database.used_db.conf" \
+        "$hosting_root/database-claims/login.used_login.conf"
+    printf 'database\tmysql\ndatabase\tapp_db\n' > "$db_live"
+    run db_create
+    [ "$status" -eq 4 ]
+    receipt="$state/database/$LEMPER_PANEL_APPS_INSTALLATION/$request_id.json"
+    jq -e '.state == "pending"' "$receipt"
+    [ ! -s "$db_sql_calls" ]
+    [ "$(cat "$hosting_root/database-claims/database.app_db.conf" 2>/dev/null || true)" != "database app_db daemon $app_uid active" ]
 }

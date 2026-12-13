@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/joglomedia/LEMPer/panel/internal/appjobs"
+	"github.com/joglomedia/LEMPer/panel/internal/databasejobs"
 	"github.com/joglomedia/LEMPer/panel/internal/gateway"
 )
 
@@ -15,6 +16,9 @@ const (
 )
 
 type commandAdapter struct{ installation string }
+
+var _ appjobs.Backend = commandAdapter{}
+var _ databasejobs.Backend = commandAdapter{}
 
 func (a commandAdapter) Catalog(ctx context.Context, subject string) (appjobs.Catalog, error) {
 	var result appjobs.Catalog
@@ -31,6 +35,18 @@ func (a commandAdapter) Switch(ctx context.Context, input appjobs.Submission) (a
 func (a commandAdapter) Deploy(ctx context.Context, input appjobs.DeployRequest) (appjobs.DeployResult, error) {
 	var result appjobs.DeployResult
 	err := a.run(ctx, mutationTimeout, "deploy", input, &result)
+	return result, err
+}
+
+func (a commandAdapter) DatabaseCatalog(ctx context.Context, subject string) (databasejobs.Catalog, error) {
+	var result databasejobs.Catalog
+	err := a.runDatabase(ctx, catalogTimeout, "database-catalog", databasejobs.CatalogRequest{Subject: subject}, &result)
+	return result, err
+}
+
+func (a commandAdapter) DatabaseCreate(ctx context.Context, input databasejobs.CreateRequest) (databasejobs.Result, error) {
+	var result databasejobs.Result
+	err := a.runDatabase(ctx, mutationTimeout, "database-create", input, &result)
 	return result, err
 }
 
@@ -63,5 +79,29 @@ func (a commandAdapter) runCommand(ctx context.Context, timeout time.Duration, p
 		return appjobs.ErrCapacity
 	default:
 		return appjobs.ErrUnavailable
+	}
+}
+
+func (a commandAdapter) runDatabase(ctx context.Context, timeout time.Duration, action string, input, result any) error {
+	if a.installation == "" || gateway.ReadInstallation(gateway.InstallationPath) != a.installation {
+		return databasejobs.ErrDenied
+	}
+	path := gateway.TrustedAdapter(adapterName)
+	if path == "" {
+		return databasejobs.ErrUnavailable
+	}
+	switch gateway.RunAdapter(ctx, timeout, path, action, "LEMPER_PANEL_APPS_INSTALLATION="+a.installation, input, result, databasejobs.MaxRequest, databasejobs.MaxResponse) {
+	case 0:
+		return nil
+	case 3:
+		return databasejobs.ErrDenied
+	case 4:
+		return databasejobs.ErrConflict
+	case 5:
+		return databasejobs.ErrBusy
+	case 6:
+		return databasejobs.ErrCapacity
+	default:
+		return databasejobs.ErrUnavailable
 	}
 }

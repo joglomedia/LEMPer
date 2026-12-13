@@ -1,0 +1,89 @@
+{{define "database"}}
+{{$nav := .Navigation}}{{with .Content}}{{$ := .}}
+<!DOCTYPE html>
+<html lang="en">
+<head>{{template "head" "Databases"}}</head>
+<body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <div class="panel-layout{{if not $nav.Visible}} panel-layout-public{{end}}">
+        {{template "panel-navigation" $nav}}
+        <main id="main" class="hosting" tabindex="-1">
+            <h1>Databases</h1>
+            {{if .List}}<p class="page-intro">Create a database and login inside your hosting plan. The panel generates the password and shows it once.</p>{{end}}
+            {{if .Message}}<p class="error" role="alert">{{.Message}}</p>{{end}}
+            {{if .Applied}}
+                <section id="database-result" class="card" aria-labelledby="database-created">
+                    <div role="status">
+                        <h2 id="database-created">Database created</h2>
+                        <dl class="facts">
+                            <dt>Database</dt><dd><code>{{.Applied.Database}}</code></dd>
+                            <dt>Login</dt><dd><code>{{.Applied.Login}}</code></dd>
+                            <dt>Password</dt><dd><pre class="well"><code>{{.Applied.Password}}</code></pre></dd>
+                        </dl>
+                        <p>Store this password now. It will not be shown again. Update the application configuration before starting another request.</p>
+                    </div>
+                    <p>Request ID <code>{{.Applied.RequestID}}</code></p>
+                </section>
+            {{end}}
+            {{if .RequestID}}<p>Request ID <code>{{.RequestID}}</code></p>{{end}}
+            {{with .Retry}}
+                <section class="card" aria-labelledby="database-retry">
+                    <h2 id="database-retry">Retry this request</h2>
+                    <p>The database and login names are fixed for this request. The panel never accepts a password from the browser.</p>
+                    <form action="/database" method="post">
+                        {{template "csrf" .}}
+                        <input type="hidden" name="site" value="{{.Site}}">
+                        <input type="hidden" name="generation" value="{{.Generation}}">
+                        <input type="hidden" name="request_id" value="{{.RequestID}}">
+                        <label for="retry-database">Database name</label>
+                        <input id="retry-database" name="database" value="{{.Database}}" readonly>
+                        <label for="retry-login">Login name</label>
+                        <input id="retry-login" name="login" value="{{.Login}}" readonly>
+                        <button type="submit">Retry database creation</button>
+                    </form>
+                </section>
+            {{end}}
+            {{if .List}}
+                <section class="card" aria-labelledby="database-resources">
+                    <h2 id="database-resources">Managed databases and logins</h2>
+                    {{if .Resources}}
+                        <dl class="facts well">
+                            {{range .Resources}}
+                                <dt>{{if eq .Kind "database"}}Database{{else}}Login{{end}}</dt>
+                                <dd><code>{{.Name}}</code>{{if eq .State "pending"}} <strong>pending</strong>{{end}}</dd>
+                            {{end}}
+                        </dl>
+                    {{else}}
+                        <p>No managed databases or logins are recorded for this account.</p>
+                    {{end}}
+                </section>
+                {{if .Sites}}
+                    <h2>Create a database</h2>
+                    {{range .Sites}}
+                        <section class="card" aria-labelledby="database-site-{{.Site}}">
+                            <h2 id="database-site-{{.Site}}">Site <bdi>{{.SiteName}}</bdi></h2>
+                            <form action="/database" method="post">
+                                {{template "csrf" .}}
+                                <input type="hidden" name="site" value="{{.Site}}">
+                                <input type="hidden" name="generation" value="{{.Generation}}">
+                                <input type="hidden" name="request_id" value="{{.RequestID}}">
+                                <label for="database-{{.Site}}">Database name</label>
+                                <input id="database-{{.Site}}" name="database" pattern="[A-Za-z_][A-Za-z0-9_]{0,63}" maxlength="64" autocomplete="off" required aria-describedby="database-hint-{{.Site}}">
+                                <small id="database-hint-{{.Site}}">Use a lowercase name with letters, digits or underscores.</small>
+                                <label for="login-{{.Site}}">Login name</label>
+                                <input id="login-{{.Site}}" name="login" pattern="[A-Za-z0-9_][A-Za-z0-9_.-]{0,31}" maxlength="32" autocomplete="off" required aria-describedby="login-hint-{{.Site}}">
+                                <small id="login-hint-{{.Site}}">Use up to 32 letters, digits, dots, underscores or hyphens.</small>
+                                <button type="submit">Create database</button>
+                            </form>
+                        </section>
+                    {{end}}
+                {{else}}
+                    <p class="card">No sites grant database creation to this account.</p>
+                {{end}}
+            {{end}}
+        </main>
+    </div>
+</body>
+</html>
+{{end}}
+{{end}}

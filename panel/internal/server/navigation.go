@@ -42,6 +42,8 @@ func (h *accessHandler) navigation(name string, data any) panelNavigation {
 		}
 	case accountSitePage:
 		nav.Active = "accounts"
+	case databasePage:
+		nav.Active = "database"
 	case tlsPage:
 		nav.Visible = !view.SignIn
 	}
@@ -62,6 +64,7 @@ func (h *accessHandler) navigation(name string, data any) panelNavigation {
 	} else {
 		add(h.hosting != nil, "hosting", "Sites and directories", "/sites")
 		add(showApps, "apps", "Web apps", "/apps")
+		add(h.db != nil, "database", "Databases", "/database")
 		add(filesURL != "", "files", "File manager", filesURL)
 		add(h.mail != nil, "mail", "Mailboxes", "/mail")
 		add(h.dns != nil, "dns", "DNS zones", "/dns")

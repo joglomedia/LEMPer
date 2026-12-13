@@ -74,7 +74,8 @@ function lemper_hosting_database_claims() {
     local states="${LEMPER_SITE_STATE_DIR:-${LEMPER_HOSTING_TREE:-}/etc/lemper/sites}"
     local legacy="$tree/etc/lemper/vhost.d" file row kind name owner recorded_uid phase domain db login claimed
     local -a site_files=("$states"/*.conf)
-    lemper_directory_trusted "$root/database-claims" && lemper_directory_trusted "$states" &&
+    lemper_load_module services/hosting/sites &&
+        lemper_directory_trusted "$root/database-claims" && lemper_directory_trusted "$states" &&
         lemper_directory_trusted "$legacy" || return 1
     for file in "$root/database-claims"/*.conf; do
         [[ -e "$file" || -L "$file" ]] || continue
@@ -156,7 +157,8 @@ function lemper_hosting_database_capacity() {
     local adopting="${6:-}"
     local assignment="$root/assignments/$user.conf" row max_databases=0 max_users=0 used held users users_held
     local LEMPER_HOSTING_STATE=()
-    lemper_directory_trusted "$root/assignments" && lemper_directory_trusted "$root/plans" || return 1
+    lemper_load_module services/hosting/sites &&
+        lemper_directory_trusted "$root/assignments" && lemper_directory_trusted "$root/plans" || return 1
     [[ -e "$assignment" || -L "$assignment" ]] || return 0
     lemper_hosting_site_file "$assignment" && lemper_hosting_state_read "$user" &&
         [[ "${LEMPER_HOSTING_STATE[2]}" == "$uid" && "${LEMPER_HOSTING_STATE[17]}" == active ]] || return 1

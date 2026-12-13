@@ -12,15 +12,16 @@
             <h1>{{.Title}}</h1>
             {{if eq .View "/account"}}
             <p class="page-intro">Signed in as <strong>{{.Subject}}</strong>.</p>
-            {{$hasResources := or .Dashboard .AppCatalog .MailCatalog .DNSCatalog .StackOverview .TLSRenewal .AccountOps}}
+            {{$hasResources := or .Dashboard .AppCatalog .Database .MailCatalog .DNSCatalog .StackOverview .TLSRenewal .AccountOps}}
             <div class="workspace-grid{{if not $hasResources}} workspace-single{{end}}">
                 {{if $hasResources}}<div>
-                    {{if or .Dashboard .AppCatalog .MailCatalog .DNSCatalog}}
+                    {{if or .Dashboard .AppCatalog .Database .MailCatalog .DNSCatalog}}
                     <section class="card" aria-labelledby="hosting-access">
                         <h2 id="hosting-access">Hosting resources</h2>
                         <ul class="action-list">
                             {{if .Dashboard}}<li><a href="/sites">Open hosting dashboard</a></li>{{end}}
                             {{if .AppCatalog}}<li><a href="/apps">Manage web apps</a></li>{{end}}
+                            {{if .Database}}<li><a href="/database">Manage databases</a></li>{{end}}
                             {{if .MailCatalog}}<li><a href="/mail">Manage mailboxes</a></li>{{end}}
                             {{if .DNSCatalog}}<li><a href="/dns">View DNS zones</a></li>{{end}}
                         </ul>

@@ -1,0 +1,173 @@
+#!/usr/bin/env bash
+
+# +-------------------------------------------------------------------------+
+# | LEMPer Panel Managed Database Jobs                                     |
+# +-------------------------------------------------------------------------+
+# | Copyright (c) 2014-2026 MasEDI.Net (https://masedi.net/lemper)          |
+# +-------------------------------------------------------------------------+
+# | This source file is subject to the GNU General Public License           |
+# | that is bundled with this package in the file LICENSE.md.               |
+# |                                                                         |
+# | If you did not receive a copy of the license and are unable to          |
+# | obtain it through the world-wide-web, please send an email              |
+# | to license@lemper.cloud so we can send you a copy immediately.          |
+# +-------------------------------------------------------------------------+
+# | Authors: Edi Septriyanto <me@masedi.net>                                |
+# +-------------------------------------------------------------------------+
+
+# Reject duplicate JSON members and non-decimal numbers before jq normalizes
+# the request. Credentials are generated on this host and never accepted from
+# the browser.
+function lemper_panel_db_request() (
+    set -o pipefail
+    local verb="$1" raw
+    raw=$(timeout -k 1s 2s head -c 4097 | jq -Rers 'select(utf8bytelength <= 4096 and index("\u0000") == null)') || return 3
+    jq -Rse 'gsub("\"(?:[^\"\\\\]|\\\\.)*\"";"S") | test("\\A(?:[S{}:,\\[\\]\\x20\\t\\r\\n]|\\b[1-9][0-9]{0,9}\\b)*\\z")' \
+        <<< "$raw" >/dev/null || return 3
+    jq --stream -es --arg verb "$verb" '
+        [.[] | select(length == 2)] | length == (if $verb == "database-catalog" then 1 else 6 end)
+    ' <<< "$raw" >/dev/null || return 3
+    jq -cesS --arg verb "$verb" '
+        def digest: type == "string" and test("\\A[0-9a-f]{32}\\z");
+        def schema: type == "string" and test("\\A[a-z_][a-z0-9_]{0,63}\\z");
+        def login: type == "string" and test("\\A[A-Za-z0-9_][A-Za-z0-9_.-]{0,31}\\z")
+            and . != "root" and . != "lemper";
+        select(length == 1) | .[0]
+        | select(type == "object" and (.subject | type == "string" and test("\\A[a-z][a-z0-9_-]{0,63}\\z")))
+        | select(if $verb == "database-catalog" then keys == ["subject"]
+                 else keys == ["database","generation","login","request_id","site","subject"]
+                    and (.site | test("\\A[a-z][a-z0-9_-]{0,63}\\z")) and (.database | schema)
+                    and (.login | login) and (.request_id | digest)
+                    and (.generation | type == "number" and floor == . and . > 0 and . <= 2147483647)
+                 end)
+    ' <<< "$raw" || return 3
+)
+
+function lemper_panel_db_authority() {
+    local tree="$1" subject="$2" claims
+    claims=$(lemper_panel_apps_authorized "$tree" "$subject") || return "$?"
+    lemper_hosting_root >/dev/null || return 1
+    jq -e '(.login | type == "string") and (.uid | type == "number" and . > 0) and
+        (.resources | type == "array")' <<< "$claims" >/dev/null || return 1
+    printf '%s\n' "$claims"
+}
+
+function lemper_panel_db_resources() {
+    local login="$1" uid="$2" root rows
+    root=$(lemper_hosting_root) || return 1
+    if [[ ! -d "$root/database-claims" ]] ||
+        [[ ! -d "${LEMPER_SITE_STATE_DIR:-/etc/lemper/sites}" ]] ||
+        [[ ! -d "${LEMPER_HOSTING_TREE:-}/etc/lemper/vhost.d" ]]; then
+        printf '[]\n'
+        return 0
+    fi
+    rows=$(lemper_hosting_database_claims "$login" "$uid" "$root") || return 1
+    awk 'NF == 3 && ($1 == "database" || $1 == "login") &&
+        ($3 == "active" || $3 == "pending") { print }' <<< "$rows" |
+        jq -Rse 'split("\n") | map(select(length > 0) | split(" ") |
+            {kind:.[0], name:.[1], state:.[2]}) | sort_by(.kind, .name)'
+}
+
+function lemper_panel_db_catalog() {
+    local tree="$1" subject="$2" claims sites login uid resources
+    claims=$(lemper_panel_db_authority "$tree" "$subject") || return "$?"
+    sites=$(jq -c '[.resources[] | select(.kind == "site" and
+        (.actions | index("site.database.create") != null)) |
+        {id, name:.key, generation}] | sort_by(.id)' <<< "$claims") || return 1
+    login=$(jq -er .login <<< "$claims") && uid=$(jq -er .uid <<< "$claims") || return 1
+    resources=$(lemper_panel_db_resources "$login" "$uid") || return 1
+    jq -nc --argjson sites "$sites" --argjson resources "$resources" '{sites:$sites, resources:$resources}'
+}
+
+function lemper_panel_db_note() (
+    local file="$1" request="$2" password="$3" state="$4" scratch
+    scratch=$(mktemp "${file%/*}/.receipt.XXXXXXXX") || return 1
+    trap 'rm -f -- "$scratch"' EXIT
+    jq -nc --argjson request "$request" --arg password "$password" --arg state "$state" \
+        '{request:$request, password:$password, state:$state}' > "$scratch" &&
+        sync -- "$scratch" && mv -Tf -- "$scratch" "$file" && sync -- "${file%/*}"
+)
+
+function lemper_panel_db_receipt() {
+    local file="$1" request="$2" saved state password
+    [[ -e "$file" || -L "$file" ]] || return 2
+    lemper_panel_publication_private_file "$file" && [[ "$(stat -c %s -- "$file")" -le 2048 ]] || return 1
+    saved=$(jq -ces 'select(length == 1) | .[0] | select(type == "object" and
+        (.state == "pending" or .state == "applied") and
+        (.request | type == "object") and (.password | type == "string"))' "$file") || return 1
+    jq -e --argjson request "$request" '.request == $request' <<< "$saved" >/dev/null || return 4
+    state=$(jq -er .state <<< "$saved") && password=$(jq -er .password <<< "$saved") || return 1
+    printf '%s\n%s\n' "$state" "$password"
+}
+
+function lemper_panel_db_created() {
+    local owner="$1" uid="$2" database="$3" login="$4" root rows
+    root=$(lemper_hosting_root) || return 1
+    rows=$(lemper_hosting_database_claims "$owner" "$uid" "$root") || return 1
+    grep -Fxq "database $database active" <<< "$rows" && grep -Fxq "login $login active" <<< "$rows"
+}
+
+function lemper_panel_db_create() {
+    local tree="$1" subject="$2" request="$3" state_dir="$4" installation="$5"
+    local site generation request_id database login claims grant owner uid domain site_root hosting_root password directory receipt saved state rc
+    local claims_rows
+    local -A live=()
+    site=$(jq -er .site <<< "$request") && generation=$(jq -er .generation <<< "$request") &&
+        request_id=$(jq -er .request_id <<< "$request") && database=$(jq -er .database <<< "$request") &&
+        login=$(jq -er .login <<< "$request") || return 3
+    claims=$(lemper_panel_db_authority "$tree" "$subject") || return "$?"
+    grant=$(jq -ce --arg site "$site" --argjson generation "$generation" '
+        .resources[] | select(.kind == "site" and .id == $site and .generation == $generation and
+            (.actions | index("site.database.create") != null)) |
+        {domain:.key, root}
+    ' <<< "$claims") || return 3
+    IFS=$'\t' read -r domain site_root < <(jq -er '[.domain,.root] | @tsv' <<< "$grant") || return 1
+    owner=$(jq -er .login <<< "$claims") && uid=$(jq -er .uid <<< "$claims") || return 1
+    hosting_root=$(lemper_hosting_root) || return 1
+    lemper_panel_publication_account "$owner" "$uid" >/dev/null &&
+        lemper_panel_publication_site "$domain" "$owner" "$uid" "$site_root" "$tree" >/dev/null || return 3
+    lemper_hosting_database_key database "$database" && [[ "$database" == "${database,,}" ]] &&
+        lemper_hosting_database_key login "$login" || return 3
+    directory="$state_dir/database/$installation"
+    lemper_directory_trusted "$state_dir" && install -d -m 0700 -- "$directory" &&
+        lemper_directory_trusted "$directory" || return 1
+    receipt="$directory/$request_id.json"
+    rc=0
+    saved=$(lemper_panel_db_receipt "$receipt" "$request") || rc=$?
+    if [[ "$rc" != 2 ]]; then
+        [[ "$rc" == 0 ]] || return "$rc"
+        state="${saved%%$'\n'*}" && password="${saved#*$'\n'}" || return 1
+    else
+        state=""
+    fi
+    if [[ -z "$state" ]]; then
+        # A new request reserves both capacity slots before any mutation.
+        # A matching pending claim from an interrupted earlier attempt is
+        # already accounted for, so let the driver reconcile it.
+        claims_rows=$(lemper_hosting_database_claims "$owner" "$uid" "$hosting_root") || claims_rows=''
+        if ! grep -Fxq "database $database pending" <<< "$claims_rows" ||
+            ! grep -Fxq "login $login pending" <<< "$claims_rows"; then
+            if lemper_hosting_database_capacity "$owner" "$uid" 1 1 "$hosting_root"; then :; else
+                rc=$?
+                [[ "$rc" != 4 ]] || return 6
+                return "$rc"
+            fi
+        fi
+        password=$(openssl rand -base64 48 | tr -dc 'A-Za-z0-9' | cut -c1-32) &&
+            [[ ${#password} -eq 32 ]] || return 1
+        lemper_panel_db_note "$receipt" "$request" "$password" pending || return 1
+        state=pending
+    fi
+    if [[ "$state" == pending ]]; then
+        if ! lemper_panel_db_created "$owner" "$uid" "$database" "$login"; then
+            lemper_hosting_database_catalog live || return 1
+            if [[ -n "${live[database $database]:-}" || -n "${live[login $login]:-}" ]]; then
+                return 4
+            fi
+            LEMPER_HOSTING_DB_PANEL=true lemper_hosting_database_provision "$owner" "$database" "$login" "$password" pair || return 4
+        fi
+        lemper_panel_db_note "$receipt" "$request" "$password" applied || return 1
+    fi
+    jq -nc --arg database "$database" --arg login "$login" --arg request_id "$request_id" \
+        --arg password "$password" '{database:$database,login:$login,request_id:$request_id,state:"applied",password:$password}'
+}

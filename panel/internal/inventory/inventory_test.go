@@ -304,7 +304,7 @@ func TestRuntimeSwitchGrantRequiresAppRead(t *testing.T) {
 }
 
 func TestSiteActionsRequireSiteRead(t *testing.T) {
-	for _, action := range []string{"site.database.read", "site.backup.read", "site.app.deploy"} {
+	for _, action := range []string{"site.database.read", "site.database.create", "site.backup.read", "site.app.deploy"} {
 		for _, tc := range []struct {
 			kind, actions string
 			valid         bool

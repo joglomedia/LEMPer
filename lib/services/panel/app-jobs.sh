@@ -256,10 +256,14 @@ function lemper_panel_app_job() (
     local tree="$1" lock="$2" verb="$3" subject request fd inventory_fd
     local store="$1/run/lemper-panel-inventory" state_dir="$1/var/lib/lemper-panel-apps"
     local installation="${LEMPER_PANEL_APPS_INSTALLATION:-}" fence="$1/var/lib/lemper-panel-installation"
-    [[ $# == 3 && "$EUID" == 0 && "${DRYRUN:-false}" != true && "$verb" =~ ^(catalog|switch|deploy)$ ]] || return 3
+    [[ $# == 3 && "$EUID" == 0 && "${DRYRUN:-false}" != true &&
+        "$verb" =~ ^(catalog|switch|deploy|database-catalog|database-create)$ ]] || return 3
     set -o pipefail
     umask 077
-    request=$(lemper_panel_app_request "$verb") || return "$?"
+    case "$verb" in
+        database-*) request=$(lemper_panel_db_request "$verb") || return "$?" ;;
+        *) request=$(lemper_panel_app_request "$verb") || return "$?" ;;
+    esac
     subject=$(jq -er '.subject' <<< "$request") || return 3
     lemper_lock_path "$lock" && exec {fd}>>"$lock" || return 1
     flock -n -E 5 "$fd" || return "$?"
@@ -269,8 +273,11 @@ function lemper_panel_app_job() (
         [[ "$(stat -c '%g:%a:%s' -- "$fence")" == 0:644:65 ]] &&
         cmp -s -- "$fence" <(printf '%s\n' "$installation") || return 3
     if [[ "$verb" == catalog ]]; then lemper_panel_apps_catalog "$tree" "$subject"; return "$?"; fi
+    if [[ "$verb" == database-catalog ]]; then lemper_panel_db_catalog "$tree" "$subject"; return "$?"; fi
     lemper_directory_trusted "$state_dir" && [[ -d "$state_dir" && "$(stat -c '%u:%g:%a' -- "$state_dir")" == 0:0:700 ]] || return 1
-    if [[ "$verb" == deploy ]]; then
+    if [[ "$verb" == database-create ]]; then
+        lemper_panel_db_create "$tree" "$subject" "$request" "$state_dir" "$installation"
+    elif [[ "$verb" == deploy ]]; then
         lemper_panel_deploy_job "$tree" "$subject" "$request" "$state_dir" "$installation"
     else
         lemper_panel_app_switch

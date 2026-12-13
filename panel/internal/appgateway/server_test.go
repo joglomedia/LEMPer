@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/joglomedia/LEMPer/panel/internal/appjobs"
+	"github.com/joglomedia/LEMPer/panel/internal/databasejobs"
 )
 
 const validCatalog = `{"subject":"tenant-one"}`
@@ -26,6 +27,20 @@ type stubAdapter struct {
 	catalog   func(context.Context, string) (appjobs.Catalog, error)
 	switchApp func(context.Context, appjobs.Submission) (appjobs.Result, error)
 	deploy    func(context.Context, appjobs.DeployRequest) (appjobs.DeployResult, error)
+}
+
+type databaseStub struct {
+	stubAdapter
+	databaseCatalog func(context.Context, string) (databasejobs.Catalog, error)
+	databaseCreate  func(context.Context, databasejobs.CreateRequest) (databasejobs.Result, error)
+}
+
+func (a databaseStub) DatabaseCatalog(ctx context.Context, subject string) (databasejobs.Catalog, error) {
+	return a.databaseCatalog(ctx, subject)
+}
+
+func (a databaseStub) DatabaseCreate(ctx context.Context, input databasejobs.CreateRequest) (databasejobs.Result, error) {
+	return a.databaseCreate(ctx, input)
 }
 
 func (a stubAdapter) Catalog(ctx context.Context, subject string) (appjobs.Catalog, error) {
@@ -77,6 +92,8 @@ func TestAppsGatewayStrictProtocol(t *testing.T) {
 		{appjobs.CatalogPath, `{"subject":null}`, 400},
 		{appjobs.CatalogPath, validCatalog + `{}`, 400},
 		{appjobs.CatalogPath, validCatalog + strings.Repeat(" ", appjobs.MaxRequest), 400},
+		{databasejobs.CatalogPath, validCatalog, 404},
+		{databasejobs.CreatePath, validCatalog, 404},
 		{appjobs.SwitchPath, strings.Replace(validSwitch, `"generation":2`, `"generation":"2"`, 1), 400},
 		{appjobs.SwitchPath, strings.Replace(validSwitch, `"generation":2`, `"generation":2.0`, 1), 400},
 		{appjobs.SwitchPath, strings.Replace(validSwitch, `"generation":2`, `"generation":2e0`, 1), 400},
@@ -94,6 +111,80 @@ func TestAppsGatewayStrictProtocol(t *testing.T) {
 	}
 	if calls != 2 {
 		t.Fatalf("adapter called %d times, want 2", calls)
+	}
+}
+
+func TestDatabaseGatewayContract(t *testing.T) {
+	request := databasejobs.CreateRequest{Subject: "tenant-one", Site: "site-one", Generation: 2,
+		RequestID: strings.Repeat("a", 32), Database: "app_db", Login: "app.user"}
+	validCreate, err := json.Marshal(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog := databasejobs.Catalog{Sites: []databasejobs.Site{{ID: "site-one", Name: "shared.test", Generation: 2}},
+		Resources: []databasejobs.Resource{{Kind: "database", Name: "app_db", State: "active"}}}
+	receipt := databasejobs.Result{Database: request.Database, Login: request.Login, RequestID: request.RequestID,
+		State: "applied", Password: strings.Repeat("x", 32)}
+	lifetime, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	calls := 0
+	var catalogFailure, createFailure error
+	h := &handler{lifetime: lifetime, active: make(chan struct{}, 1), backend: databaseStub{
+		databaseCatalog: func(ctx context.Context, subject string) (databasejobs.Catalog, error) {
+			calls++
+			if ctx.Err() != nil || subject != "tenant-one" {
+				t.Error("catalog lost its request context or subject")
+			}
+			return catalog, catalogFailure
+		},
+		databaseCreate: func(ctx context.Context, input databasejobs.CreateRequest) (databasejobs.Result, error) {
+			calls++
+			if ctx != lifetime || input != request {
+				t.Fatal("create lost the reviewed request or gateway lifetime")
+			}
+			return receipt, createFailure
+		},
+	}}
+	if w := gatewayRequest(h, t.Context(), databasejobs.CatalogPath, `{"subject":"tenant-one"}`); w.Code != 200 ||
+		!strings.Contains(w.Body.String(), `"shared.test"`) {
+		t.Fatalf("catalog response %d: %s", w.Code, w.Body.String())
+	}
+	if w := gatewayRequest(h, t.Context(), databasejobs.CreatePath, string(validCreate)); w.Code != 200 ||
+		!strings.Contains(w.Body.String(), `"password":"`+receipt.Password+`"`) {
+		t.Fatalf("create response %d: %s", w.Code, w.Body.String())
+	}
+	for _, invalid := range []string{
+		strings.Replace(string(validCreate), `"subject":"tenant-one"`, `"Subject":"tenant-one"`, 1),
+		strings.Replace(string(validCreate), `"site":"site-one"`, `"site":"../site"`, 1),
+		strings.Replace(string(validCreate), `"generation":2`, `"generation":2.0`, 1),
+		strings.Replace(string(validCreate), `"generation":2`, `"generation":0`, 1),
+		strings.Replace(string(validCreate), `"database":"app_db"`, `"database":"App_db"`, 1),
+		strings.Replace(string(validCreate), `"login":"app.user"`, `"login":"root"`, 1),
+		strings.Replace(string(validCreate), `"request_id":`, `"password":"from-browser",`, 1),
+		string(validCreate) + strings.Repeat(" ", databasejobs.MaxRequest),
+	} {
+		if w := gatewayRequest(h, t.Context(), databasejobs.CreatePath, invalid); w.Code != http.StatusBadRequest {
+			t.Fatalf("invalid request returned %d", w.Code)
+		}
+	}
+	if calls != 2 {
+		t.Fatalf("adapter called %d times, want 2", calls)
+	}
+	for _, tc := range []struct {
+		failure error
+		status  int
+	}{
+		{databasejobs.ErrDenied, 403}, {databasejobs.ErrConflict, 409},
+		{databasejobs.ErrCapacity, 422}, {databasejobs.ErrBusy, 429},
+		{databasejobs.ErrUnavailable, 503},
+	} {
+		catalogFailure, createFailure = tc.failure, tc.failure
+		if w := gatewayRequest(h, t.Context(), databasejobs.CatalogPath, `{"subject":"tenant-one"}`); w.Code != tc.status {
+			t.Errorf("catalog %v status %d, want %d", tc.failure, w.Code, tc.status)
+		}
+		if w := gatewayRequest(h, t.Context(), databasejobs.CreatePath, string(validCreate)); w.Code != tc.status {
+			t.Errorf("create %v status %d, want %d", tc.failure, w.Code, tc.status)
+		}
 	}
 }
 

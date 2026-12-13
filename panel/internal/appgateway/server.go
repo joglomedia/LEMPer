@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/joglomedia/LEMPer/panel/internal/appjobs"
+	"github.com/joglomedia/LEMPer/panel/internal/databasejobs"
 	"github.com/joglomedia/LEMPer/panel/internal/gateway"
 )
 
@@ -107,6 +108,46 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			return result, err
 		}
+	case databasejobs.CatalogPath:
+		backend, ok := h.backend.(databasejobs.Backend)
+		if !ok {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		var input databasejobs.CatalogRequest
+		if !gateway.ReadJSON(w, r, &input, databasejobs.MaxRequest) || !input.Valid() {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		maxResponse = databasejobs.MaxResponse
+		execute = func() (any, error) {
+			result, err := backend.DatabaseCatalog(r.Context(), input.Subject)
+			if err == nil && !result.Valid() {
+				err = databasejobs.ErrUnavailable
+			}
+			return result, err
+		}
+	case databasejobs.CreatePath:
+		backend, ok := h.backend.(databasejobs.Backend)
+		if !ok {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		var input databasejobs.CreateRequest
+		if !gateway.ReadJSON(w, r, &input, databasejobs.MaxRequest) || !input.Valid() {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		maxResponse = databasejobs.MaxResponse
+		execute = func() (any, error) {
+			// Once admitted, finish the bounded creation or leave a private
+			// pending receipt for explicit host recovery.
+			result, err := backend.DatabaseCreate(h.lifetime, input)
+			if err == nil && !result.ValidFor(input) {
+				err = databasejobs.ErrUnavailable
+			}
+			return result, err
+		}
 	default:
 		w.WriteHeader(http.StatusNotFound)
 		return
@@ -130,6 +171,14 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusConflict)
 		case errors.Is(err, appjobs.ErrCapacity):
 			w.WriteHeader(http.StatusUnprocessableEntity)
+		case errors.Is(err, databasejobs.ErrDenied):
+			w.WriteHeader(http.StatusForbidden)
+		case errors.Is(err, databasejobs.ErrConflict):
+			w.WriteHeader(http.StatusConflict)
+		case errors.Is(err, databasejobs.ErrCapacity):
+			w.WriteHeader(http.StatusUnprocessableEntity)
+		case errors.Is(err, databasejobs.ErrBusy):
+			w.WriteHeader(http.StatusTooManyRequests)
 		case errors.Is(err, appjobs.ErrBusy):
 			w.WriteHeader(http.StatusTooManyRequests)
 		default:

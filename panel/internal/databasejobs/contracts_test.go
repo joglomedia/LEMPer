@@ -1,0 +1,106 @@
+package databasejobs
+
+import (
+	"encoding/json/v2"
+	"strings"
+	"testing"
+)
+
+func createRequest() CreateRequest {
+	return CreateRequest{Subject: "customer-01", Site: "site-one", Generation: 3,
+		RequestID: strings.Repeat("a", 32), Database: "app_db", Login: "app.user"}
+}
+
+func TestCreateRequestValidation(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		mutate func(*CreateRequest)
+		valid  bool
+	}{
+		{"current", func(*CreateRequest) {}, true},
+		{"subject", func(r *CreateRequest) { r.Subject = "Customer-01" }, false},
+		{"site", func(r *CreateRequest) { r.Site = "../site" }, false},
+		{"generation zero", func(r *CreateRequest) { r.Generation = 0 }, false},
+		{"generation negative", func(r *CreateRequest) { r.Generation = -1 }, false},
+		{"request id", func(r *CreateRequest) { r.RequestID = strings.Repeat("A", 32) }, false},
+		{"request id length", func(r *CreateRequest) { r.RequestID = "abc" }, false},
+		{"database leading digit", func(r *CreateRequest) { r.Database = "1app" }, false},
+		{"database uppercase", func(r *CreateRequest) { r.Database = "App" }, false},
+		{"database punctuation", func(r *CreateRequest) { r.Database = "app-db" }, false},
+		{"database length", func(r *CreateRequest) { r.Database = "a" + strings.Repeat("b", 64) }, false},
+		{"login root", func(r *CreateRequest) { r.Login = "root" }, false},
+		{"login lemper", func(r *CreateRequest) { r.Login = "lemper" }, false},
+		{"login punctuation", func(r *CreateRequest) { r.Login = "app/user" }, false},
+		{"login length", func(r *CreateRequest) { r.Login = strings.Repeat("a", 33) }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			request := createRequest()
+			tc.mutate(&request)
+			if got := request.Valid(); got != tc.valid {
+				t.Fatalf("Valid() = %t, want %t", got, tc.valid)
+			}
+		})
+	}
+}
+
+func TestResultValidForRequiresMatchingAppliedReceiptAndPassword(t *testing.T) {
+	request := createRequest()
+	result := Result{Database: request.Database, Login: request.Login, RequestID: request.RequestID,
+		State: "applied", Password: strings.Repeat("x", 32)}
+	for _, tc := range []struct {
+		name   string
+		mutate func(*Result)
+		valid  bool
+	}{
+		{"applied", func(*Result) {}, true},
+		{"pending", func(r *Result) { r.State = "pending" }, false},
+		{"database", func(r *Result) { r.Database = "other" }, false},
+		{"login", func(r *Result) { r.Login = "other" }, false},
+		{"request id", func(r *Result) { r.RequestID = strings.Repeat("b", 32) }, false},
+		{"short password", func(r *Result) { r.Password = "short" }, false},
+		{"long password", func(r *Result) { r.Password = strings.Repeat("x", 129) }, false},
+		{"newline", func(r *Result) { r.Password = strings.Repeat("x", 31) + "\n" }, false},
+		{"carriage return", func(r *Result) { r.Password = strings.Repeat("x", 31) + "\r" }, false},
+		{"nul", func(r *Result) { r.Password = strings.Repeat("x", 31) + "\x00" }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			receipt := result
+			tc.mutate(&receipt)
+			if got := receipt.ValidFor(request); got != tc.valid {
+				t.Fatalf("ValidFor() = %t, want %t", got, tc.valid)
+			}
+		})
+	}
+}
+
+func TestCatalogWireContract(t *testing.T) {
+	const site = `{"id":"site-one","name":"shared.test","generation":2}`
+	const database = `{"kind":"database","name":"app_db","state":"active"}`
+	const login = `{"kind":"login","name":"app.user","state":"pending"}`
+	for _, tc := range []struct {
+		name, body string
+		valid      bool
+	}{
+		{"empty", `{"sites":[],"resources":[]}`, true},
+		{"site and resources", `{"sites":[` + site + `],"resources":[` + database + `,` + login + `]}`, true},
+		{"missing sites", `{"resources":[]}`, false},
+		{"missing resources", `{"sites":[]}`, false},
+		{"null resources", `{"sites":[],"resources":null}`, false},
+		{"uppercase site name", strings.Replace(site, "shared.test", "Shared.Test", 1), false},
+		{"generation zero", strings.Replace(site, `"generation":2`, `"generation":0`, 1), false},
+		{"duplicate site", `{"sites":[` + site + `,` + site + `],"resources":[]}`, false},
+		{"unknown kind", strings.Replace(database, `"database"`, `"schema"`, 1), false},
+		{"uppercase database", strings.Replace(database, "app_db", "App_db", 1), false},
+		{"reserved login", strings.Replace(login, "app.user", "root", 1), false},
+		{"unknown state", strings.Replace(database, "active", "released", 1), false},
+		{"duplicate resource", `{"sites":[],"resources":[` + database + `,` + database + `]}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var catalog Catalog
+			err := json.Unmarshal([]byte(tc.body), &catalog, json.RejectUnknownMembers(true))
+			if valid := err == nil && catalog.Valid(); valid != tc.valid {
+				t.Fatalf("Catalog.Valid() = %t, want %t (decode error %v)", valid, tc.valid, err)
+			}
+		})
+	}
+}

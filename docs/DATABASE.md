@@ -32,6 +32,37 @@ frees its slot. Use `hosting release-db` and review any remaining grants
 before reusing that managed name.
 [Plan limits and reservation commands](HOSTING.md#limit-managed-databases-and-database-users)
 
+### Let a hosting user create a database in the panel
+
+Add `site.database.create` to an enrolled site's existing `actions`, keep
+`site.read`, advance its generation and publish the inventory. The grant is
+limited to the site and account in that enrollment. A hosting user
+then opens **Databases**, chooses a granted site, and enters a lowercase schema
+name plus a login name. The form never accepts a password.
+
+The panel generates a 32-character alphanumeric password on the host, reserves
+one schema slot and one database-user slot through the same plan-capacity path
+as the CLI, and creates the pair with the installed MariaDB root credential.
+The password is returned once in the creation result. It is not part of the
+inventory snapshot, catalog listing or browser storage. Store it in the
+application configuration immediately; a catalog refresh does not show it
+again. The created names are owned by the hosting account but are not written
+into the site's `DATABASE` ownership record. Configure and verify the
+application binding separately.
+
+A root-private replay receipt under
+`/var/lib/lemper-panel-apps/database/INSTALLATION/REQUEST_ID.json` records the
+request, generated password and pending or applied state. Retrying the same
+request ID returns the recorded password without reserving another slot. The
+panel creates a pending receipt after the capacity check but before any SQL
+mutation. If either requested SQL object already exists, or an interrupted
+attempt left a partial object, creation fails closed with a conflict. Give the
+request ID shown in the browser to the operator, inspect the live objects and
+reservations with `lemperctl hosting db-usage USER`, then confirm or release
+each record as described above. This slice does not delete databases, rotate
+credentials or run arbitrary SQL.
+[Site grant and browser workflow](panel/PACKAGING.md#create-a-database-within-a-site-grant)
+
 ## SQL backups and restoration
 
 Owned sites also support domain shortcuts:

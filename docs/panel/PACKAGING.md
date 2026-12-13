@@ -118,6 +118,25 @@ account backup workflow and has no site-specific verification receipt.
 Database dumps have their own backup and restore workflow.
 [Restic configuration and source requirements](../DATA_BACKUP.md)
 
+## Create a database within a site grant
+
+To let a hosting user create one managed MariaDB schema and login, add
+`site.database.create` alongside `site.read` on the enrolled site. Advance the
+site generation, retain its other approved actions and publish the inventory as
+above. The account's assigned plan must leave at least one database slot and
+one database-user slot available. Zero means unlimited. [Plan limits](../HOSTING.md#limit-managed-databases-and-database-users)
+
+The tenant chooses the granted site and both names in **Databases**. The panel
+generates the password, reserves both slots before SQL mutation and shows the
+password once with the request ID. A browser retry carries only the non-secret
+names, site, generation and request ID; the root adapter returns the password
+from its private receipt while the original request is pending or applied.
+The catalog lists recorded database and login claims and their state, never
+credentials. Existing or partially created SQL objects fail closed, so the
+operator must inspect them with `lemperctl hosting db-usage USER` and reconcile
+before the user retries. Deletion, credential rotation and arbitrary SQL are
+outside this grant. [Database workflow and recovery](../DATABASE.md#let-a-hosting-user-create-a-database-in-the-panel)
+
 ## Give an administrator read-only stack access
 
 1. Enroll the named operator and independently verify their non-root Unix identity. Assign the

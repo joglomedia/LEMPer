@@ -120,10 +120,14 @@ reservations for each cap, and checks capacity again before changing the plan.
 
 The count includes managed schemas and local MariaDB logins created with
 `lemperctl db ... --hosting-user=USER`, app databases and logins provisioned by
-LEMPer for accounts on a plan, and older site bindings that match the local
+LEMPer for accounts on a plan, pairs that a hosting user creates from a
+`site.database.create` grant in the panel, and older site bindings that match the local
 MariaDB catalog. A site's retained database keeps its ownership when the
 vhost is unregistered. A database can share a login with another database
 owned by the same hosting account. Each schema and each local login count once.
+Panel creation reserves both slots before SQL mutation and records a private
+replay receipt, so a retried browser request does not consume a second pair.
+[Tenant database creation](DATABASE.md#let-a-hosting-user-create-a-database-in-the-panel)
 
 Use `sudo lemperctl hosting db-usage USER` to view the counts and pending names.
 The provider can confirm an interrupted operation after verifying the live

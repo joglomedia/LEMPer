@@ -62,7 +62,7 @@ def validate_inputs($en; $obs):
                          and (.actions | index("security.read") != null)
                          and (.actions | index("firewall.review") != null)
                        else true end)
-                  and (if (.actions | any(. == "site.database.read" or . == "site.backup.read" or . == "site.app.deploy")) then
+                  and (if (.actions | any(. == "site.database.read" or . == "site.database.create" or . == "site.backup.read" or . == "site.app.deploy")) then
                          .kind == "site" and (.actions | index("site.read") != null) else true end)
                   and ((has("runtimes") | not) or
                     (.kind == "app" and (.runtimes | type == "array" and distinct_by(.) and all(.[]; app_runtime))))
@@ -96,7 +96,7 @@ def permitted($kind):
           [("redis","valkey","mariadb","postgres","mongodb","memcached-memcache","memcached-www-data","pureftpd","vsftpd","postfix","dovecot",
             "opendkim","lemper-mail-author","crowdsec","monit") as $runtime | ("start","restart") | "service.\($runtime).\(.)"] +
           [range(2;6) as $minor | ("start","restart","enable","disable") | "service.php8\($minor).\(.)"]),
-   site:["site.read","files.list","files.download","files.write","site.database.read","site.backup.read","site.app.deploy"],
+   site:["site.read","files.list","files.download","files.write","site.database.read","site.database.create","site.backup.read","site.app.deploy"],
    app:["app.read","app.runtime.switch","files.list","files.download"], directory:["files.list","files.download"],
    mailbox:["mailbox.read","mailbox.password.rotate"], zone:["zone.read","zone.edit"]}[$kind];
 

@@ -1,7 +1,8 @@
 # LEMPer hosting panel delivery roadmap
 
 **Source pilot 0.16.0.** Tasks 01–16 have implementation, and Task 17 delivers staged
-SnappyMail deployment. The remaining work covers provider cutover, a wider action catalog and
+SnappyMail deployment and plan-limited tenant database creation. The remaining work covers
+provider cutover, a wider action catalog and
 browser and resource validation. The sections below describe the delivered milestones and their
 acceptance criteria. [Task status](TASKS.md) · [Local Podman UAT](../UAT_REPORT.md#hosting-panel-and-stack-on-2026-12-01)
 [Priority tasks and dependencies](TASKS.md) ·
@@ -108,6 +109,13 @@ The first catalog deployment in panel 0.16.0 lets an operator stage SnappyMail f
 dedicated site. Its hosting user reviews the release and deploys it into the empty project
 with a separate grant. Mailbox and alias provisioning follow their existing workflows.
 [SnappyMail deployment](WEB_APPS.md#deploy-snappymail)
+
+The next 0.16.0 action slice lets a hosting user create one MariaDB schema and login for a
+site with `site.database.create`. The root gateway rechecks the current grant and generation,
+reserves both plan slots before mutation, and returns a generated password once. A private
+receipt makes the same request idempotent. Existing or partial SQL objects fail closed for
+operator reconciliation, and the slice exposes no deletion, credential rotation or arbitrary
+SQL. [Tenant database creation](../DATABASE.md#let-a-hosting-user-create-a-database-in-the-panel)
 
 The tenant mail view follows current alias routing and supports password rotation for an
 explicitly bound mailbox.
