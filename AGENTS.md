@@ -262,6 +262,16 @@ nft checks as incomplete evidence. Show IPv4/IPv6 reachability, affected
 listeners and services, and whether current sshd ports remain covered. Keep
 apply, confirmation and rollback out of the preview.
 
+For typed firewall policy apply, require a separate `firewall.apply` grant and a
+current candidate revision bound to the installation, subject, grant authority and
+canonical ruleset. Keep the browser-facing apply route absent until a disposable-host
+acceptance run proves out-of-band confirmation and timer recovery. A host-side reviewed
+apply must validate the current generation, current sshd coverage and `nft -c`, arm the
+rollback timer before mutation, record a root-private pending receipt, and change only
+`table inet lemper`. Preserve provider, UFW/CSF/APF and unrelated tables. Confirmation
+remains a fresh host operation; replaying the same request must return its recorded
+state rather than applying twice.
+
 CI also runs Bashate with repository-specific options; copy the current invocation
 from `.github/workflows/main.yml` when changing shell style. Fix new lint findings;
 use narrowly scoped, explained suppressions only when the construct is intentional.

@@ -31,6 +31,7 @@ type firewallStub struct {
 	stub
 	firewall func(context.Context, servicejobs.FirewallReviewRequest) (servicejobs.FirewallReview, error)
 	policy   func(context.Context, servicejobs.FirewallPolicyReviewRequest) (servicejobs.FirewallPolicyReview, error)
+	apply    func(context.Context, servicejobs.FirewallPolicyApplyRequest) (servicejobs.FirewallPolicyApplyResult, error)
 }
 
 func (a stub) Review(ctx context.Context, subject string) (servicejobs.Review, error) {
@@ -47,6 +48,10 @@ func (a firewallStub) FirewallReview(ctx context.Context, input servicejobs.Fire
 
 func (a firewallStub) FirewallPolicyReview(ctx context.Context, input servicejobs.FirewallPolicyReviewRequest) (servicejobs.FirewallPolicyReview, error) {
 	return a.policy(ctx, input)
+}
+
+func (a firewallStub) FirewallPolicyApply(ctx context.Context, input servicejobs.FirewallPolicyApplyRequest) (servicejobs.FirewallPolicyApplyResult, error) {
+	return a.apply(ctx, input)
 }
 
 func request(ctx context.Context, path, body string) *http.Request {
@@ -253,7 +258,8 @@ func TestServiceGatewayFirewallPolicyReview(t *testing.T) {
 		" }\n}\n"
 	valid := servicejobs.FirewallPolicyReview{
 		Service: "firewall", Action: "policy-review", Generation: 7, Revision: strings.Repeat("a", 64),
-		Validation: "valid", RulesetState: "valid", Ruleset: ruleset,
+		CandidateRevision: strings.Repeat("b", 64),
+		Validation:        "valid", RulesetState: "valid", Ruleset: ruleset,
 		Rules: []servicejobs.FirewallPolicyRuleReview{{
 			Protocol: "tcp", Port: 22, Sources: []string{"0.0.0.0/0", "::/0"},
 			Reachability: servicejobs.FirewallReachability{IPv4: "any", IPv6: "any"},
@@ -359,6 +365,123 @@ func TestServiceGatewayFirewallPolicyReview(t *testing.T) {
 			}}
 			if got := response(h, request(t.Context(), servicejobs.FirewallPolicyPath, body)); got.Code != tc.code || got.Body.Len() != 0 {
 				t.Fatalf("firewall policy review returned %d", got.Code)
+			}
+		})
+	}
+}
+
+func TestServiceGatewayFirewallPolicyApply(t *testing.T) {
+	input := servicejobs.FirewallPolicyApplyRequest{
+		Subject: "provider", Generation: 7, RequestID: strings.Repeat("a", 64),
+		CandidateRevision: strings.Repeat("b", 64),
+		Rules: []servicejobs.FirewallPolicyRule{{
+			Protocol: "tcp", Port: 22, Sources: []string{"0.0.0.0/0"},
+		}},
+	}
+	valid := servicejobs.FirewallPolicyApplyResult{
+		Service: "firewall", Action: "policy-apply", RequestID: input.RequestID,
+		Generation: input.Generation, State: "pending", Revision: input.CandidateRevision,
+	}
+	if !input.Valid() || !valid.ValidFor(input) {
+		t.Fatal("the firewall policy apply fixture is invalid")
+	}
+	bodyBytes, err := json.Marshal(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := string(bodyBytes)
+	resultBytes, err := json.Marshal(valid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resultBody := string(resultBytes)
+	var received []servicejobs.FirewallPolicyApplyRequest
+	h := &handler{lifetime: t.Context(), active: make(chan struct{}, 1), backend: firewallStub{
+		apply: func(_ context.Context, input servicejobs.FirewallPolicyApplyRequest) (servicejobs.FirewallPolicyApplyResult, error) {
+			received = append(received, input)
+			return valid, nil
+		},
+	}}
+	got := response(h, request(t.Context(), servicejobs.FirewallPolicyApplyPath, body))
+	if got.Code != 200 || got.Header().Get("Content-Type") != "application/json" || got.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("valid firewall policy apply returned %d", got.Code)
+	}
+	var result servicejobs.FirewallPolicyApplyResult
+	if err := json.Unmarshal(got.Body.Bytes(), &result, json.RejectUnknownMembers(true)); err != nil || !result.ValidFor(input) {
+		t.Fatal("gateway returned an invalid firewall policy apply result")
+	}
+	if len(received) != 1 || received[0].RequestID != input.RequestID || received[0].Generation != input.Generation ||
+		received[0].CandidateRevision != input.CandidateRevision || len(received[0].Rules) != 1 || received[0].Rules[0].Port != 22 {
+		t.Fatal("gateway did not forward the typed firewall policy apply request")
+	}
+
+	for _, malformed := range []string{
+		`{}`,
+		`{"subject":"provider"}`,
+		`{"subject":"provider","generation":7,"request_id":"` + input.RequestID + `","candidate_revision":"` + input.CandidateRevision + `","rules":[]}`,
+		`{"subject":"provider","generation":0,"request_id":"` + input.RequestID + `","candidate_revision":"` + input.CandidateRevision + `","rules":[{"protocol":"tcp","port":22,"sources":["0.0.0.0/0"]}]}`,
+		`{"subject":"provider","generation":7,"request_id":"` + strings.Repeat("A", 64) + `","candidate_revision":"` + input.CandidateRevision + `","rules":[{"protocol":"tcp","port":22,"sources":["0.0.0.0/0"]}]}`,
+		`{"subject":"provider","generation":7,"request_id":"` + input.RequestID + `","candidate_revision":"` + strings.Repeat("B", 64) + `","rules":[{"protocol":"tcp","port":22,"sources":["0.0.0.0/0"]}]}`,
+		`{"subject":"provider","generation":7,"request_id":"` + input.RequestID + `","candidate_revision":"` + input.CandidateRevision + `","rules":[{"protocol":"tcp","port":22,"sources":["0.0.0.0/0"]},{"protocol":"tcp","port":22,"sources":["::/0"]}]}`,
+		`{"subject":"provider","generation":7,"request_id":"` + input.RequestID + `","candidate_revision":"` + input.CandidateRevision + `","rules":[{"protocol":"tcp","port":22,"sources":["0.0.0.0/0"]}],"private":1}`,
+		`{"subject":"bad/user","generation":7,"request_id":"` + input.RequestID + `","candidate_revision":"` + input.CandidateRevision + `","rules":[{"protocol":"tcp","port":22,"sources":["0.0.0.0/0"]}]}`,
+	} {
+		if got := response(h, request(t.Context(), servicejobs.FirewallPolicyApplyPath, malformed)); got.Code != 400 || got.Body.Len() != 0 {
+			t.Errorf("malformed firewall policy apply %q returned %d", malformed, got.Code)
+		}
+	}
+	oversized := body + strings.Repeat(" ", servicejobs.MaxPolicyApplyRequest)
+	if got := response(h, request(t.Context(), servicejobs.FirewallPolicyApplyPath, oversized)); got.Code != 400 {
+		t.Error("oversized firewall policy apply request was accepted")
+	}
+	for _, tc := range []struct {
+		path string
+		code int
+	}{
+		{servicejobs.FirewallPolicyApplyPath + "?", 400},
+		{"/v1/firewall/policy/%61pply", 404},
+		{"/v1/firewall/policy/apply/", 404},
+	} {
+		if got := response(h, request(t.Context(), tc.path, body)); got.Code != tc.code {
+			t.Errorf("path %q returned %d", tc.path, got.Code)
+		}
+	}
+	unsigned := request(t.Context(), servicejobs.FirewallPolicyApplyPath, body)
+	unsigned.Method = http.MethodGet
+	if got := response(h, unsigned); got.Code != 405 || got.Header().Get("Allow") != "POST" {
+		t.Fatal("accepted a non-POST firewall policy apply")
+	}
+	if got := response(&handler{lifetime: t.Context(), active: make(chan struct{}, 1), backend: stub{}}, request(t.Context(), servicejobs.FirewallPolicyApplyPath, body)); got.Code != 404 {
+		t.Fatal("served firewall policy apply without an apply backend")
+	}
+
+	for _, tc := range []struct {
+		name string
+		body string
+		err  error
+		code int
+	}{
+		{"mismatched request", strings.Replace(resultBody, input.RequestID, strings.Repeat("c", 64), 1), nil, 503},
+		{"mismatched generation", strings.Replace(resultBody, `"generation":7`, `"generation":8`, 1), nil, 503},
+		{"unavailable", "", servicejobs.ErrUnavailable, 503},
+		{"denied", "", servicejobs.ErrDenied, 403},
+		{"conflict", "", servicejobs.ErrConflict, 409},
+		{"busy", "", servicejobs.ErrBusy, 429},
+		{"private diagnostic", "", errors.New("private adapter diagnostics"), 503},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h.backend = firewallStub{apply: func(context.Context, servicejobs.FirewallPolicyApplyRequest) (servicejobs.FirewallPolicyApplyResult, error) {
+				if tc.err != nil {
+					return servicejobs.FirewallPolicyApplyResult{}, tc.err
+				}
+				var unexpected servicejobs.FirewallPolicyApplyResult
+				if err := json.Unmarshal([]byte(tc.body), &unexpected); err != nil {
+					return servicejobs.FirewallPolicyApplyResult{}, err
+				}
+				return unexpected, nil
+			}}
+			if got := response(h, request(t.Context(), servicejobs.FirewallPolicyApplyPath, body)); got.Code != tc.code || got.Body.Len() != 0 {
+				t.Fatalf("firewall policy apply returned %d", got.Code)
 			}
 		})
 	}

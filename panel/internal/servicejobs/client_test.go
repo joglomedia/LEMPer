@@ -139,7 +139,8 @@ func TestFirewallPolicyClientValidatesReplies(t *testing.T) {
 		" }\n}\n"
 	review := FirewallPolicyReview{
 		Service: "firewall", Action: "policy-review", Generation: 7, Revision: strings.Repeat("a", 64),
-		Validation: "valid", RulesetState: "valid", Ruleset: ruleset,
+		CandidateRevision: strings.Repeat("b", 64),
+		Validation:        "valid", RulesetState: "valid", Ruleset: ruleset,
 		Rules: []FirewallPolicyRuleReview{{
 			Protocol: "tcp", Port: 22, Sources: []string{"0.0.0.0/0", "::/0"},
 			Reachability: FirewallReachability{IPv4: "any", IPv6: "any"},
@@ -191,5 +192,66 @@ func TestFirewallPolicyClientValidatesReplies(t *testing.T) {
 	}
 	if _, err := (&client{}).FirewallPolicyReview(t.Context(), FirewallPolicyReviewRequest{Subject: "provider"}); err != ErrDenied {
 		t.Fatal("invalid firewall policy request accepted")
+	}
+}
+
+func TestFirewallPolicyApplyClientValidatesReplies(t *testing.T) {
+	request := FirewallPolicyApplyRequest{
+		Subject: "provider", Generation: 7, RequestID: strings.Repeat("a", 64),
+		CandidateRevision: strings.Repeat("b", 64),
+		Rules: []FirewallPolicyRule{
+			{Protocol: "tcp", Port: 22, Sources: []string{"0.0.0.0/0"}},
+		},
+	}
+	result := FirewallPolicyApplyResult{
+		Service: "firewall", Action: "policy-apply", RequestID: request.RequestID,
+		Generation: request.Generation, State: "pending", Revision: request.CandidateRevision,
+	}
+	body, err := json.Marshal(result)
+	if err != nil || !result.ValidFor(request) {
+		t.Fatal("the firewall policy apply fixture is invalid")
+	}
+	for _, tc := range []struct {
+		name, body string
+		status     int
+		want       error
+	}{
+		{"accepted", string(body), 200, nil},
+		{"mismatched request", strings.Replace(string(body), `"request_id":"`+request.RequestID, `"request_id":"`+strings.Repeat("c", 64), 1), 200, ErrUnavailable},
+		{"mismatched generation", strings.Replace(string(body), `"generation":7`, `"generation":8`, 1), 200, ErrUnavailable},
+		{"mismatched revision", strings.Replace(string(body), `"revision":"`+request.CandidateRevision, `"revision":"`+strings.Repeat("d", 64), 1), 200, ErrUnavailable},
+		{"unknown state", strings.Replace(string(body), `"state":"pending"`, `"state":"rolled_back"`, 1), 200, ErrUnavailable},
+		{"unknown field", strings.Replace(string(body), `"state":`, `"private":"value","state":`, 1), 200, ErrUnavailable},
+		{"denied", "private", 403, ErrDenied},
+		{"conflict", "private", 409, ErrConflict},
+		{"busy", "private", 429, ErrBusy},
+		{"unavailable", "private", 500, ErrUnavailable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := &client{http: &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+				if r.Method != http.MethodPost || r.URL.String() != "http://gateway"+FirewallPolicyApplyPath ||
+					!strings.Contains(r.Header.Get("Content-Type"), "application/json") {
+					t.Error("unexpected firewall policy apply request")
+				}
+				requestBody, err := io.ReadAll(r.Body)
+				if err != nil || !strings.Contains(string(requestBody), `"subject":"provider"`) ||
+					!strings.Contains(string(requestBody), `"candidate_revision":"`+request.CandidateRevision+`"`) ||
+					!strings.Contains(string(requestBody), `"protocol":"tcp"`) {
+					t.Error("lost the firewall policy apply request")
+				}
+				w := httptest.NewRecorder()
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tc.status)
+				io.WriteString(w, tc.body)
+				return w.Result(), nil
+			})}}
+			got, err := c.FirewallPolicyApply(t.Context(), request)
+			if err != tc.want || (err == nil && !got.ValidFor(request)) || (err != nil && got != (FirewallPolicyApplyResult{})) {
+				t.Fatalf("unexpected firewall policy apply result or error for status %d", tc.status)
+			}
+		})
+	}
+	if _, err := (&client{}).FirewallPolicyApply(t.Context(), FirewallPolicyApplyRequest{Subject: "provider"}); err != ErrDenied {
+		t.Fatal("invalid firewall policy apply request accepted")
 	}
 }

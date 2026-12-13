@@ -43,6 +43,13 @@ it unconfirmed restores the previous scoped table, persistence configuration and
 UFW state. Local-console changes confirm automatically. The shared operation lock
 prevents a second pending change from replacing the recovery snapshot.
 
+The pending record at `/etc/lemper/firewall/pending.meta` records the source,
+revision, request ID, subject, grant generation and two-minute deadline. A
+root-private receipt under `/etc/lemper/firewall/receipts/<request-id>` records
+`pending`, `confirmed` or `rolled_back`, so a repeated request can be recognized
+without replacing a different pending change. Confirm and rollback update the
+receipt and clear the pending record.
+
 An operator whose localhost stack grant includes `security.read` can inspect the
 last published firewall backend, LEMPer policy state, pending rollback deadline
 and observed non-loopback listeners at the panel's **Security** view. A separate
@@ -50,8 +57,9 @@ and observed non-loopback listeners at the panel's **Security** view. A separate
 operator submits 1–20 proposed TCP ports and receives current sshd ports, observed
 non-loopback listeners, warnings, validation state and a revision bound to the
 current publication. The review does not edit nftables, UFW, systemd or
-configuration. Apply, confirmation and rollback remain available only through the
-host CLI paths above, including when the panel is unavailable.
+configuration. The browser view keeps apply hidden. Confirmation and rollback
+remain available through the host CLI recovery paths above, including when the
+panel is unavailable.
 
 The same `firewall.review` action permits a review-only typed policy preview. The
 operator enters up to 32 TCP or UDP rules, each with one port and 1–8 IPv4/IPv6 CIDR
@@ -60,7 +68,20 @@ reachability, affected non-loopback listeners and services, current sshd coverag
 warnings when the proposed management path drops a configured SSH port. It preserves
 loopback, established/related connections and ICMP in the candidate, refuses a ruleset
 that nft rejects, and never edits nftables, UFW, systemd, provider or unrelated tables.
-Unavailable probes mark the evidence incomplete. Apply remains a host CLI operation.
+Unavailable probes mark the evidence incomplete. The browser UI keeps apply hidden.
+
+A separate `firewall.apply` grant permits the local root-owned services gateway to
+apply one exact reviewed typed policy. The request carries the subject, current grant
+generation, caller request ID, candidate revision and canonical rules. The host
+rechecks the current `firewall.apply` authority and generation, binds the candidate
+revision to the installation, subject, authority and canonical ruleset, verifies that
+current sshd ports remain covered, and runs `nft -c` before writing. A reviewed apply
+always arms the two-minute rollback timer before changing only `table inet lemper`,
+records a pending receipt, and returns `pending`; an idempotent replay of the same
+request can return `confirmed`. Confirmation still requires a fresh SSH session or
+provider console. Browser apply remains disabled until the disposable-host acceptance
+matrix covers timer recovery with the panel stopped, IPv4 and IPv6 reachability, a
+failed new SSH connection and preservation of unrelated tables.
 
 ## UFW migration
 

@@ -57,6 +57,11 @@ def validate_inputs($en; $obs):
                          .kind == "stack" and .key == "localhost" and (.actions | index("health.read") != null)
                          and (.actions | index("security.read") != null)
                        else true end)
+                  and (if (.actions | index("firewall.apply")) != null then
+                         .kind == "stack" and .key == "localhost" and (.actions | index("health.read") != null)
+                         and (.actions | index("security.read") != null)
+                         and (.actions | index("firewall.review") != null)
+                       else true end)
                   and (if (.actions | any(. == "site.database.read" or . == "site.backup.read" or . == "site.app.deploy")) then
                          .kind == "site" and (.actions | index("site.read") != null) else true end)
                   and ((has("runtimes") | not) or
@@ -80,7 +85,7 @@ def validate_inputs($en; $obs):
   then . else error("invalid or ambiguous inventory inputs") end;
 
 def permitted($kind):
-  {stack:(["health.read","security.read","firewall.review","service.nginx.reload","service.dns.reload","service.dns.start","service.dns.restart","service.dns.stop",
+  {stack:(["health.read","security.read","firewall.review","firewall.apply","service.nginx.reload","service.dns.reload","service.dns.start","service.dns.restart","service.dns.stop",
            "service.dns.enable","service.dns.disable","service.fail2ban.start","service.fail2ban.reload",
            "service.restic.install","service.restic.update","service.restic.remove",
            "service.quota.install","service.quota.update","service.quota.remove",

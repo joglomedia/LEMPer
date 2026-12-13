@@ -18,6 +18,7 @@ type commandAdapter struct{ installation string }
 
 var _ servicejobs.FirewallBackend = commandAdapter{}
 var _ servicejobs.FirewallPolicyBackend = commandAdapter{}
+var _ servicejobs.FirewallPolicyApplyBackend = commandAdapter{}
 
 func (a commandAdapter) Review(ctx context.Context, subject string) (servicejobs.Review, error) {
 	var result servicejobs.Review
@@ -110,6 +111,15 @@ func (a commandAdapter) FirewallPolicyReview(ctx context.Context, input servicej
 	}
 	var result servicejobs.FirewallPolicyReview
 	err := a.runLimit(ctx, reviewTimeout, "firewall-policy-review", input, &result, servicejobs.MaxPolicyRequest)
+	return result, err
+}
+
+func (a commandAdapter) FirewallPolicyApply(ctx context.Context, input servicejobs.FirewallPolicyApplyRequest) (servicejobs.FirewallPolicyApplyResult, error) {
+	if !input.Valid() {
+		return servicejobs.FirewallPolicyApplyResult{}, servicejobs.ErrDenied
+	}
+	var result servicejobs.FirewallPolicyApplyResult
+	err := a.runLimit(ctx, reloadTimeout, "firewall-policy-apply", input, &result, servicejobs.MaxPolicyApplyRequest)
 	return result, err
 }
 

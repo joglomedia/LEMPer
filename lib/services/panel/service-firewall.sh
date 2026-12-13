@@ -151,18 +151,7 @@ function lemper_panel_firewall_job() (
     lemper_panel_firewall_ssh_review "$tree" "$request"
 ) 2>/dev/null
 
-function lemper_panel_firewall_policy_request() (
-    set -o pipefail
-    # Keep aligned with servicejobs.MaxPolicyRequest in the panel consumer.
-    local raw limit=16384
-    raw=$(timeout -k 1s 2s head -c $((limit + 1)) | jq -Rers --argjson limit "$limit" \
-        'select(utf8bytelength <= $limit and index("\u0000") == null)') || return 3
-    jq -Rse 'gsub("\"(?:[^\"\\\\]|\\\\.)*\"";"S") | test("\\A(?:[S{}:,\\[\\]\\x20\\t\\r\\n]|\\b[1-9][0-9]{0,9}\\b)*\\z")' \
-        <<< "$raw" >/dev/null || return 3
-    jq --stream -es '
-        [.[] | select(length == 2 and (.[0] | length) == 1) | .[0][0]]
-        | length == (unique | length)
-    ' <<< "$raw" >/dev/null || return 3
+function lemper_panel_firewall_policy_normalize() {
     jq -cesS '
         select(length == 1) | .[0]
         | select(type == "object" and keys == ["rules", "subject"])
@@ -179,7 +168,22 @@ function lemper_panel_firewall_policy_request() (
             ))
         | select([.rules[] | "\(.protocol)/\(.port)"] | length == (unique | length))
         | .rules |= sort_by(.port, .protocol)
-    ' <<< "$raw" || return 3
+    '
+}
+
+function lemper_panel_firewall_policy_request() (
+    set -o pipefail
+    # Keep aligned with servicejobs.MaxPolicyRequest in the panel consumer.
+    local raw limit=16384
+    raw=$(timeout -k 1s 2s head -c $((limit + 1)) | jq -Rers --argjson limit "$limit" \
+        'select(utf8bytelength <= $limit and index("\u0000") == null)') || return 3
+    jq -Rse 'gsub("\"(?:[^\"\\\\]|\\\\.)*\"";"S") | test("\\A(?:[S{}:,\\[\\]\\x20\\t\\r\\n]|\\b[1-9][0-9]{0,9}\\b)*\\z")' \
+        <<< "$raw" >/dev/null || return 3
+    jq --stream -es '
+        [.[] | select(length == 2 and (.[0] | length) == 1) | .[0][0]]
+        | length == (unique | length)
+    ' <<< "$raw" >/dev/null || return 3
+    lemper_panel_firewall_policy_normalize <<< "$raw" || return 3
 )
 
 function lemper_panel_firewall_policy_cidrs() (
@@ -227,11 +231,43 @@ function lemper_panel_firewall_policy_sockets() (
     ' | LC_ALL=C sort
 )
 
+function lemper_panel_firewall_policy_ruleset() {
+    jq -r '
+        def has4: contains(":") | not;
+        "add table inet lemper\n" +
+        "delete table inet lemper\n" +
+        "table inet lemper {\n" +
+        " chain input { type filter hook input priority 0; policy drop;\n" +
+        "  iifname \"lo\" accept\n" +
+        "  ct state established,related accept\n" +
+        "  ct state invalid drop\n" +
+        "  meta l4proto { icmp, ipv6-icmp } accept\n" +
+        ([.rules[] as $rule
+          | ([$rule.sources[] | select(has4)] | unique) as $sources4
+          | ([$rule.sources[] | select(has4 | not)] | unique) as $sources6
+          | (if ($sources4 | length) > 0 then
+               "  ip saddr { \($sources4 | join(", ")) } \($rule.protocol) dport \($rule.port) accept"
+             else empty end),
+            (if ($sources6 | length) > 0 then
+               "  ip6 saddr { \($sources6 | join(", ")) } \($rule.protocol) dport \($rule.port) accept"
+             else empty end)
+         ] | join("\n")) +
+        "\n }\n}\n"
+    ' <<< "$1"
+}
+
+function lemper_panel_firewall_policy_revision() {
+    local installation="$1" subject="$2" authority="$3" ruleset="$4" revision
+    [[ "$installation" =~ ^[0-9a-f]{64}$ ]] || return 1
+    revision=$(printf '%s\0%s\0%s\0%s' "$installation" "$subject" "$authority" "$ruleset" | sha256sum) || return 1
+    printf '%s\n' "${revision%% *}"
+}
+
 function lemper_panel_firewall_policy_review() (
     set -o pipefail
     local tree="$1" request="$2" subject proposed authority generation installation
     local current current_state=available sockets listener_state=complete sockets_json ruleset ruleset_state=valid
-    local warnings observed payload revision managed_table=absent
+    local warnings observed payload revision candidate_revision managed_table=absent
 
     subject=$(jq -er '.subject' <<< "$request") || return 3
     proposed=$(jq -cer '.rules' <<< "$request") || return 3
@@ -257,28 +293,8 @@ function lemper_panel_firewall_policy_review() (
         listener_state=unavailable sockets_json='[]'
     fi
 
-    ruleset=$(jq -r '
-        def has4: contains(":") | not;
-        "add table inet lemper\n" +
-        "delete table inet lemper\n" +
-        "table inet lemper {\n" +
-        " chain input { type filter hook input priority 0; policy drop;\n" +
-        "  iifname \"lo\" accept\n" +
-        "  ct state established,related accept\n" +
-        "  ct state invalid drop\n" +
-        "  meta l4proto { icmp, ipv6-icmp } accept\n" +
-        ([.rules[] as $rule
-          | ([$rule.sources[] | select(has4)] | unique) as $sources4
-          | ([$rule.sources[] | select(has4 | not)] | unique) as $sources6
-          | (if ($sources4 | length) > 0 then
-               "  ip saddr { \($sources4 | join(", ")) } \($rule.protocol) dport \($rule.port) accept"
-             else empty end),
-            (if ($sources6 | length) > 0 then
-               "  ip6 saddr { \($sources6 | join(", ")) } \($rule.protocol) dport \($rule.port) accept"
-             else empty end)
-         ] | join("\n")) +
-        "\n }\n}\n"
-    ' <<< "$request") || return 1
+    ruleset=$(lemper_panel_firewall_policy_ruleset "$request") || return 1
+    candidate_revision=$(lemper_panel_firewall_policy_revision "$installation" "$subject" "$authority" "$ruleset") || return 1
     if command -v nft >/dev/null 2>&1; then
         printf '%s' "$ruleset" | timeout -k 1s 2s nft -c -f - >/dev/null 2>&1 || return 1
         nft list table inet lemper >/dev/null 2>&1 && managed_table=active
@@ -319,6 +335,7 @@ function lemper_panel_firewall_policy_review() (
         [[ "$observed" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || return 1
     payload=$(jq -ncS --argjson generation "$generation" --argjson proposed "$proposed" --argjson current "$current" \
         --argjson sockets "$sockets_json" --arg ruleset "$ruleset" --arg ruleset_state "$ruleset_state" \
+        --arg candidate_revision "$candidate_revision" \
         --argjson warnings "$warnings" --arg current_state "$current_state" --arg listener_state "$listener_state" \
         --arg managed_table "$managed_table" --arg observed "$observed" '
         def has4: contains(":") | not;
@@ -333,7 +350,7 @@ function lemper_panel_firewall_policy_review() (
                listeners:[$sockets[] | select(.protocol == $rule.protocol and .port == $rule.port)
                    | {address,port,service}] | .[0:16]}];
         ([$proposed[] | select(.protocol == "tcp") | .port]) as $tcp
-        | {service:"firewall", action:"policy-review", $generation,
+        | {service:"firewall", action:"policy-review", $generation, candidate_revision:$candidate_revision,
          validation:(if $current_state == "available" and $listener_state == "complete" and $ruleset_state == "valid"
                      then "valid" else "unchecked" end),
          ruleset_state:$ruleset_state, ruleset:$ruleset, rules:rules,
@@ -347,13 +364,86 @@ function lemper_panel_firewall_policy_review() (
     jq -c --arg revision "$revision" '. + {revision:$revision}' <<< "$payload"
 )
 
+function lemper_panel_firewall_policy_apply_request() (
+    set -o pipefail
+    # Keep aligned with servicejobs.MaxPolicyApplyRequest in the panel consumer.
+    local raw limit=24576 request policy
+    raw=$(timeout -k 1s 2s head -c $((limit + 1)) | jq -Rers --argjson limit "$limit" \
+        'select(utf8bytelength <= $limit and index("\u0000") == null)') || return 3
+    jq -Rse 'gsub("\"(?:[^\"\\\\]|\\\\.)*\"";"S") | test("\\A(?:[S{}:,\\[\\]\\x20\\t\\r\\n]|\\b[1-9][0-9]{0,9}\\b)*\\z")' \
+        <<< "$raw" >/dev/null || return 3
+    jq --stream -es '
+        [.[] | select(length == 2 and (.[0] | length) == 1) | .[0][0]]
+        | length == (unique | length)
+    ' <<< "$raw" >/dev/null || return 3
+    request=$(jq -cesS '
+        select(length == 1) | .[0]
+        | select(type == "object" and keys == ["candidate_revision", "generation", "request_id", "rules", "subject"])
+        | select(.subject | type == "string" and test("\\A[a-z][a-z0-9_-]{0,63}\\z"))
+        | select(.request_id | type == "string" and test("\\A[a-f0-9]{64}\\z"))
+        | select(.candidate_revision | type == "string" and test("\\A[a-f0-9]{64}\\z"))
+        | select(.generation | type == "number" and floor == . and . > 0 and . <= 2147483647)
+        | {subject, generation, request_id, candidate_revision, rules}
+    ' <<< "$raw") || return 3
+    policy=$(jq -c '{subject, rules}' <<< "$request") || return 3
+    policy=$(lemper_panel_firewall_policy_normalize <<< "$policy") || return 3
+    jq -c --argjson policy "$policy" '.rules = $policy.rules' <<< "$request"
+)
+
+function lemper_panel_firewall_policy_apply() (
+    set -o pipefail
+    local tree="$1" request="$2" subject generation request_id candidate_revision authority installation
+    local ruleset current port candidate_file rc
+    local -A allowed=()
+    subject=$(jq -er '.subject' <<< "$request") || return 3
+    generation=$(jq -er '.generation' <<< "$request") || return 3
+    request_id=$(jq -er '.request_id' <<< "$request") || return 3
+    candidate_revision=$(jq -er '.candidate_revision' <<< "$request") || return 3
+    authority=$(lemper_panel_service_authority "$tree" "$subject" firewall.apply) || return 3
+    [[ "$(jq -er '.generation' <<< "$authority")" == "$generation" ]] || return 4
+    installation=${LEMPER_PANEL_INSTALLATION:-}
+    [[ "$installation" =~ ^[0-9a-f]{64}$ ]] || return 3
+    ruleset=$(lemper_panel_firewall_policy_ruleset "$request") || return 1
+    [[ "$(lemper_panel_firewall_policy_revision "$installation" "$subject" "$authority" "$ruleset")" == "$candidate_revision" ]] || return 4
+    current=$(lemper_panel_firewall_ssh_current_ports) || return 4
+    while IFS= read -r port; do
+        [[ -n "$port" ]] && allowed[$port]=1
+    done < <(jq -r '.rules[] | select(.protocol == "tcp") | .port' <<< "$request")
+    [[ ${#allowed[@]} -gt 0 ]] || return 4
+    while IFS= read -r port; do
+        [[ -n "$port" && -n "${allowed[$port]:-}" ]] || return 4
+    done <<< "$current"
+    command -v nft >/dev/null 2>&1 || return 1
+    printf '%s' "$ruleset" | timeout -k 1s 2s nft -c -f - >/dev/null 2>&1 || return 4
+    candidate_file=$(mktemp "${TMPDIR:-/tmp}/.lemper-firewall.XXXXXXXX") || return 1
+    trap 'rm -f -- "$candidate_file"' EXIT
+    printf '%s\n' "$ruleset" > "$candidate_file" || return 1
+    chmod 0600 "$candidate_file" || return 1
+    lemper_load_module services/firewall/nftables || return 1
+    rc=0
+    lemper_nft_apply_reviewed "$candidate_file" "$candidate_revision" "$request_id" "$subject" "$generation" >/dev/null || rc=$?
+    case "$rc" in
+        0|6) jq -nc --argjson generation "$generation" --arg revision "$candidate_revision" --arg request_id "$request_id" \
+                 '{service:"firewall",action:"policy-apply",$request_id,$generation,state:"pending",$revision}' ;;
+        7) jq -nc --argjson generation "$generation" --arg revision "$candidate_revision" --arg request_id "$request_id" \
+                 '{service:"firewall",action:"policy-apply",$request_id,$generation,state:"confirmed",$revision}' ;;
+        *) return "$rc" ;;
+    esac
+)
+
 function lemper_panel_firewall_policy_job() (
     set -o pipefail
     umask 077
     local tree="$1" lock="$2" verb="$3" request fd
-    [[ $# == 3 && "$EUID" == 0 && "${DRYRUN:-false}" != true && "$verb" == review ]] || return 3
-    request=$(lemper_panel_firewall_policy_request) || return "$?"
+    [[ $# == 3 && "$EUID" == 0 && "${DRYRUN:-false}" != true && "$verb" =~ ^(review|apply)$ ]] || return 3
+    case "$verb" in
+        review) request=$(lemper_panel_firewall_policy_request) || return "$?" ;;
+        apply) request=$(lemper_panel_firewall_policy_apply_request) || return "$?" ;;
+    esac
     lemper_lock_path "$lock" && exec {fd}>>"$lock" || return 1
     flock -n -E 5 "$fd" || { [[ $? == 5 ]] && return 5; return 1; }
-    lemper_panel_firewall_policy_review "$tree" "$request"
+    case "$verb" in
+        review) lemper_panel_firewall_policy_review "$tree" "$request" ;;
+        apply) lemper_panel_firewall_policy_apply "$tree" "$request" ;;
+    esac
 ) 2>/dev/null

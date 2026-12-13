@@ -239,6 +239,31 @@ func TestSecurityReadRequiresACompleteLocalhostHealthGrant(t *testing.T) {
 	}
 }
 
+func TestFirewallApplyRequiresReviewAndLocalhost(t *testing.T) {
+	const health = `["health.read"]`
+	const complete = `["health.read","security.read","firewall.review","firewall.apply"]`
+	wire := strings.NewReplacer(health, complete, `"generation":1`, `"generation":2`).Replace(string(golden(t)["person-01"]))
+	s, err := Parse([]byte(wire))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := s.Resolve("person-01", "operator", "res-01", "firewall.apply", 2); !ok {
+		t.Fatal("complete firewall apply grant unavailable")
+	}
+	for _, actions := range []string{
+		`["health.read","security.read","firewall.apply"]`,
+		`["health.read","firewall.review","firewall.apply"]`,
+		`["security.read","firewall.review","firewall.apply"]`,
+	} {
+		if _, err := Parse([]byte(strings.Replace(wire, complete, actions, 1))); err == nil {
+			t.Errorf("accepted incomplete firewall apply grant %s", actions)
+		}
+	}
+	if _, err := Parse([]byte(strings.Replace(wire, `"name":"localhost"`, `"name":"remote"`, 1))); err == nil {
+		t.Fatal("accepted a remote firewall apply grant")
+	}
+}
+
 func TestWriteGrantRequiresCompleteSiteAccess(t *testing.T) {
 	wire := string(golden(t)["person-02"])
 	const read = `["site.read","files.list","files.download"]`

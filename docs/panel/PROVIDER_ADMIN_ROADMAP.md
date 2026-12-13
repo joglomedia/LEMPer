@@ -168,8 +168,8 @@ stack grant also includes `firewall.review`. The operator submits 1–20 propose
 ports and receives the current sshd ports, observed non-loopback listeners, warnings,
 validation state, generation and a revision bound to the publication. Unavailable
 probes and stale generations are surfaced instead of producing actionable evidence.
-The review never edits nftables, UFW, systemd or configuration; apply, confirmation
-and rollback remain on the host CLI.
+The review never edits nftables, UFW, systemd or configuration. The browser view keeps
+apply hidden; confirmation and rollback remain on the host recovery path.
 
 Scoped typed policy review is implemented for the same `firewall.review` grant. The
 operator submits up to 32 TCP/UDP rules with one port and 1–8 IPv4/IPv6 CIDR sources
@@ -180,19 +180,25 @@ connections, loopback and ICMP remain visible in the candidate; nft rejects a ma
 ruleset. It is read-only and never edits nftables, UFW, systemd, provider or unrelated
 tables. Display UFW status and keep backend migration on its existing CLI workflow.
 
-The next slice enables browser apply only after proving an explicit pending state,
-out-of-band confirmation and timer recovery with the panel stopped. Constrain writes to
-LEMPer's own table, preserve provider and third-party tables, and require a fresh SSH
-session or provider console before confirmation. Keep UFW migration and emergency
-rollback on the host recovery path until the disposable-host matrix passes.
+Host-side reviewed apply is implemented behind a separate `firewall.apply` grant. The
+local root-owned services gateway accepts the current grant generation, candidate revision,
+request ID and exact typed rules; it rechecks sshd coverage and `nft -c`, arms rollback
+before changing only `table inet lemper`, and records an explicit pending receipt. An
+idempotent replay returns the recorded state. The browser-facing apply route remains absent.
+
+The next slice enables browser apply only after proving the pending state, out-of-band
+confirmation and timer recovery with the panel stopped. Constrain writes to LEMPer's own
+table, preserve provider and third-party tables, and require a fresh SSH session or provider
+console before confirmation. Keep UFW migration and emergency rollback on the host recovery
+path until the disposable-host matrix passes.
 [Native firewall and backend migration](../FIREWALL.md)
 
-Reuse the native timed rollback path. A browser-initiated apply needs an explicit
-pending mode even when the gateway itself runs locally. Arm rollback before
-changing rules and require verification from a fresh SSH connection or the provider
-console before confirming through the host. Show the countdown and last observed
-state in the panel. Test the timer with the panel stopped and safe recovery when a
-new SSH connection fails. Keep arbitrary ruleset editing, protection removal and
+Reuse the native timed rollback path. The host-side reviewed apply already records an
+explicit pending mode, arms rollback before changing rules and binds the request to its
+candidate revision. Browser exposure still requires verification from a fresh SSH
+connection or the provider console before confirmation. Show the countdown and last
+observed state in the panel. Test the timer with the panel stopped and safe recovery when
+a new SSH connection fails. Keep arbitrary ruleset editing, protection removal and
 emergency rollback available through the authorized host recovery path.
 [SSH verification and rollback](../FIREWALL.md#ssh-recovery-and-confirmation)
 
@@ -223,7 +229,7 @@ current account ledger and service adapters where they fit.
 | 3 | Add enforced site/app, database-user/database and mailbox/alias entitlements alongside the corresponding provisioning operations. | Concurrent CLI and browser requests at the last slot create only one resource. An orphan or failed reservation can be reconciled and the authoritative count is visible. |
 | 4 | Add service capability views and supported runtime controls, then component install, update and uninstall one driver at a time. | An unmanaged component or one with unresolved dependencies cannot be removed. Each supported action verifies health and offers host recovery. |
 | 5 | Add stack release and component update reviews, maintenance receipts and recovery. | Test successful update, failed health check, interrupted execution and recovery with the panel offline on the supported disposable host matrix. |
-| 6 | Add firewall status and typed policy reviews. Enable browser apply after proving out-of-band confirmation and automatic recovery. | A bad rule rolls back by timer with the panel stopped. IPv4, IPv6, a fresh SSH session and unrelated firewall tables remain covered by the acceptance fixture. |
+| 6 | Add firewall status, typed policy reviews and host-side reviewed apply. Enable browser apply after proving out-of-band confirmation and automatic recovery. | A bad rule rolls back by timer with the panel stopped. IPv4, IPv6, a fresh SSH session and unrelated firewall tables remain covered by the acceptance fixture. |
 
 The administrator panel supports reviewed suspension, reinstatement, retained-data
 termination and recovery for managed hosting accounts. Recovery restores registrations

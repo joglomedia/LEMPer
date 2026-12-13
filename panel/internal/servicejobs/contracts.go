@@ -20,19 +20,21 @@ var postgresClusterComponent = regexp.MustCompile(`^postgres-([1-9][0-9]{0,2})-(
 var postgresWorkload = regexp.MustCompile(`^(unit:[A-Za-z0-9_][A-Za-z0-9_.@:-]{0,119}[.](service|timer|socket|target|mount|path)|external:[a-z0-9][a-z0-9._-]{0,63})$`)
 
 const (
-	GatewaySocket      = "/run/lemper-panel-services/admin.sock"
-	ReviewPath         = "/v1/nginx/review"
-	ReloadPath         = "/v1/nginx/reload"
-	PHPReviewPath      = "/v1/php83/review"
-	PHPStartPath       = "/v1/php83/start"
-	FirewallReviewPath = "/v1/firewall/ssh/review"
-	FirewallPolicyPath = "/v1/firewall/policy/review"
-	MaxRequest         = 2048
-	MaxPolicyRequest   = 16 << 10
-	MaxResponse        = 128 << 10
-	MaxSites           = 256
-	MaxPolicyRules     = 32
-	MaxPolicySources   = 8
+	GatewaySocket           = "/run/lemper-panel-services/admin.sock"
+	ReviewPath              = "/v1/nginx/review"
+	ReloadPath              = "/v1/nginx/reload"
+	PHPReviewPath           = "/v1/php83/review"
+	PHPStartPath            = "/v1/php83/start"
+	FirewallReviewPath      = "/v1/firewall/ssh/review"
+	FirewallPolicyPath      = "/v1/firewall/policy/review"
+	FirewallPolicyApplyPath = "/v1/firewall/policy/apply"
+	MaxRequest              = 2048
+	MaxPolicyRequest        = 16 << 10
+	MaxPolicyApplyRequest   = 24 << 10
+	MaxResponse             = 128 << 10
+	MaxSites                = 256
+	MaxPolicyRules          = 32
+	MaxPolicySources        = 8
 )
 
 var (
@@ -661,6 +663,10 @@ type FirewallPolicyBackend interface {
 	FirewallPolicyReview(context.Context, FirewallPolicyReviewRequest) (FirewallPolicyReview, error)
 }
 
+type FirewallPolicyApplyBackend interface {
+	FirewallPolicyApply(context.Context, FirewallPolicyApplyRequest) (FirewallPolicyApplyResult, error)
+}
+
 // FirewallReviewRequest proposes TCP management ports without changing policy.
 type FirewallReviewRequest struct {
 	Subject string   `json:"subject"`
@@ -943,6 +949,7 @@ type FirewallPolicyReview struct {
 	Action            Action                     `json:"action"`
 	Generation        int32                      `json:"generation"`
 	Revision          string                     `json:"revision"`
+	CandidateRevision string                     `json:"candidate_revision"`
 	Validation        string                     `json:"validation"`
 	RulesetState      string                     `json:"ruleset_state"`
 	Ruleset           string                     `json:"ruleset"`
@@ -976,7 +983,7 @@ func (r *FirewallPolicyReview) UnmarshalJSON(data []byte) error {
 
 func (r FirewallPolicyReview) ValidFor(request FirewallPolicyReviewRequest) bool {
 	if !request.Valid() || r.Service != "firewall" || r.Action != "policy-review" || r.Generation < 1 ||
-		!token.MatchString(r.Revision) {
+		!token.MatchString(r.Revision) || !token.MatchString(r.CandidateRevision) {
 		return false
 	}
 	want := canonicalPolicyRules(request.Rules)
@@ -1107,6 +1114,40 @@ func (r FirewallPolicyReview) ValidFor(request FirewallPolicyReviewRequest) bool
 	}
 	observed, err := time.Parse(time.RFC3339, r.ObservedAt)
 	return err == nil && observed.UTC().Format(time.RFC3339) == r.ObservedAt
+}
+
+// FirewallPolicyApplyRequest submits a reviewed typed policy to the host.
+// CandidateRevision binds the exact typed rules, host installation, subject
+// and current grant generation; the host rejects a stale or changed review.
+type FirewallPolicyApplyRequest struct {
+	Subject           string               `json:"subject"`
+	Generation        int32                `json:"generation"`
+	RequestID         string               `json:"request_id"`
+	CandidateRevision string               `json:"candidate_revision"`
+	Rules             []FirewallPolicyRule `json:"rules"`
+}
+
+func (r FirewallPolicyApplyRequest) Valid() bool {
+	return identifier.MatchString(r.Subject) && r.Generation > 0 && token.MatchString(r.RequestID) &&
+		token.MatchString(r.CandidateRevision) &&
+		(FirewallPolicyReviewRequest{Subject: r.Subject, Rules: r.Rules}).Valid()
+}
+
+// FirewallPolicyApplyResult reports a pending apply or an idempotent replay.
+// Confirmation and rollback remain host operations.
+type FirewallPolicyApplyResult struct {
+	Service    string `json:"service"`
+	Action     Action `json:"action"`
+	RequestID  string `json:"request_id"`
+	Generation int32  `json:"generation"`
+	State      string `json:"state"`
+	Revision   string `json:"revision"`
+}
+
+func (r FirewallPolicyApplyResult) ValidFor(request FirewallPolicyApplyRequest) bool {
+	return request.Valid() && r.Service == "firewall" && r.Action == "policy-apply" &&
+		r.RequestID == request.RequestID && r.Generation == request.Generation &&
+		r.Revision == request.CandidateRevision && (r.State == "pending" || r.State == "confirmed")
 }
 
 var listenerName = regexp.MustCompile(`^[A-Za-z0-9._+-]{0,64}$`)

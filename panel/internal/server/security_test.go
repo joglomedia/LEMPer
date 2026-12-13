@@ -98,7 +98,8 @@ func firewallPolicyReview() servicejobs.FirewallPolicyReview {
 		" }\n}\n"
 	return servicejobs.FirewallPolicyReview{
 		Service: "firewall", Action: "policy-review", Generation: 4, Revision: strings.Repeat("a", 64),
-		Validation: "valid", RulesetState: "valid", Ruleset: ruleset,
+		CandidateRevision: strings.Repeat("b", 64),
+		Validation:        "valid", RulesetState: "valid", Ruleset: ruleset,
 		Rules: []servicejobs.FirewallPolicyRuleReview{{
 			Protocol: "tcp", Port: 22, Sources: []string{"203.0.113.0/24", "::/0"},
 			Reachability: servicejobs.FirewallReachability{IPv4: "restricted", IPv6: "any"},

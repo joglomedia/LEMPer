@@ -112,6 +112,25 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			return result, err
 		}
+	case path == servicejobs.FirewallPolicyApplyPath:
+		backend, ok := h.backend.(servicejobs.FirewallPolicyApplyBackend)
+		if !ok {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		var input servicejobs.FirewallPolicyApplyRequest
+		if !gateway.ReadJSON(w, r, &input, servicejobs.MaxPolicyApplyRequest) || !input.Valid() {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		execute = func() (any, error) {
+			// An admitted reviewed apply must finish recording pending recovery.
+			result, err := backend.FirewallPolicyApply(h.lifetime, input)
+			if err == nil && !result.ValidFor(input) {
+				err = servicejobs.ErrUnavailable
+			}
+			return result, err
+		}
 	case path == servicejobs.ReviewPath || reviewAction.Valid() || componentReview.Valid():
 		var input servicejobs.ReviewRequest
 		if !gateway.ReadJSON(w, r, &input, servicejobs.MaxRequest) || !input.ValidFor(componentReview) {

@@ -2713,6 +2713,25 @@ firewall_review() { lemper_panel_firewall_job "$tree" "$lock" review <<< "$1"; }
 
 firewall_policy() { lemper_panel_firewall_policy_job "$tree" "$lock" review <<< "$1"; }
 
+firewall_apply_grant() {
+    replace_json "$inputs/enrollments.json" \
+        '.resources[0].actions = ((.resources[0].actions + ["security.read","firewall.review","firewall.apply"]) | unique)'
+    lemper_panel_inventory "$inputs/enrollments.json" \
+        <(jq '.+{aliases:[]}' "$inputs/current-bindings.json") oncall > "$snapshot"
+    chgrp 22001 "$snapshot"
+    chmod 0640 "$snapshot"
+}
+
+firewall_apply() { lemper_panel_firewall_policy_job "$tree" "$lock" apply <<< "$1"; }
+
+firewall_apply_request() {
+    local policy="$1" revision="${2:-}" request="${3:-$request_id}" review
+    review=$(firewall_policy "$policy") || return 1
+    revision=${revision:-$(jq -er '.candidate_revision' <<< "$review")}
+    jq -nc --argjson policy "$policy" --arg revision "$revision" --arg request "$request" \
+        '$policy + {generation:7, request_id:$request, candidate_revision:$revision}'
+}
+
 firewall_policy_tools() {
     local bin="$BATS_TEST_TMPDIR/bin"
     mkdir -p "$bin"
@@ -2743,9 +2762,18 @@ firewall_policy_tools() {
         (.ruleset | contains("table inet lemper") and contains("ip saddr") and contains("ip6 saddr") and
             contains("ct state established,related accept") and contains("ipv6-icmp") and
             (contains("flush ruleset") | not) and (contains("table inet other") | not)) and
-        (.revision | test("^[a-f0-9]{64}$")) and (.warnings | length >= 1) and
+        (.revision | test("^[a-f0-9]{64}$")) and (.candidate_revision | test("^[a-f0-9]{64}$")) and
+        (.warnings | length >= 1) and
         (.observed_at | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"))' <<< "$output"
     [[ "$output" != *private* ]]
+    local candidate_revision
+    candidate_revision=$(jq -er '.candidate_revision' <<< "$output")
+    run firewall_policy "$policy"
+    [ "$status" -eq 0 ]
+    [ "$(jq -er '.candidate_revision' <<< "$output")" == "$candidate_revision" ]
+    run firewall_policy '{"subject":"oncall","rules":[{"protocol":"tcp","port":2222,"sources":["0.0.0.0/0"]}]}'
+    [ "$status" -eq 0 ]
+    [ "$(jq -er '.candidate_revision' <<< "$output")" != "$candidate_revision" ]
 }
 
 @test "firewall policy review marks missing probes and nft checks as incomplete" {
@@ -2832,4 +2860,132 @@ firewall_policy_tools() {
     [ "$status" -eq 0 ]
     jq -e '.management_covered == false and
         (.warnings | map(select(test("sshd port.*22.*not in the proposed policy"))) | length == 1)' <<< "$output"
+}
+
+FIREWALL_APPLY_RC=0
+firewall_apply_driver() {
+    FIREWALL_APPLY_RC="${1:-0}"
+    lemper_load_module() { return 0; }
+    lemper_nft_apply_reviewed() {
+        cp -- "$1" "$BATS_TEST_TMPDIR/candidate" 2>/dev/null || true
+        printf '%s\n' "$2" "$3" "$4" "$5" > "$BATS_TEST_TMPDIR/apply-args"
+        return "$FIREWALL_APPLY_RC"
+    }
+}
+
+@test "firewall policy apply requires its own current grant" {
+    firewall_policy_tools
+    lemper_panel_firewall_policy_sockets() { return 0; }
+    local policy='{"subject":"oncall","rules":[{"protocol":"tcp","port":22,"sources":["0.0.0.0/0"]}]}'
+    firewall_grant
+    local request
+    request=$(firewall_apply_request "$policy")
+    firewall_apply_driver 0
+    run firewall_apply "$request"
+    [ "$status" -eq 3 ]
+    firewall_apply_grant
+    run firewall_apply "$request"
+    [ "$status" -eq 0 ]
+    replace_json "$snapshot" '.grants[0].actions -= ["firewall.apply"]'
+    run firewall_apply "$request"
+    [ "$status" -eq 3 ]
+}
+
+@test "firewall policy apply binds the reviewed revision and current generation" {
+    firewall_apply_grant
+    firewall_policy_tools
+    lemper_panel_firewall_policy_sockets() { return 0; }
+    local policy='{"subject":"oncall","rules":[{"protocol":"tcp","port":22,"sources":["0.0.0.0/0"]}]}'
+    local request revision
+    request=$(firewall_apply_request "$policy")
+    revision=$(jq -er '.candidate_revision' <<< "$request")
+    firewall_apply_driver 0
+    run firewall_apply "$request"
+    [ "$status" -eq 0 ]
+    jq -e --arg revision "$revision" --arg request "$request_id" \
+        '.service == "firewall" and .action == "policy-apply" and .state == "pending" and
+         .request_id == $request and .generation == 7 and .revision == $revision' <<< "$output"
+    run firewall_apply "$(jq -c '.candidate_revision = ("d" * 64)' <<< "$request")"
+    [ "$status" -eq 4 ]
+    run firewall_apply "$(jq -c '.generation = 6' <<< "$request")"
+    [ "$status" -eq 4 ]
+}
+
+@test "firewall policy apply keeps current sshd ports covered and nft-valid" {
+    firewall_apply_grant
+    firewall_policy_tools
+    lemper_panel_firewall_policy_sockets() { return 0; }
+    local request
+    request=$(firewall_apply_request '{"subject":"oncall","rules":[{"protocol":"tcp","port":2222,"sources":["0.0.0.0/0"]}]}')
+    firewall_apply_driver 0
+    run firewall_apply "$request"
+    [ "$status" -eq 4 ]
+    request=$(firewall_apply_request '{"subject":"oncall","rules":[{"protocol":"tcp","port":22,"sources":["0.0.0.0/0"]}]}')
+    lemper_panel_firewall_ssh_current_ports() { return 1; }
+    run firewall_apply "$request"
+    [ "$status" -eq 4 ]
+    firewall_policy_tools
+    lemper_panel_firewall_ssh_current_ports() { printf '22\n'; }
+    printf '#!/bin/sh\nexit 1\n' > "$BATS_TEST_TMPDIR/bin/nft"
+    run firewall_apply "$request"
+    [ "$status" -eq 4 ]
+}
+
+@test "firewall policy apply passes only the canonical inet lemper candidate" {
+    firewall_apply_grant
+    firewall_policy_tools
+    lemper_panel_firewall_policy_sockets() { return 0; }
+    local policy='{"subject":"oncall","rules":[{"protocol":"tcp","port":22,"sources":["0.0.0.0/0","::/0"]},{"protocol":"udp","port":443,"sources":["203.0.113.0/24"]}]}'
+    local request revision
+    request=$(firewall_apply_request "$policy")
+    revision=$(jq -er '.candidate_revision' <<< "$request")
+    firewall_apply_driver 0
+    run firewall_apply "$request"
+    [ "$status" -eq 0 ]
+    [[ "$(sed -n '1p' "$BATS_TEST_TMPDIR/apply-args")" == "$revision" ]]
+    [[ "$(sed -n '2p' "$BATS_TEST_TMPDIR/apply-args")" == "$request_id" ]]
+    [[ "$(sed -n '3p' "$BATS_TEST_TMPDIR/apply-args")" == oncall ]]
+    [[ "$(sed -n '4p' "$BATS_TEST_TMPDIR/apply-args")" == 7 ]]
+    grep -q '^table inet lemper {$' "$BATS_TEST_TMPDIR/candidate"
+    grep -q 'ip saddr { 0.0.0.0/0 } tcp dport 22 accept' "$BATS_TEST_TMPDIR/candidate"
+    grep -q 'ip6 saddr { ::/0 } tcp dport 22 accept' "$BATS_TEST_TMPDIR/candidate"
+    grep -q 'ip saddr { 203.0.113.0/24 } udp dport 443 accept' "$BATS_TEST_TMPDIR/candidate"
+    run ! grep -q 'flush ruleset' "$BATS_TEST_TMPDIR/candidate"
+    run ! grep -q 'table inet other' "$BATS_TEST_TMPDIR/candidate"
+}
+
+@test "firewall policy apply reconciles replay states and rejects malformed requests" {
+    firewall_apply_grant
+    firewall_policy_tools
+    lemper_panel_firewall_policy_sockets() { return 0; }
+    local policy='{"subject":"oncall","rules":[{"protocol":"tcp","port":22,"sources":["0.0.0.0/0"]}]}'
+    local request
+    request=$(firewall_apply_request "$policy")
+    firewall_apply_driver 6
+    run firewall_apply "$request"
+    [ "$status" -eq 0 ]
+    jq -e '.state == "pending"' <<< "$output"
+    firewall_apply_driver 7
+    run firewall_apply "$request"
+    [ "$status" -eq 0 ]
+    jq -e '.state == "confirmed"' <<< "$output"
+    firewall_apply_driver 4
+    run firewall_apply "$request"
+    [ "$status" -eq 4 ]
+    local body
+    for body in '' 'null' '[]' '{"subject":"oncall"}' \
+        '{"subject":"oncall","generation":7,"request_id":"'$request_id'","candidate_revision":"'$(printf '%064d' 3)'","rules":[]}' \
+        '{"subject":"oncall","generation":7,"request_id":"'$request_id'","candidate_revision":"'$(printf '%064d' 3)'","rules":[{"protocol":"tcp","port":22,"sources":["0.0.0.0/0"]}],"extra":1}' \
+        '{"subject":"oncall","generation":7,"request_id":"bad","candidate_revision":"'$(printf '%064d' 3)'","rules":[{"protocol":"tcp","port":22,"sources":["0.0.0.0/0"]}]}' \
+        '{"subject":"oncall","generation":7,"request_id":"'$request_id'","candidate_revision":"'$(printf '%064d' 3)'","rules":[{"protocol":"tcp","port":22,"sources":["0.0.0.0/0"]},{"protocol":"tcp","port":22,"sources":["::/0"]}]}'; do
+        run firewall_apply "$body"
+        [ "$status" -eq 3 ]
+    done
+    local fd
+    exec {fd}>>"$lock"
+    flock -n "$fd"
+    run firewall_apply "$request"
+    flock -u "$fd"
+    exec {fd}>&-
+    [ "$status" -eq 5 ]
 }

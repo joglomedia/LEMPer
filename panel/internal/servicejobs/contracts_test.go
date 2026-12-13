@@ -225,6 +225,7 @@ func TestFirewallPolicyReviewContract(t *testing.T) {
 		" }\n}\n"
 	review := FirewallPolicyReview{
 		Service: "firewall", Action: "policy-review", Generation: 4, Revision: strings.Repeat("a", 64),
+		CandidateRevision: strings.Repeat("b", 64),
 		Validation: "valid", RulesetState: "valid", Ruleset: ruleset,
 		Rules: []FirewallPolicyRuleReview{
 			{Protocol: "tcp", Port: 22, Sources: []string{"0.0.0.0/0", "::/0"},
@@ -288,6 +289,7 @@ func TestFirewallPolicyReviewContract(t *testing.T) {
 		"action":        func(r *FirewallPolicyReview) { r.Action = "review" },
 		"generation":    func(r *FirewallPolicyReview) { r.Generation = 0 },
 		"revision":      func(r *FirewallPolicyReview) { r.Revision = strings.Repeat("A", 64) },
+		"candidate revision": func(r *FirewallPolicyReview) { r.CandidateRevision = strings.Repeat("B", 64) },
 		"rules missing": func(r *FirewallPolicyReview) { r.Rules = r.Rules[:1] },
 		"rule order":    func(r *FirewallPolicyReview) { r.Rules[0], r.Rules[1] = r.Rules[1], r.Rules[0] },
 		"rule port":     func(r *FirewallPolicyReview) { r.Rules[0].Port = 2222 },
@@ -380,6 +382,56 @@ func TestFirewallPolicyReviewContract(t *testing.T) {
 	private, err := json.Marshal(object)
 	if err != nil || json.Unmarshal(private, &decoded) == nil {
 		t.Fatal("accepted an unknown firewall policy review field")
+	}
+}
+
+func TestFirewallPolicyApplyContract(t *testing.T) {
+	request := FirewallPolicyApplyRequest{
+		Subject: "oncall", Generation: 4, RequestID: strings.Repeat("b", 64),
+		CandidateRevision: strings.Repeat("c", 64),
+		Rules: []FirewallPolicyRule{
+			{Protocol: "tcp", Port: 22, Sources: []string{"0.0.0.0/0"}},
+		},
+	}
+	if !request.Valid() {
+		t.Fatal("valid firewall policy apply request rejected")
+	}
+	for _, state := range []string{"pending", "confirmed"} {
+		result := FirewallPolicyApplyResult{
+			Service: "firewall", Action: "policy-apply", RequestID: request.RequestID,
+			Generation: request.Generation, State: state, Revision: request.CandidateRevision,
+		}
+		if !result.ValidFor(request) {
+			t.Fatalf("valid %s firewall apply result rejected", state)
+		}
+	}
+	for name, bad := range map[string]FirewallPolicyApplyRequest{
+		"subject":           {Generation: 4, RequestID: request.RequestID, CandidateRevision: request.CandidateRevision, Rules: request.Rules},
+		"generation":        {Subject: "oncall", RequestID: request.RequestID, CandidateRevision: request.CandidateRevision, Rules: request.Rules},
+		"request id":        {Subject: "oncall", Generation: 4, RequestID: strings.Repeat("B", 64), CandidateRevision: request.CandidateRevision, Rules: request.Rules},
+		"candidate revision": {Subject: "oncall", Generation: 4, RequestID: request.RequestID, CandidateRevision: strings.Repeat("C", 64), Rules: request.Rules},
+		"rules":             {Subject: "oncall", Generation: 4, RequestID: request.RequestID, CandidateRevision: request.CandidateRevision},
+	} {
+		if bad.Valid() {
+			t.Errorf("accepted invalid firewall policy apply request: %s", name)
+		}
+	}
+	for name, mutate := range map[string]func(*FirewallPolicyApplyResult){
+		"service":    func(r *FirewallPolicyApplyResult) { r.Service = "nginx" },
+		"action":     func(r *FirewallPolicyApplyResult) { r.Action = "policy-review" },
+		"request":    func(r *FirewallPolicyApplyResult) { r.RequestID = strings.Repeat("d", 64) },
+		"generation": func(r *FirewallPolicyApplyResult) { r.Generation++ },
+		"revision":   func(r *FirewallPolicyApplyResult) { r.Revision = strings.Repeat("d", 64) },
+		"state":      func(r *FirewallPolicyApplyResult) { r.State = "rolled_back" },
+	} {
+		result := FirewallPolicyApplyResult{
+			Service: "firewall", Action: "policy-apply", RequestID: request.RequestID,
+			Generation: request.Generation, State: "pending", Revision: request.CandidateRevision,
+		}
+		mutate(&result)
+		if result.ValidFor(request) {
+			t.Errorf("accepted invalid firewall policy apply result: %s", name)
+		}
 	}
 }
 

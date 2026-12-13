@@ -102,7 +102,7 @@ func object(data []byte, fields map[string]any) error {
 var phpServiceGrant = regexp.MustCompile(`^service\.php8[2-5]\.(start|restart|enable|disable)$`)
 
 var allowed = map[string][]string{
-	"stack": {"health.read", "security.read", "firewall.review", "service.nginx.reload", "service.dns.reload", "service.dns.start", "service.dns.restart", "service.dns.stop", "service.dns.enable", "service.dns.disable",
+	"stack": {"health.read", "security.read", "firewall.review", "firewall.apply", "service.nginx.reload", "service.dns.reload", "service.dns.start", "service.dns.restart", "service.dns.stop", "service.dns.enable", "service.dns.disable",
 		"service.redis.start", "service.redis.restart", "service.valkey.start", "service.valkey.restart",
 		"service.memcached-memcache.start", "service.memcached-memcache.restart",
 		"service.memcached-www-data.start", "service.memcached-www-data.restart",
@@ -169,6 +169,11 @@ func (g *Grant) decode(data json.RawMessage) error {
 		(g.Kind != "stack" || g.Name != "localhost" || !slices.Contains(g.Actions, "health.read") ||
 			!slices.Contains(g.Actions, "security.read")) {
 		return errors.New("incomplete firewall review grant")
+	}
+	if slices.Contains(g.Actions, "firewall.apply") &&
+		(g.Kind != "stack" || g.Name != "localhost" || !slices.Contains(g.Actions, "health.read") ||
+			!slices.Contains(g.Actions, "security.read") || !slices.Contains(g.Actions, "firewall.review")) {
+		return errors.New("incomplete firewall apply grant")
 	}
 	if slices.Contains(g.Actions, "app.runtime.switch") && !slices.Contains(g.Actions, "app.read") {
 		return errors.New("incomplete runtime switch grant")

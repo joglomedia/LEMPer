@@ -83,6 +83,22 @@ func (c *client) FirewallPolicyReview(ctx context.Context, input FirewallPolicyR
 	return result, nil
 }
 
+func (c *client) FirewallPolicyApply(ctx context.Context, input FirewallPolicyApplyRequest) (FirewallPolicyApplyResult, error) {
+	if !input.Valid() {
+		return FirewallPolicyApplyResult{}, ErrDenied
+	}
+	ctx, cancel := context.WithTimeout(ctx, ClientTimeout)
+	defer cancel()
+	var result FirewallPolicyApplyResult
+	if err := c.call(ctx, FirewallPolicyApplyPath, input, &result); err != nil {
+		return FirewallPolicyApplyResult{}, err
+	}
+	if !result.ValidFor(input) {
+		return FirewallPolicyApplyResult{}, ErrUnavailable
+	}
+	return result, nil
+}
+
 func (c *client) PHPSubmit(ctx context.Context, service PHPService, action PHPAction, input Submission) (Result, error) {
 	if !service.Valid() || !action.Valid() {
 		return Result{}, ErrDenied

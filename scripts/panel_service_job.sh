@@ -65,6 +65,11 @@ root=$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P) || exit 1
         lemper_panel_firewall_policy_job '' /run/lemper/operation.lock review
         exit "$?"
     fi
+    if [[ "$1" == firewall-policy-apply ]]; then
+        [[ $# == 1 ]] || exit 3
+        lemper_panel_firewall_policy_job '' /run/lemper/operation.lock apply
+        exit "$?"
+    fi
     if [[ "$1" == postgres-*-disable ]] && lemper_panel_postgres_cluster_target "${1%-disable}" >/dev/null; then
         if [[ $# == 1 ]]; then
             lemper_panel_postgres_boot_worker "$root/scripts/panel_service_job.sh" "$1" "${LEMPER_PANEL_INSTALLATION:-}"
