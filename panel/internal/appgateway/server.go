@@ -5,10 +5,13 @@ import (
 	"context"
 	"encoding/json/v2"
 	"errors"
+	"io"
+	"mime"
 	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -230,6 +233,49 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			return result, err
 		}
+	case databasejobs.DownloadPath:
+		backend, ok := h.backend.(databasejobs.DownloadBackend)
+		if !ok {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		var input databasejobs.DownloadRequest
+		if !gateway.ReadJSON(w, r, &input, databasejobs.MaxRequest) || !input.Valid() {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		result, err := backend.DatabaseDownload(r.Context(), input)
+		if err != nil {
+			writeGatewayError(w, err)
+			return
+		}
+		if !result.ValidForDownload(input) {
+			writeGatewayError(w, databasejobs.ErrUnavailable)
+			return
+		}
+		file, err := databasejobs.OpenArchive(result.Staging, result.SHA256, result.Bytes)
+		if file != nil {
+			defer file.Close()
+		}
+		if err != nil {
+			writeGatewayError(w, databasejobs.ErrUnavailable)
+			return
+		}
+		// Archive transfer may outlive the normal gateway response window.
+		if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(databasejobs.StreamTimeout + time.Minute)); err != nil &&
+			!errors.Is(err, http.ErrNotSupported) {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", "application/gzip")
+		w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment",
+			map[string]string{"filename": result.Database + "-" + result.RequestID + ".sql.gz"}))
+		w.Header().Set("Content-Length", strconv.FormatInt(result.Bytes, 10))
+		w.WriteHeader(http.StatusOK)
+		if _, err := io.CopyN(w, file, result.Bytes); err != nil {
+			panic(http.ErrAbortHandler)
+		}
+		return
 	case backupjobs.RestorePath:
 		backend, ok := h.backend.(backupjobs.Backend)
 		if !ok {
@@ -276,34 +322,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	result, err := execute()
 	if err != nil {
-		switch {
-		case errors.Is(err, appjobs.ErrDenied):
-			w.WriteHeader(http.StatusForbidden)
-		case errors.Is(err, appjobs.ErrConflict):
-			w.WriteHeader(http.StatusConflict)
-		case errors.Is(err, appjobs.ErrCapacity):
-			w.WriteHeader(http.StatusUnprocessableEntity)
-		case errors.Is(err, databasejobs.ErrDenied):
-			w.WriteHeader(http.StatusForbidden)
-		case errors.Is(err, databasejobs.ErrConflict):
-			w.WriteHeader(http.StatusConflict)
-		case errors.Is(err, databasejobs.ErrCapacity):
-			w.WriteHeader(http.StatusUnprocessableEntity)
-		case errors.Is(err, databasejobs.ErrBusy):
-			w.WriteHeader(http.StatusTooManyRequests)
-		case errors.Is(err, backupjobs.ErrDenied):
-			w.WriteHeader(http.StatusForbidden)
-		case errors.Is(err, backupjobs.ErrConflict):
-			w.WriteHeader(http.StatusConflict)
-		case errors.Is(err, backupjobs.ErrCapacity):
-			w.WriteHeader(http.StatusUnprocessableEntity)
-		case errors.Is(err, backupjobs.ErrBusy):
-			w.WriteHeader(http.StatusTooManyRequests)
-		case errors.Is(err, appjobs.ErrBusy):
-			w.WriteHeader(http.StatusTooManyRequests)
-		default:
-			w.WriteHeader(http.StatusServiceUnavailable)
-		}
+		writeGatewayError(w, err)
 		return
 	}
 	body, err := json.Marshal(result)
@@ -313,4 +332,23 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Write(body)
+}
+
+func writeGatewayError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, appjobs.ErrDenied), errors.Is(err, databasejobs.ErrDenied),
+		errors.Is(err, backupjobs.ErrDenied):
+		w.WriteHeader(http.StatusForbidden)
+	case errors.Is(err, appjobs.ErrConflict), errors.Is(err, databasejobs.ErrConflict),
+		errors.Is(err, backupjobs.ErrConflict):
+		w.WriteHeader(http.StatusConflict)
+	case errors.Is(err, appjobs.ErrCapacity), errors.Is(err, databasejobs.ErrCapacity),
+		errors.Is(err, backupjobs.ErrCapacity):
+		w.WriteHeader(http.StatusUnprocessableEntity)
+	case errors.Is(err, appjobs.ErrBusy), errors.Is(err, databasejobs.ErrBusy),
+		errors.Is(err, backupjobs.ErrBusy):
+		w.WriteHeader(http.StatusTooManyRequests)
+	default:
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}
 }

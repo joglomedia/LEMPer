@@ -296,6 +296,17 @@ content or download link, and the export changes no schema, login, grant,
 backup or site ownership record. Protected handoff and promotion remain
 operator review.
 
+A separate tenant route, `/database/export/download`, retrieves one applied
+export. The form needs `site.read` and `site.database.download` and carries only
+the site, generation, request ID and database; it never accepts a filename or
+path. The root gateway rechecks the current site binding and generation,
+requires an applied private receipt, opens the fixed staging path without
+following symlinks and verifies root ownership, `0600` mode, size and SHA-256
+digest. It streams the archive as an `application/gzip` attachment with
+`no-store` and `nosniff`. Download consumes no capacity and changes no data; it
+remains available after the managed schema is deleted while the site grant
+stays current. Promotion remains operator review.
+
 ## Release, upgrade and recovery
 
 Build tagged `panel-vX.Y.Z` releases for Linux amd64 and arm64. Publish the binaries with a signed

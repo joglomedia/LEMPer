@@ -4,6 +4,7 @@ package databasejobs
 import (
 	"context"
 	"errors"
+	"io"
 	"regexp"
 	"strings"
 	"unicode/utf8"
@@ -19,6 +20,7 @@ const (
 	DeletePath      = "/v1/database/delete"
 	LoginDeletePath = "/v1/database/login-delete"
 	ExportPath      = "/v1/database/export"
+	DownloadPath    = "/v1/database/download"
 	MaxRequest      = 4 << 10
 	MaxResponse     = 16 << 10
 )
@@ -223,12 +225,30 @@ type ExportResult struct {
 	Staging   string `json:"staging"`
 	SHA256    string `json:"sha256"`
 	Bytes     int64  `json:"bytes"`
+	Download  bool   `json:"download"`
 }
 
 func (r ExportResult) ValidFor(request ExportRequest) bool {
 	return request.Valid() && r.Database == request.Database && r.RequestID == request.RequestID &&
 		r.State == "applied" && staging.MatchString(r.Staging) && digest.MatchString(r.SHA256) &&
 		r.Bytes > 0 && r.Bytes <= 9007199254740991
+}
+
+type DownloadRequest struct {
+	Subject    string `json:"subject"`
+	Site       string `json:"site"`
+	Generation int32  `json:"generation"`
+	RequestID  string `json:"request_id"`
+	Database   string `json:"database"`
+}
+
+func (r DownloadRequest) Valid() bool {
+	return identifier.MatchString(r.Subject) && identifier.MatchString(r.Site) && r.Generation > 0 &&
+		requestID.MatchString(r.RequestID) && database.MatchString(r.Database) && r.Database == strings.ToLower(r.Database)
+}
+
+func (r ExportResult) ValidForDownload(request DownloadRequest) bool {
+	return r.ValidFor(ExportRequest(request))
 }
 
 type Backend interface {
@@ -238,4 +258,14 @@ type Backend interface {
 	DatabaseDelete(context.Context, DeleteRequest) (DeleteResult, error)
 	DatabaseLoginDelete(context.Context, LoginDeleteRequest) (LoginDeleteResult, error)
 	DatabaseExport(context.Context, ExportRequest) (ExportResult, error)
+}
+
+// DownloadBackend resolves an applied export receipt on the root gateway.
+type DownloadBackend interface {
+	DatabaseDownload(context.Context, DownloadRequest) (ExportResult, error)
+}
+
+// Downloader streams one verified archive from the root gateway.
+type Downloader interface {
+	DownloadDatabaseExport(context.Context, DownloadRequest) (io.ReadCloser, int64, error)
 }

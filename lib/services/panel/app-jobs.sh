@@ -257,7 +257,7 @@ function lemper_panel_app_job() (
     local store="$1/run/lemper-panel-inventory" state_dir="$1/var/lib/lemper-panel-apps"
     local installation="${LEMPER_PANEL_APPS_INSTALLATION:-}" fence="$1/var/lib/lemper-panel-installation"
     [[ $# == 3 && "$EUID" == 0 && "${DRYRUN:-false}" != true &&
-        "$verb" =~ ^(catalog|switch|deploy|database-catalog|database-create|database-rotate|database-delete|database-login-delete|database-export|backup-restore)$ ]] || return 3
+        "$verb" =~ ^(catalog|switch|deploy|database-catalog|database-create|database-rotate|database-delete|database-login-delete|database-export|database-download|backup-restore)$ ]] || return 3
     set -o pipefail
     umask 077
     case "$verb" in
@@ -286,6 +286,8 @@ function lemper_panel_app_job() (
         lemper_panel_db_login_delete "$tree" "$subject" "$request" "$state_dir" "$installation"
     elif [[ "$verb" == database-export ]]; then
         lemper_panel_db_export "$tree" "$subject" "$request" "$state_dir" "$installation"
+    elif [[ "$verb" == database-download ]]; then
+        lemper_panel_db_download "$tree" "$subject" "$request" "$state_dir" "$installation"
     elif [[ "$verb" == backup-restore ]]; then
         lemper_panel_backup_restore "$tree" "$subject" "$request" "$state_dir" "$installation"
     elif [[ "$verb" == deploy ]]; then

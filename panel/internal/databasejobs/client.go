@@ -1,8 +1,12 @@
 package databasejobs
 
 import (
+	"bytes"
 	"context"
+	"encoding/json/v2"
+	"io"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/joglomedia/LEMPer/panel/internal/gateway"
@@ -11,12 +15,19 @@ import (
 const (
 	ClientTimeout  = 55 * time.Second
 	CatalogTimeout = 20 * time.Second
+	StreamTimeout  = 30 * time.Minute
 )
 
-type client struct{ http *http.Client }
+type client struct {
+	http   *http.Client
+	stream *http.Client
+}
 
 func NewClient() Backend {
-	return &client{http: gateway.RootClient(GatewaySocket, ClientTimeout, ErrUnavailable)}
+	return &client{
+		http:   gateway.RootClient(GatewaySocket, ClientTimeout, ErrUnavailable),
+		stream: gateway.RootClient(GatewaySocket, StreamTimeout, ErrUnavailable),
+	}
 }
 
 func (c *client) DatabaseCatalog(ctx context.Context, subject string) (Catalog, error) {
@@ -106,8 +117,52 @@ func (c *client) DatabaseExport(ctx context.Context, input ExportRequest) (Expor
 	return result, nil
 }
 
+func (c *client) DownloadDatabaseExport(ctx context.Context, input DownloadRequest) (io.ReadCloser, int64, error) {
+	if !input.Valid() {
+		return nil, 0, ErrDenied
+	}
+	body, err := json.Marshal(input)
+	if err != nil || len(body) > MaxRequest {
+		return nil, 0, ErrDenied
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://gateway"+DownloadPath, bytes.NewReader(body))
+	if err != nil {
+		return nil, 0, ErrUnavailable
+	}
+	request.Header.Set("Content-Type", "application/json")
+	httpClient := c.stream
+	if httpClient == nil {
+		httpClient = c.http
+	}
+	response, err := httpClient.Do(request)
+	if err != nil {
+		return nil, 0, ErrUnavailable
+	}
+	if response.StatusCode != http.StatusOK {
+		response.Body.Close()
+		return nil, 0, statusError(response.StatusCode)
+	}
+	types := response.Header.Values("Content-Type")
+	lengths := response.Header.Values("Content-Length")
+	if len(types) != 1 || types[0] != "application/gzip" || len(response.Header.Values("Content-Encoding")) != 0 ||
+		len(lengths) != 1 {
+		response.Body.Close()
+		return nil, 0, ErrUnavailable
+	}
+	size, err := strconv.ParseInt(lengths[0], 10, 64)
+	if err != nil || size <= 0 || size > 9007199254740991 {
+		response.Body.Close()
+		return nil, 0, ErrUnavailable
+	}
+	return response.Body, size, nil
+}
+
 func (c *client) call(ctx context.Context, route string, input, output any) error {
-	switch gateway.PostJSON(ctx, c.http, route, input, output, MaxRequest, MaxResponse) {
+	return statusError(gateway.PostJSON(ctx, c.http, route, input, output, MaxRequest, MaxResponse))
+}
+
+func statusError(status int) error {
+	switch status {
 	case http.StatusOK:
 		return nil
 	case http.StatusForbidden:

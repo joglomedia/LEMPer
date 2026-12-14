@@ -195,6 +195,66 @@ func TestDatabaseClientValidatesExportReceipt(t *testing.T) {
 	}
 }
 
+func TestDatabaseClientStreamsVerifiedDownload(t *testing.T) {
+	request := DownloadRequest{Subject: "customer-01", Site: "site-one", Generation: 3,
+		RequestID: strings.Repeat("a", 32), Database: "app_db"}
+	payload := []byte("gzip-fixture")
+	for _, tc := range []struct {
+		name    string
+		status  int
+		headers map[string]string
+		want    error
+	}{
+		{"ok", 200, map[string]string{"Content-Type": "application/gzip", "Content-Length": "12"}, nil},
+		{"denied", 403, nil, ErrDenied},
+		{"busy", 429, nil, ErrBusy},
+		{"wrong type", 200, map[string]string{"Content-Type": "application/json", "Content-Length": "12"}, ErrUnavailable},
+		{"encoded", 200, map[string]string{"Content-Type": "application/gzip", "Content-Length": "12", "Content-Encoding": "gzip"}, ErrUnavailable},
+		{"missing length", 200, map[string]string{"Content-Type": "application/gzip"}, ErrUnavailable},
+		{"zero length", 200, map[string]string{"Content-Type": "application/gzip", "Content-Length": "0"}, ErrUnavailable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := &client{stream: &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+				data, err := io.ReadAll(r.Body)
+				var wire map[string]any
+				expected := map[string]any{"subject": "customer-01", "site": "site-one", "generation": float64(3),
+					"request_id": request.RequestID, "database": "app_db"}
+				if r.URL.String() != "http://gateway/v1/database/download" || r.Method != http.MethodPost ||
+					r.Header.Get("Content-Type") != "application/json" || err != nil ||
+					json.Unmarshal(data, &wire) != nil || !maps.Equal(wire, expected) {
+					t.Fatal("unexpected download request")
+				}
+				w := httptest.NewRecorder()
+				for key, value := range tc.headers {
+					w.Header().Set(key, value)
+				}
+				w.WriteHeader(tc.status)
+				if tc.want == nil {
+					w.Write(payload)
+				}
+				return w.Result(), nil
+			})}}
+			body, size, err := c.DownloadDatabaseExport(t.Context(), request)
+			if body != nil {
+				defer body.Close()
+			}
+			if err != tc.want {
+				t.Fatalf("error %v, want %v", err, tc.want)
+			}
+			if err != nil {
+				return
+			}
+			got, readErr := io.ReadAll(body)
+			if readErr != nil || size != int64(len(payload)) || string(got) != string(payload) {
+				t.Fatalf("size %d body %q, want %d %q", size, got, len(payload), payload)
+			}
+		})
+	}
+	if _, _, err := (&client{}).DownloadDatabaseExport(t.Context(), DownloadRequest{}); err != ErrDenied {
+		t.Fatal("malformed request reached transport")
+	}
+}
+
 func TestDatabaseClientValidatesRotateReceipt(t *testing.T) {
 	request := rotateRequest()
 	receipt := RotateResult{Login: request.Login, RequestID: request.RequestID,

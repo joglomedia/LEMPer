@@ -234,7 +234,7 @@ are labels. The consumer resolves by ID.
 | Kind | v1 actions |
 |---|---|
 | stack (operator only) | `health.read`, `security.read`, `firewall.review`, `firewall.apply`, `service.nginx.reload`, `service.dns.start`, `service.dns.stop`, `service.dns.restart`, `service.dns.reload`, `service.dns.enable`, `service.dns.disable`, `service.redis.start`, `service.redis.restart`, `service.valkey.start`, `service.valkey.restart`, `service.memcached-memcache.start`, `service.memcached-memcache.restart`, `service.memcached-www-data.start`, `service.memcached-www-data.restart`, `service.mariadb.start`, `service.mariadb.restart`, `service.postgres.start`, `service.postgres.restart`, `service.mongodb.start`, `service.mongodb.restart`, `service.pureftpd.start`, `service.pureftpd.restart`, `service.vsftpd.start`, `service.vsftpd.restart`, `service.postfix.start`, `service.postfix.restart`, `service.dovecot.start`, `service.dovecot.restart`, `service.opendkim.start`, `service.opendkim.restart`, `service.lemper-mail-author.start`, `service.lemper-mail-author.restart`, `service.fail2ban.start`, `service.fail2ban.reload`, `service.crowdsec.start`, `service.crowdsec.restart`, `service.monit.start`, `service.monit.restart`, and `service.php82.*` through `service.php85.*` with an explicit `start`, `restart`, `enable` or `disable` suffix. Service and security actions require `health.read` and a localhost stack. `firewall.review` also requires `security.read`; `firewall.apply` additionally requires `firewall.review`, and service actions require a supported locally managed instance where applicable. |
-| site | `site.read`, `site.database.read`, `site.database.create`, `site.database.rotate`, `site.database.delete`, `site.database.login.delete`, `site.database.export`, `site.backup.read`, `site.backup.restore`, `files.list`, `files.download`, `files.write` |
+| site | `site.read`, `site.database.read`, `site.database.create`, `site.database.rotate`, `site.database.delete`, `site.database.login.delete`, `site.database.export`, `site.database.download`, `site.backup.read`, `site.backup.restore`, `files.list`, `files.download`, `files.write` |
 | app | `app.read`, `app.runtime.switch`, `files.list`, `files.download` |
 | directory | `files.list`, `files.download` |
 | mailbox | `mailbox.read`, `mailbox.password.rotate` (requires read and a bound 32-hex-digit incarnation) |
@@ -301,6 +301,14 @@ an applied receipt is replayed only while the staged file still matches its
 recorded digest and size. Download and promotion require a separate reviewed
 operator action.
 [Tenant database export](PACKAGING.md#export-a-panel-managed-database)
+`site.database.download` also requires `site.read`. It streams one applied
+export receipt after rechecking the current site binding and generation and
+verifying the archive's root ownership, `0600` mode, size and SHA-256 digest.
+The request carries no path. Download consumes no capacity, changes no schema,
+login, grant, backup or site ownership record and remains available after the
+managed schema is deleted while the site grant stays current. A pending
+receipt, changed generation, missing archive or digest mismatch is denied.
+[Tenant database download](PACKAGING.md#download-a-staged-database-export)
 
 On reassignment, revoke first, retire outstanding work, verify the new owner and root, then publish
 a fresh grant. Consumers must verify the current snapshot on every request and before committing

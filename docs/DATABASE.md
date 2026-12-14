@@ -157,6 +157,23 @@ claim, site binding or live schema fails closed. Protected handoff, download
 and promotion remain a separate reviewed operator action.
 [Grant and browser workflow](panel/PACKAGING.md#export-a-panel-managed-database)
 
+Add `site.database.download` alongside `site.read` when the same hosting user
+may retrieve an archive that an earlier export staged. The form is bound to
+the export request ID, site, generation and database; it accepts no filename
+or path. The root gateway rechecks the current site binding and generation,
+requires an applied receipt and re-verifies the staged file's ownership, mode,
+size and SHA-256 digest before streaming it as a gzip attachment. The browser
+receives no absolute host path, and the transfer changes no schema, login,
+grant, backup or plan capacity.
+
+Download reads the recorded archive rather than the live schema, so it remains
+available after the managed database is deleted while the site binding and
+download grant stay current. A pending receipt, revoked grant, changed
+generation, missing archive or digest mismatch fails closed. Retry the same
+request ID after an interrupted transfer. Promotion over live data remains a
+separate reviewed operator action.
+[Download and browser workflow](panel/PACKAGING.md#download-a-staged-database-export)
+
 ## SQL backups and restoration
 
 Owned sites also support domain shortcuts:

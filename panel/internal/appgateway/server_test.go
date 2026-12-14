@@ -38,6 +38,7 @@ type databaseStub struct {
 	databaseDelete      func(context.Context, databasejobs.DeleteRequest) (databasejobs.DeleteResult, error)
 	databaseLoginDelete func(context.Context, databasejobs.LoginDeleteRequest) (databasejobs.LoginDeleteResult, error)
 	databaseExport      func(context.Context, databasejobs.ExportRequest) (databasejobs.ExportResult, error)
+	databaseDownload    func(context.Context, databasejobs.DownloadRequest) (databasejobs.ExportResult, error)
 	backupRestore       func(context.Context, backupjobs.RestoreRequest) (backupjobs.RestoreResult, error)
 }
 
@@ -63,6 +64,10 @@ func (a databaseStub) DatabaseLoginDelete(ctx context.Context, input databasejob
 
 func (a databaseStub) DatabaseExport(ctx context.Context, input databasejobs.ExportRequest) (databasejobs.ExportResult, error) {
 	return a.databaseExport(ctx, input)
+}
+
+func (a databaseStub) DatabaseDownload(ctx context.Context, input databasejobs.DownloadRequest) (databasejobs.ExportResult, error) {
+	return a.databaseDownload(ctx, input)
 }
 
 func (a databaseStub) BackupRestore(ctx context.Context, input backupjobs.RestoreRequest) (backupjobs.RestoreResult, error) {
@@ -124,6 +129,7 @@ func TestAppsGatewayStrictProtocol(t *testing.T) {
 		{databasejobs.DeletePath, validCatalog, 404},
 		{databasejobs.LoginDeletePath, validCatalog, 404},
 		{databasejobs.ExportPath, validCatalog, 404},
+		{databasejobs.DownloadPath, validCatalog, 404},
 		{backupjobs.RestorePath, validCatalog, 404},
 		{appjobs.SwitchPath, strings.Replace(validSwitch, `"generation":2`, `"generation":"2"`, 1), 400},
 		{appjobs.SwitchPath, strings.Replace(validSwitch, `"generation":2`, `"generation":2.0`, 1), 400},
@@ -406,6 +412,52 @@ func TestDatabaseGatewayContract(t *testing.T) {
 		}
 		if w := gatewayRequest(h, t.Context(), databasejobs.ExportPath, string(validExport)); w.Code != tc.status {
 			t.Errorf("export %v status %d, want %d", tc.failure, w.Code, tc.status)
+		}
+	}
+}
+
+func TestDatabaseDownloadGatewayRejectsInvalidReceipt(t *testing.T) {
+	request := databasejobs.DownloadRequest{Subject: "tenant-one", Site: "site-one", Generation: 2,
+		RequestID: strings.Repeat("f", 32), Database: "app_db"}
+	encoded, err := json.Marshal(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var failure error
+	h := &handler{lifetime: t.Context(), active: make(chan struct{}, 1), backend: databaseStub{
+		databaseDownload: func(_ context.Context, input databasejobs.DownloadRequest) (databasejobs.ExportResult, error) {
+			if input != request {
+				t.Fatal("download changed the reviewed request")
+			}
+			return databasejobs.ExportResult{Database: request.Database, RequestID: request.RequestID,
+				State: "pending", Staging: strings.Repeat("a", 64) + "/" + request.RequestID + "/database.sql.gz",
+				SHA256: strings.Repeat("b", 64), Bytes: 64}, failure
+		},
+	}}
+	if w := gatewayRequest(h, t.Context(), databasejobs.DownloadPath, string(encoded)); w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("pending download returned %d", w.Code)
+	}
+	for _, invalid := range []string{
+		strings.Replace(string(encoded), `"subject":"tenant-one"`, `"Subject":"tenant-one"`, 1),
+		strings.Replace(string(encoded), `"site":"site-one"`, `"site":"../site"`, 1),
+		strings.Replace(string(encoded), `"generation":2`, `"generation":0`, 1),
+		strings.Replace(string(encoded), `"request_id":`, `"staging":"/private","request_id":`, 1),
+		string(encoded) + strings.Repeat(" ", databasejobs.MaxRequest),
+	} {
+		if w := gatewayRequest(h, t.Context(), databasejobs.DownloadPath, invalid); w.Code != http.StatusBadRequest {
+			t.Fatalf("invalid download request returned %d", w.Code)
+		}
+	}
+	for _, tc := range []struct {
+		failure error
+		status  int
+	}{
+		{databasejobs.ErrDenied, 403}, {databasejobs.ErrConflict, 409},
+		{databasejobs.ErrBusy, 429}, {databasejobs.ErrUnavailable, 503},
+	} {
+		failure = tc.failure
+		if w := gatewayRequest(h, t.Context(), databasejobs.DownloadPath, string(encoded)); w.Code != tc.status {
+			t.Errorf("download %v status %d, want %d", tc.failure, w.Code, tc.status)
 		}
 	}
 }

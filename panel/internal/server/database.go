@@ -7,6 +7,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
+	"mime"
 	"net/http"
 	"strconv"
 
@@ -63,6 +65,15 @@ type databaseExportForm struct {
 	Database   string
 }
 
+type databaseDownloadForm struct {
+	CSRF       string
+	Site       string
+	SiteName   string
+	Generation int32
+	RequestID  string
+	Database   string
+}
+
 type databasePage struct {
 	List             bool
 	Sites            []databaseForm
@@ -80,12 +91,14 @@ type databasePage struct {
 	Deleted          *databasejobs.DeleteResult
 	LoginDeleted     *databasejobs.LoginDeleteResult
 	Exported         *databasejobs.ExportResult
+	Download         *databaseDownloadForm
 	RequestID        string
 	Retry            *databaseForm
 	RotateRetry      *databaseRotateForm
 	DeleteRetry      *databaseDeleteForm
 	LoginDeleteRetry *databaseLoginDeleteForm
 	ExportRetry      *databaseExportForm
+	DownloadRetry    *databaseDownloadForm
 }
 
 func (h *accessHandler) serveDatabase(w http.ResponseWriter, r *http.Request, action string) {
@@ -108,6 +121,8 @@ func (h *accessHandler) serveDatabase(w http.ResponseWriter, r *http.Request, ac
 			h.deleteDatabaseLogin(w, r, session, subject)
 		case "export":
 			h.exportDatabase(w, r, session, subject)
+		case "download":
+			h.downloadDatabaseExport(w, r, session, subject)
 		default:
 			h.createDatabase(w, r, session, subject)
 		}
@@ -432,7 +447,72 @@ func (h *accessHandler) exportDatabase(w http.ResponseWriter, r *http.Request, s
 		h.renderDatabaseError(w, err, view)
 		return
 	}
-	h.renderPage(w, http.StatusOK, "database", databasePage{Exported: &result})
+	var download *databaseDownloadForm
+	if result.Download {
+		download = &databaseDownloadForm{CSRF: siteDatabaseDownloadToken(session, nonce, input.Subject, input.Site,
+			input.Generation, input.RequestID, input.Database), Site: input.Site, Generation: input.Generation,
+			RequestID: input.RequestID, Database: input.Database}
+	}
+	h.renderPage(w, http.StatusOK, "database", databasePage{Exported: &result, Download: download})
+}
+
+func (h *accessHandler) downloadDatabaseExport(w http.ResponseWriter, r *http.Request, session, subject string) {
+	fields := []string{"csrf", "site", "generation", "request_id", "database"}
+	form, status := parseBoundedForm(w, r, fields, false, true, maxFormBytes)
+	if status != 0 {
+		requestError(w, status)
+		return
+	}
+	raw := form.Get("generation")
+	generation, err := strconv.ParseInt(raw, 10, 32)
+	input := databasejobs.DownloadRequest{Subject: subject, Site: form.Get("site"), Generation: int32(generation),
+		RequestID: form.Get("request_id"), Database: form.Get("database")}
+	nonce := h.csrfToken(r)
+	if err != nil || raw != strconv.FormatInt(generation, 10) || nonce == "" ||
+		!hmac.Equal([]byte(siteDatabaseDownloadToken(session, nonce, input.Subject, input.Site, input.Generation,
+			input.RequestID, input.Database)), []byte(form.Get("csrf"))) {
+		requestError(w, http.StatusForbidden)
+		return
+	}
+	if !input.Valid() {
+		requestError(w, http.StatusBadRequest)
+		return
+	}
+	if !h.tenantSessionCurrent(w, r, session, subject) {
+		return
+	}
+	streamer, ok := h.db.(databasejobs.Downloader)
+	if !ok {
+		h.renderDatabaseError(w, databasejobs.ErrUnavailable, databasePage{Message: databaseError(databasejobs.ErrUnavailable, "download"), RequestID: input.RequestID})
+		return
+	}
+	file, size, err := streamer.DownloadDatabaseExport(r.Context(), input)
+	if file != nil {
+		defer file.Close()
+	}
+	if !h.tenantSessionCurrent(w, r, session, subject) {
+		return
+	}
+	if err != nil || size <= 0 {
+		if err == nil {
+			err = databasejobs.ErrUnavailable
+		}
+		view := databasePage{Message: databaseError(err, "download"), RequestID: input.RequestID,
+			DownloadRetry: &databaseDownloadForm{CSRF: form.Get("csrf"), Site: input.Site,
+				Generation: input.Generation, RequestID: input.RequestID, Database: input.Database}}
+		h.renderDatabaseError(w, err, view)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Type", "application/gzip")
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment",
+		map[string]string{"filename": input.Database + "-" + input.RequestID + ".sql.gz"}))
+	w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
+	w.WriteHeader(http.StatusOK)
+	if _, err := io.CopyN(w, file, size); err != nil {
+		panic(http.ErrAbortHandler)
+	}
 }
 
 func (h *accessHandler) renderDatabaseError(w http.ResponseWriter, err error, view databasePage) {
@@ -463,6 +543,8 @@ func databaseError(err error, action string) string {
 			return "Database login deletion is not available to this site."
 		case "export":
 			return "Database export is not available to this site."
+		case "download":
+			return "Database export download is not available to this site."
 		}
 		return "Database creation is not available to this site."
 	case errors.Is(err, databasejobs.ErrCapacity):
@@ -477,6 +559,8 @@ func databaseError(err error, action string) string {
 			return "That login is no longer available for deletion or still grants access to a live database. Refresh the page and try again."
 		case "export":
 			return "That database is no longer available for export. Refresh the page and try again."
+		case "download":
+			return "That staged database export is no longer available. Export the database again before downloading."
 		}
 		return "Those names are no longer available. Refresh the page and choose different names."
 	case errors.Is(err, databasejobs.ErrBusy):
@@ -491,6 +575,8 @@ func databaseError(err error, action string) string {
 			return "The panel could not confirm whether the login was deleted. Retry the same request before reusing that name."
 		case "export":
 			return "The panel could not confirm the database export. Retry the same request before starting another one."
+		case "download":
+			return "The panel could not confirm the staged archive. Retry the same download request."
 		}
 		return "The panel could not confirm whether the database was created. Check the database list before retrying."
 	}
@@ -516,4 +602,9 @@ func siteDatabaseLoginDeleteToken(session, nonce, subject, site string, generati
 func siteDatabaseExportToken(session, nonce, subject, site string, generation int32, requestID, database string) string {
 	review := fmt.Sprintf("%s:%s:%s:%d:%s:%s", nonce, subject, site, generation, requestID, database)
 	return sessionActionCSRF(session, "database-export", review)
+}
+
+func siteDatabaseDownloadToken(session, nonce, subject, site string, generation int32, requestID, database string) string {
+	review := fmt.Sprintf("%s:%s:%s:%d:%s:%s", nonce, subject, site, generation, requestID, database)
+	return sessionActionCSRF(session, "database-download", review)
 }

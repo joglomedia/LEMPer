@@ -226,6 +226,25 @@ capacity and changes no schema, login, grant, backup or site ownership record.
 Protected handoff, download and promotion require a separate reviewed operator
 action. [Export and recovery](../DATABASE.md#export-a-panel-managed-database)
 
+### Download a staged database export
+
+Add `site.database.download` alongside `site.read` on the enrolled site when
+the hosting user may retrieve an archive produced by an earlier export. After a
+successful export, **Databases** offers a request-bound download form only when
+the current grant includes the action. The form carries the site, generation,
+request ID and database; it has no filename or path input.
+
+The root gateway rechecks the current site binding and generation, requires an
+applied private receipt and verifies the staged archive's root ownership,
+`0600` mode, byte count and SHA-256 digest. It then streams the file as an
+`application/gzip` attachment with `no-store` and `nosniff`. A pending receipt,
+revoked grant, changed generation, missing archive or digest mismatch fails
+closed. The tenant sees no absolute host path. Download consumes no plan
+capacity, changes no data and remains available after the managed schema is
+deleted while the site grant stays current. Promotion remains a separate
+reviewed operator action.
+[Download and recovery](../DATABASE.md#export-a-panel-managed-database)
+
 ## Give an administrator read-only stack access
 
 1. Enroll the named operator and independently verify their non-root Unix identity. Assign the

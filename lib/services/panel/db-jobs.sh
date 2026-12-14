@@ -41,7 +41,7 @@ function lemper_panel_db_request() (
                     and (.site | test("\\A[a-z][a-z0-9_-]{0,63}\\z")) and (.login | login)
                     and (.request_id | digest)
                     and (.generation | type == "number" and floor == . and . > 0 and . <= 2147483647)
-                 elif $verb == "database-delete" or $verb == "database-export" then
+                 elif $verb == "database-delete" or $verb == "database-export" or $verb == "database-download" then
                     keys == ["database","generation","request_id","site","subject"]
                     and (.site | test("\\A[a-z][a-z0-9_-]{0,63}\\z")) and (.database | schema)
                     and (.request_id | digest)
@@ -450,7 +450,7 @@ function lemper_panel_db_export_artifact() {
 function lemper_panel_db_export() {
     local tree="$1" subject="$2" request="$3" state_dir="$4" installation="$5"
     local site generation request_id database claims grant owner uid domain site_root hosting_root
-    local directory receipt saved state staging digest bytes rc export_root target facts
+    local directory receipt saved state staging digest bytes rc export_root target facts download
     local -A live=()
     site=$(jq -er .site <<< "$request") && generation=$(jq -er .generation <<< "$request") &&
         request_id=$(jq -er .request_id <<< "$request") && database=$(jq -er .database <<< "$request") || return 3
@@ -462,6 +462,10 @@ function lemper_panel_db_export() {
     ' <<< "$claims") || return 3
     IFS=$'\t' read -r domain site_root < <(jq -er '[.domain,.root] | @tsv' <<< "$grant") || return 1
     owner=$(jq -er .login <<< "$claims") && uid=$(jq -er .uid <<< "$claims") || return 1
+    download=$(jq -r --arg site "$site" --argjson generation "$generation" '
+        [.resources[] | select(.kind == "site" and .id == $site and .generation == $generation and
+            (.actions | index("site.database.download") != null))] | length > 0
+    ' <<< "$claims") || return 1
     hosting_root=$(lemper_hosting_root) || return 1
     lemper_panel_publication_account "$owner" "$uid" >/dev/null &&
         lemper_panel_publication_site "$domain" "$owner" "$uid" "$site_root" "$tree" >/dev/null || return 3
@@ -481,9 +485,9 @@ function lemper_panel_db_export() {
         target="$tree/var/lib/lemper-panel-exports/$staging"
         if [[ "$state" == applied ]] && lemper_panel_db_export_artifact "$target" "$digest" "$bytes"; then
             jq -nc --arg database "$database" --arg request_id "$request_id" --arg staging "$staging" \
-                --arg sha256 "$digest" --argjson bytes "$bytes" \
+                --arg sha256 "$digest" --argjson bytes "$bytes" --argjson download "$download" \
                 '{database:$database, request_id:$request_id, state:"applied", staging:$staging,
-                  sha256:$sha256, bytes:$bytes}'
+                  sha256:$sha256, bytes:$bytes, download:$download}'
             return 0
         fi
         state=""
@@ -516,6 +520,43 @@ function lemper_panel_db_export() {
     IFS=$'\t' read -r digest bytes <<< "$facts" || return 1
     lemper_panel_db_export_artifact "$target" "$digest" "$bytes" || return 4
     lemper_panel_db_export_note "$receipt" "$request" applied "$staging" "$digest" "$bytes" || return 1
+    jq -nc --arg database "$database" --arg request_id "$request_id" --arg staging "$staging" \
+        --arg sha256 "$digest" --argjson bytes "$bytes" --argjson download "$download" \
+        '{database:$database, request_id:$request_id, state:"applied", staging:$staging,
+          sha256:$sha256, bytes:$bytes, download:$download}'
+}
+
+# Resolve an applied export receipt for a current site grant. This only returns
+# metadata; the root gateway opens and verifies the archive before streaming.
+function lemper_panel_db_download() {
+    local tree="$1" subject="$2" request="$3" state_dir="$4" installation="$5"
+    local site generation request_id database claims grant owner uid domain site_root
+    local directory receipt saved state staging digest bytes rc
+    site=$(jq -er .site <<< "$request") && generation=$(jq -er .generation <<< "$request") &&
+        request_id=$(jq -er .request_id <<< "$request") && database=$(jq -er .database <<< "$request") || return 3
+    claims=$(lemper_panel_db_authority "$tree" "$subject") || return "$?"
+    grant=$(jq -ce --arg site "$site" --argjson generation "$generation" '
+        .resources[] | select(.kind == "site" and .id == $site and .generation == $generation and
+            (.actions | index("site.database.download") != null)) |
+        {domain:.key, root}
+    ' <<< "$claims") || return 3
+    IFS=$'\t' read -r domain site_root < <(jq -er '[.domain,.root] | @tsv' <<< "$grant") || return 1
+    owner=$(jq -er .login <<< "$claims") && uid=$(jq -er .uid <<< "$claims") || return 1
+    lemper_panel_publication_account "$owner" "$uid" >/dev/null &&
+        lemper_panel_publication_site "$domain" "$owner" "$uid" "$site_root" "$tree" >/dev/null || return 3
+    lemper_hosting_database_key database "$database" && [[ "$database" == "${database,,}" ]] || return 3
+
+    directory="$state_dir/database/$installation"
+    lemper_directory_trusted "$state_dir" && [[ -d "$directory" ]] &&
+        lemper_directory_trusted "$directory" || return 4
+    receipt="$directory/export-$request_id.json"
+    rc=0
+    saved=$(lemper_panel_db_export_receipt "$receipt" "$request") || rc=$?
+    [[ "$rc" == 0 ]] || return 4
+    state=$(jq -er .state <<< "$saved") && staging=$(jq -er .staging <<< "$saved") &&
+        digest=$(jq -er .sha256 <<< "$saved") && bytes=$(jq -er .bytes <<< "$saved") || return 1
+    [[ "$state" == applied && "$staging" == "$installation/$request_id/database.sql.gz" ]] || return 4
+    lemper_panel_db_export_artifact "$tree/var/lib/lemper-panel-exports/$staging" "$digest" "$bytes" || return 4
     jq -nc --arg database "$database" --arg request_id "$request_id" --arg staging "$staging" \
         --arg sha256 "$digest" --argjson bytes "$bytes" \
         '{database:$database, request_id:$request_id, state:"applied", staging:$staging,

@@ -303,6 +303,38 @@ func TestExportResultValidForRequiresMatchingAppliedReceiptAndArtifact(t *testin
 	}
 }
 
+func TestDownloadResultValidForRequiresMatchingAppliedReceiptAndArtifact(t *testing.T) {
+	request := DownloadRequest{Subject: "customer-01", Site: "site-one", Generation: 3,
+		RequestID: strings.Repeat("a", 32), Database: "app_db"}
+	result := ExportResult{Database: request.Database, RequestID: request.RequestID, State: "applied",
+		Staging: strings.Repeat("a", 64) + "/" + request.RequestID + "/database.sql.gz",
+		SHA256:  strings.Repeat("b", 64), Bytes: 2048}
+	for _, tc := range []struct {
+		name   string
+		mutate func(*ExportResult)
+		valid  bool
+	}{
+		{"applied", func(*ExportResult) {}, true},
+		{"pending", func(r *ExportResult) { r.State = "pending" }, false},
+		{"database", func(r *ExportResult) { r.Database = "other" }, false},
+		{"request id", func(r *ExportResult) { r.RequestID = strings.Repeat("b", 32) }, false},
+		{"traversal staging", func(r *ExportResult) { r.Staging = "../../database.sql.gz" }, false},
+		{"zero bytes", func(r *ExportResult) { r.Bytes = 0 }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			receipt := result
+			tc.mutate(&receipt)
+			if got := receipt.ValidForDownload(request); got != tc.valid {
+				t.Fatalf("ValidForDownload() = %t, want %t", got, tc.valid)
+			}
+		})
+	}
+	if (DownloadRequest{}).Valid() || (DownloadRequest{Subject: "customer-01", Site: "site-one", Generation: 3,
+		RequestID: strings.Repeat("a", 32), Database: "App_db"}).Valid() {
+		t.Fatal("accepted an invalid download request")
+	}
+}
+
 func TestCatalogWireContract(t *testing.T) {
 	const site = `{"id":"site-one","name":"shared.test","generation":2}`
 	const database = `{"kind":"database","name":"app_db","state":"active"}`

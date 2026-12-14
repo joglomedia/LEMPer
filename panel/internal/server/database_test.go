@@ -1,12 +1,15 @@
 package server
 
 import (
+	"bytes"
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -23,6 +26,7 @@ type testDatabase struct {
 	delete      func(databasejobs.DeleteRequest) (databasejobs.DeleteResult, error)
 	loginDelete func(databasejobs.LoginDeleteRequest) (databasejobs.LoginDeleteResult, error)
 	export      func(databasejobs.ExportRequest) (databasejobs.ExportResult, error)
+	download    func(databasejobs.DownloadRequest) (io.ReadCloser, int64, error)
 }
 
 func (b testDatabase) DatabaseCatalog(_ context.Context, subject string) (databasejobs.Catalog, error) {
@@ -47,6 +51,10 @@ func (b testDatabase) DatabaseLoginDelete(_ context.Context, input databasejobs.
 
 func (b testDatabase) DatabaseExport(_ context.Context, input databasejobs.ExportRequest) (databasejobs.ExportResult, error) {
 	return b.export(input)
+}
+
+func (b testDatabase) DownloadDatabaseExport(_ context.Context, input databasejobs.DownloadRequest) (io.ReadCloser, int64, error) {
+	return b.download(input)
 }
 
 func databaseCatalog() databasejobs.Catalog {
@@ -182,6 +190,29 @@ func submitExport(h http.Handler, form url.Values, csrf *http.Cookie, session *h
 	return sendAccess(h, formRequest("/database/export", form.Encode()), session, csrf)
 }
 
+func reviewedDownload(t *testing.T, page *httptest.ResponseRecorder) url.Values {
+	t.Helper()
+	body := page.Body.String()
+	index := strings.Index(body, `action="/database/export/download"`)
+	if index < 0 {
+		t.Fatal("export result did not offer a download")
+	}
+	body = body[index:]
+	form := url.Values{"database": {"app_db"}}
+	for _, name := range []string{"csrf", "site", "generation", "request_id"} {
+		field := regexp.MustCompile(`name="` + name + `" value="([^"]+)"`).FindStringSubmatch(body)
+		if len(field) != 2 {
+			t.Fatalf("download form did not include %s", name)
+		}
+		form.Set(name, field[1])
+	}
+	return form
+}
+
+func submitDownload(h http.Handler, form url.Values, csrf *http.Cookie, session *http.Cookie) *httptest.ResponseRecorder {
+	return sendAccess(h, formRequest("/database/export/download", form.Encode()), session, csrf)
+}
+
 func TestDatabaseRoutesAuthorizationAndCatalog(t *testing.T) {
 	store := openStore(t, filepath.Join(t.TempDir(), "tenant.db"), Tenant)
 	session := appTenantSession(t, store)
@@ -203,6 +234,7 @@ func TestDatabaseRoutesAuthorizationAndCatalog(t *testing.T) {
 	requireResponse(t, getAccess(admin, "/database/delete", adminSession), http.StatusNotFound)
 	requireResponse(t, getAccess(admin, "/database/login-delete", adminSession), http.StatusNotFound)
 	requireResponse(t, getAccess(admin, "/database/export", adminSession), http.StatusNotFound)
+	requireResponse(t, getAccess(admin, "/database/export/download", adminSession), http.StatusNotFound)
 	if strings.Contains(getAccess(admin, "/", adminSession).Body.String(), `href="/database"`) {
 		t.Fatal("admin account linked to tenant databases")
 	}
@@ -686,6 +718,63 @@ func TestDatabaseExportFailuresAndRetry(t *testing.T) {
 	tampered.Set("csrf", strings.Repeat("A", 43))
 	requireResponse(t, submitExport(h, tampered, nonce, session), http.StatusForbidden)
 	requireResponse(t, getAccess(h, "/database/export", session), http.StatusMethodNotAllowed)
+}
+
+func TestDatabaseExportDownloadStreamsVerifiedArchive(t *testing.T) {
+	store := openStore(t, filepath.Join(t.TempDir(), "tenant.db"), Tenant)
+	session := appTenantSession(t, store)
+	payload := []byte("gzip-archive")
+	staging := strings.Repeat("a", 64) + "/" + strings.Repeat("b", 32) + "/database.sql.gz"
+	downloadAllowed := true
+	var downloadFailure error
+	var reviewed databasejobs.DownloadRequest
+	backend := testDatabase{
+		catalog: func(string) (databasejobs.Catalog, error) { return databaseCatalog(), nil },
+		export: func(input databasejobs.ExportRequest) (databasejobs.ExportResult, error) {
+			return databasejobs.ExportResult{Database: input.Database, RequestID: input.RequestID,
+				State: "applied", Staging: staging, SHA256: strings.Repeat("c", 64), Bytes: int64(len(payload)),
+				Download: downloadAllowed}, nil
+		},
+		download: func(input databasejobs.DownloadRequest) (io.ReadCloser, int64, error) {
+			reviewed = input
+			if downloadFailure != nil {
+				return nil, 0, downloadFailure
+			}
+			return io.NopCloser(bytes.NewReader(payload)), int64(len(payload)), nil
+		},
+	}
+	h := databaseHandler(t, store, func(string) bool { return true }, backend)
+	form, nonce := reviewedExport(t, h, session)
+	exported := submitExport(h, form, nonce, session)
+	requireResponse(t, exported, http.StatusOK, "Download staged archive", `action="/database/export/download"`)
+	downloadForm := reviewedDownload(t, exported)
+	downloaded := submitDownload(h, downloadForm, nonce, session)
+	if downloaded.Code != http.StatusOK || downloaded.Header().Get("Content-Type") != "application/gzip" ||
+		downloaded.Header().Get("Content-Length") != strconv.Itoa(len(payload)) ||
+		downloaded.Header().Get("X-Content-Type-Options") != "nosniff" ||
+		!strings.Contains(downloaded.Header().Get("Content-Disposition"), `attachment; filename=app_db-`) ||
+		!bytes.Equal(downloaded.Body.Bytes(), payload) {
+		t.Fatalf("download response %d headers %v", downloaded.Code, downloaded.Header())
+	}
+	if reviewed.Subject != customerID || reviewed.Site != form.Get("site") ||
+		reviewed.Generation != 2 || reviewed.RequestID != form.Get("request_id") || reviewed.Database != "app_db" {
+		t.Fatalf("unexpected download request %+v", reviewed)
+	}
+	downloadFailure = databasejobs.ErrUnavailable
+	failed := submitDownload(h, downloadForm, nonce, session)
+	requireResponse(t, failed, http.StatusServiceUnavailable, "Retry this download", "Retry archive download")
+	tampered := cloneValues(downloadForm)
+	tampered.Set("csrf", strings.Repeat("A", 43))
+	requireResponse(t, submitDownload(h, tampered, nonce, session), http.StatusForbidden)
+	requireResponse(t, getAccess(h, "/database/export/download", session), http.StatusMethodNotAllowed)
+
+	downloadAllowed = false
+	form, nonce = reviewedExport(t, h, session)
+	noDownload := submitExport(h, form, nonce, session)
+	requireResponse(t, noDownload, http.StatusOK, "Database export staged")
+	if strings.Contains(noDownload.Body.String(), `action="/database/export/download"`) {
+		t.Fatal("rendered a download form without the download grant")
+	}
 }
 
 func TestDatabaseCatalogErrorsFailClosed(t *testing.T) {

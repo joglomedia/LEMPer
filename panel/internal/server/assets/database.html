@@ -72,9 +72,19 @@
                             <dt>SHA-256</dt><dd><code>{{.Exported.SHA256}}</code></dd>
                             <dt>Size</dt><dd>{{.Exported.Bytes}} bytes</dd>
                         </dl>
-                        <p>The archive is held in a root-only staging directory. Download or promotion requires a separate reviewed operator action.</p>
+                        <p>The archive is held in a root-only staging directory. Downloading requires the separate <code>site.database.download</code> grant; promotion remains a reviewed operator action.</p>
                     </div>
                     <p>Request ID <code>{{.Exported.RequestID}}</code></p>
+                    {{with $.Download}}
+                        <form action="/database/export/download" method="post">
+                            {{template "csrf" .}}
+                            <input type="hidden" name="site" value="{{.Site}}">
+                            <input type="hidden" name="generation" value="{{.Generation}}">
+                            <input type="hidden" name="request_id" value="{{.RequestID}}">
+                            <input type="hidden" name="database" value="{{.Database}}">
+                            <button type="submit">Download staged archive</button>
+                        </form>
+                    {{end}}
                 </section>
             {{end}}
             {{if .RequestID}}<p>Request ID <code>{{.RequestID}}</code></p>{{end}}
@@ -154,6 +164,21 @@
                         <input type="hidden" name="database" value="{{.Database}}">
                         <p>Database <code>{{.Database}}</code></p>
                         <button type="submit">Retry database export</button>
+                    </form>
+                </section>
+            {{end}}
+            {{with .DownloadRetry}}
+                <section class="card" aria-labelledby="database-download-retry">
+                    <h2 id="database-download-retry">Retry this download</h2>
+                    <p>The staged archive is fixed for this request. Retry until the panel confirms the download.</p>
+                    <form action="/database/export/download" method="post">
+                        {{template "csrf" .}}
+                        <input type="hidden" name="site" value="{{.Site}}">
+                        <input type="hidden" name="generation" value="{{.Generation}}">
+                        <input type="hidden" name="request_id" value="{{.RequestID}}">
+                        <input type="hidden" name="database" value="{{.Database}}">
+                        <p>Database <code>{{.Database}}</code></p>
+                        <button type="submit">Retry archive download</button>
                     </form>
                 </section>
             {{end}}

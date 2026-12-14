@@ -181,7 +181,7 @@ enable_database_site() {
     ln -s "../sites-available/$db_domain.conf" "$nginx/sites-enabled/$db_domain.conf"
     jq --arg domain "$db_domain" --arg root "$db_root" '
         .resources += [{id:"site-db", kind:"site", key:$domain, owner:"owner-app", root:$root,
-                        generation:4, actions:["site.read","site.database.create","site.database.rotate","site.database.delete","site.database.login.delete","site.database.export"]}]
+                        generation:4, actions:["site.read","site.database.create","site.database.rotate","site.database.delete","site.database.login.delete","site.database.export","site.database.download"]}]
     ' "$enrollment" > "$enrollment.new"
     jq --arg domain "$db_domain" --arg root "$db_root" '
         .resources += [{id:"site-db", kind:"site", key:$domain, owner:"owner-app", root:$root}]
@@ -334,6 +334,8 @@ database_export_request() {
 }
 
 db_export() { lemper_panel_app_job "$tree" "$lock" database-export <<< "${1:-$(database_export_request)}"; }
+
+db_download() { lemper_panel_app_job "$tree" "$lock" database-download <<< "${1:-$(database_export_request)}"; }
 
 @test "app adapter catalogs live authority and switches only the reviewed Laravel mount" {
     local others
@@ -582,6 +584,12 @@ db_export() { lemper_panel_app_job "$tree" "$lock" database-export <<< "${1:-$(d
     run lemper_panel_app_job "$tree" "$lock" database-export <<< "$(database_export_request) $(database_export_request)"
     [ "$status" -eq 3 ]
     run lemper_panel_app_job "$tree" "$lock" database-export <<< "$(database_export_request)$(printf '%4096s' '')"
+    [ "$status" -eq 3 ]
+    run lemper_panel_app_job "$tree" "$lock" database-download <<< '{"subject":"owner-app","site":"site-db","generation":4,"request_id":"0123456789abcdef0123456789abcdef","database":"App_db"}'
+    [ "$status" -eq 3 ]
+    run lemper_panel_app_job "$tree" "$lock" database-download <<< "$(database_export_request) $(database_export_request)"
+    [ "$status" -eq 3 ]
+    run lemper_panel_app_job "$tree" "$lock" database-download <<< "$(database_export_request)$(printf '%4096s' '')"
     [ "$status" -eq 3 ]
 }
 
@@ -948,7 +956,7 @@ db_export() { lemper_panel_app_job "$tree" "$lock" database-export <<< "${1:-$(d
     [ "$status" -eq 0 ]
     jq -e '.database == "app_db" and .state == "applied" and
         (.staging | test("\\A[0-9a-f]{64}/[0-9a-f]{32}/database[.]sql[.]gz\\z")) and
-        (.sha256 | test("\\A[0-9a-f]{64}\\z")) and .bytes > 0' <<< "$output"
+        (.sha256 | test("\\A[0-9a-f]{64}\\z")) and .bytes > 0 and .download == true' <<< "$output"
     staging=$(jq -er .staging <<< "$output")
     digest=$(jq -er .sha256 <<< "$output")
     bytes=$(jq -er .bytes <<< "$output")
@@ -970,7 +978,7 @@ db_export() { lemper_panel_app_job "$tree" "$lock" database-export <<< "${1:-$(d
     run db_export
     [ "$status" -eq 0 ]
     jq -e --arg sha256 "$digest" --argjson bytes "$bytes" '
-        .state == "applied" and .sha256 == $sha256 and .bytes == $bytes
+        .state == "applied" and .sha256 == $sha256 and .bytes == $bytes and .download == true
     ' <<< "$output"
     [ "$(grep -c '^dump$' "$db_export_calls")" -eq 1 ]
 
@@ -978,9 +986,54 @@ db_export() { lemper_panel_app_job "$tree" "$lock" database-export <<< "${1:-$(d
     run db_export
     [ "$status" -eq 0 ]
     jq -e --arg sha256 "$digest" --argjson bytes "$bytes" '
-        .state == "applied" and .sha256 == $sha256 and .bytes == $bytes
+        .state == "applied" and .sha256 == $sha256 and .bytes == $bytes and .download == true
     ' <<< "$output"
     [ "$(grep -c '^dump$' "$db_export_calls")" -eq 2 ]
+}
+
+@test "database download returns only an applied verified archive and obeys its grant" {
+    enable_database_site
+    install_database_sql_stub app_db app.user
+    run db_create
+    [ "$status" -eq 0 ]
+
+    run db_download
+    [ "$status" -eq 4 ]
+
+    run db_export
+    [ "$status" -eq 0 ]
+    staging=$(jq -er .staging <<< "$output")
+    digest=$(jq -er .sha256 <<< "$output")
+    bytes=$(jq -er .bytes <<< "$output")
+    target="$tree/var/lib/lemper-panel-exports/$staging"
+
+    run db_download
+    [ "$status" -eq 0 ]
+    jq -e --arg staging "$staging" --arg sha256 "$digest" --argjson bytes "$bytes" '
+        .database == "app_db" and .state == "applied" and .staging == $staging and
+        .sha256 == $sha256 and .bytes == $bytes
+    ' <<< "$output"
+
+    printf 'tampered\n' > "$target"
+    run db_download
+    [ "$status" -eq 4 ]
+    run db_export
+    [ "$status" -eq 0 ]
+    run db_download
+    [ "$status" -eq 0 ]
+
+    rm -f "$hosting_root/database-claims/database.app_db.conf"
+    run db_download
+    [ "$status" -eq 0 ]
+    jq -e --arg staging "$staging" '.staging == $staging' <<< "$output"
+
+    jq '.resources[] |= if .id == "site-db" then .actions -= ["site.database.download"] else . end' \
+        "$enrollment" > "$enrollment.next"
+    chmod 0600 "$enrollment.next"
+    mv -T "$enrollment.next" "$enrollment"
+    lemper_panel_publish_inventory "$tree"
+    run db_download
+    [ "$status" -eq 3 ]
 }
 
 @test "database export stays pending on failure and refuses unmanaged or ungranted requests" {

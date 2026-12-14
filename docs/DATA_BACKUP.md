@@ -113,6 +113,15 @@ after the staged file again matches its recorded digest and size. Download,
 restore into an isolated target and promotion remain separate reviewed
 operator actions.
 
+A separate `site.database.download` grant lets the same hosting user retrieve
+an applied archive. The web process submits the site, generation, request ID
+and database, never a filename or path. The root gateway rechecks the current
+binding, opens the fixed staging path without following symlinks, verifies the
+root owner, `0600` mode, size and SHA-256, and streams `application/gzip` with
+`no-store` and `nosniff`. A pending receipt, changed generation, missing file or
+digest mismatch is denied. The archive remains downloadable after the managed
+schema is deleted while the site grant stays current.
+
 ## Scheduling and retention
 
 ```bash

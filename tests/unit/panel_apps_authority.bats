@@ -487,3 +487,15 @@ deploy_site_fixture() {
     run lemper_panel_publish_inventory "$tree"
     [ "$status" -ne 0 ]
 }
+
+@test "database download survives authority filtering only on a current site grant" {
+    update_json "$enrollment" '.resources[] |= if .id == "site-parent" then .actions = ["site.read","site.database.download"] else . end'
+    lemper_panel_publish_inventory "$tree"
+    run under_lock lemper_panel_apps_authorized owner-site
+    [ "$status" -eq 0 ]
+    jq -e '.resources[0] | .id == "site-parent" and (.actions | index("site.database.download") != null)' <<< "$output"
+
+    update_json "$enrollment" '.resources[] |= if .id == "site-parent" then .actions = ["site.database.download"] else . end'
+    run lemper_panel_publish_inventory "$tree"
+    [ "$status" -ne 0 ]
+}
