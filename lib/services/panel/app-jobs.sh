@@ -274,7 +274,7 @@ function lemper_panel_app_job() (
         [[ "$(stat -c '%g:%a:%s' -- "$fence")" == 0:644:65 ]] &&
         cmp -s -- "$fence" <(printf '%s\n' "$installation") || return 3
     if [[ "$verb" == catalog ]]; then lemper_panel_apps_catalog "$tree" "$subject"; return "$?"; fi
-    if [[ "$verb" == database-catalog ]]; then lemper_panel_db_catalog "$tree" "$subject"; return "$?"; fi
+    if [[ "$verb" == database-catalog ]]; then lemper_panel_db_catalog "$tree" "$subject" "$state_dir" "$installation"; return "$?"; fi
     lemper_directory_trusted "$state_dir" && [[ -d "$state_dir" && "$(stat -c '%u:%g:%a' -- "$state_dir")" == 0:0:700 ]] || return 1
     if [[ "$verb" == database-create ]]; then
         lemper_panel_db_create "$tree" "$subject" "$request" "$state_dir" "$installation"

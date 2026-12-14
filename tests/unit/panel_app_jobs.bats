@@ -1122,6 +1122,60 @@ db_restore() { lemper_panel_app_job "$tree" "$lock" database-restore <<< "${1:-$
     [ "$status" -eq 4 ]
 }
 
+@test "database catalog lists only verified applied exports for current grants" {
+    enable_database_site
+    install_database_sql_stub app_db app.user
+    run db_create
+    [ "$status" -eq 0 ]
+
+    run db_export
+    [ "$status" -eq 0 ]
+    first=$(jq -er .request_id <<< "$output")
+    staging=$(jq -er .staging <<< "$output")
+    second_request=$(database_export_request | jq -c '.request_id = "22222222222222222222222222222222"')
+    run db_export "$second_request"
+    [ "$status" -eq 0 ]
+    second=$(jq -er .request_id <<< "$output")
+
+    run db_catalog
+    [ "$status" -eq 0 ]
+    jq -e --arg first "$first" --arg second "$second" '
+        (.recovery_points | length) == 2 and
+        ([.recovery_points[].request_id] | sort) == ([$first,$second] | sort) and
+        all(.recovery_points[];
+            .site == "site-db" and .site_name == "db.example" and .database == "app_db" and
+            .download and .restore and .bytes > 0 and (.sha256 | length) == 64)
+    ' <<< "$output"
+
+    printf 'tampered\n' > "$tree/var/lib/lemper-panel-exports/$staging"
+    run db_catalog
+    [ "$status" -eq 0 ]
+    jq -e --arg second "$second" '
+        (.recovery_points | length) == 1 and .recovery_points[0].request_id == $second
+    ' <<< "$output"
+
+    jq '.resources[] |= if .id == "site-db" then .actions -= ["site.database.restore"] else . end' \
+        "$enrollment" > "$enrollment.next"
+    chmod 0600 "$enrollment.next"
+    mv -T "$enrollment.next" "$enrollment"
+    lemper_panel_publish_inventory "$tree"
+    run db_catalog
+    [ "$status" -eq 0 ]
+    jq -e '
+        (.recovery_points | length) == 1 and .recovery_points[0].download and
+        (.recovery_points[0].restore | not)
+    ' <<< "$output"
+
+    jq '.resources[] |= if .id == "site-db" then .actions -= ["site.database.download"] else . end' \
+        "$enrollment" > "$enrollment.next"
+    chmod 0600 "$enrollment.next"
+    mv -T "$enrollment.next" "$enrollment"
+    lemper_panel_publish_inventory "$tree"
+    run db_catalog
+    [ "$status" -eq 0 ]
+    jq -e '.recovery_points == []' <<< "$output"
+}
+
 @test "database restore stays pending on failure and refuses a missing export" {
     enable_database_site
     install_database_sql_stub app_db app.user

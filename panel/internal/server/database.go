@@ -84,6 +84,15 @@ type databaseRestoreForm struct {
 	Database        string
 }
 
+type databaseRecoveryForm struct {
+	SiteName  string
+	Database  string
+	RequestID string
+	Bytes     int64
+	Download  *databaseDownloadForm
+	Restore   *databaseRestoreForm
+}
+
 type databasePage struct {
 	List             bool
 	Sites            []databaseForm
@@ -112,6 +121,7 @@ type databasePage struct {
 	DownloadRetry    *databaseDownloadForm
 	Restore          *databaseRestoreForm
 	RestoreRetry     *databaseRestoreForm
+	Recovery         []databaseRecoveryForm
 }
 
 func (h *accessHandler) serveDatabase(w http.ResponseWriter, r *http.Request, action string) {
@@ -233,6 +243,29 @@ func (h *accessHandler) serveDatabase(w http.ResponseWriter, r *http.Request, ac
 				Site: site.ID, SiteName: site.Name, Generation: site.Generation, RequestID: input.RequestID,
 				Database: input.Database})
 		}
+	}
+	for _, point := range catalog.RecoveryPoints {
+		item := databaseRecoveryForm{SiteName: point.SiteName, Database: point.Database,
+			RequestID: point.RequestID, Bytes: point.Bytes}
+		if point.Download {
+			input := databasejobs.DownloadRequest{Subject: subject, Site: point.Site, Generation: point.Generation,
+				RequestID: point.RequestID, Database: point.Database}
+			item.Download = &databaseDownloadForm{CSRF: siteDatabaseDownloadToken(session, nonce, input.Subject,
+				input.Site, input.Generation, input.RequestID, input.Database), Site: point.Site,
+				SiteName: point.SiteName, Generation: point.Generation, RequestID: point.RequestID,
+				Database: point.Database}
+		}
+		if point.Restore {
+			var id [16]byte
+			rand.Read(id[:])
+			input := databasejobs.RestoreRequest{Subject: subject, Site: point.Site, Generation: point.Generation,
+				RequestID: hex.EncodeToString(id[:]), SourceRequestID: point.RequestID, Database: point.Database}
+			item.Restore = &databaseRestoreForm{CSRF: siteDatabaseRestoreToken(session, nonce, input.Subject,
+				input.Site, input.Generation, input.RequestID, input.SourceRequestID, input.Database),
+				Site: point.Site, SiteName: point.SiteName, Generation: point.Generation, RequestID: input.RequestID,
+				SourceRequestID: input.SourceRequestID, Database: input.Database}
+		}
+		view.Recovery = append(view.Recovery, item)
 	}
 	h.renderPage(w, http.StatusOK, "database", view)
 }

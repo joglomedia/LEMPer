@@ -235,6 +235,12 @@ successful export, **Databases** offers a request-bound download form only when
 the current grant includes the action. The form carries the site, generation,
 request ID and database; it has no filename or path input.
 
+The page lists each applied export that still has a verified private archive
+and a current site grant, newest first within a bounded set. Download and
+isolated restore are marked independently, so removing one grant leaves the
+other action available. A tampered or missing archive, changed generation or
+revoked grant removes that recovery point from the list.
+
 The root gateway rechecks the current site binding and generation, requires an
 applied private receipt and verifies the staged archive's root ownership,
 `0600` mode, byte count and SHA-256 digest. It then streams the file as an

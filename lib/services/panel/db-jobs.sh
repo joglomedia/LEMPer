@@ -105,7 +105,8 @@ function lemper_panel_db_resources() {
 }
 
 function lemper_panel_db_catalog() {
-    local tree="$1" subject="$2" claims sites rotate_sites delete_sites login_delete_sites export_sites restore_sites login uid resources
+    local tree="$1" subject="$2" state_dir="$3" installation="$4"
+    local claims sites rotate_sites delete_sites login_delete_sites export_sites restore_sites recovery_points login uid resources
     claims=$(lemper_panel_db_authority "$tree" "$subject") || return "$?"
     sites=$(jq -c '[.resources[] | select(.kind == "site" and
         (.actions | index("site.database.create") != null)) |
@@ -127,13 +128,15 @@ function lemper_panel_db_catalog() {
         {id, name:.key, generation}] | sort_by(.id)' <<< "$claims") || return 1
     login=$(jq -er .login <<< "$claims") && uid=$(jq -er .uid <<< "$claims") || return 1
     resources=$(lemper_panel_db_resources "$login" "$uid") || return 1
+    recovery_points=$(lemper_panel_db_recovery_points "$tree" "$claims" "$subject" "$state_dir" \
+        "$installation") || return 1
     jq -nc --argjson sites "$sites" --argjson rotate_sites "$rotate_sites" \
         --argjson delete_sites "$delete_sites" --argjson login_delete_sites "$login_delete_sites" \
         --argjson export_sites "$export_sites" --argjson restore_sites "$restore_sites" \
-        --argjson resources "$resources" \
+        --argjson recovery_points "$recovery_points" --argjson resources "$resources" \
         '{sites:$sites, rotate_sites:$rotate_sites, delete_sites:$delete_sites,
           login_delete_sites:$login_delete_sites, export_sites:$export_sites,
-          restore_sites:$restore_sites, resources:$resources}'
+          restore_sites:$restore_sites, recovery_points:$recovery_points, resources:$resources}'
 }
 
 function lemper_panel_db_password() {
@@ -444,14 +447,68 @@ function lemper_panel_db_export_receipt() {
     jq -cS . <<< "$saved"
 }
 
-function lemper_panel_db_export_artifact() {
-    local file="$1" digest="$2" bytes="$3" actual
+function lemper_panel_db_export_present() {
+    local file="$1" digest="$2" bytes="$3"
     [[ "$digest" =~ ^[0-9a-f]{64}$ && "$bytes" =~ ^[1-9][0-9]{0,15}$ ]] || return 1
     [[ -f "$file" && ! -L "$file" ]] || return 1
-    [[ "$(stat -c '%u:%g:%a:%s' -- "$file")" == "0:0:600:$bytes" ]] || return 1
+    [[ "$(stat -c '%u:%g:%a:%s' -- "$file")" == "0:0:600:$bytes" ]]
+}
+
+function lemper_panel_db_export_artifact() {
+    local file="$1" digest="$2" bytes="$3" actual
+    lemper_panel_db_export_present "$file" "$digest" "$bytes" || return 1
     actual=$(sha256sum -- "$file") || return 1
     [[ "${actual%% *}" == "$digest" ]]
 }
+
+# List applied exports that still have a private archive and a current site
+# grant. Only the newest bounded set is inspected so a catalog request cannot
+# grow without limit. Actions verify the digest again before use.
+function lemper_panel_db_recovery_points() (
+    set -o pipefail
+    local tree="$1" claims="$2" subject="$3" state_dir="$4" installation="$5"
+    local directory="$state_dir/database/$installation" file request saved point request_id site generation database
+    local state staging digest bytes download restore site_name
+    [[ -d "$directory" && ! -L "$directory" ]] || { printf '[]\n'; return 0; }
+    lemper_directory_trusted "$directory" || return 1
+    {
+        while IFS=$'\t' read -r file; do
+            [[ "${file##*/}" =~ ^export-([0-9a-f]{32})[.]json$ ]] || continue
+            request=$(jq -ces --arg subject "$subject" '
+                select(length == 1) | .[0] | select(type == "object" and (.request | type == "object") and
+                    .request.subject == $subject) | .request
+            ' "$file") || continue
+            request_id=$(jq -er .request_id <<< "$request") || continue
+            [[ "${file##*/}" == "export-$request_id.json" ]] || continue
+            saved=$(lemper_panel_db_export_receipt "$file" "$request") || continue
+            state=$(jq -er .state <<< "$saved") && [[ "$state" == applied ]] || continue
+            site=$(jq -er .site <<< "$request") || continue
+            generation=$(jq -er .generation <<< "$request") || continue
+            database=$(jq -er .database <<< "$request") || continue
+            staging=$(jq -er .staging <<< "$saved") || continue
+            digest=$(jq -er .sha256 <<< "$saved") || continue
+            bytes=$(jq -er .bytes <<< "$saved") || continue
+            [[ "$staging" == "$installation/$request_id/database.sql.gz" ]] || continue
+            lemper_panel_db_export_present "$tree/var/lib/lemper-panel-exports/$staging" "$digest" "$bytes" || continue
+            point=$(jq -c --arg site "$site" --argjson generation "$generation" '
+                .resources[] | select(.kind == "site" and .id == $site and .generation == $generation) |
+                {site_name:.key, download:(.actions | index("site.database.download") != null),
+                 restore:(.actions | index("site.database.restore") != null)} |
+                select(.download or .restore)
+            ' <<< "$claims") || continue
+            [[ -n "$point" ]] || continue
+            IFS=$'\t' read -r site_name download restore < \
+                <(jq -er '[.site_name, .download, .restore] | @tsv' <<< "$point") || continue
+            jq -nc --arg site "$site" --arg site_name "$site_name" --argjson generation "$generation" \
+                --arg request_id "$request_id" \
+                --arg database "$database" --arg sha256 "$digest" --argjson bytes "$bytes" \
+                --argjson download "$download" --argjson restore "$restore" \
+                '{site:$site, site_name:$site_name, generation:$generation, request_id:$request_id, database:$database,
+                  sha256:$sha256, bytes:$bytes, download:$download, restore:$restore}'
+        done < <(find "$directory" -maxdepth 1 -type f -name 'export-*.json' -printf '%T@\t%p\n' |
+            sort -t $'\t' -k1,1nr -k2,2r | awk -F '\t' 'NR <= 32 { print $2 }')
+    } | jq -s '.'
+)
 
 # Export exactly one active panel-managed schema to a root-only staging tree.
 # No browser response contains the archive or a host path; a later reviewed

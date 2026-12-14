@@ -15,7 +15,7 @@ type roundTrip func(*http.Request) (*http.Response, error)
 func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestDatabaseClientValidatesCatalogAndMapsStatus(t *testing.T) {
-	const catalog = `{"sites":[{"id":"site-one","name":"shared.test","generation":2}],"rotate_sites":[{"id":"site-one","name":"shared.test","generation":2}],"delete_sites":[{"id":"site-one","name":"shared.test","generation":2}],"login_delete_sites":[{"id":"site-one","name":"shared.test","generation":2}],"export_sites":[{"id":"site-one","name":"shared.test","generation":2}],"restore_sites":[{"id":"site-one","name":"shared.test","generation":2}],"resources":[{"kind":"database","name":"app_db","state":"active","managed":true}]}`
+	const catalog = `{"sites":[{"id":"site-one","name":"shared.test","generation":2}],"rotate_sites":[{"id":"site-one","name":"shared.test","generation":2}],"delete_sites":[{"id":"site-one","name":"shared.test","generation":2}],"login_delete_sites":[{"id":"site-one","name":"shared.test","generation":2}],"export_sites":[{"id":"site-one","name":"shared.test","generation":2}],"restore_sites":[{"id":"site-one","name":"shared.test","generation":2}],"recovery_points":[],"resources":[{"kind":"database","name":"app_db","state":"active","managed":true}]}`
 	for _, tc := range []struct {
 		body   string
 		status int
@@ -23,7 +23,7 @@ func TestDatabaseClientValidatesCatalogAndMapsStatus(t *testing.T) {
 	}{
 		{catalog, 200, nil},
 		{strings.Replace(catalog, `"active"`, `"released"`, 1), 200, ErrUnavailable},
-		{`{"sites":null,"rotate_sites":[],"delete_sites":[],"login_delete_sites":[],"export_sites":[],"restore_sites":[],"resources":[]}`, 200, ErrUnavailable},
+		{`{"sites":null,"rotate_sites":[],"delete_sites":[],"login_delete_sites":[],"export_sites":[],"restore_sites":[],"recovery_points":[],"resources":[]}`, 200, ErrUnavailable},
 		{catalog + `{}`, 200, ErrUnavailable},
 		{"", 403, ErrDenied}, {"", 409, ErrConflict}, {"", 422, ErrCapacity},
 		{"", 429, ErrBusy}, {"", 503, ErrUnavailable},

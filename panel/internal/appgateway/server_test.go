@@ -255,6 +255,7 @@ func TestDatabaseGatewayContract(t *testing.T) {
 		LoginDeleteSites: []databasejobs.Site{{ID: "site-one", Name: "shared.test", Generation: 2}},
 		ExportSites:      []databasejobs.Site{{ID: "site-one", Name: "shared.test", Generation: 2}},
 		RestoreSites:     []databasejobs.Site{{ID: "site-one", Name: "shared.test", Generation: 2}},
+		RecoveryPoints:   []databasejobs.RecoveryPoint{},
 		Resources:        []databasejobs.Resource{{Kind: "database", Name: "app_db", State: "active"}}}
 	receipt := databasejobs.Result{Database: request.Database, Login: request.Login, RequestID: request.RequestID,
 		State: "applied", Password: strings.Repeat("x", 32)}

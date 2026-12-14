@@ -396,38 +396,66 @@ func TestCatalogWireContract(t *testing.T) {
 	const site = `{"id":"site-one","name":"shared.test","generation":2}`
 	const database = `{"kind":"database","name":"app_db","state":"active"}`
 	const login = `{"kind":"login","name":"app.user","state":"pending"}`
+	point := `{"site":"site-one","site_name":"shared.test","generation":2,"request_id":"` +
+		strings.Repeat("c", 32) + `","database":"app_db","sha256":"` + strings.Repeat("d", 64) +
+		`","bytes":2048,"download":true,"restore":false}`
+	wire := func(sites, rotate, deleteSites, loginDelete, exportSites, restoreSites, recovery, resources string) string {
+		return `{"sites":` + sites + `,"rotate_sites":` + rotate + `,"delete_sites":` + deleteSites +
+			`,"login_delete_sites":` + loginDelete + `,"export_sites":` + exportSites +
+			`,"restore_sites":` + restoreSites + `,"recovery_points":` + recovery + `,"resources":` + resources + `}`
+	}
 	for _, tc := range []struct {
 		name, body string
 		valid      bool
 	}{
-		{"empty", `{"sites":[],"rotate_sites":[],"delete_sites":[],"login_delete_sites":[],"export_sites":[],"restore_sites":[],"resources":[]}`, true},
-		{"site and resources", `{"sites":[` + site + `],"rotate_sites":[` + site + `],"delete_sites":[` + site + `],"login_delete_sites":[` + site + `],"export_sites":[` + site + `],"restore_sites":[` + site + `],"resources":[` + database + `,` + login + `]}`, true},
+		{"empty", wire(`[]`, `[]`, `[]`, `[]`, `[]`, `[]`, `[]`, `[]`), true},
+		{"site resources and recovery", wire(`[`+site+`]`, `[`+site+`]`, `[`+site+`]`, `[`+site+`]`,
+			`[`+site+`]`, `[`+site+`]`, `[`+point+`]`, `[`+database+`,`+login+`]`), true},
 		{"missing sites", `{"resources":[]}`, false},
-		{"missing rotate sites", `{"sites":[],"delete_sites":[],"login_delete_sites":[],"export_sites":[],"restore_sites":[],"resources":[]}`, false},
-		{"missing delete sites", `{"sites":[],"rotate_sites":[],"login_delete_sites":[],"export_sites":[],"restore_sites":[],"resources":[]}`, false},
-		{"missing login delete sites", `{"sites":[],"rotate_sites":[],"delete_sites":[],"export_sites":[],"restore_sites":[],"resources":[]}`, false},
-		{"missing export sites", `{"sites":[],"rotate_sites":[],"delete_sites":[],"login_delete_sites":[],"restore_sites":[],"resources":[]}`, false},
-		{"missing restore sites", `{"sites":[],"rotate_sites":[],"delete_sites":[],"login_delete_sites":[],"export_sites":[],"resources":[]}`, false},
+		{"missing rotate sites", `{"sites":[],"delete_sites":[],"login_delete_sites":[],"export_sites":[],"restore_sites":[],"recovery_points":[],"resources":[]}`, false},
+		{"missing delete sites", `{"sites":[],"rotate_sites":[],"login_delete_sites":[],"export_sites":[],"restore_sites":[],"recovery_points":[],"resources":[]}`, false},
+		{"missing login delete sites", `{"sites":[],"rotate_sites":[],"delete_sites":[],"export_sites":[],"restore_sites":[],"recovery_points":[],"resources":[]}`, false},
+		{"missing export sites", `{"sites":[],"rotate_sites":[],"delete_sites":[],"login_delete_sites":[],"restore_sites":[],"recovery_points":[],"resources":[]}`, false},
+		{"missing restore sites", `{"sites":[],"rotate_sites":[],"delete_sites":[],"login_delete_sites":[],"export_sites":[],"recovery_points":[],"resources":[]}`, false},
+		{"missing recovery points", `{"sites":[],"rotate_sites":[],"delete_sites":[],"login_delete_sites":[],"export_sites":[],"restore_sites":[],"resources":[]}`, false},
 		{"missing resources", `{"sites":[]}`, false},
-		{"null rotate sites", `{"sites":[],"rotate_sites":null,"delete_sites":[],"login_delete_sites":[],"export_sites":[],"restore_sites":[],"resources":[]}`, false},
-		{"null delete sites", `{"sites":[],"rotate_sites":[],"delete_sites":null,"login_delete_sites":[],"export_sites":[],"restore_sites":[],"resources":[]}`, false},
-		{"null login delete sites", `{"sites":[],"rotate_sites":[],"delete_sites":[],"login_delete_sites":null,"export_sites":[],"restore_sites":[],"resources":[]}`, false},
-		{"null export sites", `{"sites":[],"rotate_sites":[],"delete_sites":[],"login_delete_sites":[],"export_sites":null,"restore_sites":[],"resources":[]}`, false},
-		{"null restore sites", `{"sites":[],"rotate_sites":[],"delete_sites":[],"login_delete_sites":[],"export_sites":[],"restore_sites":null,"resources":[]}`, false},
-		{"null resources", `{"sites":[],"rotate_sites":[],"delete_sites":[],"login_delete_sites":[],"export_sites":[],"restore_sites":[],"resources":null}`, false},
-		{"uppercase site name", `{"sites":[` + strings.Replace(site, "shared.test", "Shared.Test", 1) + `],"rotate_sites":[],"delete_sites":[],"login_delete_sites":[],"export_sites":[],"restore_sites":[],"resources":[]}`, false},
-		{"generation zero", `{"sites":[` + strings.Replace(site, `"generation":2`, `"generation":0`, 1) + `],"rotate_sites":[],"delete_sites":[],"login_delete_sites":[],"export_sites":[],"restore_sites":[],"resources":[]}`, false},
-		{"duplicate site", `{"sites":[` + site + `,` + site + `],"rotate_sites":[],"delete_sites":[],"login_delete_sites":[],"export_sites":[],"restore_sites":[],"resources":[]}`, false},
-		{"duplicate rotate site", `{"sites":[],"rotate_sites":[` + site + `,` + site + `],"delete_sites":[],"login_delete_sites":[],"export_sites":[],"restore_sites":[],"resources":[]}`, false},
-		{"duplicate delete site", `{"sites":[],"rotate_sites":[],"delete_sites":[` + site + `,` + site + `],"login_delete_sites":[],"export_sites":[],"restore_sites":[],"resources":[]}`, false},
-		{"duplicate login delete site", `{"sites":[],"rotate_sites":[],"delete_sites":[],"login_delete_sites":[` + site + `,` + site + `],"export_sites":[],"restore_sites":[],"resources":[]}`, false},
-		{"duplicate export site", `{"sites":[],"rotate_sites":[],"delete_sites":[],"login_delete_sites":[],"export_sites":[` + site + `,` + site + `],"restore_sites":[],"resources":[]}`, false},
-		{"duplicate restore site", `{"sites":[],"rotate_sites":[],"delete_sites":[],"login_delete_sites":[],"export_sites":[],"restore_sites":[` + site + `,` + site + `],"resources":[]}`, false},
-		{"unknown kind", strings.Replace(database, `"database"`, `"schema"`, 1), false},
-		{"uppercase database", strings.Replace(database, "app_db", "App_db", 1), false},
-		{"reserved login", strings.Replace(login, "app.user", "root", 1), false},
-		{"unknown state", strings.Replace(database, "active", "released", 1), false},
-		{"duplicate resource", `{"sites":[],"rotate_sites":[],"delete_sites":[],"login_delete_sites":[],"export_sites":[],"restore_sites":[],"resources":[` + database + `,` + database + `]}`, false},
+		{"null rotate sites", wire(`[]`, `null`, `[]`, `[]`, `[]`, `[]`, `[]`, `[]`), false},
+		{"null delete sites", wire(`[]`, `[]`, `null`, `[]`, `[]`, `[]`, `[]`, `[]`), false},
+		{"null login delete sites", wire(`[]`, `[]`, `[]`, `null`, `[]`, `[]`, `[]`, `[]`), false},
+		{"null export sites", wire(`[]`, `[]`, `[]`, `[]`, `null`, `[]`, `[]`, `[]`), false},
+		{"null restore sites", wire(`[]`, `[]`, `[]`, `[]`, `[]`, `null`, `[]`, `[]`), false},
+		{"null recovery points", wire(`[]`, `[]`, `[]`, `[]`, `[]`, `[]`, `null`, `[]`), false},
+		{"null resources", wire(`[]`, `[]`, `[]`, `[]`, `[]`, `[]`, `[]`, `null`), false},
+		{"uppercase site name", wire(`[`+strings.Replace(site, "shared.test", "Shared.Test", 1)+`]`, `[]`, `[]`, `[]`, `[]`, `[]`, `[]`, `[]`), false},
+		{"generation zero", wire(`[`+strings.Replace(site, `"generation":2`, `"generation":0`, 1)+`]`, `[]`, `[]`, `[]`, `[]`, `[]`, `[]`, `[]`), false},
+		{"duplicate site", wire(`[`+site+`,`+site+`]`, `[]`, `[]`, `[]`, `[]`, `[]`, `[]`, `[]`), false},
+		{"duplicate rotate site", wire(`[]`, `[`+site+`,`+site+`]`, `[]`, `[]`, `[]`, `[]`, `[]`, `[]`), false},
+		{"duplicate delete site", wire(`[]`, `[]`, `[`+site+`,`+site+`]`, `[]`, `[]`, `[]`, `[]`, `[]`), false},
+		{"duplicate login delete site", wire(`[]`, `[]`, `[]`, `[`+site+`,`+site+`]`, `[]`, `[]`, `[]`, `[]`), false},
+		{"duplicate export site", wire(`[]`, `[]`, `[]`, `[]`, `[`+site+`,`+site+`]`, `[]`, `[]`, `[]`), false},
+		{"duplicate restore site", wire(`[]`, `[]`, `[]`, `[]`, `[]`, `[`+site+`,`+site+`]`, `[]`, `[]`), false},
+		{"unknown kind", wire(`[]`, `[]`, `[]`, `[]`, `[]`, `[]`, `[]`,
+			`[`+strings.Replace(database, `"database"`, `"schema"`, 1)+`]`), false},
+		{"uppercase resource", wire(`[]`, `[]`, `[]`, `[]`, `[]`, `[]`, `[]`,
+			`[`+strings.Replace(database, "app_db", "App_db", 1)+`]`), true},
+		{"reserved login", wire(`[]`, `[]`, `[]`, `[]`, `[]`, `[]`, `[]`,
+			`[`+strings.Replace(login, "app.user", "root", 1)+`]`), false},
+		{"unknown state", wire(`[]`, `[]`, `[]`, `[]`, `[]`, `[]`, `[]`,
+			`[`+strings.Replace(database, "active", "released", 1)+`]`), false},
+		{"duplicate resource", wire(`[]`, `[]`, `[]`, `[]`, `[]`, `[]`, `[]`,
+			`[`+database+`,`+database+`]`), false},
+		{"invalid recovery site", wire(`[]`, `[]`, `[]`, `[]`, `[]`, `[]`,
+			`[`+strings.Replace(point, `"site":"site-one"`, `"site":"Site"`, 1)+`]`, `[]`), false},
+		{"invalid recovery site name", wire(`[]`, `[]`, `[]`, `[]`, `[]`, `[]`,
+			`[`+strings.Replace(point, `"site_name":"shared.test"`, `"site_name":"../site"`, 1)+`]`, `[]`), false},
+		{"invalid recovery digest", wire(`[]`, `[]`, `[]`, `[]`, `[]`, `[]`,
+			`[`+strings.Replace(point, strings.Repeat("d", 64), "bad", 1)+`]`, `[]`), false},
+		{"invalid recovery bytes", wire(`[]`, `[]`, `[]`, `[]`, `[]`, `[]`,
+			`[`+strings.Replace(point, `"bytes":2048`, `"bytes":0`, 1)+`]`, `[]`), false},
+		{"recovery without action", wire(`[]`, `[]`, `[]`, `[]`, `[]`, `[]`,
+			`[`+strings.Replace(point, `"download":true`, `"download":false`, 1)+`]`, `[]`), false},
+		{"duplicate recovery point", wire(`[]`, `[]`, `[]`, `[]`, `[]`, `[]`,
+			`[`+point+`,`+point+`]`, `[]`), false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var catalog Catalog

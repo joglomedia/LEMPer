@@ -158,6 +158,13 @@ separate reviewed operator action; download and isolated restore have their own
 grants below.
 [Grant and browser workflow](panel/PACKAGING.md#export-a-panel-managed-database)
 
+**Databases** lists the newest bounded set of applied exports whose private
+archive still matches its receipt and whose site grant remains current. Each
+recovery point carries its own site, database, request ID, digest and size and
+marks download and isolated restore independently. A tampered or missing
+archive, changed generation or revoked grant removes it from the list, and the
+catalog exposes no host path or archive content.
+
 Add `site.database.download` alongside `site.read` when the same hosting user
 may retrieve an archive that an earlier export staged. The form is bound to
 the export request ID, site, generation and database; it accepts no filename

@@ -63,23 +63,51 @@ type Resource struct {
 }
 
 type Catalog struct {
-	Sites            []Site     `json:"sites"`
-	RotateSites      []Site     `json:"rotate_sites"`
-	DeleteSites      []Site     `json:"delete_sites"`
-	LoginDeleteSites []Site     `json:"login_delete_sites"`
-	ExportSites      []Site     `json:"export_sites"`
-	RestoreSites     []Site     `json:"restore_sites"`
-	Resources        []Resource `json:"resources"`
+	Sites            []Site          `json:"sites"`
+	RotateSites      []Site          `json:"rotate_sites"`
+	DeleteSites      []Site          `json:"delete_sites"`
+	LoginDeleteSites []Site          `json:"login_delete_sites"`
+	ExportSites      []Site          `json:"export_sites"`
+	RestoreSites     []Site          `json:"restore_sites"`
+	RecoveryPoints   []RecoveryPoint `json:"recovery_points"`
+	Resources        []Resource      `json:"resources"`
+}
+
+type RecoveryPoint struct {
+	Site       string `json:"site"`
+	SiteName   string `json:"site_name"`
+	Generation int32  `json:"generation"`
+	RequestID  string `json:"request_id"`
+	Database   string `json:"database"`
+	SHA256     string `json:"sha256"`
+	Bytes      int64  `json:"bytes"`
+	Download   bool   `json:"download"`
+	Restore    bool   `json:"restore"`
+}
+
+func (p RecoveryPoint) Valid() bool {
+	return identifier.MatchString(p.Site) && domain.MatchString(p.SiteName) && p.Generation > 0 &&
+		requestID.MatchString(p.RequestID) &&
+		database.MatchString(p.Database) && p.Database == strings.ToLower(p.Database) &&
+		digest.MatchString(p.SHA256) && p.Bytes > 0 && p.Bytes <= 9007199254740991 &&
+		(p.Download || p.Restore)
 }
 
 func (c Catalog) Valid() bool {
 	if c.Sites == nil || c.RotateSites == nil || c.DeleteSites == nil || c.LoginDeleteSites == nil ||
-		c.ExportSites == nil || c.RestoreSites == nil || c.Resources == nil {
+		c.ExportSites == nil || c.RestoreSites == nil || c.RecoveryPoints == nil || c.Resources == nil {
 		return false
 	}
 	if !validSites(c.Sites) || !validSites(c.RotateSites) || !validSites(c.DeleteSites) ||
 		!validSites(c.LoginDeleteSites) || !validSites(c.ExportSites) || !validSites(c.RestoreSites) {
 		return false
+	}
+	points := make(map[string]bool, len(c.RecoveryPoints))
+	for _, point := range c.RecoveryPoints {
+		if !point.Valid() || points[point.RequestID] {
+			return false
+		}
+		points[point.RequestID] = true
 	}
 	resources := make(map[string]bool, len(c.Resources))
 	for _, resource := range c.Resources {

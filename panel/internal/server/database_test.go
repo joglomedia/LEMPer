@@ -70,6 +70,7 @@ func databaseCatalog() databasejobs.Catalog {
 		LoginDeleteSites: []databasejobs.Site{{ID: "site-one", Name: "shared.test", Generation: 2}},
 		ExportSites:      []databasejobs.Site{{ID: "site-one", Name: "shared.test", Generation: 2}},
 		RestoreSites:     []databasejobs.Site{{ID: "site-one", Name: "shared.test", Generation: 2}},
+		RecoveryPoints:   []databasejobs.RecoveryPoint{},
 		Resources: []databasejobs.Resource{
 			{Kind: "database", Name: "app_db", State: "active", Managed: true},
 			{Kind: "login", Name: "app.user", State: "active", Managed: true},
@@ -857,6 +858,34 @@ func TestDatabaseRestoreShowsResultAndReplays(t *testing.T) {
 	requireResponse(t, noRestore, http.StatusOK, "Database export staged")
 	if strings.Contains(noRestore.Body.String(), `action="/database/restore"`) {
 		t.Fatal("rendered a restore form without the restore grant")
+	}
+}
+
+func TestDatabaseCatalogListsAppliedRecoveryPoints(t *testing.T) {
+	store := openStore(t, filepath.Join(t.TempDir(), "tenant.db"), Tenant)
+	session := appTenantSession(t, store)
+	point := databasejobs.RecoveryPoint{Site: "site-one", SiteName: "shared.test", Generation: 2,
+		RequestID: strings.Repeat("e", 32), Database: "app_db", SHA256: strings.Repeat("f", 64),
+		Bytes: 2048, Download: true, Restore: true}
+	backend := testDatabase{
+		catalog: func(string) (databasejobs.Catalog, error) {
+			catalog := databaseCatalog()
+			catalog.RecoveryPoints = []databasejobs.RecoveryPoint{point}
+			return catalog, nil
+		},
+	}
+	h := databaseHandler(t, store, func(string) bool { return true }, backend)
+	page := getAccess(h, databaseRoute, session)
+	requireResponse(t, page, http.StatusOK, "Staged database exports", "app_db", "shared.test",
+		point.RequestID, "2048 bytes", `action="/database/export/download"`, `action="/database/restore"`)
+	download := reviewedDownload(t, page)
+	if download.Get("request_id") != point.RequestID || download.Get("database") != point.Database {
+		t.Fatalf("unexpected recovery download form %v", download)
+	}
+	restore := reviewedRestore(t, page)
+	if restore.Get("source_request_id") != point.RequestID || restore.Get("database") != point.Database ||
+		restore.Get("request_id") == point.RequestID {
+		t.Fatalf("unexpected recovery restore form %v", restore)
 	}
 }
 

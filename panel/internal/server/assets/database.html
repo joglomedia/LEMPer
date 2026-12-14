@@ -113,6 +113,39 @@
                     <p>Request ID <code>{{.Restored.RequestID}}</code></p>
                 </section>
             {{end}}
+            {{if .Recovery}}
+                <section id="database-recovery" class="card" aria-labelledby="database-recovery-title">
+                    <h2 id="database-recovery-title">Staged database exports</h2>
+                    <p>Applied exports remain available while the site grant stays current. Each action re-verifies the private archive before use.</p>
+                    {{range .Recovery}}
+                        <article>
+                            <h3><code>{{.Database}}</code> on <bdi>{{.SiteName}}</bdi></h3>
+                            <p>Request ID <code>{{.RequestID}}</code> · {{.Bytes}} bytes</p>
+                            {{with .Download}}
+                                <form action="/database/export/download" method="post">
+                                    {{template "csrf" .}}
+                                    <input type="hidden" name="site" value="{{.Site}}">
+                                    <input type="hidden" name="generation" value="{{.Generation}}">
+                                    <input type="hidden" name="request_id" value="{{.RequestID}}">
+                                    <input type="hidden" name="database" value="{{.Database}}">
+                                    <button type="submit">Download</button>
+                                </form>
+                            {{end}}
+                            {{with .Restore}}
+                                <form action="/database/restore" method="post">
+                                    {{template "csrf" .}}
+                                    <input type="hidden" name="site" value="{{.Site}}">
+                                    <input type="hidden" name="generation" value="{{.Generation}}">
+                                    <input type="hidden" name="request_id" value="{{.RequestID}}">
+                                    <input type="hidden" name="source_request_id" value="{{.SourceRequestID}}">
+                                    <input type="hidden" name="database" value="{{.Database}}">
+                                    <button type="submit">Restore to isolated schema</button>
+                                </form>
+                            {{end}}
+                        </article>
+                    {{end}}
+                </section>
+            {{end}}
             {{if .RequestID}}<p>Request ID <code>{{.RequestID}}</code></p>{{end}}
             {{with .Retry}}
                 <section class="card" aria-labelledby="database-retry">
