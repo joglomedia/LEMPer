@@ -210,7 +210,7 @@ staging_tree() { printf '%s\n' "$fx_tree/var/lib/lemper-panel-restores/$fx_insta
 }
 
 @test "apps gateway service grants a root-only restore staging directory" {
-    grep -Fqx 'StateDirectory=lemper-panel-apps lemper-panel-restores' "$base/etc/systemd/lemper-panel-apps.service"
+    grep -Fqx 'StateDirectory=lemper-panel-apps lemper-panel-restores lemper-panel-exports' "$base/etc/systemd/lemper-panel-apps.service"
     grep -Fqx 'StateDirectoryMode=0700' "$base/etc/systemd/lemper-panel-apps.service"
     grep -Fqx 'ProtectSystem=strict' "$base/etc/systemd/lemper-panel-apps.service"
 }

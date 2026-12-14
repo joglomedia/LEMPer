@@ -210,6 +210,26 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			return result, err
 		}
+	case databasejobs.ExportPath:
+		backend, ok := h.backend.(databasejobs.Backend)
+		if !ok {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		var input databasejobs.ExportRequest
+		if !gateway.ReadJSON(w, r, &input, databasejobs.MaxRequest) || !input.Valid() {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		maxResponse = databasejobs.MaxResponse
+		execute = func() (any, error) {
+			// The private receipt makes an interrupted staging export resumable.
+			result, err := backend.DatabaseExport(h.lifetime, input)
+			if err == nil && !result.ValidFor(input) {
+				err = databasejobs.ErrUnavailable
+			}
+			return result, err
+		}
 	case backupjobs.RestorePath:
 		backend, ok := h.backend.(backupjobs.Backend)
 		if !ok {

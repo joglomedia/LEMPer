@@ -93,6 +93,26 @@ records pending or applied state, so retry the same request ID after a lost
 response rather than starting another restore. A changed site binding, missing
 snapshot or quota refusal fails closed and leaves live content untouched.
 
+## Export a managed database to panel staging
+
+A hosting user with `site.read` and `site.database.export` on the same site can
+stage one active panel-managed MariaDB schema from the panel. The root adapter
+rechecks the current enrollment, published inventory, site binding, generation
+and live schema, then runs a consistent single-transaction dump and gzip under
+`/var/lib/lemper-panel-exports/<installation>/<request-id>/database.sql.gz`.
+Directories are root-owned at mode `0700` and the archive at mode `0600`.
+
+The response returns only the relative staging path, SHA-256 digest and byte
+count. The tenant web process never receives the archive or an absolute host
+path. Export consumes no plan capacity and does not create a Restic recovery
+point, change a schema, login, grant or site ownership record, or promote
+anything over live data. A private receipt under
+`/var/lib/lemper-panel-apps/database/<installation>/export-<request-id>.json`
+makes an interrupted attempt retryable; an applied receipt is replayed only
+after the staged file again matches its recorded digest and size. Download,
+restore into an isolated target and promotion remain separate reviewed
+operator actions.
+
 ## Scheduling and retention
 
 ```bash

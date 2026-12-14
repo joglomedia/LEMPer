@@ -280,6 +280,22 @@ A failed or interrupted attempt stays pending for the same request. The route
 never promotes staged files over live content; promotion remains an operator
 review.
 
+A separate tenant route, `/database/export`, submits a database export through
+the same tenant socket. The request needs `site.read` and `site.database.export`
+on the same site. The root adapter rechecks the current enrollment, published
+inventory, site binding, generation, active panel-managed claim and live
+MariaDB schema. It then runs a consistent single-transaction dump of that exact
+schema, gzip-compresses it and publishes the archive atomically under
+`/var/lib/lemper-panel-exports/<installation>/<request-id>/database.sql.gz`.
+Directories are root-owned at mode `0700`; the archive is mode `0600`. A private
+receipt binds the request ID to the relative staging path, digest and size.
+An interrupted attempt stays pending for the same request ID, and an applied
+receipt is replayed only while the staged file still matches its recorded
+digest and size. The tenant origin receives no absolute host path, archive
+content or download link, and the export changes no schema, login, grant,
+backup or site ownership record. Protected handoff and promotion remain
+operator review.
+
 ## Release, upgrade and recovery
 
 Build tagged `panel-vX.Y.Z` releases for Linux amd64 and arm64. Publish the binaries with a signed

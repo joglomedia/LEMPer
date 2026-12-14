@@ -26,6 +26,11 @@ func loginDeleteRequest() LoginDeleteRequest {
 		RequestID: strings.Repeat("a", 32), Login: "app.user"}
 }
 
+func exportRequest() ExportRequest {
+	return ExportRequest{Subject: "customer-01", Site: "site-one", Generation: 3,
+		RequestID: strings.Repeat("a", 32), Database: "app_db"}
+}
+
 func TestCreateRequestValidation(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -142,6 +147,30 @@ func TestLoginDeleteRequestValidation(t *testing.T) {
 	}
 }
 
+func TestExportRequestValidation(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		mutate func(*ExportRequest)
+		valid  bool
+	}{
+		{"current", func(*ExportRequest) {}, true},
+		{"subject", func(r *ExportRequest) { r.Subject = "Customer-01" }, false},
+		{"site", func(r *ExportRequest) { r.Site = "../site" }, false},
+		{"generation zero", func(r *ExportRequest) { r.Generation = 0 }, false},
+		{"request id", func(r *ExportRequest) { r.RequestID = strings.Repeat("A", 32) }, false},
+		{"database uppercase", func(r *ExportRequest) { r.Database = "App" }, false},
+		{"database punctuation", func(r *ExportRequest) { r.Database = "app-db" }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			request := exportRequest()
+			tc.mutate(&request)
+			if got := request.Valid(); got != tc.valid {
+				t.Fatalf("Valid() = %t, want %t", got, tc.valid)
+			}
+		})
+	}
+}
+
 func TestResultValidForRequiresMatchingAppliedReceiptAndPassword(t *testing.T) {
 	request := createRequest()
 	result := Result{Database: request.Database, Login: request.Login, RequestID: request.RequestID,
@@ -245,6 +274,35 @@ func TestLoginDeleteResultValidForRequiresMatchingAppliedReceipt(t *testing.T) {
 	}
 }
 
+func TestExportResultValidForRequiresMatchingAppliedReceiptAndArtifact(t *testing.T) {
+	request := exportRequest()
+	result := ExportResult{Database: request.Database, RequestID: request.RequestID, State: "applied",
+		Staging: strings.Repeat("a", 64) + "/" + request.RequestID + "/database.sql.gz",
+		SHA256:  strings.Repeat("b", 64), Bytes: 2048}
+	for _, tc := range []struct {
+		name   string
+		mutate func(*ExportResult)
+		valid  bool
+	}{
+		{"applied", func(*ExportResult) {}, true},
+		{"pending", func(r *ExportResult) { r.State = "pending" }, false},
+		{"database", func(r *ExportResult) { r.Database = "other" }, false},
+		{"request id", func(r *ExportResult) { r.RequestID = strings.Repeat("b", 32) }, false},
+		{"absolute staging", func(r *ExportResult) { r.Staging = "/var/lib/export/database.sql.gz" }, false},
+		{"traversal staging", func(r *ExportResult) { r.Staging = "../../database.sql.gz" }, false},
+		{"short digest", func(r *ExportResult) { r.SHA256 = "abc" }, false},
+		{"zero bytes", func(r *ExportResult) { r.Bytes = 0 }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			receipt := result
+			tc.mutate(&receipt)
+			if got := receipt.ValidFor(request); got != tc.valid {
+				t.Fatalf("ValidFor() = %t, want %t", got, tc.valid)
+			}
+		})
+	}
+}
+
 func TestCatalogWireContract(t *testing.T) {
 	const site = `{"id":"site-one","name":"shared.test","generation":2}`
 	const database = `{"kind":"database","name":"app_db","state":"active"}`
@@ -253,28 +311,31 @@ func TestCatalogWireContract(t *testing.T) {
 		name, body string
 		valid      bool
 	}{
-		{"empty", `{"sites":[],"rotate_sites":[],"delete_sites":[],"login_delete_sites":[],"resources":[]}`, true},
-		{"site and resources", `{"sites":[` + site + `],"rotate_sites":[` + site + `],"delete_sites":[` + site + `],"login_delete_sites":[` + site + `],"resources":[` + database + `,` + login + `]}`, true},
+		{"empty", `{"sites":[],"rotate_sites":[],"delete_sites":[],"login_delete_sites":[],"export_sites":[],"resources":[]}`, true},
+		{"site and resources", `{"sites":[` + site + `],"rotate_sites":[` + site + `],"delete_sites":[` + site + `],"login_delete_sites":[` + site + `],"export_sites":[` + site + `],"resources":[` + database + `,` + login + `]}`, true},
 		{"missing sites", `{"resources":[]}`, false},
-		{"missing rotate sites", `{"sites":[],"delete_sites":[],"login_delete_sites":[],"resources":[]}`, false},
-		{"missing delete sites", `{"sites":[],"rotate_sites":[],"login_delete_sites":[],"resources":[]}`, false},
-		{"missing login delete sites", `{"sites":[],"rotate_sites":[],"delete_sites":[],"resources":[]}`, false},
+		{"missing rotate sites", `{"sites":[],"delete_sites":[],"login_delete_sites":[],"export_sites":[],"resources":[]}`, false},
+		{"missing delete sites", `{"sites":[],"rotate_sites":[],"login_delete_sites":[],"export_sites":[],"resources":[]}`, false},
+		{"missing login delete sites", `{"sites":[],"rotate_sites":[],"delete_sites":[],"export_sites":[],"resources":[]}`, false},
+		{"missing export sites", `{"sites":[],"rotate_sites":[],"delete_sites":[],"login_delete_sites":[],"resources":[]}`, false},
 		{"missing resources", `{"sites":[]}`, false},
-		{"null rotate sites", `{"sites":[],"rotate_sites":null,"delete_sites":[],"login_delete_sites":[],"resources":[]}`, false},
-		{"null delete sites", `{"sites":[],"rotate_sites":[],"delete_sites":null,"login_delete_sites":[],"resources":[]}`, false},
-		{"null login delete sites", `{"sites":[],"rotate_sites":[],"delete_sites":[],"login_delete_sites":null,"resources":[]}`, false},
-		{"null resources", `{"sites":[],"rotate_sites":[],"delete_sites":[],"login_delete_sites":[],"resources":null}`, false},
-		{"uppercase site name", `{"sites":[` + strings.Replace(site, "shared.test", "Shared.Test", 1) + `],"rotate_sites":[],"delete_sites":[],"login_delete_sites":[],"resources":[]}`, false},
-		{"generation zero", `{"sites":[` + strings.Replace(site, `"generation":2`, `"generation":0`, 1) + `],"rotate_sites":[],"delete_sites":[],"login_delete_sites":[],"resources":[]}`, false},
-		{"duplicate site", `{"sites":[` + site + `,` + site + `],"rotate_sites":[],"delete_sites":[],"login_delete_sites":[],"resources":[]}`, false},
-		{"duplicate rotate site", `{"sites":[],"rotate_sites":[` + site + `,` + site + `],"delete_sites":[],"login_delete_sites":[],"resources":[]}`, false},
-		{"duplicate delete site", `{"sites":[],"rotate_sites":[],"delete_sites":[` + site + `,` + site + `],"login_delete_sites":[],"resources":[]}`, false},
-		{"duplicate login delete site", `{"sites":[],"rotate_sites":[],"delete_sites":[],"login_delete_sites":[` + site + `,` + site + `],"resources":[]}`, false},
+		{"null rotate sites", `{"sites":[],"rotate_sites":null,"delete_sites":[],"login_delete_sites":[],"export_sites":[],"resources":[]}`, false},
+		{"null delete sites", `{"sites":[],"rotate_sites":[],"delete_sites":null,"login_delete_sites":[],"export_sites":[],"resources":[]}`, false},
+		{"null login delete sites", `{"sites":[],"rotate_sites":[],"delete_sites":[],"login_delete_sites":null,"export_sites":[],"resources":[]}`, false},
+		{"null export sites", `{"sites":[],"rotate_sites":[],"delete_sites":[],"login_delete_sites":[],"export_sites":null,"resources":[]}`, false},
+		{"null resources", `{"sites":[],"rotate_sites":[],"delete_sites":[],"login_delete_sites":[],"export_sites":[],"resources":null}`, false},
+		{"uppercase site name", `{"sites":[` + strings.Replace(site, "shared.test", "Shared.Test", 1) + `],"rotate_sites":[],"delete_sites":[],"login_delete_sites":[],"export_sites":[],"resources":[]}`, false},
+		{"generation zero", `{"sites":[` + strings.Replace(site, `"generation":2`, `"generation":0`, 1) + `],"rotate_sites":[],"delete_sites":[],"login_delete_sites":[],"export_sites":[],"resources":[]}`, false},
+		{"duplicate site", `{"sites":[` + site + `,` + site + `],"rotate_sites":[],"delete_sites":[],"login_delete_sites":[],"export_sites":[],"resources":[]}`, false},
+		{"duplicate rotate site", `{"sites":[],"rotate_sites":[` + site + `,` + site + `],"delete_sites":[],"login_delete_sites":[],"export_sites":[],"resources":[]}`, false},
+		{"duplicate delete site", `{"sites":[],"rotate_sites":[],"delete_sites":[` + site + `,` + site + `],"login_delete_sites":[],"export_sites":[],"resources":[]}`, false},
+		{"duplicate login delete site", `{"sites":[],"rotate_sites":[],"delete_sites":[],"login_delete_sites":[` + site + `,` + site + `],"export_sites":[],"resources":[]}`, false},
+		{"duplicate export site", `{"sites":[],"rotate_sites":[],"delete_sites":[],"login_delete_sites":[],"export_sites":[` + site + `,` + site + `],"resources":[]}`, false},
 		{"unknown kind", strings.Replace(database, `"database"`, `"schema"`, 1), false},
 		{"uppercase database", strings.Replace(database, "app_db", "App_db", 1), false},
 		{"reserved login", strings.Replace(login, "app.user", "root", 1), false},
 		{"unknown state", strings.Replace(database, "active", "released", 1), false},
-		{"duplicate resource", `{"sites":[],"rotate_sites":[],"delete_sites":[],"login_delete_sites":[],"resources":[` + database + `,` + database + `]}`, false},
+		{"duplicate resource", `{"sites":[],"rotate_sites":[],"delete_sites":[],"login_delete_sites":[],"export_sites":[],"resources":[` + database + `,` + database + `]}`, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var catalog Catalog

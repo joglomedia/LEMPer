@@ -18,6 +18,7 @@ const (
 	RotatePath      = "/v1/database/rotate"
 	DeletePath      = "/v1/database/delete"
 	LoginDeletePath = "/v1/database/login-delete"
+	ExportPath      = "/v1/database/export"
 	MaxRequest      = 4 << 10
 	MaxResponse     = 16 << 10
 )
@@ -34,6 +35,8 @@ var (
 	database   = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,63}$`)
 	login      = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,31}$`)
 	requestID  = regexp.MustCompile(`^[0-9a-f]{32}$`)
+	staging    = regexp.MustCompile(`^[0-9a-f]{64}/[0-9a-f]{32}/database[.]sql[.]gz$`)
+	digest     = regexp.MustCompile(`^[0-9a-f]{64}$`)
 )
 
 type CatalogRequest struct {
@@ -60,16 +63,17 @@ type Catalog struct {
 	RotateSites      []Site     `json:"rotate_sites"`
 	DeleteSites      []Site     `json:"delete_sites"`
 	LoginDeleteSites []Site     `json:"login_delete_sites"`
+	ExportSites      []Site     `json:"export_sites"`
 	Resources        []Resource `json:"resources"`
 }
 
 func (c Catalog) Valid() bool {
 	if c.Sites == nil || c.RotateSites == nil || c.DeleteSites == nil || c.LoginDeleteSites == nil ||
-		c.Resources == nil {
+		c.ExportSites == nil || c.Resources == nil {
 		return false
 	}
 	if !validSites(c.Sites) || !validSites(c.RotateSites) || !validSites(c.DeleteSites) ||
-		!validSites(c.LoginDeleteSites) {
+		!validSites(c.LoginDeleteSites) || !validSites(c.ExportSites) {
 		return false
 	}
 	resources := make(map[string]bool, len(c.Resources))
@@ -199,10 +203,39 @@ func (r LoginDeleteResult) ValidFor(request LoginDeleteRequest) bool {
 	return request.Valid() && r.Login == request.Login && r.RequestID == request.RequestID && r.State == "applied"
 }
 
+type ExportRequest struct {
+	Subject    string `json:"subject"`
+	Site       string `json:"site"`
+	Generation int32  `json:"generation"`
+	RequestID  string `json:"request_id"`
+	Database   string `json:"database"`
+}
+
+func (r ExportRequest) Valid() bool {
+	return identifier.MatchString(r.Subject) && identifier.MatchString(r.Site) && r.Generation > 0 &&
+		requestID.MatchString(r.RequestID) && database.MatchString(r.Database) && r.Database == strings.ToLower(r.Database)
+}
+
+type ExportResult struct {
+	Database  string `json:"database"`
+	RequestID string `json:"request_id"`
+	State     string `json:"state"`
+	Staging   string `json:"staging"`
+	SHA256    string `json:"sha256"`
+	Bytes     int64  `json:"bytes"`
+}
+
+func (r ExportResult) ValidFor(request ExportRequest) bool {
+	return request.Valid() && r.Database == request.Database && r.RequestID == request.RequestID &&
+		r.State == "applied" && staging.MatchString(r.Staging) && digest.MatchString(r.SHA256) &&
+		r.Bytes > 0 && r.Bytes <= 9007199254740991
+}
+
 type Backend interface {
 	DatabaseCatalog(context.Context, string) (Catalog, error)
 	DatabaseCreate(context.Context, CreateRequest) (Result, error)
 	DatabaseRotate(context.Context, RotateRequest) (RotateResult, error)
 	DatabaseDelete(context.Context, DeleteRequest) (DeleteResult, error)
 	DatabaseLoginDelete(context.Context, LoginDeleteRequest) (LoginDeleteResult, error)
+	DatabaseExport(context.Context, ExportRequest) (ExportResult, error)
 }

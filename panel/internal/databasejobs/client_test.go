@@ -15,7 +15,7 @@ type roundTrip func(*http.Request) (*http.Response, error)
 func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestDatabaseClientValidatesCatalogAndMapsStatus(t *testing.T) {
-	const catalog = `{"sites":[{"id":"site-one","name":"shared.test","generation":2}],"rotate_sites":[{"id":"site-one","name":"shared.test","generation":2}],"delete_sites":[{"id":"site-one","name":"shared.test","generation":2}],"login_delete_sites":[{"id":"site-one","name":"shared.test","generation":2}],"resources":[{"kind":"database","name":"app_db","state":"active","managed":true}]}`
+	const catalog = `{"sites":[{"id":"site-one","name":"shared.test","generation":2}],"rotate_sites":[{"id":"site-one","name":"shared.test","generation":2}],"delete_sites":[{"id":"site-one","name":"shared.test","generation":2}],"login_delete_sites":[{"id":"site-one","name":"shared.test","generation":2}],"export_sites":[{"id":"site-one","name":"shared.test","generation":2}],"resources":[{"kind":"database","name":"app_db","state":"active","managed":true}]}`
 	for _, tc := range []struct {
 		body   string
 		status int
@@ -23,7 +23,7 @@ func TestDatabaseClientValidatesCatalogAndMapsStatus(t *testing.T) {
 	}{
 		{catalog, 200, nil},
 		{strings.Replace(catalog, `"active"`, `"released"`, 1), 200, ErrUnavailable},
-		{`{"sites":null,"rotate_sites":[],"delete_sites":[],"login_delete_sites":[],"resources":[]}`, 200, ErrUnavailable},
+		{`{"sites":null,"rotate_sites":[],"delete_sites":[],"login_delete_sites":[],"export_sites":[],"resources":[]}`, 200, ErrUnavailable},
 		{catalog + `{}`, 200, ErrUnavailable},
 		{"", 403, ErrDenied}, {"", 409, ErrConflict}, {"", 422, ErrCapacity},
 		{"", 429, ErrBusy}, {"", 503, ErrUnavailable},
@@ -143,6 +143,54 @@ func TestDatabaseClientValidatesLoginDeleteReceipt(t *testing.T) {
 		}
 	}
 	if _, err := (&client{}).DatabaseLoginDelete(t.Context(), LoginDeleteRequest{}); err != ErrDenied {
+		t.Fatal("malformed request reached transport")
+	}
+}
+
+func TestDatabaseClientValidatesExportReceipt(t *testing.T) {
+	request := exportRequest()
+	receipt := ExportResult{Database: request.Database, RequestID: request.RequestID, State: "applied",
+		Staging: strings.Repeat("a", 64) + "/" + request.RequestID + "/database.sql.gz",
+		SHA256:  strings.Repeat("b", 64), Bytes: 2048}
+	encoded, err := json.Marshal(receipt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for index, tc := range []struct {
+		body   string
+		status int
+		want   error
+	}{
+		{string(encoded), 200, nil},
+		{strings.Replace(string(encoded), `"applied"`, `"pending"`, 1), 200, ErrUnavailable},
+		{strings.Replace(string(encoded), `"app_db"`, `"other"`, 1), 200, ErrUnavailable},
+		{strings.Replace(string(encoded), `database.sql.gz`, `../../database.sql.gz`, 1), 200, ErrUnavailable},
+		{strings.Replace(string(encoded), `"sha256":`, `"details":"/private","sha256":`, 1), 200, ErrUnavailable},
+		{string(encoded) + strings.Repeat(" ", MaxResponse), 200, ErrUnavailable},
+		{"", 403, ErrDenied}, {"", 409, ErrConflict}, {"", 422, ErrCapacity}, {"", 429, ErrBusy},
+	} {
+		c := &client{http: &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+			data, err := io.ReadAll(r.Body)
+			var wire map[string]any
+			expected := map[string]any{"subject": "customer-01", "site": "site-one", "generation": float64(3),
+				"request_id": request.RequestID, "database": "app_db"}
+			if r.URL.String() != "http://gateway/v1/database/export" || r.Method != http.MethodPost ||
+				err != nil || json.Unmarshal(data, &wire) != nil || !maps.Equal(wire, expected) {
+				t.Fatal("unexpected export request")
+			}
+			w := httptest.NewRecorder()
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(tc.status)
+			io.WriteString(w, tc.body)
+			return w.Result(), nil
+		})}}
+		result, err := c.DatabaseExport(t.Context(), request)
+		if err != tc.want || err == nil && !result.ValidFor(request) || err != nil && result != (ExportResult{}) {
+			t.Fatalf("case %d status %d want %v: unexpected result %+v, error %v, request valid %t, result valid %t",
+				index, tc.status, tc.want, result, err, request.Valid(), result.ValidFor(request))
+		}
+	}
+	if _, err := (&client{}).DatabaseExport(t.Context(), ExportRequest{}); err != ErrDenied {
 		t.Fatal("malformed request reached transport")
 	}
 }

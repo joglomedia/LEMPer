@@ -92,6 +92,20 @@ func (c *client) DatabaseLoginDelete(ctx context.Context, input LoginDeleteReque
 	return result, nil
 }
 
+func (c *client) DatabaseExport(ctx context.Context, input ExportRequest) (ExportResult, error) {
+	if !input.Valid() {
+		return ExportResult{}, ErrDenied
+	}
+	var result ExportResult
+	if err := c.call(ctx, ExportPath, input, &result); err != nil {
+		return ExportResult{}, err
+	}
+	if !result.ValidFor(input) {
+		return ExportResult{}, ErrUnavailable
+	}
+	return result, nil
+}
+
 func (c *client) call(ctx context.Context, route string, input, output any) error {
 	switch gateway.PostJSON(ctx, c.http, route, input, output, MaxRequest, MaxResponse) {
 	case http.StatusOK:

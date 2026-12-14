@@ -130,6 +130,33 @@ metadata are unchanged, and the action cannot address `root`, `lemper` or a
 login the account does not actively own.
 [Grant and browser workflow](panel/PACKAGING.md#delete-a-panel-managed-database-login)
 
+### Export a panel-managed database
+
+Add `site.database.export` alongside `site.read` on the enrolled site, advance
+its generation and publish the inventory. The account must own an active
+panel-managed database claim. A hosting user opens **Databases**, chooses a
+granted site and selects a database marked **panel-managed**.
+
+The panel records a root-private pending receipt, rechecks the current site
+binding, active claim and live MariaDB schema, then streams
+`mariadb-dump --single-transaction --databases` through the local root socket.
+The gzip archive is published atomically under
+`/var/lib/lemper-panel-exports/INSTALLATION/REQUEST_ID/database.sql.gz`, with
+root-owned directories at mode `0700` and the archive at mode `0600`. The
+response returns the relative staging path, SHA-256 digest and byte count. It
+does not expose an absolute host path, archive contents or a browser download
+link.
+
+Export consumes no plan capacity and changes no schema, login, grant, backup or
+site ownership record. Because the dump uses a consistent single transaction,
+live writes continue while the archive is produced. A failed or interrupted
+attempt stays pending; retry the same request ID. An applied receipt replays
+only while the staged file still matches its recorded digest and size; a
+tampered or missing staging tree is discarded and exported again. A changed
+claim, site binding or live schema fails closed. Protected handoff, download
+and promotion remain a separate reviewed operator action.
+[Grant and browser workflow](panel/PACKAGING.md#export-a-panel-managed-database)
+
 ## SQL backups and restoration
 
 Owned sites also support domain shortcuts:

@@ -314,6 +314,60 @@ function lemper_hosting_database_drop() {
     fi
 }
 
+# Export one active managed schema to an explicit root-private staging file.
+# The caller has already resolved the site grant and owns the request receipt.
+function lemper_hosting_database_export() (
+    set +x
+    local owner="$1" schema="$2" target="$3" uid root file row password="${MYSQL_ROOT_PASSWORD:-}"
+    local client tool temporary digest bytes
+    local -A live=()
+    is_valid_username "$owner" && [[ "$owner" != root ]] && uid=$(id -u -- "$owner") &&
+        [[ "$uid" =~ ^[1-9][0-9]{0,9}$ ]] && lemper_hosting_database_key database "$schema" &&
+        [[ "$schema" == "${schema,,}" ]] || return 1
+    root=$(lemper_hosting_root) && lemper_directory_trusted "$root/database-claims" &&
+        lemper_load_module services/hosting/sites || return 1
+    file="$root/database-claims/database.$schema.conf"
+    row=$(lemper_hosting_database_record "$file") || return 1
+    [[ "$row" == "database $schema $owner $uid active" ]] || return 4
+    lemper_hosting_database_catalog live || return 1
+    [[ -n "${live[database $schema]:-}" ]] || return 4
+    [[ "$target" == /* && "${target##*/}" == database.sql.gz && ! -e "$target" && ! -L "$target" ]] || return 1
+    lemper_directory_trusted "${target%/*}" &&
+        [[ "$(stat -c '%u:%g:%a' -- "${target%/*}")" == 0:0:700 ]] || return 1
+    if [[ "${DRYRUN:-false}" == true ]]; then
+        info "Would export managed database $schema to private staging."
+        return 0
+    fi
+    if [[ "${LEMPER_HOSTING_DB_PANEL:-false}" == true ]]; then
+        password=$(lemper_panel_host_profile_value "${LEMPER_HOSTING_TREE:-}" MYSQL_ROOT_PASSWORD '') || return 1
+    fi
+    client=$(command -v mariadb || command -v mysql) || {
+        error "The local MariaDB client is required to export a managed database."; return 1;
+    }
+    tool=$(command -v mariadb-dump || command -v mysqldump) || {
+        error "mysqldump/mariadb-dump is required to export a managed database."; return 1;
+    }
+    # Fail before the dump when the local socket credential cannot be used.
+    MYSQL_PWD="$password" "$client" --no-defaults --protocol=socket -u root \
+        --batch --skip-column-names --raw -e 'SELECT 1' >/dev/null 2>&1 || {
+        error "The local MariaDB export credential could not be verified."; return 1;
+    }
+    umask 077
+    temporary=$(mktemp "${target%/*}/.database.XXXXXXXX") || return 1
+    trap 'rm -f -- "$temporary"' EXIT
+    set -o pipefail
+    MYSQL_PWD="$password" "$tool" --no-defaults --protocol=socket -u root \
+        --single-transaction --databases "$schema" | gzip > "$temporary" || {
+        error "The managed database export failed; no archive was published."; return 1;
+    }
+    [[ -s "$temporary" ]] || { error "The managed database export was empty."; return 1; }
+    chmod 0600 -- "$temporary" && sync -- "$temporary" &&
+        lemper_exec mv -T -- "$temporary" "$target" && sync -- "${target%/*}" || return 1
+    digest=$(sha256sum -- "$target") || return 1
+    bytes=$(stat -c %s -- "$target") || return 1
+    printf '%s\t%s\n' "${digest%% *}" "$bytes"
+)
+
 # Drop one active managed login only when it has no privilege on a live schema.
 # Stale grants on dropped schemas are removed together with the account. The
 # caller records intent separately, so an interrupted drop can be replayed.

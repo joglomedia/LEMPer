@@ -206,6 +206,26 @@ releases the claim. The same request ID resumes an interrupted drop. Databases,
 backups and site ownership metadata are unchanged.
 [Login deletion and recovery](../DATABASE.md#delete-a-panel-managed-database-login)
 
+### Export a panel-managed database
+
+Add `site.database.export` alongside `site.read` on the enrolled site, advance
+its generation and publish the inventory. The account must own an active
+panel-created database claim. The tenant sees only those managed databases in
+the export form, selects the granted site and submits a request-bound form.
+
+The panel records a private pending receipt, rechecks the current site binding,
+account claim and live schema, and dumps that exact database with a consistent
+single transaction. The gzip archive is published atomically under
+`/var/lib/lemper-panel-exports/<installation>/<request-id>/database.sql.gz`.
+Staging directories are root-owned at mode `0700`; the archive is mode `0600`.
+The browser shows the relative staging path, SHA-256 digest and byte count, but
+no absolute host path and no download link. The same request ID resumes an
+interrupted attempt, and an applied receipt is replayed only while the staged
+file still matches its recorded digest and size. Export consumes no plan
+capacity and changes no schema, login, grant, backup or site ownership record.
+Protected handoff, download and promotion require a separate reviewed operator
+action. [Export and recovery](../DATABASE.md#export-a-panel-managed-database)
+
 ## Give an administrator read-only stack access
 
 1. Enroll the named operator and independently verify their non-root Unix identity. Assign the

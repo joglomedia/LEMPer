@@ -234,7 +234,7 @@ are labels. The consumer resolves by ID.
 | Kind | v1 actions |
 |---|---|
 | stack (operator only) | `health.read`, `security.read`, `firewall.review`, `firewall.apply`, `service.nginx.reload`, `service.dns.start`, `service.dns.stop`, `service.dns.restart`, `service.dns.reload`, `service.dns.enable`, `service.dns.disable`, `service.redis.start`, `service.redis.restart`, `service.valkey.start`, `service.valkey.restart`, `service.memcached-memcache.start`, `service.memcached-memcache.restart`, `service.memcached-www-data.start`, `service.memcached-www-data.restart`, `service.mariadb.start`, `service.mariadb.restart`, `service.postgres.start`, `service.postgres.restart`, `service.mongodb.start`, `service.mongodb.restart`, `service.pureftpd.start`, `service.pureftpd.restart`, `service.vsftpd.start`, `service.vsftpd.restart`, `service.postfix.start`, `service.postfix.restart`, `service.dovecot.start`, `service.dovecot.restart`, `service.opendkim.start`, `service.opendkim.restart`, `service.lemper-mail-author.start`, `service.lemper-mail-author.restart`, `service.fail2ban.start`, `service.fail2ban.reload`, `service.crowdsec.start`, `service.crowdsec.restart`, `service.monit.start`, `service.monit.restart`, and `service.php82.*` through `service.php85.*` with an explicit `start`, `restart`, `enable` or `disable` suffix. Service and security actions require `health.read` and a localhost stack. `firewall.review` also requires `security.read`; `firewall.apply` additionally requires `firewall.review`, and service actions require a supported locally managed instance where applicable. |
-| site | `site.read`, `site.database.read`, `site.database.create`, `site.database.rotate`, `site.database.delete`, `site.database.login.delete`, `site.backup.read`, `site.backup.restore`, `files.list`, `files.download`, `files.write` |
+| site | `site.read`, `site.database.read`, `site.database.create`, `site.database.rotate`, `site.database.delete`, `site.database.login.delete`, `site.database.export`, `site.backup.read`, `site.backup.restore`, `files.list`, `files.download`, `files.write` |
 | app | `app.read`, `app.runtime.switch`, `files.list`, `files.download` |
 | directory | `files.list`, `files.download` |
 | mailbox | `mailbox.read`, `mailbox.password.rotate` (requires read and a bound 32-hex-digit incarnation) |
@@ -289,6 +289,18 @@ A site-bound legacy login is refused. The live catalog and active claim are
 rechecked before `DROP USER`, and a private receipt makes an interrupted drop
 retryable.
 [Tenant database login deletion](PACKAGING.md#delete-a-panel-managed-database-login)
+`site.database.export` also requires `site.read`. It stages one active
+panel-managed schema as a gzip SQL archive under root-private
+`/var/lib/lemper-panel-exports/<installation>/<request-id>/`. The adapter
+rechecks the current site binding, account claim and live schema before the
+single-transaction dump, publishes atomically with mode `0600` under `0700`
+directories and returns only the relative path, SHA-256 digest and byte count.
+It consumes no plan capacity and changes no schema, login, grant, backup or
+site ownership record. A private receipt makes an interrupted export retryable;
+an applied receipt is replayed only while the staged file still matches its
+recorded digest and size. Download and promotion require a separate reviewed
+operator action.
+[Tenant database export](PACKAGING.md#export-a-panel-managed-database)
 
 On reassignment, revoke first, retire outstanding work, verify the new owner and root, then publish
 a fresh grant. Consumers must verify the current snapshot on every request and before committing

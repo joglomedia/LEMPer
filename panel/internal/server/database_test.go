@@ -22,6 +22,7 @@ type testDatabase struct {
 	rotate      func(databasejobs.RotateRequest) (databasejobs.RotateResult, error)
 	delete      func(databasejobs.DeleteRequest) (databasejobs.DeleteResult, error)
 	loginDelete func(databasejobs.LoginDeleteRequest) (databasejobs.LoginDeleteResult, error)
+	export      func(databasejobs.ExportRequest) (databasejobs.ExportResult, error)
 }
 
 func (b testDatabase) DatabaseCatalog(_ context.Context, subject string) (databasejobs.Catalog, error) {
@@ -44,12 +45,17 @@ func (b testDatabase) DatabaseLoginDelete(_ context.Context, input databasejobs.
 	return b.loginDelete(input)
 }
 
+func (b testDatabase) DatabaseExport(_ context.Context, input databasejobs.ExportRequest) (databasejobs.ExportResult, error) {
+	return b.export(input)
+}
+
 func databaseCatalog() databasejobs.Catalog {
 	return databasejobs.Catalog{
 		Sites:            []databasejobs.Site{{ID: "site-one", Name: "shared.test", Generation: 2}},
 		RotateSites:      []databasejobs.Site{{ID: "site-one", Name: "shared.test", Generation: 2}},
 		DeleteSites:      []databasejobs.Site{{ID: "site-one", Name: "shared.test", Generation: 2}},
 		LoginDeleteSites: []databasejobs.Site{{ID: "site-one", Name: "shared.test", Generation: 2}},
+		ExportSites:      []databasejobs.Site{{ID: "site-one", Name: "shared.test", Generation: 2}},
 		Resources: []databasejobs.Resource{
 			{Kind: "database", Name: "app_db", State: "active", Managed: true},
 			{Kind: "login", Name: "app.user", State: "active", Managed: true},
@@ -154,6 +160,28 @@ func submitLoginDeletion(h http.Handler, form url.Values, csrf *http.Cookie, ses
 	return sendAccess(h, formRequest("/database/login-delete", form.Encode()), session, csrf)
 }
 
+func reviewedExport(t *testing.T, h http.Handler, session *http.Cookie) (url.Values, *http.Cookie) {
+	t.Helper()
+	page := getAccess(h, databaseRoute, session)
+	requireResponse(t, page, http.StatusOK, "Export a managed database", "app_db",
+		`action="/database/export"`, "root-private")
+	body := page.Body.String()
+	body = body[strings.Index(body, `action="/database/export"`):]
+	form := url.Values{"database": {"app_db"}}
+	for _, name := range []string{"csrf", "site", "generation", "request_id"} {
+		field := regexp.MustCompile(`name="` + name + `" value="([^"]+)"`).FindStringSubmatch(body)
+		if len(field) != 2 {
+			t.Fatalf("export form did not include %s", name)
+		}
+		form.Set(name, field[1])
+	}
+	return form, responseCookie(t, page, Tenant, "csrf")
+}
+
+func submitExport(h http.Handler, form url.Values, csrf *http.Cookie, session *http.Cookie) *httptest.ResponseRecorder {
+	return sendAccess(h, formRequest("/database/export", form.Encode()), session, csrf)
+}
+
 func TestDatabaseRoutesAuthorizationAndCatalog(t *testing.T) {
 	store := openStore(t, filepath.Join(t.TempDir(), "tenant.db"), Tenant)
 	session := appTenantSession(t, store)
@@ -174,6 +202,7 @@ func TestDatabaseRoutesAuthorizationAndCatalog(t *testing.T) {
 	requireResponse(t, sendAccess(admin, formRequest(databaseRoute, ""), adminSession), http.StatusNotFound)
 	requireResponse(t, getAccess(admin, "/database/delete", adminSession), http.StatusNotFound)
 	requireResponse(t, getAccess(admin, "/database/login-delete", adminSession), http.StatusNotFound)
+	requireResponse(t, getAccess(admin, "/database/export", adminSession), http.StatusNotFound)
 	if strings.Contains(getAccess(admin, "/", adminSession).Body.String(), `href="/database"`) {
 		t.Fatal("admin account linked to tenant databases")
 	}
@@ -572,6 +601,91 @@ func TestDatabaseLoginDeleteFailuresAndRetry(t *testing.T) {
 	tampered.Set("csrf", strings.Repeat("A", 43))
 	requireResponse(t, submitLoginDeletion(h, tampered, nonce, session), http.StatusForbidden)
 	requireResponse(t, getAccess(h, "/database/login-delete", session), http.StatusMethodNotAllowed)
+}
+
+func TestDatabaseExportShowsResultAndReplays(t *testing.T) {
+	store := openStore(t, filepath.Join(t.TempDir(), "tenant.db"), Tenant)
+	session := appTenantSession(t, store)
+	var reviewed databasejobs.ExportRequest
+	calls := 0
+	staging := strings.Repeat("a", 64) + "/" + strings.Repeat("b", 32) + "/database.sql.gz"
+	backend := testDatabase{
+		catalog: func(string) (databasejobs.Catalog, error) { return databaseCatalog(), nil },
+		export: func(input databasejobs.ExportRequest) (databasejobs.ExportResult, error) {
+			calls++
+			reviewed = input
+			return databasejobs.ExportResult{Database: input.Database, RequestID: input.RequestID,
+				State: "applied", Staging: staging, SHA256: strings.Repeat("c", 64), Bytes: 2048}, nil
+		},
+	}
+	h := databaseHandler(t, store, func(string) bool { return true }, backend)
+	form, nonce := reviewedExport(t, h, session)
+	w := submitExport(h, form, nonce, session)
+	requireResponse(t, w, http.StatusOK, "Database export staged", "app_db", staging,
+		strings.Repeat("c", 64), "2048 bytes", "root-only", "reviewed operator action")
+	if strings.Contains(w.Body.String(), "/var/lib/") {
+		t.Fatal("export response exposed an absolute staging path")
+	}
+	if reviewed.Subject != customerID || reviewed.Site != "site-one" || reviewed.Generation != 2 ||
+		reviewed.Database != "app_db" || reviewed.RequestID != form.Get("request_id") {
+		t.Fatalf("unexpected export %+v", reviewed)
+	}
+	if calls != 1 {
+		t.Fatalf("export called %d times, want 1", calls)
+	}
+	replay := submitExport(h, form, nonce, session)
+	requireResponse(t, replay, http.StatusOK, "Database export staged", reviewed.RequestID)
+	if calls != 2 {
+		t.Fatalf("replay export calls = %d, want 2", calls)
+	}
+}
+
+func TestDatabaseExportFailuresAndRetry(t *testing.T) {
+	store := openStore(t, filepath.Join(t.TempDir(), "tenant.db"), Tenant)
+	session := appTenantSession(t, store)
+	var failure error
+	var reviewed databasejobs.ExportRequest
+	staging := strings.Repeat("a", 64) + "/" + strings.Repeat("b", 32) + "/database.sql.gz"
+	backend := testDatabase{
+		catalog: func(string) (databasejobs.Catalog, error) { return databaseCatalog(), nil },
+		export: func(input databasejobs.ExportRequest) (databasejobs.ExportResult, error) {
+			reviewed = input
+			return databasejobs.ExportResult{Database: input.Database, RequestID: input.RequestID,
+				State: "applied", Staging: staging, SHA256: strings.Repeat("c", 64), Bytes: 2048}, failure
+		},
+	}
+	h := databaseHandler(t, store, func(string) bool { return true }, backend)
+	form, nonce := reviewedExport(t, h, session)
+	failure = databasejobs.ErrUnavailable
+	pending := submitExport(h, form, nonce, session)
+	requireResponse(t, pending, http.StatusServiceUnavailable, "Retry this export", "app_db",
+		"Retry database export")
+	if regexp.MustCompile(`name="request_id" value="`+regexp.QuoteMeta(reviewed.RequestID)+`"`).FindString(pending.Body.String()) == "" {
+		t.Fatal("export retry did not retain the request ID")
+	}
+	failure = nil
+	requireResponse(t, submitExport(h, form, nonce, session), http.StatusOK,
+		"Database export staged", "app_db")
+	for _, tc := range []struct {
+		status  int
+		failure error
+		message string
+	}{
+		{http.StatusConflict, databasejobs.ErrConflict, "no longer available for export"},
+		{http.StatusForbidden, databasejobs.ErrDenied, "export is not available"},
+		{http.StatusTooManyRequests, databasejobs.ErrBusy, "in progress"},
+	} {
+		failure = tc.failure
+		requireResponse(t, submitExport(h, form, nonce, session), tc.status, tc.message)
+	}
+	failure = nil
+	tampered := cloneValues(form)
+	tampered.Set("database", "other_db")
+	requireResponse(t, submitExport(h, tampered, nonce, session), http.StatusForbidden)
+	tampered = cloneValues(form)
+	tampered.Set("csrf", strings.Repeat("A", 43))
+	requireResponse(t, submitExport(h, tampered, nonce, session), http.StatusForbidden)
+	requireResponse(t, getAccess(h, "/database/export", session), http.StatusMethodNotAllowed)
 }
 
 func TestDatabaseCatalogErrorsFailClosed(t *testing.T) {

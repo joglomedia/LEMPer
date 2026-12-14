@@ -62,6 +62,21 @@
                     <p>Request ID <code>{{.LoginDeleted.RequestID}}</code></p>
                 </section>
             {{end}}
+            {{if .Exported}}
+                <section id="database-exported" class="card" aria-labelledby="database-exported-title">
+                    <div role="status">
+                        <h2 id="database-exported-title">Database export staged</h2>
+                        <dl class="facts">
+                            <dt>Database</dt><dd><code>{{.Exported.Database}}</code></dd>
+                            <dt>Archive</dt><dd><code>{{.Exported.Staging}}</code></dd>
+                            <dt>SHA-256</dt><dd><code>{{.Exported.SHA256}}</code></dd>
+                            <dt>Size</dt><dd>{{.Exported.Bytes}} bytes</dd>
+                        </dl>
+                        <p>The archive is held in a root-only staging directory. Download or promotion requires a separate reviewed operator action.</p>
+                    </div>
+                    <p>Request ID <code>{{.Exported.RequestID}}</code></p>
+                </section>
+            {{end}}
             {{if .RequestID}}<p>Request ID <code>{{.RequestID}}</code></p>{{end}}
             {{with .Retry}}
                 <section class="card" aria-labelledby="database-retry">
@@ -124,6 +139,21 @@
                         <input type="hidden" name="confirm" value="delete">
                         <p>Login <code>{{.Login}}</code></p>
                         <button type="submit">Retry login deletion</button>
+                    </form>
+                </section>
+            {{end}}
+            {{with .ExportRetry}}
+                <section class="card" aria-labelledby="database-export-retry">
+                    <h2 id="database-export-retry">Retry this export</h2>
+                    <p>The database is fixed for this request. Retry until the panel confirms the staged archive.</p>
+                    <form action="/database/export" method="post">
+                        {{template "csrf" .}}
+                        <input type="hidden" name="site" value="{{.Site}}">
+                        <input type="hidden" name="generation" value="{{.Generation}}">
+                        <input type="hidden" name="request_id" value="{{.RequestID}}">
+                        <input type="hidden" name="database" value="{{.Database}}">
+                        <p>Database <code>{{.Database}}</code></p>
+                        <button type="submit">Retry database export</button>
                     </form>
                 </section>
             {{end}}
@@ -207,6 +237,25 @@
                     {{end}}
                 {{else if .CanDelete}}
                     <p class="card">No panel-managed active database is available to delete.</p>
+                {{end}}
+                {{if .Exports}}
+                    <h2>Export a managed database</h2>
+                    {{range .Exports}}
+                        <section class="card" aria-labelledby="database-export-{{.Site}}-{{.Database}}">
+                            <h2 id="database-export-{{.Site}}-{{.Database}}">Site <bdi>{{.SiteName}}</bdi></h2>
+                            <p>Export <code>{{.Database}}</code> to a root-private staging archive. Live data is read without stopping writes. No browser download is created by this action.</p>
+                            <form action="/database/export" method="post">
+                                {{template "csrf" .}}
+                                <input type="hidden" name="site" value="{{.Site}}">
+                                <input type="hidden" name="generation" value="{{.Generation}}">
+                                <input type="hidden" name="request_id" value="{{.RequestID}}">
+                                <input type="hidden" name="database" value="{{.Database}}">
+                                <button type="submit">Export database</button>
+                            </form>
+                        </section>
+                    {{end}}
+                {{else if .CanExport}}
+                    <p class="card">No panel-managed active database is available to export.</p>
                 {{end}}
                 {{if .LoginDeletes}}
                     <h2>Delete a managed database login</h2>

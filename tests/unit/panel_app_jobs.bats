@@ -37,6 +37,8 @@ setup() {
     lemper_panel_app_probe() { fixture_probe "$@"; }
     # shellcheck disable=SC2329 # Invoked by the sourced job module.
     lemper_panel_app_reload() { fixture_reload "$@"; }
+    # shellcheck disable=SC2329 # Invoked by the sourced hosting database module.
+    lemper_panel_host_profile_value() { printf '\n'; }
 
     tree="$BATS_TEST_TMPDIR/tree"
     nginx="$tree/etc/nginx"
@@ -179,7 +181,7 @@ enable_database_site() {
     ln -s "../sites-available/$db_domain.conf" "$nginx/sites-enabled/$db_domain.conf"
     jq --arg domain "$db_domain" --arg root "$db_root" '
         .resources += [{id:"site-db", kind:"site", key:$domain, owner:"owner-app", root:$root,
-                        generation:4, actions:["site.read","site.database.create","site.database.rotate","site.database.delete","site.database.login.delete"]}]
+                        generation:4, actions:["site.read","site.database.create","site.database.rotate","site.database.delete","site.database.login.delete","site.database.export"]}]
     ' "$enrollment" > "$enrollment.new"
     jq --arg domain "$db_domain" --arg root "$db_root" '
         .resources += [{id:"site-db", kind:"site", key:$domain, owner:"owner-app", root:$root}]
@@ -209,6 +211,22 @@ install_database_sql_stub() {
     db_login=$2
     db_probe="$BATS_TEST_TMPDIR/sql-probe"
     : > "$db_probe"
+    db_export_calls="$BATS_TEST_TMPDIR/export-calls"
+    db_fail_export_file="$BATS_TEST_TMPDIR/export-fail"
+    : > "$db_export_calls"
+    install -d -m 0755 "$BATS_TEST_TMPDIR/bin"
+    cat > "$BATS_TEST_TMPDIR/bin/mariadb" <<'EOF'
+#!/usr/bin/env bash
+exit 0
+EOF
+    cat > "$BATS_TEST_TMPDIR/bin/mariadb-dump" <<EOF
+#!/usr/bin/env bash
+[[ ! -e "$db_fail_export_file" ]] || exit 1
+printf 'CREATE TABLE export_fixture (id int);\n'
+printf 'dump\n' >> "$db_export_calls"
+EOF
+    chmod 0755 "$BATS_TEST_TMPDIR/bin/mariadb" "$BATS_TEST_TMPDIR/bin/mariadb-dump"
+    export PATH="$BATS_TEST_TMPDIR/bin:$PATH"
     # shellcheck disable=SC2329 # Called by the sourced hosting database module.
     lemper_hosting_database_sql() {
         local statement
@@ -308,6 +326,14 @@ database_login_delete_request() {
 db_login_delete() {
     lemper_panel_app_job "$tree" "$lock" database-login-delete <<< "${1:-$(database_login_delete_request)}"
 }
+
+database_export_request() {
+    jq -nc --arg site "${1:-site-db}" --arg database "${2:-app_db}" \
+        --arg request_id "$request_id" --argjson generation "${3:-4}" \
+        '{subject:"owner-app", $site, generation:$generation, $request_id, $database}'
+}
+
+db_export() { lemper_panel_app_job "$tree" "$lock" database-export <<< "${1:-$(database_export_request)}"; }
 
 @test "app adapter catalogs live authority and switches only the reviewed Laravel mount" {
     local others
@@ -551,6 +577,12 @@ db_login_delete() {
     [ "$status" -eq 3 ]
     run lemper_panel_app_job "$tree" "$lock" database-login-delete <<< "$(database_login_delete_request)$(printf '%4096s' '')"
     [ "$status" -eq 3 ]
+    run lemper_panel_app_job "$tree" "$lock" database-export <<< '{"subject":"owner-app","site":"site-db","generation":4,"request_id":"0123456789abcdef0123456789abcdef","database":"App_db"}'
+    [ "$status" -eq 3 ]
+    run lemper_panel_app_job "$tree" "$lock" database-export <<< "$(database_export_request) $(database_export_request)"
+    [ "$status" -eq 3 ]
+    run lemper_panel_app_job "$tree" "$lock" database-export <<< "$(database_export_request)$(printf '%4096s' '')"
+    [ "$status" -eq 3 ]
 }
 
 @test "database catalog exposes only the current site grant and account claims" {
@@ -560,7 +592,8 @@ db_login_delete() {
     jq -e '.sites == [{id:"site-db",name:"db.example",generation:4}] and
         .rotate_sites == [{id:"site-db",name:"db.example",generation:4}] and
         .delete_sites == [{id:"site-db",name:"db.example",generation:4}] and
-        .login_delete_sites == [{id:"site-db",name:"db.example",generation:4}] and .resources == []' <<< "$output"
+        .login_delete_sites == [{id:"site-db",name:"db.example",generation:4}] and
+        .export_sites == [{id:"site-db",name:"db.example",generation:4}] and .resources == []' <<< "$output"
 
     printf 'database foreign foreign_user 4242 active\n' > "$hosting_root/database-claims/database.foreign.conf"
     chmod 0600 "$hosting_root/database-claims/database.foreign.conf"
@@ -902,5 +935,83 @@ db_login_delete() {
     mv -T "$enrollment.next" "$enrollment"
     lemper_panel_publish_inventory "$tree"
     run db_login_delete
+    [ "$status" -eq 3 ]
+}
+
+@test "database export stages a private archive and replays its receipt" {
+    enable_database_site
+    install_database_sql_stub app_db app.user
+    run db_create
+    [ "$status" -eq 0 ]
+
+    run db_export
+    [ "$status" -eq 0 ]
+    jq -e '.database == "app_db" and .state == "applied" and
+        (.staging | test("\\A[0-9a-f]{64}/[0-9a-f]{32}/database[.]sql[.]gz\\z")) and
+        (.sha256 | test("\\A[0-9a-f]{64}\\z")) and .bytes > 0' <<< "$output"
+    staging=$(jq -er .staging <<< "$output")
+    digest=$(jq -er .sha256 <<< "$output")
+    bytes=$(jq -er .bytes <<< "$output")
+    target="$tree/var/lib/lemper-panel-exports/$staging"
+    receipt="$state/database/$LEMPER_PANEL_APPS_INSTALLATION/export-$request_id.json"
+    [ -f "$target" ]
+    [ "$(stat -c '%u:%g:%a' -- "$tree/var/lib/lemper-panel-exports")" = 0:0:700 ]
+    [ "$(stat -c '%u:%g:%a' -- "${target%/*}")" = 0:0:700 ]
+    [ "$(stat -c '%u:%g:%a:%s' -- "$target")" = "0:0:600:$bytes" ]
+    [ "$(sha256sum -- "$target" | cut -d' ' -f1)" = "$digest" ]
+    gzip -dc -- "$target" | grep -Fxq 'CREATE TABLE export_fixture (id int);'
+    [ -f "$receipt" ]
+    [ "$(stat -c '%u:%g:%a' -- "$receipt")" = 0:0:600 ]
+    jq -e --arg request_id "$request_id" '
+        .state == "applied" and .request.request_id == $request_id and .bytes > 0
+    ' "$receipt"
+    [ "$(grep -c '^dump$' "$db_export_calls")" -eq 1 ]
+
+    run db_export
+    [ "$status" -eq 0 ]
+    jq -e --arg sha256 "$digest" --argjson bytes "$bytes" '
+        .state == "applied" and .sha256 == $sha256 and .bytes == $bytes
+    ' <<< "$output"
+    [ "$(grep -c '^dump$' "$db_export_calls")" -eq 1 ]
+
+    printf 'tampered\n' > "$target"
+    run db_export
+    [ "$status" -eq 0 ]
+    jq -e --arg sha256 "$digest" --argjson bytes "$bytes" '
+        .state == "applied" and .sha256 == $sha256 and .bytes == $bytes
+    ' <<< "$output"
+    [ "$(grep -c '^dump$' "$db_export_calls")" -eq 2 ]
+}
+
+@test "database export stays pending on failure and refuses unmanaged or ungranted requests" {
+    enable_database_site
+    install_database_sql_stub app_db app.user
+    run db_create
+    [ "$status" -eq 0 ]
+
+    touch "$db_fail_export_file"
+    run db_export
+    [ "$status" -eq 1 ]
+    receipt="$state/database/$LEMPER_PANEL_APPS_INSTALLATION/export-$request_id.json"
+    jq -e '.state == "pending" and .sha256 == "" and .bytes == 0' "$receipt"
+    staging=$(jq -er .staging "$receipt")
+    [ ! -e "$tree/var/lib/lemper-panel-exports/$staging" ]
+    rm -f "$db_fail_export_file"
+
+    run db_export
+    [ "$status" -eq 0 ]
+    jq -e '.state == "applied" and .bytes > 0' <<< "$output"
+    [ "$(grep -c '^dump$' "$db_export_calls")" -eq 1 ]
+
+    run db_export "$(database_export_request site-db other_db 4 | jq -c '.request_id="11111111111111111111111111111111"')"
+    [ "$status" -eq 4 ]
+    [ "$(grep -c '^dump$' "$db_export_calls")" -eq 1 ]
+
+    jq '.resources[] |= if .id == "site-db" then .actions -= ["site.database.export"] else . end' \
+        "$enrollment" > "$enrollment.next"
+    chmod 0600 "$enrollment.next"
+    mv -T "$enrollment.next" "$enrollment"
+    lemper_panel_publish_inventory "$tree"
+    run db_export
     [ "$status" -eq 3 ]
 }
