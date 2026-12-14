@@ -31,7 +31,8 @@ that site's recorded snapshot into root-protected staging after a live quota che
 promotes the copy over live files. A separate database export grant stages one active managed
 schema as a compressed archive under root-private storage and returns only its relative path,
 digest and size; a further download grant streams an applied archive after rechecking the site
-binding and verifying its digest.
+binding and verifying its digest. A separate restore grant rebuilds an applied archive into a new
+isolated panel-managed schema without changing the source schema or live data.
 [Stage and deploy webmail](WEB_APPS.md#deploy-snappymail) ·
 [Create a database](../DATABASE.md#let-a-hosting-user-create-a-database-in-the-panel) ·
 [Rotate a database login](../DATABASE.md#rotate-a-panel-managed-database-login) ·
@@ -86,7 +87,7 @@ again. The operator runbook describes transaction and audit retention.
 | Task | Depends on | Done when |
 |---|---|---|
 | 16. Migrate TinyFileManager and rehearse recovery | 06 and verified legacy mappings | Migrate one cohort with fresh invitations. Each owner verifies their roots, including approved custom storage. Rehearse a failed panel update and rollback with sessions invalidated, then retire the old file route once all cohorts are accounted for. Confirm existing hosted sites and other admin tools still work. [Installed cutover checks](../../tests/uat/panel_package_migration.bash) · [Database recovery checks](../../tests/uat/panel_package_recovery.bash) |
-| 17. Expand the tenant and operator action catalogs | 09, 14 or 15, by action | Prioritize the next actions from pilot demand. Delivered slices deploy one catalog web app into an empty owned project, create a scoped MariaDB database and login under a site grant, rotate an active account-owned login, delete one active panel-managed schema, delete an unused panel-managed login, export one active managed schema to root-private staging, download an applied archive through a separate grant, and restore a tenant-filtered verified snapshot to isolated staging. Candidate slices include archive promotion, database restore into an isolated target, and, for the operator, installing or updating one component at a time with impact preview, health verification and a rehearsed recovery path. Each slice ships independently. |
+| 17. Expand the tenant and operator action catalogs | 09, 14 or 15, by action | Prioritize the next actions from pilot demand. Delivered slices deploy one catalog web app into an empty owned project, create a scoped MariaDB database and login under a site grant, rotate an active account-owned login, delete one active panel-managed schema, delete an unused panel-managed login, export one active managed schema to root-private staging, download an applied archive through a separate grant, restore an applied database export into an isolated schema, and restore a tenant-filtered verified snapshot to isolated staging. Candidate slices include archive promotion and, for the operator, installing or updating one component at a time with impact preview, health verification and a rehearsed recovery path. Each slice ships independently. |
 
 **Task 17 status.** SnappyMail is the first app deployment slice because it uses the existing
 webmail catalog entry and verified release asset, and serves customers already managing mail
@@ -102,11 +103,14 @@ binding, requires an exact version 2 snapshot, applies the live hard quota as a 
 gate, copies only the selected site root to root-protected staging and verifies the staged tree.
 Database export rechecks the active managed claim and live schema, dumps one schema with a
 consistent single transaction, publishes a compressed archive atomically under root-private
-staging and records its digest and size. It exposes no browser download or absolute host path and
+staging and records its digest and size. It exposes no absolute host path or archive contents and
 replays only while the staged file still matches its receipt. Download requires its own grant,
 rechecks the current site binding and streams only an applied archive whose root ownership, mode,
-size and digest still match. Operator component installation or update remains open for
-prioritization.
+size and digest still match. Database restore requires its own grant, requires the applied export
+receipt and re-verifies the archive before recreating only an isolated panel-managed schema. It
+consumes one database slot, creates no login or site binding and leaves the source schema and live
+data unchanged; a failed import stays retryable under the same request ID. Operator component
+installation or update remains open for prioritization.
 [Provider administration priorities and acceptance gates](PROVIDER_ADMIN_ROADMAP.md#operator-experience-and-implementation-order)
 
 ### Implementation evidence by task
@@ -127,7 +131,7 @@ prioritization.
 | 14 | Implemented | Assigned database name and verified site-files backup metadata. [Site status fixture](../../tests/uat/panel_package_site_status.bash) |
 | 15 | Implemented for Nginx | Validation, impact review and verified graceful reload. [Service fixture](../../tests/uat/panel_package_services.bash) |
 | 16 | Implemented tooling | Cohort migration and account-store rollback. Provider cutover and route retirement depend on each site's migration review. [Migration fixture](../../tests/uat/panel_package_migration.bash) · [Recovery fixture](../../tests/uat/panel_package_recovery.bash) |
-| 17 | Partial | Provider-staged SnappyMail deployment, plan-limited MariaDB database creation, database-login rotation, managed schema and login deletion, managed schema export to staging, gated download of an applied archive, and verified site restore to staging are implemented. [Deployment fixture](../../tests/uat/panel_package_deploy.bash) · [Database adapter fixture](../../tests/unit/panel_app_jobs.bats) · [Restore fixture](../../tests/unit/panel_backup_jobs.bats) |
+| 17 | Partial | Provider-staged SnappyMail deployment, plan-limited MariaDB database creation, database-login rotation, managed schema and login deletion, managed schema export to staging, gated download of an applied archive, isolated restore of an applied database export, and verified site restore to staging are implemented. Archive promotion over live data remains future work. [Deployment fixture](../../tests/uat/panel_package_deploy.bash) · [Database adapter fixture](../../tests/unit/panel_app_jobs.bats) · [Restore fixture](../../tests/unit/panel_backup_jobs.bats) |
 
 For a hosting-provider pilot, demonstrate the full handoff using tasks 08, 06, 09 and 10. Repeat
 with a mail-enabled customer and a Knot-hosted zone using tasks 11–13. Providers using external

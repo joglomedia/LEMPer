@@ -117,6 +117,20 @@ func (c *client) DatabaseExport(ctx context.Context, input ExportRequest) (Expor
 	return result, nil
 }
 
+func (c *client) DatabaseRestore(ctx context.Context, input RestoreRequest) (RestoreResult, error) {
+	if !input.Valid() {
+		return RestoreResult{}, ErrDenied
+	}
+	var result RestoreResult
+	if err := c.call(ctx, RestorePath, input, &result); err != nil {
+		return RestoreResult{}, err
+	}
+	if !result.ValidFor(input) {
+		return RestoreResult{}, ErrUnavailable
+	}
+	return result, nil
+}
+
 func (c *client) DownloadDatabaseExport(ctx context.Context, input DownloadRequest) (io.ReadCloser, int64, error) {
 	if !input.Valid() {
 		return nil, 0, ErrDenied

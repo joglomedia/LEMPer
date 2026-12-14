@@ -72,7 +72,7 @@
                             <dt>SHA-256</dt><dd><code>{{.Exported.SHA256}}</code></dd>
                             <dt>Size</dt><dd>{{.Exported.Bytes}} bytes</dd>
                         </dl>
-                        <p>The archive is held in a root-only staging directory. Downloading requires the separate <code>site.database.download</code> grant; promotion remains a reviewed operator action.</p>
+                        <p>The archive is held in a root-only staging directory. Downloading requires the separate <code>site.database.download</code> grant; restoring it to an isolated schema requires <code>site.database.restore</code>. Promotion over live data remains a reviewed operator action.</p>
                     </div>
                     <p>Request ID <code>{{.Exported.RequestID}}</code></p>
                     {{with $.Download}}
@@ -85,6 +85,32 @@
                             <button type="submit">Download staged archive</button>
                         </form>
                     {{end}}
+                    {{with $.Restore}}
+                        <form action="/database/restore" method="post">
+                            {{template "csrf" .}}
+                            <input type="hidden" name="site" value="{{.Site}}">
+                            <input type="hidden" name="generation" value="{{.Generation}}">
+                            <input type="hidden" name="request_id" value="{{.RequestID}}">
+                            <input type="hidden" name="source_request_id" value="{{.SourceRequestID}}">
+                            <input type="hidden" name="database" value="{{.Database}}">
+                            <button type="submit">Restore to isolated schema</button>
+                        </form>
+                    {{end}}
+                </section>
+            {{end}}
+            {{if .Restored}}
+                <section id="database-restored" class="card" aria-labelledby="database-restored-title">
+                    <div role="status">
+                        <h2 id="database-restored-title">Isolated restore complete</h2>
+                        <dl class="facts">
+                            <dt>Source database</dt><dd><code>{{.Restored.Database}}</code></dd>
+                            <dt>Isolated schema</dt><dd><code>{{.Restored.Target}}</code></dd>
+                            <dt>Tables</dt><dd>{{.Restored.Tables}}</dd>
+                            <dt>Archive size</dt><dd>{{.Restored.Bytes}} bytes</dd>
+                        </dl>
+                        <p>The copy is a separate panel-managed schema with no login or site binding. It consumes one database slot and can be deleted with the existing database-delete grant. Promotion over live data remains a separate reviewed operator action.</p>
+                    </div>
+                    <p>Request ID <code>{{.Restored.RequestID}}</code></p>
                 </section>
             {{end}}
             {{if .RequestID}}<p>Request ID <code>{{.RequestID}}</code></p>{{end}}
@@ -179,6 +205,22 @@
                         <input type="hidden" name="database" value="{{.Database}}">
                         <p>Database <code>{{.Database}}</code></p>
                         <button type="submit">Retry archive download</button>
+                    </form>
+                </section>
+            {{end}}
+            {{with .RestoreRetry}}
+                <section class="card" aria-labelledby="database-restore-retry">
+                    <h2 id="database-restore-retry">Retry this isolated restore</h2>
+                    <p>The source export is fixed for this request. Retry until the panel confirms the isolated schema.</p>
+                    <form action="/database/restore" method="post">
+                        {{template "csrf" .}}
+                        <input type="hidden" name="site" value="{{.Site}}">
+                        <input type="hidden" name="generation" value="{{.Generation}}">
+                        <input type="hidden" name="request_id" value="{{.RequestID}}">
+                        <input type="hidden" name="source_request_id" value="{{.SourceRequestID}}">
+                        <input type="hidden" name="database" value="{{.Database}}">
+                        <p>Source database <code>{{.Database}}</code></p>
+                        <button type="submit">Retry isolated restore</button>
                     </form>
                 </section>
             {{end}}

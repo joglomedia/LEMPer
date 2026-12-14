@@ -181,7 +181,7 @@ enable_database_site() {
     ln -s "../sites-available/$db_domain.conf" "$nginx/sites-enabled/$db_domain.conf"
     jq --arg domain "$db_domain" --arg root "$db_root" '
         .resources += [{id:"site-db", kind:"site", key:$domain, owner:"owner-app", root:$root,
-                        generation:4, actions:["site.read","site.database.create","site.database.rotate","site.database.delete","site.database.login.delete","site.database.export","site.database.download"]}]
+                        generation:4, actions:["site.read","site.database.create","site.database.rotate","site.database.delete","site.database.login.delete","site.database.export","site.database.download","site.database.restore"]}]
     ' "$enrollment" > "$enrollment.new"
     jq --arg domain "$db_domain" --arg root "$db_root" '
         .resources += [{id:"site-db", kind:"site", key:$domain, owner:"owner-app", root:$root}]
@@ -213,15 +213,28 @@ install_database_sql_stub() {
     : > "$db_probe"
     db_export_calls="$BATS_TEST_TMPDIR/export-calls"
     db_fail_export_file="$BATS_TEST_TMPDIR/export-fail"
+    db_import_input="$BATS_TEST_TMPDIR/import-input"
+    db_import_calls="$BATS_TEST_TMPDIR/import-calls"
+    db_fail_import_file="$BATS_TEST_TMPDIR/import-fail"
     : > "$db_export_calls"
+    : > "$db_import_input"
+    : > "$db_import_calls"
+    export db_import_input db_import_calls db_fail_import_file
     install -d -m 0755 "$BATS_TEST_TMPDIR/bin"
     cat > "$BATS_TEST_TMPDIR/bin/mariadb" <<'EOF'
 #!/usr/bin/env bash
+if [[ " $* " == *" --database="* ]]; then
+    cat >> "$db_import_input"
+    printf 'import\n' >> "$db_import_calls"
+    [[ ! -e "$db_fail_import_file" ]] || exit 1
+fi
 exit 0
 EOF
     cat > "$BATS_TEST_TMPDIR/bin/mariadb-dump" <<EOF
 #!/usr/bin/env bash
 [[ ! -e "$db_fail_export_file" ]] || exit 1
+printf 'CREATE DATABASE /*!32312 IF NOT EXISTS*/ \`%s\`;\n' "$db_database"
+printf 'USE \`%s\`;\n' "$db_database"
 printf 'CREATE TABLE export_fixture (id int);\n'
 printf 'dump\n' >> "$db_export_calls"
 EOF
@@ -246,17 +259,23 @@ EOF
                         printf 'GRANT ALL PRIVILEGES ON `%s`.* TO `%s`@`localhost`\n' \
                             "$(cat "$db_granted")" "$db_login"
                     fi ;;
+                *information_schema.TABLES*)
+                    if [[ -s "$db_import_input" ]]; then printf '1\n'; else printf '0\n'; fi ;;
                 *information_schema.SCHEMATA*) cat "$db_live" ;;
                 *'FROM mysql.db'*) printf '0\n' ;;
                 *'CREATE DATABASE'*)
-                    printf 'database\t%s\n' "$db_database" >> "$db_live"
+                    schema=$(sed -n 's/.*CREATE DATABASE[^`]*`\([^`]*\)`.*/\1/p' <<< "$statement")
+                    [[ -n "$schema" ]] || schema="$db_database"
+                    printf 'database\t%s\n' "$schema" >> "$db_live"
                     printf 'CREATE DATABASE\n' >> "$db_sql_calls" ;;
                 *'CREATE USER'*)
                     printf 'login\t%s\n' "$db_login" >> "$db_live"
                     printf 'CREATE USER\n' >> "$db_sql_calls" ;;
                 *'DROP DATABASE'*)
                     [[ "${db_fail_drop:-false}" != true ]] || return 1
-                    grep -Fxv "database	$db_database" "$db_live" > "$db_live.next"
+                    schema=$(sed -n 's/.*DROP DATABASE[^`]*`\([^`]*\)`.*/\1/p' <<< "$statement")
+                    [[ -n "$schema" ]] || schema="$db_database"
+                    grep -Fxv "database	$schema" "$db_live" > "$db_live.next"
                     mv -T "$db_live.next" "$db_live"
                     printf 'DROP DATABASE\n' >> "$db_sql_calls" ;;
                 *'GRANT ALL PRIVILEGES'*)
@@ -336,6 +355,15 @@ database_export_request() {
 db_export() { lemper_panel_app_job "$tree" "$lock" database-export <<< "${1:-$(database_export_request)}"; }
 
 db_download() { lemper_panel_app_job "$tree" "$lock" database-download <<< "${1:-$(database_export_request)}"; }
+
+database_restore_request() {
+    jq -nc --arg site "${1:-site-db}" --arg database "${2:-app_db}" \
+        --arg request_id "${3:-fedcba9876543210fedcba9876543210}" \
+        --arg source_request_id "${4:-$request_id}" --argjson generation "${5:-4}" \
+        '{subject:"owner-app", $site, generation:$generation, $request_id, $source_request_id, $database}'
+}
+
+db_restore() { lemper_panel_app_job "$tree" "$lock" database-restore <<< "${1:-$(database_restore_request)}"; }
 
 @test "app adapter catalogs live authority and switches only the reviewed Laravel mount" {
     local others
@@ -591,6 +619,14 @@ db_download() { lemper_panel_app_job "$tree" "$lock" database-download <<< "${1:
     [ "$status" -eq 3 ]
     run lemper_panel_app_job "$tree" "$lock" database-download <<< "$(database_export_request)$(printf '%4096s' '')"
     [ "$status" -eq 3 ]
+    run lemper_panel_app_job "$tree" "$lock" database-restore <<< '{"subject":"owner-app","site":"site-db","generation":4,"request_id":"0123456789abcdef0123456789abcdef","source_request_id":"11111111111111111111111111111111","database":"App_db"}'
+    [ "$status" -eq 3 ]
+    run lemper_panel_app_job "$tree" "$lock" database-restore <<< "$(database_restore_request | jq -c '.source_request_id="short"')"
+    [ "$status" -eq 3 ]
+    run lemper_panel_app_job "$tree" "$lock" database-restore <<< "$(database_restore_request) $(database_restore_request)"
+    [ "$status" -eq 3 ]
+    run lemper_panel_app_job "$tree" "$lock" database-restore <<< "$(database_restore_request)$(printf '%4096s' '')"
+    [ "$status" -eq 3 ]
 }
 
 @test "database catalog exposes only the current site grant and account claims" {
@@ -601,7 +637,8 @@ db_download() { lemper_panel_app_job "$tree" "$lock" database-download <<< "${1:
         .rotate_sites == [{id:"site-db",name:"db.example",generation:4}] and
         .delete_sites == [{id:"site-db",name:"db.example",generation:4}] and
         .login_delete_sites == [{id:"site-db",name:"db.example",generation:4}] and
-        .export_sites == [{id:"site-db",name:"db.example",generation:4}] and .resources == []' <<< "$output"
+        .export_sites == [{id:"site-db",name:"db.example",generation:4}] and
+        .restore_sites == [{id:"site-db",name:"db.example",generation:4}] and .resources == []' <<< "$output"
 
     printf 'database foreign foreign_user 4242 active\n' > "$hosting_root/database-claims/database.foreign.conf"
     chmod 0600 "$hosting_root/database-claims/database.foreign.conf"
@@ -1033,6 +1070,93 @@ db_download() { lemper_panel_app_job "$tree" "$lock" database-download <<< "${1:
     mv -T "$enrollment.next" "$enrollment"
     lemper_panel_publish_inventory "$tree"
     run db_download
+    [ "$status" -eq 3 ]
+}
+
+@test "database restore creates an isolated managed schema and replays its receipt" {
+    enable_database_site
+    install_database_sql_stub app_db app.user
+    run db_create
+    [ "$status" -eq 0 ]
+
+    run db_export
+    [ "$status" -eq 0 ]
+    staging=$(jq -er .staging <<< "$output")
+
+    run db_restore
+    [ "$status" -eq 6 ]
+    [ ! -e "$state/database/$LEMPER_PANEL_APPS_INSTALLATION/restore-fedcba9876543210fedcba9876543210.json" ]
+
+    run db_delete
+    [ "$status" -eq 0 ]
+    run db_restore
+    [ "$status" -eq 0 ]
+    jq -e --arg source "$request_id" '
+        .database == "app_db" and .source_request_id == $source and
+        .request_id == "fedcba9876543210fedcba9876543210" and
+        .target == ("lemper_restore_" + .request_id) and
+        .state == "applied" and .tables == 1 and .bytes > 0
+    ' <<< "$output"
+    target=$(jq -er .target <<< "$output")
+    receipt="$state/database/$LEMPER_PANEL_APPS_INSTALLATION/restore-fedcba9876543210fedcba9876543210.json"
+    [ -f "$receipt" ]
+    [ "$(stat -c '%u:%g:%a' -- "$receipt")" = 0:0:600 ]
+    jq -e --arg target "$target" '
+        .state == "applied" and .target == $target and .tables == 1
+    ' "$receipt"
+    [ "$(cat "$hosting_root/database-claims/database.$target.conf")" = "database $target daemon $app_uid active" ]
+    [ ! -e "$hosting_root/database-claims/login.$target.conf" ]
+    grep -Fxq "database	$target" "$db_live"
+    grep -Fxq "USE \`$target\`;" "$db_import_input"
+    ! grep -Fq 'USE `app_db`;' "$db_import_input"
+    grep -Fxq 'CREATE TABLE export_fixture (id int);' "$db_import_input"
+    [ "$(grep -c '^import$' "$db_import_calls")" -eq 1 ]
+
+    run db_restore
+    [ "$status" -eq 0 ]
+    jq -e --arg target "$target" '.target == $target and .tables == 1' <<< "$output"
+    [ "$(grep -c '^import$' "$db_import_calls")" -eq 1 ]
+
+    printf 'tampered\n' > "$tree/var/lib/lemper-panel-exports/$staging"
+    run db_restore
+    [ "$status" -eq 4 ]
+}
+
+@test "database restore stays pending on failure and refuses a missing export" {
+    enable_database_site
+    install_database_sql_stub app_db app.user
+    run db_create
+    [ "$status" -eq 0 ]
+    run db_export
+    [ "$status" -eq 0 ]
+    run db_delete
+    [ "$status" -eq 0 ]
+
+    touch "$db_fail_import_file"
+    run db_restore
+    [ "$status" -eq 1 ]
+    target="lemper_restore_fedcba9876543210fedcba9876543210"
+    receipt="$state/database/$LEMPER_PANEL_APPS_INSTALLATION/restore-fedcba9876543210fedcba9876543210.json"
+    jq -e --arg target "$target" '.state == "pending" and .target == $target and .tables == 0' "$receipt"
+    [ "$(cat "$hosting_root/database-claims/database.$target.conf")" = "database $target daemon $app_uid active" ]
+    rm -f "$db_fail_import_file"
+
+    run db_restore
+    [ "$status" -eq 0 ]
+    jq -e --arg target "$target" '.state == "applied" and .target == $target and .tables == 1' <<< "$output"
+    jq -e '.state == "applied" and .tables == 1' "$receipt"
+    [ "$(grep -c '^import$' "$db_import_calls")" -eq 2 ]
+
+    run db_restore "$(database_restore_request site-db app_db 11111111111111111111111111111111 22222222222222222222222222222222)"
+    [ "$status" -eq 4 ]
+    [ "$(grep -c '^import$' "$db_import_calls")" -eq 2 ]
+
+    jq '.resources[] |= if .id == "site-db" then .actions -= ["site.database.restore"] else . end' \
+        "$enrollment" > "$enrollment.next"
+    chmod 0600 "$enrollment.next"
+    mv -T "$enrollment.next" "$enrollment"
+    lemper_panel_publish_inventory "$tree"
+    run db_restore
     [ "$status" -eq 3 ]
 }
 

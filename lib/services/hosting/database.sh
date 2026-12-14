@@ -368,6 +368,69 @@ function lemper_hosting_database_export() (
     printf '%s\t%s\n' "${digest%% *}" "$bytes"
 )
 
+# Import one verified SQL gzip archive into an existing managed schema. The
+# target is isolated: this driver creates no login or grant. The dump's
+# source CREATE DATABASE and USE statements are rewritten to the target so a
+# retry can replace the isolated copy without touching the live source.
+function lemper_hosting_database_restore() (
+    set +x
+    local owner="$1" target="$2" source="$3" archive="$4" digest="$5" bytes="$6"
+    local uid root file row claims count password client tables actual
+    local -A live=()
+    is_valid_username "$owner" && [[ "$owner" != root ]] && uid=$(id -u -- "$owner") &&
+        [[ "$uid" =~ ^[1-9][0-9]{0,9}$ ]] &&
+        lemper_hosting_database_key database "$target" && [[ "$target" == "${target,,}" ]] &&
+        lemper_hosting_database_key database "$source" && [[ "$source" == "${source,,}" ]] &&
+        [[ "$target" != "$source" ]] || return 1
+    [[ "$archive" == /* && "${archive##*/}" == database.sql.gz && -f "$archive" && ! -L "$archive" ]] || return 1
+    [[ "$digest" =~ ^[0-9a-f]{64}$ && "$bytes" =~ ^[1-9][0-9]{0,15}$ ]] || return 1
+    [[ "$(stat -c '%u:%g:%a:%s' -- "$archive")" == "0:0:600:$bytes" ]] || return 1
+    actual=$(sha256sum -- "$archive") || return 1
+    [[ "${actual%% *}" == "$digest" ]] || return 1
+    root=$(lemper_hosting_root) && lemper_directory_trusted "$root/database-claims" &&
+        lemper_load_module services/hosting/sites && lemper_load_module services/mariadb/database || return 1
+    file="$root/database-claims/database.$target.conf"
+    row=$(lemper_hosting_database_record "$file") || return 1
+    [[ "$row" == "database $target $owner $uid active" ]] || return 4
+    claims=$(lemper_hosting_database_claims "$owner" "$uid" "$root") || return 1
+    count=$(grep -Fxc "database $target active" <<< "$claims" || true)
+    [[ "$count" == 1 ]] || return 4
+    lemper_hosting_database_catalog live || return 1
+    [[ -n "${live[database $target]:-}" ]] || return 4
+    password="${MYSQL_ROOT_PASSWORD:-}"
+    if [[ "${LEMPER_HOSTING_DB_PANEL:-false}" == true ]]; then
+        password=$(lemper_panel_host_profile_value "${LEMPER_HOSTING_TREE:-}" MYSQL_ROOT_PASSWORD '') || return 1
+    fi
+    client=$(command -v mariadb || command -v mysql) || {
+        error "The local MariaDB client is required to restore a managed database."; return 1;
+    }
+    command -v gzip >/dev/null && command -v awk >/dev/null || return 1
+    gzip -t -- "$archive" || { error "The staged database archive is not valid gzip."; return 1; }
+    MYSQL_PWD="$password" "$client" --no-defaults --protocol=socket -u root \
+        --batch --skip-column-names --raw -e 'SELECT 1' >/dev/null 2>&1 || {
+        error "The local MariaDB restore credential could not be verified."; return 1;
+    }
+    if [[ "${DRYRUN:-false}" == true ]]; then
+        info "Would restore managed database $source into isolated schema $target."
+        return 0
+    fi
+    MYSQL_PWD="$password" lemper_exec "$client" --no-defaults --protocol=socket -u root \
+        --batch --skip-column-names --raw -e "DROP DATABASE IF EXISTS \`$target\`; CREATE DATABASE \`$target\`;" || return 1
+    set -o pipefail
+    gzip -dc -- "$archive" | awk -v src="\`$source\`" -v dst="\`$target\`" '
+        index($0, "CREATE DATABASE ") == 1 { sub(src, dst); print; next }
+        $0 == "USE " src ";" { print "USE " dst ";"; next }
+        { print }
+    ' | MYSQL_PWD="$password" lemper_exec "$client" --no-defaults --protocol=socket -u root \
+        --binary-mode=1 --local-infile=0 --database="$target" --one-database="$target" || {
+        error "The isolated database restore failed."; return 1;
+    }
+    tables=$(lemper_hosting_database_sql -e \
+        "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA='$target';") || return 1
+    [[ "$tables" =~ ^[0-9]{1,7}$ ]] || return 1
+    printf '%s\n' "$tables"
+)
+
 # Drop one active managed login only when it has no privilege on a live schema.
 # Stale grants on dropped schemas are removed together with the account. The
 # caller records intent separately, so an interrupted drop can be replayed.

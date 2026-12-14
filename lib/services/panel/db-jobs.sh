@@ -26,7 +26,7 @@ function lemper_panel_db_request() (
         <<< "$raw" >/dev/null || return 3
     jq --stream -es --arg verb "$verb" '
         [.[] | select(length == 2)] | length == (if $verb == "database-catalog" then 1
-            elif $verb == "database-create" then 6 else 5 end)
+            elif $verb == "database-create" or $verb == "database-restore" then 6 else 5 end)
     ' <<< "$raw" >/dev/null || return 3
     jq -cesS --arg verb "$verb" '
         def digest: type == "string" and test("\\A[0-9a-f]{32}\\z");
@@ -45,6 +45,11 @@ function lemper_panel_db_request() (
                     keys == ["database","generation","request_id","site","subject"]
                     and (.site | test("\\A[a-z][a-z0-9_-]{0,63}\\z")) and (.database | schema)
                     and (.request_id | digest)
+                    and (.generation | type == "number" and floor == . and . > 0 and . <= 2147483647)
+                 elif $verb == "database-restore" then
+                    keys == ["database","generation","request_id","site","source_request_id","subject"]
+                    and (.site | test("\\A[a-z][a-z0-9_-]{0,63}\\z")) and (.database | schema)
+                    and (.request_id | digest) and (.source_request_id | digest)
                     and (.generation | type == "number" and floor == . and . > 0 and . <= 2147483647)
                  elif $verb == "database-login-delete" then
                     keys == ["generation","login","request_id","site","subject"]
@@ -100,7 +105,7 @@ function lemper_panel_db_resources() {
 }
 
 function lemper_panel_db_catalog() {
-    local tree="$1" subject="$2" claims sites rotate_sites delete_sites login_delete_sites export_sites login uid resources
+    local tree="$1" subject="$2" claims sites rotate_sites delete_sites login_delete_sites export_sites restore_sites login uid resources
     claims=$(lemper_panel_db_authority "$tree" "$subject") || return "$?"
     sites=$(jq -c '[.resources[] | select(.kind == "site" and
         (.actions | index("site.database.create") != null)) |
@@ -117,14 +122,18 @@ function lemper_panel_db_catalog() {
     export_sites=$(jq -c '[.resources[] | select(.kind == "site" and
         (.actions | index("site.database.export") != null)) |
         {id, name:.key, generation}] | sort_by(.id)' <<< "$claims") || return 1
+    restore_sites=$(jq -c '[.resources[] | select(.kind == "site" and
+        (.actions | index("site.database.restore") != null)) |
+        {id, name:.key, generation}] | sort_by(.id)' <<< "$claims") || return 1
     login=$(jq -er .login <<< "$claims") && uid=$(jq -er .uid <<< "$claims") || return 1
     resources=$(lemper_panel_db_resources "$login" "$uid") || return 1
     jq -nc --argjson sites "$sites" --argjson rotate_sites "$rotate_sites" \
         --argjson delete_sites "$delete_sites" --argjson login_delete_sites "$login_delete_sites" \
-        --argjson export_sites "$export_sites" \
+        --argjson export_sites "$export_sites" --argjson restore_sites "$restore_sites" \
         --argjson resources "$resources" \
         '{sites:$sites, rotate_sites:$rotate_sites, delete_sites:$delete_sites,
-          login_delete_sites:$login_delete_sites, export_sites:$export_sites, resources:$resources}'
+          login_delete_sites:$login_delete_sites, export_sites:$export_sites,
+          restore_sites:$restore_sites, resources:$resources}'
 }
 
 function lemper_panel_db_password() {
@@ -450,7 +459,7 @@ function lemper_panel_db_export_artifact() {
 function lemper_panel_db_export() {
     local tree="$1" subject="$2" request="$3" state_dir="$4" installation="$5"
     local site generation request_id database claims grant owner uid domain site_root hosting_root
-    local directory receipt saved state staging digest bytes rc export_root target facts download
+    local directory receipt saved state staging digest bytes rc export_root target facts download restore
     local -A live=()
     site=$(jq -er .site <<< "$request") && generation=$(jq -er .generation <<< "$request") &&
         request_id=$(jq -er .request_id <<< "$request") && database=$(jq -er .database <<< "$request") || return 3
@@ -465,6 +474,10 @@ function lemper_panel_db_export() {
     download=$(jq -r --arg site "$site" --argjson generation "$generation" '
         [.resources[] | select(.kind == "site" and .id == $site and .generation == $generation and
             (.actions | index("site.database.download") != null))] | length > 0
+    ' <<< "$claims") || return 1
+    restore=$(jq -r --arg site "$site" --argjson generation "$generation" '
+        [.resources[] | select(.kind == "site" and .id == $site and .generation == $generation and
+            (.actions | index("site.database.restore") != null))] | length > 0
     ' <<< "$claims") || return 1
     hosting_root=$(lemper_hosting_root) || return 1
     lemper_panel_publication_account "$owner" "$uid" >/dev/null &&
@@ -486,8 +499,9 @@ function lemper_panel_db_export() {
         if [[ "$state" == applied ]] && lemper_panel_db_export_artifact "$target" "$digest" "$bytes"; then
             jq -nc --arg database "$database" --arg request_id "$request_id" --arg staging "$staging" \
                 --arg sha256 "$digest" --argjson bytes "$bytes" --argjson download "$download" \
+                --argjson restore "$restore" \
                 '{database:$database, request_id:$request_id, state:"applied", staging:$staging,
-                  sha256:$sha256, bytes:$bytes, download:$download}'
+                  sha256:$sha256, bytes:$bytes, download:$download, restore:$restore}'
             return 0
         fi
         state=""
@@ -522,8 +536,9 @@ function lemper_panel_db_export() {
     lemper_panel_db_export_note "$receipt" "$request" applied "$staging" "$digest" "$bytes" || return 1
     jq -nc --arg database "$database" --arg request_id "$request_id" --arg staging "$staging" \
         --arg sha256 "$digest" --argjson bytes "$bytes" --argjson download "$download" \
+        --argjson restore "$restore" \
         '{database:$database, request_id:$request_id, state:"applied", staging:$staging,
-          sha256:$sha256, bytes:$bytes, download:$download}'
+          sha256:$sha256, bytes:$bytes, download:$download, restore:$restore}'
 }
 
 # Resolve an applied export receipt for a current site grant. This only returns
@@ -561,4 +576,137 @@ function lemper_panel_db_download() {
         --arg sha256 "$digest" --argjson bytes "$bytes" \
         '{database:$database, request_id:$request_id, state:"applied", staging:$staging,
           sha256:$sha256, bytes:$bytes}'
+}
+
+function lemper_panel_db_restore_note() (
+    local file="$1" request="$2" target="$3" state="$4" tables="$5" scratch
+    scratch=$(mktemp "${file%/*}/.receipt.XXXXXXXX") || return 1
+    trap 'rm -f -- "$scratch"' EXIT
+    jq -nc --argjson request "$request" --arg target "$target" --arg state "$state" \
+        --argjson tables "$tables" '{request:$request, target:$target, state:$state, tables:$tables}' > "$scratch" &&
+        chmod 0600 -- "$scratch" && sync -- "$scratch" &&
+        mv -Tf -- "$scratch" "$file" && sync -- "${file%/*}"
+)
+
+function lemper_panel_db_restore_receipt() {
+    local file="$1" request="$2" saved
+    [[ -e "$file" || -L "$file" ]] || return 2
+    lemper_directory_trusted "${file%/*}" && lemper_panel_publication_private_file "$file" &&
+        [[ "$(stat -c %s -- "$file")" -le 2048 ]] || return 1
+    saved=$(jq -ces 'select(length == 1) | .[0] | select(type == "object" and
+        (.state == "pending" or .state == "applied") and (.request | type == "object") and
+        (.target | type == "string") and (.tables | type == "number" and . >= 0 and floor == .))' "$file") || return 1
+    jq -e --argjson request "$request" '.request == $request' <<< "$saved" >/dev/null || return 4
+    jq -cS . <<< "$saved"
+}
+
+# Restore one applied export receipt into a new isolated managed schema. The
+# target is derived from the restore request, carries no login and consumes one
+# database slot. The source archive is verified again on every replay.
+function lemper_panel_db_restore() {
+    local tree="$1" subject="$2" request="$3" state_dir="$4" installation="$5"
+    local site generation request_id source_request_id database claims grant owner uid domain site_root hosting_root
+    local directory receipt saved state target source_receipt export_request export_state staging digest bytes rc
+    local claims_rows tables live_tables
+    local -A live=()
+    site=$(jq -er .site <<< "$request") && generation=$(jq -er .generation <<< "$request") &&
+        request_id=$(jq -er .request_id <<< "$request") && database=$(jq -er .database <<< "$request") &&
+        source_request_id=$(jq -er .source_request_id <<< "$request") || return 3
+    claims=$(lemper_panel_db_authority "$tree" "$subject") || return "$?"
+    grant=$(jq -ce --arg site "$site" --argjson generation "$generation" '
+        .resources[] | select(.kind == "site" and .id == $site and .generation == $generation and
+            (.actions | index("site.database.restore") != null)) |
+        {domain:.key, root}
+    ' <<< "$claims") || return 3
+    IFS=$'\t' read -r domain site_root < <(jq -er '[.domain,.root] | @tsv' <<< "$grant") || return 1
+    owner=$(jq -er .login <<< "$claims") && uid=$(jq -er .uid <<< "$claims") || return 1
+    hosting_root=$(lemper_hosting_root) || return 1
+    lemper_panel_publication_account "$owner" "$uid" >/dev/null &&
+        lemper_panel_publication_site "$domain" "$owner" "$uid" "$site_root" "$tree" >/dev/null || return 3
+    lemper_hosting_database_key database "$database" && [[ "$database" == "${database,,}" ]] || return 3
+    target="lemper_restore_$request_id"
+    lemper_hosting_database_key database "$target" || return 1
+
+    directory="$state_dir/database/$installation"
+    lemper_directory_trusted "$state_dir" && install -d -m 0700 -- "$directory" &&
+        lemper_directory_trusted "$directory" || return 1
+    receipt="$directory/restore-$request_id.json"
+
+    source_receipt="$directory/export-$source_request_id.json"
+    export_request=$(jq -nc --arg subject "$subject" --arg site "$site" --argjson generation "$generation" \
+        --arg request_id "$source_request_id" --arg database "$database" \
+        '{subject:$subject, site:$site, generation:$generation, request_id:$request_id, database:$database}')
+    rc=0
+    saved=$(lemper_panel_db_export_receipt "$source_receipt" "$export_request") || rc=$?
+    [[ "$rc" == 0 ]] || return 4
+    export_state=$(jq -er .state <<< "$saved") && staging=$(jq -er .staging <<< "$saved") &&
+        digest=$(jq -er .sha256 <<< "$saved") && bytes=$(jq -er .bytes <<< "$saved") || return 1
+    [[ "$export_state" == applied && "$staging" == "$installation/$source_request_id/database.sql.gz" ]] || return 4
+    lemper_panel_db_export_artifact "$tree/var/lib/lemper-panel-exports/$staging" "$digest" "$bytes" || return 4
+
+    rc=0
+    saved=$(lemper_panel_db_restore_receipt "$receipt" "$request") || rc=$?
+    if [[ "$rc" != 2 ]]; then
+        [[ "$rc" == 0 ]] || return "$rc"
+        state=$(jq -er .state <<< "$saved") && target=$(jq -er .target <<< "$saved") &&
+            tables=$(jq -er .tables <<< "$saved") || return 1
+        [[ "$target" == "lemper_restore_$request_id" ]] || return 4
+        if [[ "$state" == applied ]]; then
+            lemper_panel_db_managed "$hosting_root" database "$target" "$owner" "$uid" || return 4
+            live_tables=$(LEMPER_HOSTING_DB_PANEL=true lemper_hosting_database_sql -e \
+                "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA='$target';") || return 4
+            [[ "$live_tables" == "$tables" ]] || return 4
+            jq -nc --arg database "$database" --arg request_id "$request_id" \
+                --arg source_request_id "$source_request_id" --arg target "$target" \
+                --argjson tables "$tables" --argjson bytes "$bytes" \
+                '{database:$database, request_id:$request_id, source_request_id:$source_request_id,
+                  target:$target, state:"applied", tables:$tables, bytes:$bytes}'
+            return 0
+        fi
+    else
+        state=""
+    fi
+
+    if [[ -z "$state" ]]; then
+        claims_rows=$(lemper_hosting_database_claims "$owner" "$uid" "$hosting_root") || return 1
+        if ! grep -Fxq "database $target active" <<< "$claims_rows" &&
+            ! grep -Fxq "database $target pending" <<< "$claims_rows"; then
+            if LEMPER_HOSTING_DB_PANEL=true lemper_hosting_database_capacity "$owner" "$uid" 1 0 "$hosting_root"; then :; else
+                rc=$?
+                [[ "$rc" != 4 ]] || return 6
+                return "$rc"
+            fi
+        fi
+        lemper_panel_db_restore_note "$receipt" "$request" "$target" pending 0 || return 1
+        state=pending
+    fi
+
+    if [[ "$state" == pending ]]; then
+        if ! lemper_panel_db_managed "$hosting_root" database "$target" "$owner" "$uid"; then
+            claims_rows=$(lemper_hosting_database_claims "$owner" "$uid" "$hosting_root") || return 1
+            if grep -Fxq "database $target pending" <<< "$claims_rows"; then
+                if LEMPER_HOSTING_DB_PANEL=true lemper_hosting_database_catalog live &&
+                    [[ -n "${live[database $target]:-}" ]]; then
+                    LEMPER_HOSTING_DB_PANEL=true lemper_hosting_database_reconcile "$owner" database "$target" confirm-db || return 4
+                else
+                    LEMPER_HOSTING_DB_PANEL=true lemper_hosting_database_provision "$owner" "$target" "" "" database || return 4
+                fi
+            else
+                LEMPER_HOSTING_DB_PANEL=true lemper_hosting_database_catalog live || return 1
+                [[ -z "${live[database $target]:-}" ]] || return 4
+                LEMPER_HOSTING_DB_PANEL=true lemper_hosting_database_provision "$owner" "$target" "" "" database || return 4
+            fi
+        fi
+        rc=0
+        tables=$(LEMPER_HOSTING_DB_PANEL=true lemper_hosting_database_restore \
+            "$owner" "$target" "$database" "$tree/var/lib/lemper-panel-exports/$staging" "$digest" "$bytes") || rc=$?
+        [[ "$rc" == 0 ]] || return "$rc"
+        [[ "$tables" =~ ^[0-9]{1,7}$ ]] || return 1
+        lemper_panel_db_restore_note "$receipt" "$request" "$target" applied "$tables" || return 1
+    fi
+    jq -nc --arg database "$database" --arg request_id "$request_id" \
+        --arg source_request_id "$source_request_id" --arg target "$target" \
+        --argjson tables "$tables" --argjson bytes "$bytes" \
+        '{database:$database, request_id:$request_id, source_request_id:$source_request_id,
+          target:$target, state:"applied", tables:$tables, bytes:$bytes}'
 }

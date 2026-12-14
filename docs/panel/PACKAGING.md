@@ -223,8 +223,9 @@ no absolute host path and no download link. The same request ID resumes an
 interrupted attempt, and an applied receipt is replayed only while the staged
 file still matches its recorded digest and size. Export consumes no plan
 capacity and changes no schema, login, grant, backup or site ownership record.
-Protected handoff, download and promotion require a separate reviewed operator
-action. [Export and recovery](../DATABASE.md#export-a-panel-managed-database)
+Protected handoff remains a reviewed operator action; download and isolated
+restore have separate grants below.
+[Export and recovery](../DATABASE.md#export-a-panel-managed-database)
 
 ### Download a staged database export
 
@@ -244,6 +245,26 @@ capacity, changes no data and remains available after the managed schema is
 deleted while the site grant stays current. Promotion remains a separate
 reviewed operator action.
 [Download and recovery](../DATABASE.md#export-a-panel-managed-database)
+
+### Restore a database export to an isolated schema
+
+Add `site.database.restore` alongside `site.read` on the enrolled site when
+the hosting user may rebuild an applied archive. The form is bound to the
+export request ID, site, generation and database and accepts no filename or
+path. The root gateway rechecks the current site binding and generation,
+requires an applied export receipt and verifies the archive's root ownership,
+`0600` mode, size and SHA-256 digest again.
+
+The adapter recreates `lemper_restore_<restore-request-id>` as a new
+panel-managed schema with no login or site binding. It rewrites the dump's
+`CREATE DATABASE` and `USE` statements to that target, imports with local
+infile disabled and records the imported table count in a private replay
+receipt. The source schema may already be deleted. Restore consumes one
+database-plan slot and changes no source schema or live data. A failed import
+stays pending and remains retryable under the same request ID; a genuine claim
+or target conflict fails closed. Remove the isolated schema later with the
+existing `site.database.delete` grant. Promotion over live data remains future
+work. [Restore and recovery](../DATABASE.md#export-a-panel-managed-database)
 
 ## Give an administrator read-only stack access
 

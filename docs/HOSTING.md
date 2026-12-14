@@ -147,11 +147,19 @@ The separate `site.database.download` action streams an applied export archive
 after rechecking the current site binding and generation and verifying its
 digest and size. It accepts no path, consumes no capacity and still works after
 the managed schema is deleted while the grant remains current.
+The separate `site.database.restore` action rebuilds an applied export into
+`lemper_restore_<request-id>`, a new panel-managed schema with no login or site
+binding. It rechecks the current site binding and generation, requires an
+applied receipt and re-verifies the archive's owner, mode, size and digest. The
+copy consumes one database slot, changes no source schema or live data and can
+be removed with `site.database.delete`. A failed import remains retryable under
+the same request ID; promotion over live data remains future work.
 [Tenant database creation](DATABASE.md#let-a-hosting-user-create-a-database-in-the-panel)
 [Tenant database deletion](DATABASE.md#delete-a-panel-managed-database)
 [Tenant database login deletion](DATABASE.md#delete-a-panel-managed-database-login)
 [Tenant database export](DATABASE.md#export-a-panel-managed-database)
 [Tenant database download](DATABASE.md#export-a-panel-managed-database)
+[Tenant database restore](DATABASE.md#export-a-panel-managed-database)
 
 Use `sudo lemperctl hosting db-usage USER` to view the counts and pending names.
 The provider can confirm an interrupted operation after verifying the live

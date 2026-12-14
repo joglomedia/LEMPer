@@ -27,6 +27,7 @@ type testDatabase struct {
 	loginDelete func(databasejobs.LoginDeleteRequest) (databasejobs.LoginDeleteResult, error)
 	export      func(databasejobs.ExportRequest) (databasejobs.ExportResult, error)
 	download    func(databasejobs.DownloadRequest) (io.ReadCloser, int64, error)
+	restore     func(databasejobs.RestoreRequest) (databasejobs.RestoreResult, error)
 }
 
 func (b testDatabase) DatabaseCatalog(_ context.Context, subject string) (databasejobs.Catalog, error) {
@@ -57,6 +58,10 @@ func (b testDatabase) DownloadDatabaseExport(_ context.Context, input databasejo
 	return b.download(input)
 }
 
+func (b testDatabase) DatabaseRestore(_ context.Context, input databasejobs.RestoreRequest) (databasejobs.RestoreResult, error) {
+	return b.restore(input)
+}
+
 func databaseCatalog() databasejobs.Catalog {
 	return databasejobs.Catalog{
 		Sites:            []databasejobs.Site{{ID: "site-one", Name: "shared.test", Generation: 2}},
@@ -64,6 +69,7 @@ func databaseCatalog() databasejobs.Catalog {
 		DeleteSites:      []databasejobs.Site{{ID: "site-one", Name: "shared.test", Generation: 2}},
 		LoginDeleteSites: []databasejobs.Site{{ID: "site-one", Name: "shared.test", Generation: 2}},
 		ExportSites:      []databasejobs.Site{{ID: "site-one", Name: "shared.test", Generation: 2}},
+		RestoreSites:     []databasejobs.Site{{ID: "site-one", Name: "shared.test", Generation: 2}},
 		Resources: []databasejobs.Resource{
 			{Kind: "database", Name: "app_db", State: "active", Managed: true},
 			{Kind: "login", Name: "app.user", State: "active", Managed: true},
@@ -211,6 +217,29 @@ func reviewedDownload(t *testing.T, page *httptest.ResponseRecorder) url.Values 
 
 func submitDownload(h http.Handler, form url.Values, csrf *http.Cookie, session *http.Cookie) *httptest.ResponseRecorder {
 	return sendAccess(h, formRequest("/database/export/download", form.Encode()), session, csrf)
+}
+
+func reviewedRestore(t *testing.T, page *httptest.ResponseRecorder) url.Values {
+	t.Helper()
+	body := page.Body.String()
+	index := strings.Index(body, `action="/database/restore"`)
+	if index < 0 {
+		t.Fatal("export result did not offer an isolated restore")
+	}
+	body = body[index:]
+	form := url.Values{"database": {"app_db"}}
+	for _, name := range []string{"csrf", "site", "generation", "request_id", "source_request_id"} {
+		field := regexp.MustCompile(`name="` + name + `" value="([^"]+)"`).FindStringSubmatch(body)
+		if len(field) != 2 {
+			t.Fatalf("restore form did not include %s", name)
+		}
+		form.Set(name, field[1])
+	}
+	return form
+}
+
+func submitRestore(h http.Handler, form url.Values, csrf *http.Cookie, session *http.Cookie) *httptest.ResponseRecorder {
+	return sendAccess(h, formRequest("/database/restore", form.Encode()), session, csrf)
 }
 
 func TestDatabaseRoutesAuthorizationAndCatalog(t *testing.T) {
@@ -775,6 +804,125 @@ func TestDatabaseExportDownloadStreamsVerifiedArchive(t *testing.T) {
 	if strings.Contains(noDownload.Body.String(), `action="/database/export/download"`) {
 		t.Fatal("rendered a download form without the download grant")
 	}
+}
+
+func TestDatabaseRestoreShowsResultAndReplays(t *testing.T) {
+	store := openStore(t, filepath.Join(t.TempDir(), "tenant.db"), Tenant)
+	session := appTenantSession(t, store)
+	staging := strings.Repeat("a", 64) + "/" + strings.Repeat("b", 32) + "/database.sql.gz"
+	restoreAllowed := true
+	calls := 0
+	var reviewed databasejobs.RestoreRequest
+	backend := testDatabase{
+		catalog: func(string) (databasejobs.Catalog, error) { return databaseCatalog(), nil },
+		export: func(input databasejobs.ExportRequest) (databasejobs.ExportResult, error) {
+			return databasejobs.ExportResult{Database: input.Database, RequestID: input.RequestID,
+				State: "applied", Staging: staging, SHA256: strings.Repeat("c", 64), Bytes: 2048,
+				Restore: restoreAllowed}, nil
+		},
+		restore: func(input databasejobs.RestoreRequest) (databasejobs.RestoreResult, error) {
+			calls++
+			reviewed = input
+			return databasejobs.RestoreResult{Database: input.Database, RequestID: input.RequestID,
+				SourceRequestID: input.SourceRequestID, Target: "lemper_restore_" + input.RequestID,
+				State: "applied", Tables: 3, Bytes: 2048}, nil
+		},
+	}
+	h := databaseHandler(t, store, func(string) bool { return true }, backend)
+	form, nonce := reviewedExport(t, h, session)
+	exported := submitExport(h, form, nonce, session)
+	requireResponse(t, exported, http.StatusOK, "Restore to isolated schema", `action="/database/restore"`)
+	restoreForm := reviewedRestore(t, exported)
+	restored := submitRestore(h, restoreForm, nonce, session)
+	requireResponse(t, restored, http.StatusOK, "Isolated restore complete", "lemper_restore_",
+		"Source database", "app_db", "Tables", "2048 bytes", "no login", "database-delete grant",
+		"reviewed operator action")
+	if reviewed.Subject != customerID || reviewed.Site != form.Get("site") ||
+		reviewed.Generation != 2 || reviewed.RequestID != restoreForm.Get("request_id") ||
+		reviewed.SourceRequestID != form.Get("request_id") || reviewed.Database != "app_db" {
+		t.Fatalf("unexpected restore request %+v", reviewed)
+	}
+	if calls != 1 {
+		t.Fatalf("restore called %d times, want 1", calls)
+	}
+	requireResponse(t, submitRestore(h, restoreForm, nonce, session), http.StatusOK,
+		"Isolated restore complete", reviewed.RequestID)
+	if calls != 2 {
+		t.Fatalf("replay restore calls = %d, want 2", calls)
+	}
+
+	restoreAllowed = false
+	form, nonce = reviewedExport(t, h, session)
+	noRestore := submitExport(h, form, nonce, session)
+	requireResponse(t, noRestore, http.StatusOK, "Database export staged")
+	if strings.Contains(noRestore.Body.String(), `action="/database/restore"`) {
+		t.Fatal("rendered a restore form without the restore grant")
+	}
+}
+
+func TestDatabaseRestoreFailuresAndRetry(t *testing.T) {
+	store := openStore(t, filepath.Join(t.TempDir(), "tenant.db"), Tenant)
+	session := appTenantSession(t, store)
+	staging := strings.Repeat("a", 64) + "/" + strings.Repeat("b", 32) + "/database.sql.gz"
+	var failure error
+	badTarget := false
+	var reviewed databasejobs.RestoreRequest
+	backend := testDatabase{
+		catalog: func(string) (databasejobs.Catalog, error) { return databaseCatalog(), nil },
+		export: func(input databasejobs.ExportRequest) (databasejobs.ExportResult, error) {
+			return databasejobs.ExportResult{Database: input.Database, RequestID: input.RequestID,
+				State: "applied", Staging: staging, SHA256: strings.Repeat("c", 64), Bytes: 2048,
+				Restore: true}, nil
+		},
+		restore: func(input databasejobs.RestoreRequest) (databasejobs.RestoreResult, error) {
+			reviewed = input
+			target := "lemper_restore_" + input.RequestID
+			if badTarget {
+				target = "app_db"
+			}
+			return databasejobs.RestoreResult{Database: input.Database, RequestID: input.RequestID,
+				SourceRequestID: input.SourceRequestID, Target: target, State: "applied",
+				Tables: 1, Bytes: 2048}, failure
+		},
+	}
+	h := databaseHandler(t, store, func(string) bool { return true }, backend)
+	form, nonce := reviewedExport(t, h, session)
+	exported := submitExport(h, form, nonce, session)
+	restoreForm := reviewedRestore(t, exported)
+
+	failure = databasejobs.ErrUnavailable
+	pending := submitRestore(h, restoreForm, nonce, session)
+	requireResponse(t, pending, http.StatusServiceUnavailable, "Retry this isolated restore",
+		"Retry isolated restore", reviewed.RequestID, reviewed.SourceRequestID)
+	badTarget, failure = true, nil
+	requireResponse(t, submitRestore(h, restoreForm, nonce, session), http.StatusServiceUnavailable,
+		"Retry this isolated restore")
+	badTarget = false
+	requireResponse(t, submitRestore(h, restoreForm, nonce, session), http.StatusOK,
+		"Isolated restore complete", reviewed.RequestID)
+	for _, tc := range []struct {
+		status  int
+		failure error
+		message string
+	}{
+		{http.StatusConflict, databasejobs.ErrConflict, "no longer available for restore"},
+		{http.StatusForbidden, databasejobs.ErrDenied, "restore into an isolated schema is not available"},
+		{http.StatusTooManyRequests, databasejobs.ErrBusy, "in progress"},
+	} {
+		failure = tc.failure
+		requireResponse(t, submitRestore(h, restoreForm, nonce, session), tc.status, tc.message)
+	}
+	failure = nil
+	tampered := cloneValues(restoreForm)
+	tampered.Set("database", "other_db")
+	requireResponse(t, submitRestore(h, tampered, nonce, session), http.StatusForbidden)
+	tampered = cloneValues(restoreForm)
+	tampered.Set("source_request_id", strings.Repeat("d", 32))
+	requireResponse(t, submitRestore(h, tampered, nonce, session), http.StatusForbidden)
+	tampered = cloneValues(restoreForm)
+	tampered.Set("csrf", strings.Repeat("A", 43))
+	requireResponse(t, submitRestore(h, tampered, nonce, session), http.StatusForbidden)
+	requireResponse(t, getAccess(h, "/database/restore", session), http.StatusMethodNotAllowed)
 }
 
 func TestDatabaseCatalogErrorsFailClosed(t *testing.T) {

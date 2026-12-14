@@ -153,8 +153,9 @@ live writes continue while the archive is produced. A failed or interrupted
 attempt stays pending; retry the same request ID. An applied receipt replays
 only while the staged file still matches its recorded digest and size; a
 tampered or missing staging tree is discarded and exported again. A changed
-claim, site binding or live schema fails closed. Protected handoff, download
-and promotion remain a separate reviewed operator action.
+claim, site binding or live schema fails closed. Protected handoff remains a
+separate reviewed operator action; download and isolated restore have their own
+grants below.
 [Grant and browser workflow](panel/PACKAGING.md#export-a-panel-managed-database)
 
 Add `site.database.download` alongside `site.read` when the same hosting user
@@ -170,9 +171,25 @@ Download reads the recorded archive rather than the live schema, so it remains
 available after the managed database is deleted while the site binding and
 download grant stay current. A pending receipt, revoked grant, changed
 generation, missing archive or digest mismatch fails closed. Retry the same
-request ID after an interrupted transfer. Promotion over live data remains a
-separate reviewed operator action.
+request ID after an interrupted transfer.
 [Download and browser workflow](panel/PACKAGING.md#download-a-staged-database-export)
+
+Add `site.database.restore` alongside `site.read` when the same hosting user may
+rebuild an applied archive into an isolated schema. The form is bound to the
+export request ID, site, generation and database; it accepts no filename or
+path. The root gateway rechecks the current site binding and generation,
+requires an applied export receipt and re-verifies the archive's root ownership,
+mode, size and SHA-256 digest. It recreates `lemper_restore_REQUEST_ID` as a
+panel-managed schema with no login or site binding, rewrites the dump's
+`CREATE DATABASE` and `USE` statements to that target and counts the imported
+tables. The source schema may already be deleted.
+
+Restore consumes one database-plan slot and changes no source schema or live
+data. A failed import remains retryable under the same request ID and leaves the
+isolated target pending; a genuine claim or target conflict fails closed.
+Remove the isolated schema later with the existing `site.database.delete`
+grant. Promotion over live data remains a separate reviewed operator action.
+[Restore and browser workflow](panel/PACKAGING.md#restore-a-database-export-to-an-isolated-schema)
 
 ## SQL backups and restoration
 

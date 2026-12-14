@@ -21,6 +21,7 @@ const (
 	LoginDeletePath = "/v1/database/login-delete"
 	ExportPath      = "/v1/database/export"
 	DownloadPath    = "/v1/database/download"
+	RestorePath     = "/v1/database/restore"
 	MaxRequest      = 4 << 10
 	MaxResponse     = 16 << 10
 )
@@ -39,6 +40,7 @@ var (
 	requestID  = regexp.MustCompile(`^[0-9a-f]{32}$`)
 	staging    = regexp.MustCompile(`^[0-9a-f]{64}/[0-9a-f]{32}/database[.]sql[.]gz$`)
 	digest     = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	restore    = regexp.MustCompile(`^lemper_restore_[0-9a-f]{32}$`)
 )
 
 type CatalogRequest struct {
@@ -66,16 +68,17 @@ type Catalog struct {
 	DeleteSites      []Site     `json:"delete_sites"`
 	LoginDeleteSites []Site     `json:"login_delete_sites"`
 	ExportSites      []Site     `json:"export_sites"`
+	RestoreSites     []Site     `json:"restore_sites"`
 	Resources        []Resource `json:"resources"`
 }
 
 func (c Catalog) Valid() bool {
 	if c.Sites == nil || c.RotateSites == nil || c.DeleteSites == nil || c.LoginDeleteSites == nil ||
-		c.ExportSites == nil || c.Resources == nil {
+		c.ExportSites == nil || c.RestoreSites == nil || c.Resources == nil {
 		return false
 	}
 	if !validSites(c.Sites) || !validSites(c.RotateSites) || !validSites(c.DeleteSites) ||
-		!validSites(c.LoginDeleteSites) || !validSites(c.ExportSites) {
+		!validSites(c.LoginDeleteSites) || !validSites(c.ExportSites) || !validSites(c.RestoreSites) {
 		return false
 	}
 	resources := make(map[string]bool, len(c.Resources))
@@ -226,6 +229,7 @@ type ExportResult struct {
 	SHA256    string `json:"sha256"`
 	Bytes     int64  `json:"bytes"`
 	Download  bool   `json:"download"`
+	Restore   bool   `json:"restore"`
 }
 
 func (r ExportResult) ValidFor(request ExportRequest) bool {
@@ -251,6 +255,38 @@ func (r ExportResult) ValidForDownload(request DownloadRequest) bool {
 	return r.ValidFor(ExportRequest(request))
 }
 
+type RestoreRequest struct {
+	Subject         string `json:"subject"`
+	Site            string `json:"site"`
+	Generation      int32  `json:"generation"`
+	RequestID       string `json:"request_id"`
+	SourceRequestID string `json:"source_request_id"`
+	Database        string `json:"database"`
+}
+
+func (r RestoreRequest) Valid() bool {
+	return identifier.MatchString(r.Subject) && identifier.MatchString(r.Site) && r.Generation > 0 &&
+		requestID.MatchString(r.RequestID) && requestID.MatchString(r.SourceRequestID) &&
+		database.MatchString(r.Database) && r.Database == strings.ToLower(r.Database)
+}
+
+type RestoreResult struct {
+	Database        string `json:"database"`
+	RequestID       string `json:"request_id"`
+	SourceRequestID string `json:"source_request_id"`
+	Target          string `json:"target"`
+	State           string `json:"state"`
+	Tables          int64  `json:"tables"`
+	Bytes           int64  `json:"bytes"`
+}
+
+func (r RestoreResult) ValidFor(request RestoreRequest) bool {
+	return request.Valid() && r.Database == request.Database && r.RequestID == request.RequestID &&
+		r.SourceRequestID == request.SourceRequestID && restore.MatchString(r.Target) &&
+		r.State == "applied" && r.Tables >= 0 && r.Tables <= 1000000 &&
+		r.Bytes > 0 && r.Bytes <= 9007199254740991
+}
+
 type Backend interface {
 	DatabaseCatalog(context.Context, string) (Catalog, error)
 	DatabaseCreate(context.Context, CreateRequest) (Result, error)
@@ -268,4 +304,9 @@ type DownloadBackend interface {
 // Downloader streams one verified archive from the root gateway.
 type Downloader interface {
 	DownloadDatabaseExport(context.Context, DownloadRequest) (io.ReadCloser, int64, error)
+}
+
+// RestoreBackend restores one applied export into an isolated managed schema.
+type RestoreBackend interface {
+	DatabaseRestore(context.Context, RestoreRequest) (RestoreResult, error)
 }

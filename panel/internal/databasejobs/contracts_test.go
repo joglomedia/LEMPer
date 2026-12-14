@@ -335,6 +335,63 @@ func TestDownloadResultValidForRequiresMatchingAppliedReceiptAndArtifact(t *test
 	}
 }
 
+func TestRestoreRequestValidation(t *testing.T) {
+	request := RestoreRequest{Subject: "customer-01", Site: "site-one", Generation: 3,
+		RequestID: strings.Repeat("a", 32), SourceRequestID: strings.Repeat("b", 32), Database: "app_db"}
+	for _, tc := range []struct {
+		name   string
+		mutate func(*RestoreRequest)
+		valid  bool
+	}{
+		{"current", func(*RestoreRequest) {}, true},
+		{"subject", func(r *RestoreRequest) { r.Subject = "Customer-01" }, false},
+		{"site", func(r *RestoreRequest) { r.Site = "../site" }, false},
+		{"generation zero", func(r *RestoreRequest) { r.Generation = 0 }, false},
+		{"request id", func(r *RestoreRequest) { r.RequestID = strings.Repeat("A", 32) }, false},
+		{"source request id", func(r *RestoreRequest) { r.SourceRequestID = "abc" }, false},
+		{"database uppercase", func(r *RestoreRequest) { r.Database = "App_db" }, false},
+		{"database punctuation", func(r *RestoreRequest) { r.Database = "app-db" }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			value := request
+			tc.mutate(&value)
+			if got := value.Valid(); got != tc.valid {
+				t.Fatalf("Valid() = %t, want %t", got, tc.valid)
+			}
+		})
+	}
+}
+
+func TestRestoreResultValidForRequiresIsolatedAppliedTarget(t *testing.T) {
+	request := RestoreRequest{Subject: "customer-01", Site: "site-one", Generation: 3,
+		RequestID: strings.Repeat("a", 32), SourceRequestID: strings.Repeat("b", 32), Database: "app_db"}
+	result := RestoreResult{Database: request.Database, RequestID: request.RequestID,
+		SourceRequestID: request.SourceRequestID, Target: "lemper_restore_" + request.RequestID,
+		State: "applied", Tables: 4, Bytes: 2048}
+	for _, tc := range []struct {
+		name   string
+		mutate func(*RestoreResult)
+		valid  bool
+	}{
+		{"applied", func(*RestoreResult) {}, true},
+		{"pending", func(r *RestoreResult) { r.State = "pending" }, false},
+		{"database", func(r *RestoreResult) { r.Database = "other" }, false},
+		{"source request id", func(r *RestoreResult) { r.SourceRequestID = strings.Repeat("c", 32) }, false},
+		{"target prefix", func(r *RestoreResult) { r.Target = "app_db" }, false},
+		{"target traversal", func(r *RestoreResult) { r.Target = "../lemper_restore_" + request.RequestID }, false},
+		{"negative tables", func(r *RestoreResult) { r.Tables = -1 }, false},
+		{"zero bytes", func(r *RestoreResult) { r.Bytes = 0 }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			value := result
+			tc.mutate(&value)
+			if got := value.ValidFor(request); got != tc.valid {
+				t.Fatalf("ValidFor() = %t, want %t", got, tc.valid)
+			}
+		})
+	}
+}
+
 func TestCatalogWireContract(t *testing.T) {
 	const site = `{"id":"site-one","name":"shared.test","generation":2}`
 	const database = `{"kind":"database","name":"app_db","state":"active"}`
@@ -343,31 +400,34 @@ func TestCatalogWireContract(t *testing.T) {
 		name, body string
 		valid      bool
 	}{
-		{"empty", `{"sites":[],"rotate_sites":[],"delete_sites":[],"login_delete_sites":[],"export_sites":[],"resources":[]}`, true},
-		{"site and resources", `{"sites":[` + site + `],"rotate_sites":[` + site + `],"delete_sites":[` + site + `],"login_delete_sites":[` + site + `],"export_sites":[` + site + `],"resources":[` + database + `,` + login + `]}`, true},
+		{"empty", `{"sites":[],"rotate_sites":[],"delete_sites":[],"login_delete_sites":[],"export_sites":[],"restore_sites":[],"resources":[]}`, true},
+		{"site and resources", `{"sites":[` + site + `],"rotate_sites":[` + site + `],"delete_sites":[` + site + `],"login_delete_sites":[` + site + `],"export_sites":[` + site + `],"restore_sites":[` + site + `],"resources":[` + database + `,` + login + `]}`, true},
 		{"missing sites", `{"resources":[]}`, false},
-		{"missing rotate sites", `{"sites":[],"delete_sites":[],"login_delete_sites":[],"export_sites":[],"resources":[]}`, false},
-		{"missing delete sites", `{"sites":[],"rotate_sites":[],"login_delete_sites":[],"export_sites":[],"resources":[]}`, false},
-		{"missing login delete sites", `{"sites":[],"rotate_sites":[],"delete_sites":[],"export_sites":[],"resources":[]}`, false},
-		{"missing export sites", `{"sites":[],"rotate_sites":[],"delete_sites":[],"login_delete_sites":[],"resources":[]}`, false},
+		{"missing rotate sites", `{"sites":[],"delete_sites":[],"login_delete_sites":[],"export_sites":[],"restore_sites":[],"resources":[]}`, false},
+		{"missing delete sites", `{"sites":[],"rotate_sites":[],"login_delete_sites":[],"export_sites":[],"restore_sites":[],"resources":[]}`, false},
+		{"missing login delete sites", `{"sites":[],"rotate_sites":[],"delete_sites":[],"export_sites":[],"restore_sites":[],"resources":[]}`, false},
+		{"missing export sites", `{"sites":[],"rotate_sites":[],"delete_sites":[],"login_delete_sites":[],"restore_sites":[],"resources":[]}`, false},
+		{"missing restore sites", `{"sites":[],"rotate_sites":[],"delete_sites":[],"login_delete_sites":[],"export_sites":[],"resources":[]}`, false},
 		{"missing resources", `{"sites":[]}`, false},
-		{"null rotate sites", `{"sites":[],"rotate_sites":null,"delete_sites":[],"login_delete_sites":[],"export_sites":[],"resources":[]}`, false},
-		{"null delete sites", `{"sites":[],"rotate_sites":[],"delete_sites":null,"login_delete_sites":[],"export_sites":[],"resources":[]}`, false},
-		{"null login delete sites", `{"sites":[],"rotate_sites":[],"delete_sites":[],"login_delete_sites":null,"export_sites":[],"resources":[]}`, false},
-		{"null export sites", `{"sites":[],"rotate_sites":[],"delete_sites":[],"login_delete_sites":[],"export_sites":null,"resources":[]}`, false},
-		{"null resources", `{"sites":[],"rotate_sites":[],"delete_sites":[],"login_delete_sites":[],"export_sites":[],"resources":null}`, false},
-		{"uppercase site name", `{"sites":[` + strings.Replace(site, "shared.test", "Shared.Test", 1) + `],"rotate_sites":[],"delete_sites":[],"login_delete_sites":[],"export_sites":[],"resources":[]}`, false},
-		{"generation zero", `{"sites":[` + strings.Replace(site, `"generation":2`, `"generation":0`, 1) + `],"rotate_sites":[],"delete_sites":[],"login_delete_sites":[],"export_sites":[],"resources":[]}`, false},
-		{"duplicate site", `{"sites":[` + site + `,` + site + `],"rotate_sites":[],"delete_sites":[],"login_delete_sites":[],"export_sites":[],"resources":[]}`, false},
-		{"duplicate rotate site", `{"sites":[],"rotate_sites":[` + site + `,` + site + `],"delete_sites":[],"login_delete_sites":[],"export_sites":[],"resources":[]}`, false},
-		{"duplicate delete site", `{"sites":[],"rotate_sites":[],"delete_sites":[` + site + `,` + site + `],"login_delete_sites":[],"export_sites":[],"resources":[]}`, false},
-		{"duplicate login delete site", `{"sites":[],"rotate_sites":[],"delete_sites":[],"login_delete_sites":[` + site + `,` + site + `],"export_sites":[],"resources":[]}`, false},
-		{"duplicate export site", `{"sites":[],"rotate_sites":[],"delete_sites":[],"login_delete_sites":[],"export_sites":[` + site + `,` + site + `],"resources":[]}`, false},
+		{"null rotate sites", `{"sites":[],"rotate_sites":null,"delete_sites":[],"login_delete_sites":[],"export_sites":[],"restore_sites":[],"resources":[]}`, false},
+		{"null delete sites", `{"sites":[],"rotate_sites":[],"delete_sites":null,"login_delete_sites":[],"export_sites":[],"restore_sites":[],"resources":[]}`, false},
+		{"null login delete sites", `{"sites":[],"rotate_sites":[],"delete_sites":[],"login_delete_sites":null,"export_sites":[],"restore_sites":[],"resources":[]}`, false},
+		{"null export sites", `{"sites":[],"rotate_sites":[],"delete_sites":[],"login_delete_sites":[],"export_sites":null,"restore_sites":[],"resources":[]}`, false},
+		{"null restore sites", `{"sites":[],"rotate_sites":[],"delete_sites":[],"login_delete_sites":[],"export_sites":[],"restore_sites":null,"resources":[]}`, false},
+		{"null resources", `{"sites":[],"rotate_sites":[],"delete_sites":[],"login_delete_sites":[],"export_sites":[],"restore_sites":[],"resources":null}`, false},
+		{"uppercase site name", `{"sites":[` + strings.Replace(site, "shared.test", "Shared.Test", 1) + `],"rotate_sites":[],"delete_sites":[],"login_delete_sites":[],"export_sites":[],"restore_sites":[],"resources":[]}`, false},
+		{"generation zero", `{"sites":[` + strings.Replace(site, `"generation":2`, `"generation":0`, 1) + `],"rotate_sites":[],"delete_sites":[],"login_delete_sites":[],"export_sites":[],"restore_sites":[],"resources":[]}`, false},
+		{"duplicate site", `{"sites":[` + site + `,` + site + `],"rotate_sites":[],"delete_sites":[],"login_delete_sites":[],"export_sites":[],"restore_sites":[],"resources":[]}`, false},
+		{"duplicate rotate site", `{"sites":[],"rotate_sites":[` + site + `,` + site + `],"delete_sites":[],"login_delete_sites":[],"export_sites":[],"restore_sites":[],"resources":[]}`, false},
+		{"duplicate delete site", `{"sites":[],"rotate_sites":[],"delete_sites":[` + site + `,` + site + `],"login_delete_sites":[],"export_sites":[],"restore_sites":[],"resources":[]}`, false},
+		{"duplicate login delete site", `{"sites":[],"rotate_sites":[],"delete_sites":[],"login_delete_sites":[` + site + `,` + site + `],"export_sites":[],"restore_sites":[],"resources":[]}`, false},
+		{"duplicate export site", `{"sites":[],"rotate_sites":[],"delete_sites":[],"login_delete_sites":[],"export_sites":[` + site + `,` + site + `],"restore_sites":[],"resources":[]}`, false},
+		{"duplicate restore site", `{"sites":[],"rotate_sites":[],"delete_sites":[],"login_delete_sites":[],"export_sites":[],"restore_sites":[` + site + `,` + site + `],"resources":[]}`, false},
 		{"unknown kind", strings.Replace(database, `"database"`, `"schema"`, 1), false},
 		{"uppercase database", strings.Replace(database, "app_db", "App_db", 1), false},
 		{"reserved login", strings.Replace(login, "app.user", "root", 1), false},
 		{"unknown state", strings.Replace(database, "active", "released", 1), false},
-		{"duplicate resource", `{"sites":[],"rotate_sites":[],"delete_sites":[],"login_delete_sites":[],"export_sites":[],"resources":[` + database + `,` + database + `]}`, false},
+		{"duplicate resource", `{"sites":[],"rotate_sites":[],"delete_sites":[],"login_delete_sites":[],"export_sites":[],"restore_sites":[],"resources":[` + database + `,` + database + `]}`, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var catalog Catalog

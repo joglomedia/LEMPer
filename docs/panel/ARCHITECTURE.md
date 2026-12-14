@@ -34,6 +34,11 @@ extraction and verifies the isolated staging copy. A root-private receipt record
 password or request state so a retry is idempotent. The browser response contains a
 generated password once; the catalog and inventory snapshots contain only resource names.
 Existing or partially created SQL objects fail closed for operator reconciliation.
+Database restore rebuilds one applied export into a new panel-managed schema
+with no login or site binding. The adapter rechecks the binding, receipt and
+archive digest before importing with local infile disabled; the source schema
+may already be deleted. A failed import stays retryable under the same request
+ID, and promotion over live data remains operator review.
 [Database workflow and recovery](../DATABASE.md#let-a-hosting-user-create-a-database-in-the-panel)
 [Managed database deletion](../DATABASE.md#delete-a-panel-managed-database)
 [Managed database login deletion](../DATABASE.md#delete-a-panel-managed-database-login)
@@ -294,7 +299,7 @@ receipt is replayed only while the staged file still matches its recorded
 digest and size. The tenant origin receives no absolute host path, archive
 content or download link, and the export changes no schema, login, grant,
 backup or site ownership record. Protected handoff and promotion remain
-operator review.
+operator review; download and isolated restore are described below.
 
 A separate tenant route, `/database/export/download`, retrieves one applied
 export. The form needs `site.read` and `site.database.download` and carries only
@@ -306,6 +311,20 @@ digest. It streams the archive as an `application/gzip` attachment with
 `no-store` and `nosniff`. Download consumes no capacity and changes no data; it
 remains available after the managed schema is deleted while the site grant
 stays current. Promotion remains operator review.
+
+A further tenant route, `/database/restore`, rebuilds one applied export
+through the same socket. The request needs `site.read` and
+`site.database.restore` and carries only the site, generation, restore request
+ID, source export request ID and database. The adapter rechecks the current
+binding and generation, requires an applied export receipt and re-verifies the
+archive's root ownership, `0600` mode, size and SHA-256 digest. It recreates
+`lemper_restore_<request-id>`, a new panel-managed schema with no login or site
+binding, rewrites the dump's `CREATE DATABASE` and `USE` statements, imports
+with local infile disabled and records the table count in a private replay
+receipt. The source schema may already be deleted. The copy consumes one
+database slot, changes no source schema or live data and remains retryable
+under the same request ID after a failed import. Promotion over live data
+remains operator review.
 
 ## Release, upgrade and recovery
 

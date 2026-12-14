@@ -22,6 +22,7 @@ type commandAdapter struct{ installation string }
 var _ appjobs.Backend = commandAdapter{}
 var _ databasejobs.Backend = commandAdapter{}
 var _ databasejobs.DownloadBackend = commandAdapter{}
+var _ databasejobs.RestoreBackend = commandAdapter{}
 var _ backupjobs.Backend = commandAdapter{}
 
 func (a commandAdapter) Catalog(ctx context.Context, subject string) (appjobs.Catalog, error) {
@@ -81,6 +82,12 @@ func (a commandAdapter) DatabaseExport(ctx context.Context, input databasejobs.E
 func (a commandAdapter) DatabaseDownload(ctx context.Context, input databasejobs.DownloadRequest) (databasejobs.ExportResult, error) {
 	var result databasejobs.ExportResult
 	err := a.runDatabase(ctx, mutationTimeout, "database-download", input, &result)
+	return result, err
+}
+
+func (a commandAdapter) DatabaseRestore(ctx context.Context, input databasejobs.RestoreRequest) (databasejobs.RestoreResult, error) {
+	var result databasejobs.RestoreResult
+	err := a.runDatabase(ctx, mutationTimeout, "database-restore", input, &result)
 	return result, err
 }
 

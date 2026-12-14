@@ -276,6 +276,25 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			panic(http.ErrAbortHandler)
 		}
 		return
+	case databasejobs.RestorePath:
+		backend, ok := h.backend.(databasejobs.RestoreBackend)
+		if !ok {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		var input databasejobs.RestoreRequest
+		if !gateway.ReadJSON(w, r, &input, databasejobs.MaxRequest) || !input.Valid() {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		execute = func() (any, error) {
+			// The restore receipt survives a browser disconnect and is safe to replay.
+			result, err := backend.DatabaseRestore(h.lifetime, input)
+			if err == nil && !result.ValidFor(input) {
+				err = databasejobs.ErrUnavailable
+			}
+			return result, err
+		}
 	case backupjobs.RestorePath:
 		backend, ok := h.backend.(backupjobs.Backend)
 		if !ok {

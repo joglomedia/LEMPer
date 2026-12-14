@@ -74,6 +74,16 @@ type databaseDownloadForm struct {
 	Database   string
 }
 
+type databaseRestoreForm struct {
+	CSRF            string
+	Site            string
+	SiteName        string
+	Generation      int32
+	RequestID       string
+	SourceRequestID string
+	Database        string
+}
+
 type databasePage struct {
 	List             bool
 	Sites            []databaseForm
@@ -92,6 +102,7 @@ type databasePage struct {
 	LoginDeleted     *databasejobs.LoginDeleteResult
 	Exported         *databasejobs.ExportResult
 	Download         *databaseDownloadForm
+	Restored         *databasejobs.RestoreResult
 	RequestID        string
 	Retry            *databaseForm
 	RotateRetry      *databaseRotateForm
@@ -99,6 +110,8 @@ type databasePage struct {
 	LoginDeleteRetry *databaseLoginDeleteForm
 	ExportRetry      *databaseExportForm
 	DownloadRetry    *databaseDownloadForm
+	Restore          *databaseRestoreForm
+	RestoreRetry     *databaseRestoreForm
 }
 
 func (h *accessHandler) serveDatabase(w http.ResponseWriter, r *http.Request, action string) {
@@ -123,6 +136,8 @@ func (h *accessHandler) serveDatabase(w http.ResponseWriter, r *http.Request, ac
 			h.exportDatabase(w, r, session, subject)
 		case "download":
 			h.downloadDatabaseExport(w, r, session, subject)
+		case "restore":
+			h.restoreDatabase(w, r, session, subject)
 		default:
 			h.createDatabase(w, r, session, subject)
 		}
@@ -453,7 +468,17 @@ func (h *accessHandler) exportDatabase(w http.ResponseWriter, r *http.Request, s
 			input.Generation, input.RequestID, input.Database), Site: input.Site, Generation: input.Generation,
 			RequestID: input.RequestID, Database: input.Database}
 	}
-	h.renderPage(w, http.StatusOK, "database", databasePage{Exported: &result, Download: download})
+	var restore *databaseRestoreForm
+	if result.Restore {
+		var id [16]byte
+		rand.Read(id[:])
+		restoreID := hex.EncodeToString(id[:])
+		restore = &databaseRestoreForm{CSRF: siteDatabaseRestoreToken(session, nonce, input.Subject, input.Site,
+			input.Generation, restoreID, input.RequestID, input.Database), Site: input.Site,
+			Generation: input.Generation, RequestID: restoreID, SourceRequestID: input.RequestID,
+			Database: input.Database}
+	}
+	h.renderPage(w, http.StatusOK, "database", databasePage{Exported: &result, Download: download, Restore: restore})
 }
 
 func (h *accessHandler) downloadDatabaseExport(w http.ResponseWriter, r *http.Request, session, subject string) {
@@ -515,6 +540,58 @@ func (h *accessHandler) downloadDatabaseExport(w http.ResponseWriter, r *http.Re
 	}
 }
 
+func (h *accessHandler) restoreDatabase(w http.ResponseWriter, r *http.Request, session, subject string) {
+	fields := []string{"csrf", "site", "generation", "request_id", "source_request_id", "database"}
+	form, status := parseBoundedForm(w, r, fields, false, true, maxFormBytes)
+	if status != 0 {
+		requestError(w, status)
+		return
+	}
+	raw := form.Get("generation")
+	generation, err := strconv.ParseInt(raw, 10, 32)
+	input := databasejobs.RestoreRequest{Subject: subject, Site: form.Get("site"), Generation: int32(generation),
+		RequestID: form.Get("request_id"), SourceRequestID: form.Get("source_request_id"),
+		Database: form.Get("database")}
+	nonce := h.csrfToken(r)
+	if err != nil || raw != strconv.FormatInt(generation, 10) || nonce == "" ||
+		!hmac.Equal([]byte(siteDatabaseRestoreToken(session, nonce, input.Subject, input.Site, input.Generation,
+			input.RequestID, input.SourceRequestID, input.Database)), []byte(form.Get("csrf"))) {
+		requestError(w, http.StatusForbidden)
+		return
+	}
+	if !input.Valid() {
+		requestError(w, http.StatusBadRequest)
+		return
+	}
+	if !h.tenantSessionCurrent(w, r, session, subject) {
+		return
+	}
+	restorer, ok := h.db.(databasejobs.RestoreBackend)
+	if !ok {
+		h.renderDatabaseError(w, databasejobs.ErrUnavailable, databasePage{
+			Message: databaseError(databasejobs.ErrUnavailable, "restore"), RequestID: input.RequestID})
+		return
+	}
+	result, err := restorer.DatabaseRestore(r.Context(), input)
+	if !h.tenantSessionCurrent(w, r, session, subject) {
+		return
+	}
+	if err == nil && !result.ValidFor(input) {
+		err = databasejobs.ErrUnavailable
+	}
+	if err != nil {
+		view := databasePage{Message: databaseError(err, "restore"), RequestID: input.RequestID}
+		if errors.Is(err, databasejobs.ErrUnavailable) || errors.Is(err, databasejobs.ErrBusy) {
+			view.RestoreRetry = &databaseRestoreForm{CSRF: form.Get("csrf"), Site: input.Site,
+				Generation: input.Generation, RequestID: input.RequestID,
+				SourceRequestID: input.SourceRequestID, Database: input.Database}
+		}
+		h.renderDatabaseError(w, err, view)
+		return
+	}
+	h.renderPage(w, http.StatusOK, "database", databasePage{Restored: &result})
+}
+
 func (h *accessHandler) renderDatabaseError(w http.ResponseWriter, err error, view databasePage) {
 	status := http.StatusServiceUnavailable
 	switch {
@@ -545,6 +622,8 @@ func databaseError(err error, action string) string {
 			return "Database export is not available to this site."
 		case "download":
 			return "Database export download is not available to this site."
+		case "restore":
+			return "Database restore into an isolated schema is not available to this site."
 		}
 		return "Database creation is not available to this site."
 	case errors.Is(err, databasejobs.ErrCapacity):
@@ -561,6 +640,8 @@ func databaseError(err error, action string) string {
 			return "That database is no longer available for export. Refresh the page and try again."
 		case "download":
 			return "That staged database export is no longer available. Export the database again before downloading."
+		case "restore":
+			return "That staged export is no longer available for restore. Export the database again before retrying."
 		}
 		return "Those names are no longer available. Refresh the page and choose different names."
 	case errors.Is(err, databasejobs.ErrBusy):
@@ -577,6 +658,8 @@ func databaseError(err error, action string) string {
 			return "The panel could not confirm the database export. Retry the same request before starting another one."
 		case "download":
 			return "The panel could not confirm the staged archive. Retry the same download request."
+		case "restore":
+			return "The panel could not confirm the isolated restore. Retry the same request before starting another one."
 		}
 		return "The panel could not confirm whether the database was created. Check the database list before retrying."
 	}
@@ -607,4 +690,9 @@ func siteDatabaseExportToken(session, nonce, subject, site string, generation in
 func siteDatabaseDownloadToken(session, nonce, subject, site string, generation int32, requestID, database string) string {
 	review := fmt.Sprintf("%s:%s:%s:%d:%s:%s", nonce, subject, site, generation, requestID, database)
 	return sessionActionCSRF(session, "database-download", review)
+}
+
+func siteDatabaseRestoreToken(session, nonce, subject, site string, generation int32, requestID, sourceRequestID, database string) string {
+	review := fmt.Sprintf("%s:%s:%s:%d:%s:%s:%s", nonce, subject, site, generation, requestID, sourceRequestID, database)
+	return sessionActionCSRF(session, "database-restore", review)
 }

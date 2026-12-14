@@ -39,6 +39,7 @@ type databaseStub struct {
 	databaseLoginDelete func(context.Context, databasejobs.LoginDeleteRequest) (databasejobs.LoginDeleteResult, error)
 	databaseExport      func(context.Context, databasejobs.ExportRequest) (databasejobs.ExportResult, error)
 	databaseDownload    func(context.Context, databasejobs.DownloadRequest) (databasejobs.ExportResult, error)
+	databaseRestore     func(context.Context, databasejobs.RestoreRequest) (databasejobs.RestoreResult, error)
 	backupRestore       func(context.Context, backupjobs.RestoreRequest) (backupjobs.RestoreResult, error)
 }
 
@@ -68,6 +69,10 @@ func (a databaseStub) DatabaseExport(ctx context.Context, input databasejobs.Exp
 
 func (a databaseStub) DatabaseDownload(ctx context.Context, input databasejobs.DownloadRequest) (databasejobs.ExportResult, error) {
 	return a.databaseDownload(ctx, input)
+}
+
+func (a databaseStub) DatabaseRestore(ctx context.Context, input databasejobs.RestoreRequest) (databasejobs.RestoreResult, error) {
+	return a.databaseRestore(ctx, input)
 }
 
 func (a databaseStub) BackupRestore(ctx context.Context, input backupjobs.RestoreRequest) (backupjobs.RestoreResult, error) {
@@ -238,11 +243,18 @@ func TestDatabaseGatewayContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	restore := databasejobs.RestoreRequest{Subject: "tenant-one", Site: "site-one", Generation: 2,
+		RequestID: strings.Repeat("1", 32), SourceRequestID: export.RequestID, Database: "app_db"}
+	validRestore, err := json.Marshal(restore)
+	if err != nil {
+		t.Fatal(err)
+	}
 	catalog := databasejobs.Catalog{Sites: []databasejobs.Site{{ID: "site-one", Name: "shared.test", Generation: 2}},
 		RotateSites:      []databasejobs.Site{{ID: "site-one", Name: "shared.test", Generation: 2}},
 		DeleteSites:      []databasejobs.Site{{ID: "site-one", Name: "shared.test", Generation: 2}},
 		LoginDeleteSites: []databasejobs.Site{{ID: "site-one", Name: "shared.test", Generation: 2}},
 		ExportSites:      []databasejobs.Site{{ID: "site-one", Name: "shared.test", Generation: 2}},
+		RestoreSites:     []databasejobs.Site{{ID: "site-one", Name: "shared.test", Generation: 2}},
 		Resources:        []databasejobs.Resource{{Kind: "database", Name: "app_db", State: "active"}}}
 	receipt := databasejobs.Result{Database: request.Database, Login: request.Login, RequestID: request.RequestID,
 		State: "applied", Password: strings.Repeat("x", 32)}
@@ -254,10 +266,13 @@ func TestDatabaseGatewayContract(t *testing.T) {
 	exported := databasejobs.ExportResult{Database: export.Database, RequestID: export.RequestID,
 		State: "applied", Staging: strings.Repeat("a", 64) + "/" + export.RequestID + "/database.sql.gz",
 		SHA256: strings.Repeat("b", 64), Bytes: 2048}
+	restored := databasejobs.RestoreResult{Database: restore.Database, RequestID: restore.RequestID,
+		SourceRequestID: restore.SourceRequestID, Target: "lemper_restore_" + restore.RequestID,
+		State: "applied", Tables: 3, Bytes: 2048}
 	lifetime, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	calls := 0
-	var catalogFailure, createFailure, rotateFailure, deleteFailure, loginDeleteFailure, exportFailure error
+	var catalogFailure, createFailure, rotateFailure, deleteFailure, loginDeleteFailure, exportFailure, restoreFailure error
 	h := &handler{lifetime: lifetime, active: make(chan struct{}, 1), backend: databaseStub{
 		databaseCatalog: func(ctx context.Context, subject string) (databasejobs.Catalog, error) {
 			calls++
@@ -301,6 +316,13 @@ func TestDatabaseGatewayContract(t *testing.T) {
 			}
 			return exported, exportFailure
 		},
+		databaseRestore: func(ctx context.Context, input databasejobs.RestoreRequest) (databasejobs.RestoreResult, error) {
+			calls++
+			if ctx != lifetime || input != restore {
+				t.Fatal("restore lost the reviewed request or gateway lifetime")
+			}
+			return restored, restoreFailure
+		},
 	}}
 	if w := gatewayRequest(h, t.Context(), databasejobs.CatalogPath, `{"subject":"tenant-one"}`); w.Code != 200 ||
 		!strings.Contains(w.Body.String(), `"shared.test"`) {
@@ -325,6 +347,10 @@ func TestDatabaseGatewayContract(t *testing.T) {
 	if w := gatewayRequest(h, t.Context(), databasejobs.ExportPath, string(validExport)); w.Code != 200 ||
 		!strings.Contains(w.Body.String(), `"sha256":"`+exported.SHA256+`"`) {
 		t.Fatalf("export response %d: %s", w.Code, w.Body.String())
+	}
+	if w := gatewayRequest(h, t.Context(), databasejobs.RestorePath, string(validRestore)); w.Code != 200 ||
+		!strings.Contains(w.Body.String(), `"target":"`+restored.Target+`"`) {
+		t.Fatalf("restore response %d: %s", w.Code, w.Body.String())
 	}
 	for _, invalid := range []string{
 		strings.Replace(string(validCreate), `"subject":"tenant-one"`, `"Subject":"tenant-one"`, 1),
@@ -381,8 +407,18 @@ func TestDatabaseGatewayContract(t *testing.T) {
 			t.Fatalf("invalid export request returned %d", w.Code)
 		}
 	}
-	if calls != 6 {
-		t.Fatalf("adapter called %d times, want 6", calls)
+	for _, invalid := range []string{
+		strings.Replace(string(validRestore), `"database":"app_db"`, `"database":"App_db"`, 1),
+		strings.Replace(string(validRestore), `"source_request_id":"`+export.RequestID+`"`, `"source_request_id":"abc"`, 1),
+		strings.Replace(string(validRestore), `"request_id":`, `"path":"/private",`, 1),
+		string(validRestore) + strings.Repeat(" ", databasejobs.MaxRequest),
+	} {
+		if w := gatewayRequest(h, t.Context(), databasejobs.RestorePath, invalid); w.Code != http.StatusBadRequest {
+			t.Fatalf("invalid restore request returned %d", w.Code)
+		}
+	}
+	if calls != 7 {
+		t.Fatalf("adapter called %d times, want 7", calls)
 	}
 	for _, tc := range []struct {
 		failure error
@@ -394,7 +430,7 @@ func TestDatabaseGatewayContract(t *testing.T) {
 	} {
 		catalogFailure, createFailure, rotateFailure, deleteFailure, loginDeleteFailure = tc.failure, tc.failure,
 			tc.failure, tc.failure, tc.failure
-		exportFailure = tc.failure
+		exportFailure, restoreFailure = tc.failure, tc.failure
 		if w := gatewayRequest(h, t.Context(), databasejobs.CatalogPath, `{"subject":"tenant-one"}`); w.Code != tc.status {
 			t.Errorf("catalog %v status %d, want %d", tc.failure, w.Code, tc.status)
 		}
@@ -412,6 +448,9 @@ func TestDatabaseGatewayContract(t *testing.T) {
 		}
 		if w := gatewayRequest(h, t.Context(), databasejobs.ExportPath, string(validExport)); w.Code != tc.status {
 			t.Errorf("export %v status %d, want %d", tc.failure, w.Code, tc.status)
+		}
+		if w := gatewayRequest(h, t.Context(), databasejobs.RestorePath, string(validRestore)); w.Code != tc.status {
+			t.Errorf("restore %v status %d, want %d", tc.failure, w.Code, tc.status)
 		}
 	}
 }

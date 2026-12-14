@@ -135,7 +135,7 @@ func (h *accessHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if h.role == Tenant && h.db != nil && (path == "/database" || path == "/database/rotate" ||
 			path == "/database/delete" || path == "/database/login-delete" || path == "/database/export" ||
-			path == "/database/export/download") {
+			path == "/database/export/download" || path == "/database/restore") {
 			action := ""
 			switch path {
 			case "/database/rotate":
@@ -148,6 +148,8 @@ func (h *accessHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				action = "export"
 			case "/database/export/download":
 				action = "download"
+			case "/database/restore":
+				action = "restore"
 			}
 			h.serveDatabase(w, r, action)
 			return

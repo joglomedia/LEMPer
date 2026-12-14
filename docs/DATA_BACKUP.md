@@ -109,9 +109,9 @@ point, change a schema, login, grant or site ownership record, or promote
 anything over live data. A private receipt under
 `/var/lib/lemper-panel-apps/database/<installation>/export-<request-id>.json`
 makes an interrupted attempt retryable; an applied receipt is replayed only
-after the staged file again matches its recorded digest and size. Download,
-restore into an isolated target and promotion remain separate reviewed
-operator actions.
+after the staged file again matches its recorded digest and size. Download and
+isolated restore have separate reviewed grants; promotion remains a separate
+operator action.
 
 A separate `site.database.download` grant lets the same hosting user retrieve
 an applied archive. The web process submits the site, generation, request ID
@@ -121,6 +121,18 @@ root owner, `0600` mode, size and SHA-256, and streams `application/gzip` with
 `no-store` and `nosniff`. A pending receipt, changed generation, missing file or
 digest mismatch is denied. The archive remains downloadable after the managed
 schema is deleted while the site grant stays current.
+
+A separate `site.database.restore` grant rebuilds one applied export into
+`lemper_restore_<request-id>`, a new panel-managed schema with no login or site
+binding. The adapter rechecks the current site binding and generation, requires
+an applied receipt and re-verifies the staged archive's root ownership, mode,
+size and SHA-256 digest before recreating the target. It rewrites the dump's
+`CREATE DATABASE` and `USE` statements to the isolated target, imports with
+local infile disabled and records a private replay receipt with the table count.
+The source schema may already be deleted. The copy consumes one database-plan
+slot, changes no source schema or live data and can be removed with the existing
+`site.database.delete` grant. A failed import stays retryable under the same
+request ID; promotion over live data remains separate future work.
 
 ## Scheduling and retention
 

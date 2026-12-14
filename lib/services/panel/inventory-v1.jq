@@ -62,7 +62,7 @@ def validate_inputs($en; $obs):
                          and (.actions | index("security.read") != null)
                          and (.actions | index("firewall.review") != null)
                        else true end)
-                  and (if (.actions | any(. == "site.database.read" or . == "site.database.create" or . == "site.database.rotate" or . == "site.database.delete" or . == "site.database.login.delete" or . == "site.database.export" or . == "site.database.download" or . == "site.backup.read" or . == "site.backup.restore" or . == "site.app.deploy")) then
+                  and (if (.actions | any(. == "site.database.read" or . == "site.database.create" or . == "site.database.rotate" or . == "site.database.delete" or . == "site.database.login.delete" or . == "site.database.export" or . == "site.database.download" or . == "site.database.restore" or . == "site.backup.read" or . == "site.backup.restore" or . == "site.app.deploy")) then
                          .kind == "site" and (.actions | index("site.read") != null) else true end)
                   and (if (.actions | index("site.backup.restore")) != null then
                          .kind == "site" and (.actions | index("site.backup.read") != null) else true end)
@@ -98,7 +98,7 @@ def permitted($kind):
           [("redis","valkey","mariadb","postgres","mongodb","memcached-memcache","memcached-www-data","pureftpd","vsftpd","postfix","dovecot",
             "opendkim","lemper-mail-author","crowdsec","monit") as $runtime | ("start","restart") | "service.\($runtime).\(.)"] +
           [range(2;6) as $minor | ("start","restart","enable","disable") | "service.php8\($minor).\(.)"]),
-   site:["site.read","files.list","files.download","files.write","site.database.read","site.database.create","site.database.rotate","site.database.delete","site.database.login.delete","site.database.export","site.database.download","site.backup.read","site.backup.restore","site.app.deploy"],
+   site:["site.read","files.list","files.download","files.write","site.database.read","site.database.create","site.database.rotate","site.database.delete","site.database.login.delete","site.database.export","site.database.download","site.database.restore","site.backup.read","site.backup.restore","site.app.deploy"],
    app:["app.read","app.runtime.switch","files.list","files.download"], directory:["files.list","files.download"],
    mailbox:["mailbox.read","mailbox.password.rotate"], zone:["zone.read","zone.edit"]}[$kind];
 
