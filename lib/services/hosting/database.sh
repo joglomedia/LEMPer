@@ -314,6 +314,57 @@ function lemper_hosting_database_drop() {
     fi
 }
 
+# Drop one active managed login only when it has no privilege on a live schema.
+# Stale grants on dropped schemas are removed together with the account. The
+# caller records intent separately, so an interrupted drop can be replayed.
+function lemper_hosting_database_login_drop() {
+    local owner="$1" login="$2" uid root file="" row grants line existing
+    local usage_re='^GRANT USAGE ON [*][.]\* TO '
+    # shellcheck disable=SC2016 # Literal regular expression; backticks quote MariaDB identifiers.
+    local schema_re='^GRANT .* ON `[^`]+`[.][*] TO '
+    local -A live=()
+    is_valid_username "$owner" && [[ "$owner" != root ]] && uid=$(id -u -- "$owner") &&
+        [[ "$uid" =~ ^[1-9][0-9]{0,9}$ ]] && lemper_hosting_database_key login "$login" || return 1
+    root=$(lemper_hosting_root) && lemper_directory_trusted "$root/database-claims" &&
+        lemper_load_module services/hosting/sites || return 1
+    file="$root/database-claims/login.$login.conf"
+    if [[ -e "$file" || -L "$file" ]]; then
+        row=$(lemper_hosting_database_record "$file") || return 1
+        [[ "$row" == "login $login $owner $uid active" ]] || return 4
+    fi
+    lemper_hosting_database_catalog live || return 1
+    if [[ -n "${live[login $login]:-}" ]]; then
+        [[ -e "$file" && ! -L "$file" ]] || return 4
+        existing=$(lemper_hosting_database_sql -e "
+            SELECT COUNT(*) FROM (
+                SELECT Db FROM mysql.db WHERE User='$login' AND Host='localhost'
+                UNION ALL SELECT Db FROM mysql.tables_priv WHERE User='$login' AND Host='localhost'
+                UNION ALL SELECT Db FROM mysql.columns_priv WHERE User='$login' AND Host='localhost'
+                UNION ALL SELECT Db FROM mysql.procs_priv WHERE User='$login' AND Host='localhost'
+            ) granted JOIN information_schema.SCHEMATA live ON live.SCHEMA_NAME LIKE granted.Db;") || return 1
+        [[ "$existing" == 0 ]] || {
+            error "The database login still grants access to $existing live schema(s)."; return 4;
+        }
+        grants=$(lemper_hosting_database_sql -e "SHOW GRANTS FOR '$login'@'localhost';") || return 1
+        while IFS= read -r line; do
+            [[ -n "$line" ]] || continue
+            [[ "$line" =~ $usage_re || "$line" =~ $schema_re ]] && continue
+            error "Review the database login grants before deleting $login."; return 4
+        done <<< "$grants"
+        if [[ "${DRYRUN:-false}" == true ]]; then info "Would delete managed database login $login."; return 0; fi
+        lemper_hosting_database_sql -e "DROP USER '$login'@'localhost';" || return 1
+        live=()
+        lemper_hosting_database_catalog live || return 1
+        [[ -z "${live[login $login]:-}" ]] || return 4
+    elif [[ "${DRYRUN:-false}" == true ]]; then
+        info "Would release the managed database login claim for $login."
+        return 0
+    fi
+    if [[ -e "$file" || -L "$file" ]]; then
+        lemper_exec rm -- "$file" && lemper_exec sync -- "${file%/*}" || return 1
+    fi
+}
+
 # Verify the rotated login through the local socket without exposing the
 # password in process arguments. A missing grant still permits SELECT 1.
 function lemper_hosting_database_login_probe() (

@@ -2,7 +2,7 @@
 
 **Source pilot 0.16.0.** Tasks 01–16 have implementation, and Task 17 delivers staged
 SnappyMail deployment, plan-limited tenant database creation, database-login rotation,
-managed database deletion and verified site restore to isolated staging. The remaining work covers
+managed database and login deletion and verified site restore to isolated staging. The remaining work covers
 provider cutover, a wider action catalog and
 browser and resource validation. The sections below describe the delivered milestones and their
 acceptance criteria. [Task status](TASKS.md) · [Local Podman UAT](../UAT_REPORT.md#hosting-panel-and-stack-on-2026-12-01)
@@ -129,6 +129,13 @@ gateway requires the current site binding and account claim, refuses a schema st
 registered site, drops only the exact name and releases the claim after the live catalog confirms
 the deletion. A private receipt makes an interrupted drop retryable. Logins, grants, backups and
 site ownership metadata are unchanged. [Managed database deletion](../DATABASE.md#delete-a-panel-managed-database)
+
+A `site.database.login.delete` grant lets the hosting user remove one unused panel-managed login.
+The gateway requires the current site binding and account claim and refuses the request while any
+grant still targets a live schema, a global privilege remains, or a registered site's legacy vhost
+names the login. It then drops the exact local account, confirms it is gone and releases the claim;
+a private receipt makes an interrupted drop retryable. Databases, backups and site ownership
+metadata are unchanged. [Login deletion](../DATABASE.md#delete-a-panel-managed-database-login)
 
 The tenant mail view follows current alias routing and supports password rotation for an
 explicitly bound mailbox.

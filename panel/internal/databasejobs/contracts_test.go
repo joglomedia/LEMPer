@@ -21,6 +21,11 @@ func deleteRequest() DeleteRequest {
 		RequestID: strings.Repeat("a", 32), Database: "app_db"}
 }
 
+func loginDeleteRequest() LoginDeleteRequest {
+	return LoginDeleteRequest{Subject: "customer-01", Site: "site-one", Generation: 3,
+		RequestID: strings.Repeat("a", 32), Login: "app.user"}
+}
+
 func TestCreateRequestValidation(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -109,6 +114,34 @@ func TestDeleteRequestValidation(t *testing.T) {
 	}
 }
 
+func TestLoginDeleteRequestValidation(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		mutate func(*LoginDeleteRequest)
+		valid  bool
+	}{
+		{"current", func(*LoginDeleteRequest) {}, true},
+		{"subject", func(r *LoginDeleteRequest) { r.Subject = "Customer-01" }, false},
+		{"site", func(r *LoginDeleteRequest) { r.Site = "../site" }, false},
+		{"generation zero", func(r *LoginDeleteRequest) { r.Generation = 0 }, false},
+		{"generation negative", func(r *LoginDeleteRequest) { r.Generation = -1 }, false},
+		{"request id", func(r *LoginDeleteRequest) { r.RequestID = strings.Repeat("A", 32) }, false},
+		{"request id length", func(r *LoginDeleteRequest) { r.RequestID = "abc" }, false},
+		{"login root", func(r *LoginDeleteRequest) { r.Login = "root" }, false},
+		{"login lemper", func(r *LoginDeleteRequest) { r.Login = "lemper" }, false},
+		{"login punctuation", func(r *LoginDeleteRequest) { r.Login = "app/user" }, false},
+		{"login length", func(r *LoginDeleteRequest) { r.Login = strings.Repeat("a", 33) }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			request := loginDeleteRequest()
+			tc.mutate(&request)
+			if got := request.Valid(); got != tc.valid {
+				t.Fatalf("Valid() = %t, want %t", got, tc.valid)
+			}
+		})
+	}
+}
+
 func TestResultValidForRequiresMatchingAppliedReceiptAndPassword(t *testing.T) {
 	request := createRequest()
 	result := Result{Database: request.Database, Login: request.Login, RequestID: request.RequestID,
@@ -189,6 +222,29 @@ func TestDeleteResultValidForRequiresMatchingAppliedReceipt(t *testing.T) {
 	}
 }
 
+func TestLoginDeleteResultValidForRequiresMatchingAppliedReceipt(t *testing.T) {
+	request := loginDeleteRequest()
+	result := LoginDeleteResult{Login: request.Login, RequestID: request.RequestID, State: "applied"}
+	for _, tc := range []struct {
+		name   string
+		mutate func(*LoginDeleteResult)
+		valid  bool
+	}{
+		{"applied", func(*LoginDeleteResult) {}, true},
+		{"pending", func(r *LoginDeleteResult) { r.State = "pending" }, false},
+		{"login", func(r *LoginDeleteResult) { r.Login = "other" }, false},
+		{"request id", func(r *LoginDeleteResult) { r.RequestID = strings.Repeat("b", 32) }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			receipt := result
+			tc.mutate(&receipt)
+			if got := receipt.ValidFor(request); got != tc.valid {
+				t.Fatalf("ValidFor() = %t, want %t", got, tc.valid)
+			}
+		})
+	}
+}
+
 func TestCatalogWireContract(t *testing.T) {
 	const site = `{"id":"site-one","name":"shared.test","generation":2}`
 	const database = `{"kind":"database","name":"app_db","state":"active"}`
@@ -197,25 +253,28 @@ func TestCatalogWireContract(t *testing.T) {
 		name, body string
 		valid      bool
 	}{
-		{"empty", `{"sites":[],"rotate_sites":[],"delete_sites":[],"resources":[]}`, true},
-		{"site and resources", `{"sites":[` + site + `],"rotate_sites":[` + site + `],"delete_sites":[` + site + `],"resources":[` + database + `,` + login + `]}`, true},
+		{"empty", `{"sites":[],"rotate_sites":[],"delete_sites":[],"login_delete_sites":[],"resources":[]}`, true},
+		{"site and resources", `{"sites":[` + site + `],"rotate_sites":[` + site + `],"delete_sites":[` + site + `],"login_delete_sites":[` + site + `],"resources":[` + database + `,` + login + `]}`, true},
 		{"missing sites", `{"resources":[]}`, false},
-		{"missing rotate sites", `{"sites":[],"delete_sites":[],"resources":[]}`, false},
-		{"missing delete sites", `{"sites":[],"rotate_sites":[],"resources":[]}`, false},
+		{"missing rotate sites", `{"sites":[],"delete_sites":[],"login_delete_sites":[],"resources":[]}`, false},
+		{"missing delete sites", `{"sites":[],"rotate_sites":[],"login_delete_sites":[],"resources":[]}`, false},
+		{"missing login delete sites", `{"sites":[],"rotate_sites":[],"delete_sites":[],"resources":[]}`, false},
 		{"missing resources", `{"sites":[]}`, false},
-		{"null rotate sites", `{"sites":[],"rotate_sites":null,"delete_sites":[],"resources":[]}`, false},
-		{"null delete sites", `{"sites":[],"rotate_sites":[],"delete_sites":null,"resources":[]}`, false},
-		{"null resources", `{"sites":[],"rotate_sites":[],"delete_sites":[],"resources":null}`, false},
-		{"uppercase site name", `{"sites":[` + strings.Replace(site, "shared.test", "Shared.Test", 1) + `],"rotate_sites":[],"delete_sites":[],"resources":[]}`, false},
-		{"generation zero", `{"sites":[` + strings.Replace(site, `"generation":2`, `"generation":0`, 1) + `],"rotate_sites":[],"delete_sites":[],"resources":[]}`, false},
-		{"duplicate site", `{"sites":[` + site + `,` + site + `],"rotate_sites":[],"delete_sites":[],"resources":[]}`, false},
-		{"duplicate rotate site", `{"sites":[],"rotate_sites":[` + site + `,` + site + `],"delete_sites":[],"resources":[]}`, false},
-		{"duplicate delete site", `{"sites":[],"rotate_sites":[],"delete_sites":[` + site + `,` + site + `],"resources":[]}`, false},
+		{"null rotate sites", `{"sites":[],"rotate_sites":null,"delete_sites":[],"login_delete_sites":[],"resources":[]}`, false},
+		{"null delete sites", `{"sites":[],"rotate_sites":[],"delete_sites":null,"login_delete_sites":[],"resources":[]}`, false},
+		{"null login delete sites", `{"sites":[],"rotate_sites":[],"delete_sites":[],"login_delete_sites":null,"resources":[]}`, false},
+		{"null resources", `{"sites":[],"rotate_sites":[],"delete_sites":[],"login_delete_sites":[],"resources":null}`, false},
+		{"uppercase site name", `{"sites":[` + strings.Replace(site, "shared.test", "Shared.Test", 1) + `],"rotate_sites":[],"delete_sites":[],"login_delete_sites":[],"resources":[]}`, false},
+		{"generation zero", `{"sites":[` + strings.Replace(site, `"generation":2`, `"generation":0`, 1) + `],"rotate_sites":[],"delete_sites":[],"login_delete_sites":[],"resources":[]}`, false},
+		{"duplicate site", `{"sites":[` + site + `,` + site + `],"rotate_sites":[],"delete_sites":[],"login_delete_sites":[],"resources":[]}`, false},
+		{"duplicate rotate site", `{"sites":[],"rotate_sites":[` + site + `,` + site + `],"delete_sites":[],"login_delete_sites":[],"resources":[]}`, false},
+		{"duplicate delete site", `{"sites":[],"rotate_sites":[],"delete_sites":[` + site + `,` + site + `],"login_delete_sites":[],"resources":[]}`, false},
+		{"duplicate login delete site", `{"sites":[],"rotate_sites":[],"delete_sites":[],"login_delete_sites":[` + site + `,` + site + `],"resources":[]}`, false},
 		{"unknown kind", strings.Replace(database, `"database"`, `"schema"`, 1), false},
 		{"uppercase database", strings.Replace(database, "app_db", "App_db", 1), false},
 		{"reserved login", strings.Replace(login, "app.user", "root", 1), false},
 		{"unknown state", strings.Replace(database, "active", "released", 1), false},
-		{"duplicate resource", `{"sites":[],"rotate_sites":[],"delete_sites":[],"resources":[` + database + `,` + database + `]}`, false},
+		{"duplicate resource", `{"sites":[],"rotate_sites":[],"delete_sites":[],"login_delete_sites":[],"resources":[` + database + `,` + database + `]}`, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var catalog Catalog

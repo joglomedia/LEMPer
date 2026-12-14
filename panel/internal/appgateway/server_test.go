@@ -32,11 +32,12 @@ type stubAdapter struct {
 
 type databaseStub struct {
 	stubAdapter
-	databaseCatalog func(context.Context, string) (databasejobs.Catalog, error)
-	databaseCreate  func(context.Context, databasejobs.CreateRequest) (databasejobs.Result, error)
-	databaseRotate  func(context.Context, databasejobs.RotateRequest) (databasejobs.RotateResult, error)
-	databaseDelete  func(context.Context, databasejobs.DeleteRequest) (databasejobs.DeleteResult, error)
-	backupRestore   func(context.Context, backupjobs.RestoreRequest) (backupjobs.RestoreResult, error)
+	databaseCatalog     func(context.Context, string) (databasejobs.Catalog, error)
+	databaseCreate      func(context.Context, databasejobs.CreateRequest) (databasejobs.Result, error)
+	databaseRotate      func(context.Context, databasejobs.RotateRequest) (databasejobs.RotateResult, error)
+	databaseDelete      func(context.Context, databasejobs.DeleteRequest) (databasejobs.DeleteResult, error)
+	databaseLoginDelete func(context.Context, databasejobs.LoginDeleteRequest) (databasejobs.LoginDeleteResult, error)
+	backupRestore       func(context.Context, backupjobs.RestoreRequest) (backupjobs.RestoreResult, error)
 }
 
 func (a databaseStub) DatabaseCatalog(ctx context.Context, subject string) (databasejobs.Catalog, error) {
@@ -53,6 +54,10 @@ func (a databaseStub) DatabaseRotate(ctx context.Context, input databasejobs.Rot
 
 func (a databaseStub) DatabaseDelete(ctx context.Context, input databasejobs.DeleteRequest) (databasejobs.DeleteResult, error) {
 	return a.databaseDelete(ctx, input)
+}
+
+func (a databaseStub) DatabaseLoginDelete(ctx context.Context, input databasejobs.LoginDeleteRequest) (databasejobs.LoginDeleteResult, error) {
+	return a.databaseLoginDelete(ctx, input)
 }
 
 func (a databaseStub) BackupRestore(ctx context.Context, input backupjobs.RestoreRequest) (backupjobs.RestoreResult, error) {
@@ -112,6 +117,7 @@ func TestAppsGatewayStrictProtocol(t *testing.T) {
 		{databasejobs.CreatePath, validCatalog, 404},
 		{databasejobs.RotatePath, validCatalog, 404},
 		{databasejobs.DeletePath, validCatalog, 404},
+		{databasejobs.LoginDeletePath, validCatalog, 404},
 		{backupjobs.RestorePath, validCatalog, 404},
 		{appjobs.SwitchPath, strings.Replace(validSwitch, `"generation":2`, `"generation":"2"`, 1), 400},
 		{appjobs.SwitchPath, strings.Replace(validSwitch, `"generation":2`, `"generation":2.0`, 1), 400},
@@ -208,19 +214,28 @@ func TestDatabaseGatewayContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	loginDeletion := databasejobs.LoginDeleteRequest{Subject: "tenant-one", Site: "site-one", Generation: 2,
+		RequestID: strings.Repeat("e", 32), Login: "app.user"}
+	validLoginDelete, err := json.Marshal(loginDeletion)
+	if err != nil {
+		t.Fatal(err)
+	}
 	catalog := databasejobs.Catalog{Sites: []databasejobs.Site{{ID: "site-one", Name: "shared.test", Generation: 2}},
-		RotateSites: []databasejobs.Site{{ID: "site-one", Name: "shared.test", Generation: 2}},
-		DeleteSites: []databasejobs.Site{{ID: "site-one", Name: "shared.test", Generation: 2}},
-		Resources:   []databasejobs.Resource{{Kind: "database", Name: "app_db", State: "active"}}}
+		RotateSites:      []databasejobs.Site{{ID: "site-one", Name: "shared.test", Generation: 2}},
+		DeleteSites:      []databasejobs.Site{{ID: "site-one", Name: "shared.test", Generation: 2}},
+		LoginDeleteSites: []databasejobs.Site{{ID: "site-one", Name: "shared.test", Generation: 2}},
+		Resources:        []databasejobs.Resource{{Kind: "database", Name: "app_db", State: "active"}}}
 	receipt := databasejobs.Result{Database: request.Database, Login: request.Login, RequestID: request.RequestID,
 		State: "applied", Password: strings.Repeat("x", 32)}
 	rotated := databasejobs.RotateResult{Login: rotate.Login, RequestID: rotate.RequestID,
 		State: "applied", Password: strings.Repeat("y", 32)}
 	deleted := databasejobs.DeleteResult{Database: deletion.Database, RequestID: deletion.RequestID, State: "applied"}
+	loginDeleted := databasejobs.LoginDeleteResult{Login: loginDeletion.Login, RequestID: loginDeletion.RequestID,
+		State: "applied"}
 	lifetime, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	calls := 0
-	var catalogFailure, createFailure, rotateFailure, deleteFailure error
+	var catalogFailure, createFailure, rotateFailure, deleteFailure, loginDeleteFailure error
 	h := &handler{lifetime: lifetime, active: make(chan struct{}, 1), backend: databaseStub{
 		databaseCatalog: func(ctx context.Context, subject string) (databasejobs.Catalog, error) {
 			calls++
@@ -250,6 +265,13 @@ func TestDatabaseGatewayContract(t *testing.T) {
 			}
 			return deleted, deleteFailure
 		},
+		databaseLoginDelete: func(ctx context.Context, input databasejobs.LoginDeleteRequest) (databasejobs.LoginDeleteResult, error) {
+			calls++
+			if ctx != lifetime || input != loginDeletion {
+				t.Fatal("login delete lost the reviewed request or gateway lifetime")
+			}
+			return loginDeleted, loginDeleteFailure
+		},
 	}}
 	if w := gatewayRequest(h, t.Context(), databasejobs.CatalogPath, `{"subject":"tenant-one"}`); w.Code != 200 ||
 		!strings.Contains(w.Body.String(), `"shared.test"`) {
@@ -266,6 +288,10 @@ func TestDatabaseGatewayContract(t *testing.T) {
 	if w := gatewayRequest(h, t.Context(), databasejobs.DeletePath, string(validDelete)); w.Code != 200 ||
 		!strings.Contains(w.Body.String(), `"state":"applied"`) {
 		t.Fatalf("delete response %d: %s", w.Code, w.Body.String())
+	}
+	if w := gatewayRequest(h, t.Context(), databasejobs.LoginDeletePath, string(validLoginDelete)); w.Code != 200 ||
+		!strings.Contains(w.Body.String(), `"state":"applied"`) {
+		t.Fatalf("login delete response %d: %s", w.Code, w.Body.String())
 	}
 	for _, invalid := range []string{
 		strings.Replace(string(validCreate), `"subject":"tenant-one"`, `"Subject":"tenant-one"`, 1),
@@ -302,8 +328,18 @@ func TestDatabaseGatewayContract(t *testing.T) {
 			t.Fatalf("invalid delete request returned %d", w.Code)
 		}
 	}
-	if calls != 4 {
-		t.Fatalf("adapter called %d times, want 4", calls)
+	for _, invalid := range []string{
+		strings.Replace(string(validLoginDelete), `"login":"app.user"`, `"login":"root"`, 1),
+		strings.Replace(string(validLoginDelete), `"generation":2`, `"generation":0`, 1),
+		strings.Replace(string(validLoginDelete), `"request_id":`, `"password":"from-browser",`, 1),
+		string(validLoginDelete) + strings.Repeat(" ", databasejobs.MaxRequest),
+	} {
+		if w := gatewayRequest(h, t.Context(), databasejobs.LoginDeletePath, invalid); w.Code != http.StatusBadRequest {
+			t.Fatalf("invalid login delete request returned %d", w.Code)
+		}
+	}
+	if calls != 5 {
+		t.Fatalf("adapter called %d times, want 5", calls)
 	}
 	for _, tc := range []struct {
 		failure error
@@ -313,7 +349,8 @@ func TestDatabaseGatewayContract(t *testing.T) {
 		{databasejobs.ErrCapacity, 422}, {databasejobs.ErrBusy, 429},
 		{databasejobs.ErrUnavailable, 503},
 	} {
-		catalogFailure, createFailure, rotateFailure, deleteFailure = tc.failure, tc.failure, tc.failure, tc.failure
+		catalogFailure, createFailure, rotateFailure, deleteFailure, loginDeleteFailure = tc.failure, tc.failure,
+			tc.failure, tc.failure, tc.failure
 		if w := gatewayRequest(h, t.Context(), databasejobs.CatalogPath, `{"subject":"tenant-one"}`); w.Code != tc.status {
 			t.Errorf("catalog %v status %d, want %d", tc.failure, w.Code, tc.status)
 		}
@@ -325,6 +362,9 @@ func TestDatabaseGatewayContract(t *testing.T) {
 		}
 		if w := gatewayRequest(h, t.Context(), databasejobs.DeletePath, string(validDelete)); w.Code != tc.status {
 			t.Errorf("delete %v status %d, want %d", tc.failure, w.Code, tc.status)
+		}
+		if w := gatewayRequest(h, t.Context(), databasejobs.LoginDeletePath, string(validLoginDelete)); w.Code != tc.status {
+			t.Errorf("login delete %v status %d, want %d", tc.failure, w.Code, tc.status)
 		}
 	}
 }

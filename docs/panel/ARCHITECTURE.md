@@ -19,13 +19,16 @@ The gateway accepts a site ID and a reviewed revision. It rechecks authority and
 the prepared project to that site's empty document root. [Deployment contract](WEB_APPS.md#deploy-snappymail)
 [Web app authorization and recovery](WEB_APPS.md)
 
-The same tenant application gateway exposes database catalog, creation, rotation and deletion routes and
+The same tenant application gateway exposes database catalog, creation, rotation, schema deletion and
+login deletion routes and
 the verified site backup restore route. The fixed adapter rechecks the current site grant,
 generation and binding. Creation validates both names and reserves one schema and one login slot
 through the shared hosting capacity driver before mutating MariaDB. Rotation accepts only an
 active account-owned login and rechecks the live catalog before changing its password. Deletion
 accepts only an active panel-managed schema, refuses a registered site's database binding and
-releases the claim after confirming the schema is absent. Restore
+releases the claim after confirming the schema is absent. Login deletion accepts only an active
+panel-managed login with no privilege on a live schema and releases the claim after confirming
+the account is absent. Restore
 accepts only the exact snapshot in a version 2 site receipt, applies the live hard quota before
 extraction and verifies the isolated staging copy. A root-private receipt records the one-time
 password or request state so a retry is idempotent. The browser response contains a
@@ -33,6 +36,7 @@ generated password once; the catalog and inventory snapshots contain only resour
 Existing or partially created SQL objects fail closed for operator reconciliation.
 [Database workflow and recovery](../DATABASE.md#let-a-hosting-user-create-a-database-in-the-panel)
 [Managed database deletion](../DATABASE.md#delete-a-panel-managed-database)
+[Managed database login deletion](../DATABASE.md#delete-a-panel-managed-database-login)
 
 For mail, the tenant service connects to `/run/lemper-panel-mail/tenant.sock`.
 Both peers check Unix credentials. The fixed root adapter serializes against the core

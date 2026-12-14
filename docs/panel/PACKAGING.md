@@ -189,6 +189,23 @@ can retain schema grants after a drop, the existing unused-grant check still
 blocks re-creating the same name until an operator reviews those grants.
 [Deletion and recovery](../DATABASE.md#delete-a-panel-managed-database)
 
+### Delete a panel-managed database login
+
+Add `site.database.login.delete` alongside `site.read` on the enrolled site,
+advance its generation and publish the inventory. The account must own an
+active panel-created login claim. The tenant sees only those managed logins in
+the deletion form and must confirm the permanent removal.
+
+The panel records a private pending receipt, rechecks the current site binding
+and active claim, and inspects the live grants held by the login. It refuses the
+request when any schema, table, column or routine grant targets a schema that
+still exists, when a global privilege beyond `USAGE` is present, or when a
+registered site's legacy vhost still names the login. Otherwise it runs
+`DROP USER` for the exact local account, confirms the account is gone and
+releases the claim. The same request ID resumes an interrupted drop. Databases,
+backups and site ownership metadata are unchanged.
+[Login deletion and recovery](../DATABASE.md#delete-a-panel-managed-database-login)
+
 ## Give an administrator read-only stack access
 
 1. Enroll the named operator and independently verify their non-root Unix identity. Assign the

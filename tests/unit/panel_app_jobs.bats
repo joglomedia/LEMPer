@@ -179,7 +179,7 @@ enable_database_site() {
     ln -s "../sites-available/$db_domain.conf" "$nginx/sites-enabled/$db_domain.conf"
     jq --arg domain "$db_domain" --arg root "$db_root" '
         .resources += [{id:"site-db", kind:"site", key:$domain, owner:"owner-app", root:$root,
-                        generation:4, actions:["site.read","site.database.create","site.database.rotate","site.database.delete"]}]
+                        generation:4, actions:["site.read","site.database.create","site.database.rotate","site.database.delete","site.database.login.delete"]}]
     ' "$enrollment" > "$enrollment.new"
     jq --arg domain "$db_domain" --arg root "$db_root" '
         .resources += [{id:"site-db", kind:"site", key:$domain, owner:"owner-app", root:$root}]
@@ -201,7 +201,9 @@ enable_database_site() {
 install_database_sql_stub() {
     db_live="$BATS_TEST_TMPDIR/sql-live"
     db_sql_calls="$BATS_TEST_TMPDIR/sql-calls"
+    db_granted="$BATS_TEST_TMPDIR/sql-granted"
     printf 'database\tmysql\n' > "$db_live"
+    : > "$db_granted"
     : > "$db_sql_calls"
     db_database=$1
     db_login=$2
@@ -213,6 +215,19 @@ install_database_sql_stub() {
         if [[ "${1:-}" == -e ]]; then
             statement="${2:-}"
             case "$statement" in
+                *'JOIN information_schema.SCHEMATA'*)
+                    if [[ "${db_grant_live:-true}" == true && -s "$db_granted" ]] &&
+                        grep -Fxq "database	$(cat "$db_granted")" "$db_live"; then
+                        printf '1\n'
+                    else
+                        printf '0\n'
+                    fi ;;
+                *'SHOW GRANTS'*)
+                    printf 'GRANT USAGE ON *.* TO `%s`@`localhost` IDENTIFIED BY PASSWORD '\''*HASH'\''\n' "$db_login"
+                    if [[ -s "$db_granted" ]]; then
+                        printf 'GRANT ALL PRIVILEGES ON `%s`.* TO `%s`@`localhost`\n' \
+                            "$(cat "$db_granted")" "$db_login"
+                    fi ;;
                 *information_schema.SCHEMATA*) cat "$db_live" ;;
                 *'FROM mysql.db'*) printf '0\n' ;;
                 *'CREATE DATABASE'*)
@@ -226,6 +241,15 @@ install_database_sql_stub() {
                     grep -Fxv "database	$db_database" "$db_live" > "$db_live.next"
                     mv -T "$db_live.next" "$db_live"
                     printf 'DROP DATABASE\n' >> "$db_sql_calls" ;;
+                *'GRANT ALL PRIVILEGES'*)
+                    printf '%s\n' "$db_database" > "$db_granted"
+                    printf 'GRANT\n' >> "$db_sql_calls" ;;
+                *'DROP USER'*)
+                    [[ "${db_fail_login_drop:-false}" != true ]] || return 1
+                    grep -Fxv "login	$db_login" "$db_live" > "$db_live.next"
+                    mv -T "$db_live.next" "$db_live"
+                    : > "$db_granted"
+                    printf 'DROP USER\n' >> "$db_sql_calls" ;;
                 *) printf 'statement\n' >> "$db_sql_calls" ;;
             esac
             return 0
@@ -274,6 +298,16 @@ database_delete_request() {
 }
 
 db_delete() { lemper_panel_app_job "$tree" "$lock" database-delete <<< "${1:-$(database_delete_request)}"; }
+
+database_login_delete_request() {
+    jq -nc --arg site "${1:-site-db}" --arg login "${2:-app.user}" \
+        --arg request_id "$request_id" --argjson generation "${3:-4}" \
+        '{subject:"owner-app", $site, generation:$generation, $request_id, $login}'
+}
+
+db_login_delete() {
+    lemper_panel_app_job "$tree" "$lock" database-login-delete <<< "${1:-$(database_login_delete_request)}"
+}
 
 @test "app adapter catalogs live authority and switches only the reviewed Laravel mount" {
     local others
@@ -509,6 +543,14 @@ db_delete() { lemper_panel_app_job "$tree" "$lock" database-delete <<< "${1:-$(d
     [ "$status" -eq 3 ]
     run lemper_panel_app_job "$tree" "$lock" database-delete <<< "$(database_delete_request)$(printf '%4096s' '')"
     [ "$status" -eq 3 ]
+    run lemper_panel_app_job "$tree" "$lock" database-login-delete <<< '{"subject":"owner-app","site":"site-db","generation":4,"request_id":"0123456789abcdef0123456789abcdef","login":"root"}'
+    [ "$status" -eq 3 ]
+    run lemper_panel_app_job "$tree" "$lock" database-login-delete <<< "$(database_login_delete_request | jq -c '.generation="4"')"
+    [ "$status" -eq 3 ]
+    run lemper_panel_app_job "$tree" "$lock" database-login-delete <<< "$(database_login_delete_request) $(database_login_delete_request)"
+    [ "$status" -eq 3 ]
+    run lemper_panel_app_job "$tree" "$lock" database-login-delete <<< "$(database_login_delete_request)$(printf '%4096s' '')"
+    [ "$status" -eq 3 ]
 }
 
 @test "database catalog exposes only the current site grant and account claims" {
@@ -517,7 +559,8 @@ db_delete() { lemper_panel_app_job "$tree" "$lock" database-delete <<< "${1:-$(d
     [ "$status" -eq 0 ]
     jq -e '.sites == [{id:"site-db",name:"db.example",generation:4}] and
         .rotate_sites == [{id:"site-db",name:"db.example",generation:4}] and
-        .delete_sites == [{id:"site-db",name:"db.example",generation:4}] and .resources == []' <<< "$output"
+        .delete_sites == [{id:"site-db",name:"db.example",generation:4}] and
+        .login_delete_sites == [{id:"site-db",name:"db.example",generation:4}] and .resources == []' <<< "$output"
 
     printf 'database foreign foreign_user 4242 active\n' > "$hosting_root/database-claims/database.foreign.conf"
     chmod 0600 "$hosting_root/database-claims/database.foreign.conf"
@@ -534,6 +577,8 @@ db_delete() { lemper_panel_app_job "$tree" "$lock" database-delete <<< "${1:-$(d
     run db_rotate "$(database_rotate_request site-other app.user 4)"
     [ "$status" -eq 3 ]
     run db_delete "$(database_delete_request site-other app_db 4)"
+    [ "$status" -eq 3 ]
+    run db_login_delete "$(database_login_delete_request site-other app.user 4)"
     [ "$status" -eq 3 ]
 }
 
@@ -756,5 +801,106 @@ db_delete() { lemper_panel_app_job "$tree" "$lock" database-delete <<< "${1:-$(d
     mv -T "$enrollment.next" "$enrollment"
     lemper_panel_publish_inventory "$tree"
     run db_delete
+    [ "$status" -eq 3 ]
+}
+
+@test "database login deletion refuses a live grant and replays its receipt" {
+    enable_database_site
+    install_database_sql_stub app_db app.user
+    run db_create
+    [ "$status" -eq 0 ]
+    : > "$db_sql_calls"
+
+    run db_login_delete
+    [ "$status" -eq 4 ]
+    receipt="$state/database/$LEMPER_PANEL_APPS_INSTALLATION/login-delete-$request_id.json"
+    jq -e '.state == "pending"' "$receipt"
+    [ -f "$hosting_root/database-claims/login.app.user.conf" ]
+    [ ! -s "$db_sql_calls" ]
+
+    run db_delete
+    [ "$status" -eq 0 ]
+    : > "$db_sql_calls"
+    run db_login_delete
+    [ "$status" -eq 0 ]
+    jq -e '.login == "app.user" and .state == "applied" and
+        .request_id == $request_id' --arg request_id "$request_id" <<< "$output"
+    [ -f "$receipt" ]
+    [ "$(stat -c '%u:%g:%a' "$receipt")" = 0:0:600 ]
+    jq -e --arg request_id "$request_id" '
+        .state == "applied" and .request.request_id == $request_id
+    ' "$receipt"
+    [ ! -e "$hosting_root/database-claims/login.app.user.conf" ]
+    ! grep -Fxq "login	app.user" "$db_live"
+    [ "$(grep -c '^DROP USER$' "$db_sql_calls")" -eq 1 ]
+
+    run db_catalog
+    [ "$status" -eq 0 ]
+    jq -e '.resources == []' <<< "$output"
+
+    run db_login_delete
+    [ "$status" -eq 0 ]
+    jq -e '.login == "app.user" and .state == "applied"' <<< "$output"
+    [ "$(grep -c '^DROP USER$' "$db_sql_calls")" -eq 1 ]
+
+    printf 'login\tapp.user\n' >> "$db_live"
+    printf 'login app.user daemon %s active\n' "$app_uid" > "$hosting_root/database-claims/login.app.user.conf"
+    chmod 0600 "$hosting_root/database-claims/login.app.user.conf"
+    # shellcheck disable=SC2329 # Replaces the fixture driver for this refusal path.
+    lemper_hosting_database_sql() {
+        if [[ "$1" == -e && "$2" == *'JOIN information_schema.SCHEMATA'* ]]; then printf '0\n'; return 0; fi
+        if [[ "$1" == -e && "$2" == *'information_schema.SCHEMATA'* ]]; then cat "$db_live"; return 0; fi
+        if [[ "$1" == -e && "$2" == *'SHOW GRANTS'* ]]; then
+            printf 'GRANT SELECT ON *.* TO `app.user`@`localhost`\n'
+            return 0
+        fi
+        return 1
+    }
+    run db_login_delete "$(database_login_delete_request site-db app.user 4 | jq -c --arg id "11111111111111111111111111111111" '.request_id=$id')"
+    [ "$status" -eq 4 ]
+}
+
+@test "database login deletion refuses a site-bound login and resumes a pending drop" {
+    enable_database_site
+    install_database_sql_stub app_db app.user
+    run db_create
+    [ "$status" -eq 0 ]
+
+    cp "$states/db.example.conf" "$BATS_TEST_TMPDIR/site-state"
+    sed -i 's/^DATABASE=$/DATABASE=app_db/' "$states/db.example.conf"
+    printf 'APP_DB_NAME=app_db\nAPP_DB_USER=app.user\n' > "$legacy/db.example.conf"
+    chmod 0600 "$legacy/db.example.conf"
+    run db_login_delete
+    [ "$status" -eq 4 ]
+    [ ! -e "$state/database/$LEMPER_PANEL_APPS_INSTALLATION/login-delete-$request_id.json" ]
+    [ -f "$hosting_root/database-claims/login.app.user.conf" ]
+    rm -f "$legacy/db.example.conf"
+    mv -T "$BATS_TEST_TMPDIR/site-state" "$states/db.example.conf"
+
+    run db_delete
+    [ "$status" -eq 0 ]
+    : > "$db_sql_calls"
+    db_fail_login_drop=true
+    run db_login_delete
+    [ "$status" -eq 4 ]
+    receipt="$state/database/$LEMPER_PANEL_APPS_INSTALLATION/login-delete-$request_id.json"
+    jq -e '.state == "pending"' "$receipt"
+    [ -f "$hosting_root/database-claims/login.app.user.conf" ]
+    grep -Fxq "login	app.user" "$db_live"
+
+    db_fail_login_drop=false
+    run db_login_delete
+    [ "$status" -eq 0 ]
+    jq -e '.state == "applied"' "$receipt"
+    [ ! -e "$hosting_root/database-claims/login.app.user.conf" ]
+    ! grep -Fxq "login	app.user" "$db_live"
+    [ "$(grep -c '^DROP USER$' "$db_sql_calls")" -eq 1 ]
+
+    jq '.resources[] |= if .id == "site-db" then .actions -= ["site.database.login.delete"] else . end' \
+        "$enrollment" > "$enrollment.next"
+    chmod 0600 "$enrollment.next"
+    mv -T "$enrollment.next" "$enrollment"
+    lemper_panel_publish_inventory "$tree"
+    run db_login_delete
     [ "$status" -eq 3 ]
 }

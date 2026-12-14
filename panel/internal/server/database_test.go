@@ -17,10 +17,11 @@ import (
 const databaseRoute = "/database"
 
 type testDatabase struct {
-	catalog func(string) (databasejobs.Catalog, error)
-	create  func(databasejobs.CreateRequest) (databasejobs.Result, error)
-	rotate  func(databasejobs.RotateRequest) (databasejobs.RotateResult, error)
-	delete  func(databasejobs.DeleteRequest) (databasejobs.DeleteResult, error)
+	catalog     func(string) (databasejobs.Catalog, error)
+	create      func(databasejobs.CreateRequest) (databasejobs.Result, error)
+	rotate      func(databasejobs.RotateRequest) (databasejobs.RotateResult, error)
+	delete      func(databasejobs.DeleteRequest) (databasejobs.DeleteResult, error)
+	loginDelete func(databasejobs.LoginDeleteRequest) (databasejobs.LoginDeleteResult, error)
 }
 
 func (b testDatabase) DatabaseCatalog(_ context.Context, subject string) (databasejobs.Catalog, error) {
@@ -39,14 +40,20 @@ func (b testDatabase) DatabaseDelete(_ context.Context, input databasejobs.Delet
 	return b.delete(input)
 }
 
+func (b testDatabase) DatabaseLoginDelete(_ context.Context, input databasejobs.LoginDeleteRequest) (databasejobs.LoginDeleteResult, error) {
+	return b.loginDelete(input)
+}
+
 func databaseCatalog() databasejobs.Catalog {
 	return databasejobs.Catalog{
-		Sites:       []databasejobs.Site{{ID: "site-one", Name: "shared.test", Generation: 2}},
-		RotateSites: []databasejobs.Site{{ID: "site-one", Name: "shared.test", Generation: 2}},
-		DeleteSites: []databasejobs.Site{{ID: "site-one", Name: "shared.test", Generation: 2}},
+		Sites:            []databasejobs.Site{{ID: "site-one", Name: "shared.test", Generation: 2}},
+		RotateSites:      []databasejobs.Site{{ID: "site-one", Name: "shared.test", Generation: 2}},
+		DeleteSites:      []databasejobs.Site{{ID: "site-one", Name: "shared.test", Generation: 2}},
+		LoginDeleteSites: []databasejobs.Site{{ID: "site-one", Name: "shared.test", Generation: 2}},
 		Resources: []databasejobs.Resource{
 			{Kind: "database", Name: "app_db", State: "active", Managed: true},
-			{Kind: "login", Name: "app.user", State: "pending"},
+			{Kind: "login", Name: "app.user", State: "active", Managed: true},
+			{Kind: "login", Name: "pending.user", State: "pending", Managed: true},
 			{Kind: "login", Name: "rotator", State: "active"},
 		},
 	}
@@ -125,6 +132,28 @@ func submitDeletion(h http.Handler, form url.Values, csrf *http.Cookie, session 
 	return sendAccess(h, formRequest("/database/delete", form.Encode()), session, csrf)
 }
 
+func reviewedLoginDeletion(t *testing.T, h http.Handler, session *http.Cookie) (url.Values, *http.Cookie) {
+	t.Helper()
+	page := getAccess(h, databaseRoute, session)
+	requireResponse(t, page, http.StatusOK, "Delete a managed database login", "app.user",
+		`action="/database/login-delete"`, "Delete login permanently")
+	body := page.Body.String()
+	body = body[strings.Index(body, `action="/database/login-delete"`):]
+	form := url.Values{"login": {"app.user"}, "confirm": {"delete"}}
+	for _, name := range []string{"csrf", "site", "generation", "request_id"} {
+		field := regexp.MustCompile(`name="` + name + `" value="([^"]+)"`).FindStringSubmatch(body)
+		if len(field) != 2 {
+			t.Fatalf("login deletion form did not include %s", name)
+		}
+		form.Set(name, field[1])
+	}
+	return form, responseCookie(t, page, Tenant, "csrf")
+}
+
+func submitLoginDeletion(h http.Handler, form url.Values, csrf *http.Cookie, session *http.Cookie) *httptest.ResponseRecorder {
+	return sendAccess(h, formRequest("/database/login-delete", form.Encode()), session, csrf)
+}
+
 func TestDatabaseRoutesAuthorizationAndCatalog(t *testing.T) {
 	store := openStore(t, filepath.Join(t.TempDir(), "tenant.db"), Tenant)
 	session := appTenantSession(t, store)
@@ -144,6 +173,7 @@ func TestDatabaseRoutesAuthorizationAndCatalog(t *testing.T) {
 	requireResponse(t, getAccess(admin, databaseRoute, adminSession), http.StatusNotFound)
 	requireResponse(t, sendAccess(admin, formRequest(databaseRoute, ""), adminSession), http.StatusNotFound)
 	requireResponse(t, getAccess(admin, "/database/delete", adminSession), http.StatusNotFound)
+	requireResponse(t, getAccess(admin, "/database/login-delete", adminSession), http.StatusNotFound)
 	if strings.Contains(getAccess(admin, "/", adminSession).Body.String(), `href="/database"`) {
 		t.Fatal("admin account linked to tenant databases")
 	}
@@ -462,6 +492,86 @@ func TestDatabaseDeleteFailuresAndRetry(t *testing.T) {
 	tampered.Set("csrf", strings.Repeat("A", 43))
 	requireResponse(t, submitDeletion(h, tampered, nonce, session), http.StatusForbidden)
 	requireResponse(t, getAccess(h, "/database/delete", session), http.StatusMethodNotAllowed)
+}
+
+func TestDatabaseLoginDeleteShowsResultAndReplays(t *testing.T) {
+	store := openStore(t, filepath.Join(t.TempDir(), "tenant.db"), Tenant)
+	session := appTenantSession(t, store)
+	var reviewed databasejobs.LoginDeleteRequest
+	calls := 0
+	backend := testDatabase{
+		catalog: func(string) (databasejobs.Catalog, error) { return databaseCatalog(), nil },
+		loginDelete: func(input databasejobs.LoginDeleteRequest) (databasejobs.LoginDeleteResult, error) {
+			calls++
+			reviewed = input
+			return databasejobs.LoginDeleteResult{Login: input.Login, RequestID: input.RequestID, State: "applied"}, nil
+		},
+	}
+	h := databaseHandler(t, store, func(string) bool { return true }, backend)
+	form, nonce := reviewedLoginDeletion(t, h, session)
+	w := submitLoginDeletion(h, form, nonce, session)
+	requireResponse(t, w, http.StatusOK, "Database login deleted", "app.user", "remaining grants", "unchanged")
+	if reviewed.Subject != customerID || reviewed.Site != "site-one" || reviewed.Generation != 2 ||
+		reviewed.Login != "app.user" || reviewed.RequestID != form.Get("request_id") {
+		t.Fatalf("unexpected login deletion %+v", reviewed)
+	}
+	if calls != 1 {
+		t.Fatalf("login delete called %d times, want 1", calls)
+	}
+	replay := submitLoginDeletion(h, form, nonce, session)
+	requireResponse(t, replay, http.StatusOK, "Database login deleted", reviewed.RequestID)
+	if calls != 2 {
+		t.Fatalf("replay login delete calls = %d, want 2", calls)
+	}
+}
+
+func TestDatabaseLoginDeleteFailuresAndRetry(t *testing.T) {
+	store := openStore(t, filepath.Join(t.TempDir(), "tenant.db"), Tenant)
+	session := appTenantSession(t, store)
+	var failure error
+	var reviewed databasejobs.LoginDeleteRequest
+	backend := testDatabase{
+		catalog: func(string) (databasejobs.Catalog, error) { return databaseCatalog(), nil },
+		loginDelete: func(input databasejobs.LoginDeleteRequest) (databasejobs.LoginDeleteResult, error) {
+			reviewed = input
+			return databasejobs.LoginDeleteResult{Login: input.Login, RequestID: input.RequestID, State: "applied"}, failure
+		},
+	}
+	h := databaseHandler(t, store, func(string) bool { return true }, backend)
+	form, nonce := reviewedLoginDeletion(t, h, session)
+	failure = databasejobs.ErrUnavailable
+	pending := submitLoginDeletion(h, form, nonce, session)
+	requireResponse(t, pending, http.StatusServiceUnavailable, "Retry this login deletion", "app.user",
+		"Retry login deletion")
+	if regexp.MustCompile(`name="request_id" value="`+regexp.QuoteMeta(reviewed.RequestID)+`"`).FindString(pending.Body.String()) == "" {
+		t.Fatal("login deletion retry did not retain the request ID")
+	}
+	failure = nil
+	requireResponse(t, submitLoginDeletion(h, form, nonce, session), http.StatusOK,
+		"Database login deleted", "app.user")
+	for _, tc := range []struct {
+		status  int
+		failure error
+		message string
+	}{
+		{http.StatusConflict, databasejobs.ErrConflict, "still grants access"},
+		{http.StatusForbidden, databasejobs.ErrDenied, "login deletion is not available"},
+		{http.StatusTooManyRequests, databasejobs.ErrBusy, "in progress"},
+	} {
+		failure = tc.failure
+		requireResponse(t, submitLoginDeletion(h, form, nonce, session), tc.status, tc.message)
+	}
+	failure = nil
+	invalid := cloneValues(form)
+	invalid.Set("confirm", "yes")
+	requireResponse(t, submitLoginDeletion(h, invalid, nonce, session), http.StatusBadRequest)
+	tampered := cloneValues(form)
+	tampered.Set("login", "other.user")
+	requireResponse(t, submitLoginDeletion(h, tampered, nonce, session), http.StatusForbidden)
+	tampered = cloneValues(form)
+	tampered.Set("csrf", strings.Repeat("A", 43))
+	requireResponse(t, submitLoginDeletion(h, tampered, nonce, session), http.StatusForbidden)
+	requireResponse(t, getAccess(h, "/database/login-delete", session), http.StatusMethodNotAllowed)
 }
 
 func TestDatabaseCatalogErrorsFailClosed(t *testing.T) {

@@ -107,6 +107,29 @@ continues to reject reuse of that name until an operator reviews the grants.
 This action never runs arbitrary SQL and cannot address another account's
 objects. [Grant and browser workflow](panel/PACKAGING.md#delete-a-panel-managed-database)
 
+### Delete a panel-managed database login
+
+Add `site.database.login.delete` alongside `site.read` on the enrolled site,
+advance its generation and publish the inventory. The account must own an
+active panel-managed login claim. A hosting user opens **Databases**, chooses a
+granted site, selects a login marked **panel-managed** and confirms the
+permanent removal.
+
+The panel records a root-private pending receipt, rechecks the current site
+binding and active claim, and asks MariaDB for every schema-level, table-level,
+column-level or routine-level grant held by that login. Deletion is refused
+unless none of those grants targets a schema that still exists. Global
+privileges beyond `USAGE` are also refused. This keeps the action to cleanup of
+an unused managed login instead of silently breaking a site's database access.
+
+Only then does the panel run `DROP USER 'login'@'localhost'`, confirm the login
+is absent from the live catalog and release the claim. An interrupted drop can
+be retried with the same request ID. Grants that remain for already-dropped
+schemas are removed with the account. Databases, backups and site ownership
+metadata are unchanged, and the action cannot address `root`, `lemper` or a
+login the account does not actively own.
+[Grant and browser workflow](panel/PACKAGING.md#delete-a-panel-managed-database-login)
+
 ## SQL backups and restoration
 
 Owned sites also support domain shortcuts:

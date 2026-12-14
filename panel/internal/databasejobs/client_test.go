@@ -15,7 +15,7 @@ type roundTrip func(*http.Request) (*http.Response, error)
 func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestDatabaseClientValidatesCatalogAndMapsStatus(t *testing.T) {
-	const catalog = `{"sites":[{"id":"site-one","name":"shared.test","generation":2}],"rotate_sites":[{"id":"site-one","name":"shared.test","generation":2}],"delete_sites":[{"id":"site-one","name":"shared.test","generation":2}],"resources":[{"kind":"database","name":"app_db","state":"active","managed":true}]}`
+	const catalog = `{"sites":[{"id":"site-one","name":"shared.test","generation":2}],"rotate_sites":[{"id":"site-one","name":"shared.test","generation":2}],"delete_sites":[{"id":"site-one","name":"shared.test","generation":2}],"login_delete_sites":[{"id":"site-one","name":"shared.test","generation":2}],"resources":[{"kind":"database","name":"app_db","state":"active","managed":true}]}`
 	for _, tc := range []struct {
 		body   string
 		status int
@@ -23,7 +23,7 @@ func TestDatabaseClientValidatesCatalogAndMapsStatus(t *testing.T) {
 	}{
 		{catalog, 200, nil},
 		{strings.Replace(catalog, `"active"`, `"released"`, 1), 200, ErrUnavailable},
-		{`{"sites":null,"rotate_sites":[],"delete_sites":[],"resources":[]}`, 200, ErrUnavailable},
+		{`{"sites":null,"rotate_sites":[],"delete_sites":[],"login_delete_sites":[],"resources":[]}`, 200, ErrUnavailable},
 		{catalog + `{}`, 200, ErrUnavailable},
 		{"", 403, ErrDenied}, {"", 409, ErrConflict}, {"", 422, ErrCapacity},
 		{"", 429, ErrBusy}, {"", 503, ErrUnavailable},
@@ -98,6 +98,51 @@ func TestDatabaseClientValidatesDeleteReceipt(t *testing.T) {
 		}
 	}
 	if _, err := (&client{}).DatabaseDelete(t.Context(), DeleteRequest{}); err != ErrDenied {
+		t.Fatal("malformed request reached transport")
+	}
+}
+
+func TestDatabaseClientValidatesLoginDeleteReceipt(t *testing.T) {
+	request := LoginDeleteRequest{Subject: "customer-01", Site: "site-one", Generation: 3,
+		RequestID: strings.Repeat("a", 32), Login: "app.user"}
+	receipt := LoginDeleteResult{Login: request.Login, RequestID: request.RequestID, State: "applied"}
+	encoded, err := json.Marshal(receipt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		body   string
+		status int
+		want   error
+	}{
+		{string(encoded), 200, nil},
+		{strings.Replace(string(encoded), `"applied"`, `"pending"`, 1), 200, ErrUnavailable},
+		{strings.Replace(string(encoded), `"app.user"`, `"other"`, 1), 200, ErrUnavailable},
+		{strings.Replace(string(encoded), `"state":`, `"details":"/private","state":`, 1), 200, ErrUnavailable},
+		{string(encoded) + strings.Repeat(" ", MaxResponse), 200, ErrUnavailable},
+		{"", 403, ErrDenied}, {"", 409, ErrConflict}, {"", 422, ErrCapacity}, {"", 429, ErrBusy},
+	} {
+		c := &client{http: &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+			data, err := io.ReadAll(r.Body)
+			var wire map[string]any
+			expected := map[string]any{"subject": "customer-01", "site": "site-one", "generation": float64(3),
+				"request_id": request.RequestID, "login": "app.user"}
+			if r.URL.String() != "http://gateway/v1/database/login-delete" || r.Method != http.MethodPost ||
+				err != nil || json.Unmarshal(data, &wire) != nil || !maps.Equal(wire, expected) {
+				t.Fatal("unexpected login delete request")
+			}
+			w := httptest.NewRecorder()
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(tc.status)
+			io.WriteString(w, tc.body)
+			return w.Result(), nil
+		})}}
+		result, err := c.DatabaseLoginDelete(t.Context(), request)
+		if err != tc.want || err == nil && !result.ValidFor(request) || err != nil && result != (LoginDeleteResult{}) {
+			t.Fatalf("status %d: unexpected result %+v, error %v", tc.status, result, err)
+		}
+	}
+	if _, err := (&client{}).DatabaseLoginDelete(t.Context(), LoginDeleteRequest{}); err != ErrDenied {
 		t.Fatal("malformed request reached transport")
 	}
 }

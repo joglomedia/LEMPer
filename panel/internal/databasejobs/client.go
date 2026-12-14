@@ -78,6 +78,20 @@ func (c *client) DatabaseDelete(ctx context.Context, input DeleteRequest) (Delet
 	return result, nil
 }
 
+func (c *client) DatabaseLoginDelete(ctx context.Context, input LoginDeleteRequest) (LoginDeleteResult, error) {
+	if !input.Valid() {
+		return LoginDeleteResult{}, ErrDenied
+	}
+	var result LoginDeleteResult
+	if err := c.call(ctx, LoginDeletePath, input, &result); err != nil {
+		return LoginDeleteResult{}, err
+	}
+	if !result.ValidFor(input) {
+		return LoginDeleteResult{}, ErrUnavailable
+	}
+	return result, nil
+}
+
 func (c *client) call(ctx context.Context, route string, input, output any) error {
 	switch gateway.PostJSON(ctx, c.http, route, input, output, MaxRequest, MaxResponse) {
 	case http.StatusOK:

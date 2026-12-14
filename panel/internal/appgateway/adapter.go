@@ -65,6 +65,12 @@ func (a commandAdapter) DatabaseDelete(ctx context.Context, input databasejobs.D
 	return result, err
 }
 
+func (a commandAdapter) DatabaseLoginDelete(ctx context.Context, input databasejobs.LoginDeleteRequest) (databasejobs.LoginDeleteResult, error) {
+	var result databasejobs.LoginDeleteResult
+	err := a.runDatabase(ctx, mutationTimeout, "database-login-delete", input, &result)
+	return result, err
+}
+
 func (a commandAdapter) BackupRestore(ctx context.Context, input backupjobs.RestoreRequest) (backupjobs.RestoreResult, error) {
 	var result backupjobs.RestoreResult
 	err := a.runBackup(ctx, restoreTimeout, "backup-restore", input, &result)

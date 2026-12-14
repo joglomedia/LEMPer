@@ -12,13 +12,14 @@ import (
 const (
 	// The database operations share the tenant application gateway so the
 	// tenant process never needs direct MariaDB or hosting-state access.
-	GatewaySocket = "/run/lemper-panel-apps/tenant.sock"
-	CatalogPath   = "/v1/database/catalog"
-	CreatePath    = "/v1/database/create"
-	RotatePath    = "/v1/database/rotate"
-	DeletePath    = "/v1/database/delete"
-	MaxRequest    = 4 << 10
-	MaxResponse   = 16 << 10
+	GatewaySocket   = "/run/lemper-panel-apps/tenant.sock"
+	CatalogPath     = "/v1/database/catalog"
+	CreatePath      = "/v1/database/create"
+	RotatePath      = "/v1/database/rotate"
+	DeletePath      = "/v1/database/delete"
+	LoginDeletePath = "/v1/database/login-delete"
+	MaxRequest      = 4 << 10
+	MaxResponse     = 16 << 10
 )
 
 var (
@@ -55,17 +56,20 @@ type Resource struct {
 }
 
 type Catalog struct {
-	Sites       []Site     `json:"sites"`
-	RotateSites []Site     `json:"rotate_sites"`
-	DeleteSites []Site     `json:"delete_sites"`
-	Resources   []Resource `json:"resources"`
+	Sites            []Site     `json:"sites"`
+	RotateSites      []Site     `json:"rotate_sites"`
+	DeleteSites      []Site     `json:"delete_sites"`
+	LoginDeleteSites []Site     `json:"login_delete_sites"`
+	Resources        []Resource `json:"resources"`
 }
 
 func (c Catalog) Valid() bool {
-	if c.Sites == nil || c.RotateSites == nil || c.DeleteSites == nil || c.Resources == nil {
+	if c.Sites == nil || c.RotateSites == nil || c.DeleteSites == nil || c.LoginDeleteSites == nil ||
+		c.Resources == nil {
 		return false
 	}
-	if !validSites(c.Sites) || !validSites(c.RotateSites) || !validSites(c.DeleteSites) {
+	if !validSites(c.Sites) || !validSites(c.RotateSites) || !validSites(c.DeleteSites) ||
+		!validSites(c.LoginDeleteSites) {
 		return false
 	}
 	resources := make(map[string]bool, len(c.Resources))
@@ -172,9 +176,33 @@ func (r DeleteResult) ValidFor(request DeleteRequest) bool {
 	return request.Valid() && r.Database == request.Database && r.RequestID == request.RequestID && r.State == "applied"
 }
 
+type LoginDeleteRequest struct {
+	Subject    string `json:"subject"`
+	Site       string `json:"site"`
+	Generation int32  `json:"generation"`
+	RequestID  string `json:"request_id"`
+	Login      string `json:"login"`
+}
+
+func (r LoginDeleteRequest) Valid() bool {
+	return identifier.MatchString(r.Subject) && identifier.MatchString(r.Site) && r.Generation > 0 &&
+		requestID.MatchString(r.RequestID) && login.MatchString(r.Login) && r.Login != "root" && r.Login != "lemper"
+}
+
+type LoginDeleteResult struct {
+	Login     string `json:"login"`
+	RequestID string `json:"request_id"`
+	State     string `json:"state"`
+}
+
+func (r LoginDeleteResult) ValidFor(request LoginDeleteRequest) bool {
+	return request.Valid() && r.Login == request.Login && r.RequestID == request.RequestID && r.State == "applied"
+}
+
 type Backend interface {
 	DatabaseCatalog(context.Context, string) (Catalog, error)
 	DatabaseCreate(context.Context, CreateRequest) (Result, error)
 	DatabaseRotate(context.Context, RotateRequest) (RotateResult, error)
 	DatabaseDelete(context.Context, DeleteRequest) (DeleteResult, error)
+	DatabaseLoginDelete(context.Context, LoginDeleteRequest) (LoginDeleteResult, error)
 }

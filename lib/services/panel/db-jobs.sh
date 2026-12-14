@@ -46,6 +46,11 @@ function lemper_panel_db_request() (
                     and (.site | test("\\A[a-z][a-z0-9_-]{0,63}\\z")) and (.database | schema)
                     and (.request_id | digest)
                     and (.generation | type == "number" and floor == . and . > 0 and . <= 2147483647)
+                 elif $verb == "database-login-delete" then
+                    keys == ["generation","login","request_id","site","subject"]
+                    and (.site | test("\\A[a-z][a-z0-9_-]{0,63}\\z")) and (.login | login)
+                    and (.request_id | digest)
+                    and (.generation | type == "number" and floor == . and . > 0 and . <= 2147483647)
                  else keys == ["database","generation","login","request_id","site","subject"]
                     and (.site | test("\\A[a-z][a-z0-9_-]{0,63}\\z")) and (.database | schema)
                     and (.login | login) and (.request_id | digest)
@@ -95,7 +100,7 @@ function lemper_panel_db_resources() {
 }
 
 function lemper_panel_db_catalog() {
-    local tree="$1" subject="$2" claims sites rotate_sites delete_sites login uid resources
+    local tree="$1" subject="$2" claims sites rotate_sites delete_sites login_delete_sites login uid resources
     claims=$(lemper_panel_db_authority "$tree" "$subject") || return "$?"
     sites=$(jq -c '[.resources[] | select(.kind == "site" and
         (.actions | index("site.database.create") != null)) |
@@ -106,11 +111,16 @@ function lemper_panel_db_catalog() {
     delete_sites=$(jq -c '[.resources[] | select(.kind == "site" and
         (.actions | index("site.database.delete") != null)) |
         {id, name:.key, generation}] | sort_by(.id)' <<< "$claims") || return 1
+    login_delete_sites=$(jq -c '[.resources[] | select(.kind == "site" and
+        (.actions | index("site.database.login.delete") != null)) |
+        {id, name:.key, generation}] | sort_by(.id)' <<< "$claims") || return 1
     login=$(jq -er .login <<< "$claims") && uid=$(jq -er .uid <<< "$claims") || return 1
     resources=$(lemper_panel_db_resources "$login" "$uid") || return 1
     jq -nc --argjson sites "$sites" --argjson rotate_sites "$rotate_sites" \
-        --argjson delete_sites "$delete_sites" --argjson resources "$resources" \
-        '{sites:$sites, rotate_sites:$rotate_sites, delete_sites:$delete_sites, resources:$resources}'
+        --argjson delete_sites "$delete_sites" --argjson login_delete_sites "$login_delete_sites" \
+        --argjson resources "$resources" \
+        '{sites:$sites, rotate_sites:$rotate_sites, delete_sites:$delete_sites,
+          login_delete_sites:$login_delete_sites, resources:$resources}'
 }
 
 function lemper_panel_db_password() {
@@ -331,4 +341,59 @@ function lemper_panel_db_delete() {
     fi
     jq -nc --arg database "$database" --arg request_id "$request_id" \
         '{database:$database,request_id:$request_id,state:"applied"}'
+}
+
+# Delete exactly one active panel-managed login. The host driver refuses a
+# login with privilege on a live schema, so the action cannot strand a site.
+function lemper_panel_db_login_delete() {
+    local tree="$1" subject="$2" request="$3" state_dir="$4" installation="$5"
+    local site generation request_id login claims grant owner uid domain site_root hosting_root
+    local directory receipt saved state rc claims_rows count
+    local -A live=()
+    site=$(jq -er .site <<< "$request") && generation=$(jq -er .generation <<< "$request") &&
+        request_id=$(jq -er .request_id <<< "$request") && login=$(jq -er .login <<< "$request") || return 3
+    claims=$(lemper_panel_db_authority "$tree" "$subject") || return "$?"
+    grant=$(jq -ce --arg site "$site" --argjson generation "$generation" '
+        .resources[] | select(.kind == "site" and .id == $site and .generation == $generation and
+            (.actions | index("site.database.login.delete") != null)) |
+        {domain:.key, root}
+    ' <<< "$claims") || return 3
+    IFS=$'\t' read -r domain site_root < <(jq -er '[.domain,.root] | @tsv' <<< "$grant") || return 1
+    owner=$(jq -er .login <<< "$claims") && uid=$(jq -er .uid <<< "$claims") || return 1
+    hosting_root=$(lemper_hosting_root) || return 1
+    lemper_panel_publication_account "$owner" "$uid" >/dev/null &&
+        lemper_panel_publication_site "$domain" "$owner" "$uid" "$site_root" "$tree" >/dev/null || return 3
+    lemper_hosting_database_key login "$login" && [[ "$login" != root && "$login" != lemper ]] || return 3
+
+    directory="$state_dir/database/$installation"
+    lemper_directory_trusted "$state_dir" && install -d -m 0700 -- "$directory" &&
+        lemper_directory_trusted "$directory" || return 1
+    receipt="$directory/login-delete-$request_id.json"
+    rc=0
+    saved=$(lemper_panel_db_delete_receipt "$receipt" "$request") || rc=$?
+    if [[ "$rc" != 2 ]]; then
+        [[ "$rc" == 0 ]] || return "$rc"
+        state="$saved"
+    else
+        state=""
+    fi
+
+    if [[ -z "$state" ]]; then
+        lemper_panel_db_managed "$hosting_root" login "$login" "$owner" "$uid" || return 4
+        claims_rows=$(lemper_hosting_database_claims "$owner" "$uid" "$hosting_root") || return 1
+        count=$(grep -Fxc "login $login active" <<< "$claims_rows" || true)
+        # A registered site's legacy vhost login adds another claim.
+        [[ "$count" == 1 ]] || return 4
+        lemper_hosting_database_catalog live || return 1
+        [[ -n "${live[login $login]:-}" ]] || return 4
+        lemper_panel_db_delete_note "$receipt" "$request" pending || return 1
+        state=pending
+    fi
+
+    if [[ "$state" == pending ]]; then
+        lemper_hosting_database_login_drop "$owner" "$login" || return 4
+        lemper_panel_db_delete_note "$receipt" "$request" applied || return 1
+    fi
+    jq -nc --arg login "$login" --arg request_id "$request_id" \
+        '{login:$login,request_id:$request_id,state:"applied"}'
 }

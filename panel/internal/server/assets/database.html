@@ -50,6 +50,18 @@
                     <p>Request ID <code>{{.Deleted.RequestID}}</code></p>
                 </section>
             {{end}}
+            {{if .LoginDeleted}}
+                <section id="database-login-deleted" class="card" aria-labelledby="database-login-deleted-title">
+                    <div role="status">
+                        <h2 id="database-login-deleted-title">Database login deleted</h2>
+                        <dl class="facts">
+                            <dt>Login</dt><dd><code>{{.LoginDeleted.Login}}</code></dd>
+                        </dl>
+                        <p>The login and its remaining grants were removed. Databases, backups and site ownership records are unchanged.</p>
+                    </div>
+                    <p>Request ID <code>{{.LoginDeleted.RequestID}}</code></p>
+                </section>
+            {{end}}
             {{if .RequestID}}<p>Request ID <code>{{.RequestID}}</code></p>{{end}}
             {{with .Retry}}
                 <section class="card" aria-labelledby="database-retry">
@@ -96,6 +108,22 @@
                         <input type="hidden" name="confirm" value="delete">
                         <p>Database <code>{{.Database}}</code></p>
                         <button type="submit">Retry database deletion</button>
+                    </form>
+                </section>
+            {{end}}
+            {{with .LoginDeleteRetry}}
+                <section class="card" aria-labelledby="database-login-delete-retry">
+                    <h2 id="database-login-delete-retry">Retry this login deletion</h2>
+                    <p>The login is fixed for this request. Retry until the panel confirms the deletion.</p>
+                    <form action="/database/login-delete" method="post">
+                        {{template "csrf" .}}
+                        <input type="hidden" name="site" value="{{.Site}}">
+                        <input type="hidden" name="generation" value="{{.Generation}}">
+                        <input type="hidden" name="request_id" value="{{.RequestID}}">
+                        <input type="hidden" name="login" value="{{.Login}}">
+                        <input type="hidden" name="confirm" value="delete">
+                        <p>Login <code>{{.Login}}</code></p>
+                        <button type="submit">Retry login deletion</button>
                     </form>
                 </section>
             {{end}}
@@ -179,6 +207,26 @@
                     {{end}}
                 {{else if .CanDelete}}
                     <p class="card">No panel-managed active database is available to delete.</p>
+                {{end}}
+                {{if .LoginDeletes}}
+                    <h2>Delete a managed database login</h2>
+                    {{range .LoginDeletes}}
+                        <section class="card" aria-labelledby="database-login-delete-{{.Site}}-{{.Login}}">
+                            <h2 id="database-login-delete-{{.Site}}-{{.Login}}">Site <bdi>{{.SiteName}}</bdi></h2>
+                            <p>Delete login <code>{{.Login}}</code>. The panel refuses this while the login still grants access to a live database. The login and its remaining grants are removed permanently.</p>
+                            <form action="/database/login-delete" method="post">
+                                {{template "csrf" .}}
+                                <input type="hidden" name="site" value="{{.Site}}">
+                                <input type="hidden" name="generation" value="{{.Generation}}">
+                                <input type="hidden" name="request_id" value="{{.RequestID}}">
+                                <input type="hidden" name="login" value="{{.Login}}">
+                                <label><input name="confirm" type="checkbox" value="delete" required> I understand this permanently deletes the login and its remaining grants.</label>
+                                <button type="submit">Delete login permanently</button>
+                            </form>
+                        </section>
+                    {{end}}
+                {{else if .CanDeleteLogins}}
+                    <p class="card">No panel-managed active login is available to delete.</p>
                 {{end}}
             {{end}}
         </main>

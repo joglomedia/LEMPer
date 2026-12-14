@@ -134,8 +134,13 @@ The `site.database.delete` action removes one active panel-managed schema after
 rechecking its claim and the live catalog. It frees the database slot but leaves
 the login, its grants, backups and site ownership metadata in place. A schema
 still recorded by a registered site is refused.
+The separate `site.database.login.delete` action removes one active
+panel-managed login only after proving that none of its privileges targets a
+live schema. Global privileges, a site-bound legacy login and a still-granted
+database all block deletion.
 [Tenant database creation](DATABASE.md#let-a-hosting-user-create-a-database-in-the-panel)
 [Tenant database deletion](DATABASE.md#delete-a-panel-managed-database)
+[Tenant database login deletion](DATABASE.md#delete-a-panel-managed-database-login)
 
 Use `sudo lemperctl hosting db-usage USER` to view the counts and pending names.
 The provider can confirm an interrupted operation after verifying the live

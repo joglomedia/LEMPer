@@ -133,12 +133,16 @@ func (h *accessHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			h.serveMail(w, r, path == "/mail/password")
 			return
 		}
-		if h.role == Tenant && h.db != nil && (path == "/database" || path == "/database/rotate" || path == "/database/delete") {
+		if h.role == Tenant && h.db != nil && (path == "/database" || path == "/database/rotate" ||
+			path == "/database/delete" || path == "/database/login-delete") {
 			action := ""
-			if path == "/database/rotate" {
+			switch path {
+			case "/database/rotate":
 				action = "rotate"
-			} else if path == "/database/delete" {
+			case "/database/delete":
 				action = "delete"
+			case "/database/login-delete":
+				action = "login-delete"
 			}
 			h.serveDatabase(w, r, action)
 			return
