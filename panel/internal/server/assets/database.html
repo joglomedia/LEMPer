@@ -261,10 +261,11 @@
                 <section class="card" aria-labelledby="database-resources">
                     <h2 id="database-resources">Managed databases and logins</h2>
                     {{if .Resources}}
+                        <p>Database sizes come from the live local MariaDB catalog and may be unavailable while the service is stopped.</p>
                         <dl class="facts well">
                             {{range .Resources}}
                                 <dt>{{if eq .Kind "database"}}Database{{else}}Login{{end}}</dt>
-                                <dd><code>{{.Name}}</code>{{if eq .State "pending"}} <strong>pending</strong>{{else if .Managed}} <strong>panel-managed</strong>{{end}}</dd>
+                                <dd><code>{{.Name}}</code>{{if eq .State "pending"}} <strong>pending</strong>{{else if .Managed}} <strong>panel-managed</strong>{{end}}{{if eq .Kind "database"}}{{with .Bytes}} · {{.}} bytes{{end}}{{end}}</dd>
                             {{end}}
                         </dl>
                     {{else}}

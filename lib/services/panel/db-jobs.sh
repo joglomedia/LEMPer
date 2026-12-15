@@ -104,9 +104,37 @@ function lemper_panel_db_resources() {
         {kind:.[0], name:.[1], state:.[2], managed:(.[3] == "true")}) | sort_by(.kind, .name)'
 }
 
+# Read live schema bytes for the local catalog. Sizes are optional metadata:
+# a stopped or unavailable MariaDB service leaves them unknown without hiding
+# the resource list or accepting a malformed row.
+function lemper_panel_db_sizes() (
+    set -o pipefail
+    local rows
+    declare -F lemper_hosting_database_sql >/dev/null ||
+        lemper_load_module services/hosting/database || return 1
+    rows=$(lemper_hosting_database_sql -e "
+        SELECT s.SCHEMA_NAME, CAST(COALESCE(SUM(t.DATA_LENGTH + t.INDEX_LENGTH), 0) AS UNSIGNED)
+        FROM information_schema.SCHEMATA s
+        LEFT JOIN information_schema.TABLES t ON t.TABLE_SCHEMA = s.SCHEMA_NAME
+        WHERE s.SCHEMA_NAME NOT IN ('mysql','information_schema','performance_schema','sys')
+          AND s.SCHEMA_NAME REGEXP BINARY '^[A-Za-z_][A-Za-z0-9_]{0,63}$'
+        GROUP BY s.SCHEMA_NAME;") || return 1
+    [[ -n "$rows" ]] || { printf '{}\n'; return 0; }
+    jq -nRc '
+        reduce inputs as $line ({};
+            ($line | split("\t")) as $row
+            | if ($row | length) == 2 and
+                 ($row[0] | test("\\A[A-Za-z_][A-Za-z0-9_]{0,63}\\z")) and
+                 ($row[1] | test("\\A[0-9]{1,16}\\z")) and (($row[1] | tonumber) <= 9007199254740991)
+              then .[$row[0]] = ($row[1] | tonumber)
+              else error("invalid database size row") end)
+    ' <<< "$rows"
+)
+
 function lemper_panel_db_catalog() {
     local tree="$1" subject="$2" state_dir="$3" installation="$4"
-    local claims sites rotate_sites delete_sites login_delete_sites export_sites restore_sites recovery_points login uid resources
+    local claims sites rotate_sites delete_sites login_delete_sites export_sites restore_sites recovery_points
+    local login uid resources sizes
     claims=$(lemper_panel_db_authority "$tree" "$subject") || return "$?"
     sites=$(jq -c '[.resources[] | select(.kind == "site" and
         (.actions | index("site.database.create") != null)) |
@@ -128,6 +156,11 @@ function lemper_panel_db_catalog() {
         {id, name:.key, generation}] | sort_by(.id)' <<< "$claims") || return 1
     login=$(jq -er .login <<< "$claims") && uid=$(jq -er .uid <<< "$claims") || return 1
     resources=$(lemper_panel_db_resources "$login" "$uid") || return 1
+    sizes=$(lemper_panel_db_sizes 2>/dev/null) || sizes='{}'
+    resources=$(jq -c --argjson sizes "$sizes" '
+        map(if .kind == "database" and ($sizes[.name] | type == "number")
+            then . + {bytes:$sizes[.name]} else . end)
+    ' <<< "$resources") || return 1
     recovery_points=$(lemper_panel_db_recovery_points "$tree" "$claims" "$subject" "$state_dir" \
         "$installation") || return 1
     jq -nc --argjson sites "$sites" --argjson rotate_sites "$rotate_sites" \

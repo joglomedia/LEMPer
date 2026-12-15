@@ -216,6 +216,8 @@ install_database_sql_stub() {
     db_import_input="$BATS_TEST_TMPDIR/import-input"
     db_import_calls="$BATS_TEST_TMPDIR/import-calls"
     db_fail_import_file="$BATS_TEST_TMPDIR/import-fail"
+    db_size_rows=$'app_db\t4096\n'
+    db_size_fail=false
     : > "$db_export_calls"
     : > "$db_import_input"
     : > "$db_import_calls"
@@ -259,6 +261,9 @@ EOF
                         printf 'GRANT ALL PRIVILEGES ON `%s`.* TO `%s`@`localhost`\n' \
                             "$(cat "$db_granted")" "$db_login"
                     fi ;;
+                *'SUM(t.DATA_LENGTH'*)
+                    [[ "${db_size_fail:-false}" != true ]] || return 1
+                    printf '%s' "${db_size_rows:-}" ;;
                 *information_schema.TABLES*)
                     if [[ -s "$db_import_input" ]]; then printf '1\n'; else printf '0\n'; fi ;;
                 *information_schema.SCHEMATA*) cat "$db_live" ;;
@@ -1174,6 +1179,28 @@ db_restore() { lemper_panel_app_job "$tree" "$lock" database-restore <<< "${1:-$
     run db_catalog
     [ "$status" -eq 0 ]
     jq -e '.recovery_points == []' <<< "$output"
+}
+
+@test "database catalog reports live managed database bytes without failing closed" {
+    enable_database_site
+    install_database_sql_stub app_db app.user
+    run db_create
+    [ "$status" -eq 0 ]
+
+    run db_catalog
+    [ "$status" -eq 0 ]
+    jq -e '.resources[] | select(.kind == "database" and .name == "app_db") | .bytes == 4096' <<< "$output"
+
+    db_size_fail=true
+    run db_catalog
+    [ "$status" -eq 0 ]
+    jq -e '.resources[] | select(.kind == "database" and .name == "app_db") | has("bytes") | not' <<< "$output"
+
+    db_size_fail=false
+    db_size_rows=$'app_db\tinvalid\n'
+    run db_catalog
+    [ "$status" -eq 0 ]
+    jq -e '.resources[] | select(.kind == "database" and .name == "app_db") | has("bytes") | not' <<< "$output"
 }
 
 @test "database restore stays pending on failure and refuses a missing export" {

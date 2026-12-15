@@ -63,6 +63,7 @@ func (b testDatabase) DatabaseRestore(_ context.Context, input databasejobs.Rest
 }
 
 func databaseCatalog() databasejobs.Catalog {
+	size := int64(4096)
 	return databasejobs.Catalog{
 		Sites:            []databasejobs.Site{{ID: "site-one", Name: "shared.test", Generation: 2}},
 		RotateSites:      []databasejobs.Site{{ID: "site-one", Name: "shared.test", Generation: 2}},
@@ -72,12 +73,22 @@ func databaseCatalog() databasejobs.Catalog {
 		RestoreSites:     []databasejobs.Site{{ID: "site-one", Name: "shared.test", Generation: 2}},
 		RecoveryPoints:   []databasejobs.RecoveryPoint{},
 		Resources: []databasejobs.Resource{
-			{Kind: "database", Name: "app_db", State: "active", Managed: true},
+			{Kind: "database", Name: "app_db", State: "active", Managed: true, Bytes: &size},
 			{Kind: "login", Name: "app.user", State: "active", Managed: true},
 			{Kind: "login", Name: "pending.user", State: "pending", Managed: true},
 			{Kind: "login", Name: "rotator", State: "active"},
 		},
 	}
+}
+
+func TestDatabaseCatalogShowsLiveDatabaseBytes(t *testing.T) {
+	store := openStore(t, filepath.Join(t.TempDir(), "tenant.db"), Tenant)
+	session := appTenantSession(t, store)
+	backend := testDatabase{catalog: func(string) (databasejobs.Catalog, error) { return databaseCatalog(), nil }}
+	h := databaseHandler(t, store, func(string) bool { return true }, backend)
+	page := getAccess(h, databaseRoute, session)
+	requireResponse(t, page, http.StatusOK, "Database sizes come from the live local MariaDB catalog",
+		"app_db", "4096 bytes")
 }
 
 func databaseHandler(t *testing.T, store *auth.Store, enrolled func(string) bool, backend databasejobs.Backend) http.Handler {

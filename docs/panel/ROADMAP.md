@@ -170,7 +170,9 @@ have a verified private archive and a current site grant. Each recovery point
 selects its own site, database, request ID, digest and size, and marks download
 and isolated restore independently from the current actions. A tampered or
 missing archive, changed generation or revoked grant removes it from the list;
-the catalog exposes no host path or archive content.
+the catalog exposes no host path or archive content. It also reports the live
+size of each database when the local MariaDB catalog responds, leaving sizes
+unknown rather than hiding resources when the service is unavailable.
 [Database recovery points](../DATABASE.md#export-a-panel-managed-database)
 
 The tenant mail view follows current alias routing and supports password rotation for an

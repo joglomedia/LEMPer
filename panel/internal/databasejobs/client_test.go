@@ -15,7 +15,7 @@ type roundTrip func(*http.Request) (*http.Response, error)
 func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestDatabaseClientValidatesCatalogAndMapsStatus(t *testing.T) {
-	const catalog = `{"sites":[{"id":"site-one","name":"shared.test","generation":2}],"rotate_sites":[{"id":"site-one","name":"shared.test","generation":2}],"delete_sites":[{"id":"site-one","name":"shared.test","generation":2}],"login_delete_sites":[{"id":"site-one","name":"shared.test","generation":2}],"export_sites":[{"id":"site-one","name":"shared.test","generation":2}],"restore_sites":[{"id":"site-one","name":"shared.test","generation":2}],"recovery_points":[],"resources":[{"kind":"database","name":"app_db","state":"active","managed":true}]}`
+	const catalog = `{"sites":[{"id":"site-one","name":"shared.test","generation":2}],"rotate_sites":[{"id":"site-one","name":"shared.test","generation":2}],"delete_sites":[{"id":"site-one","name":"shared.test","generation":2}],"login_delete_sites":[{"id":"site-one","name":"shared.test","generation":2}],"export_sites":[{"id":"site-one","name":"shared.test","generation":2}],"restore_sites":[{"id":"site-one","name":"shared.test","generation":2}],"recovery_points":[],"resources":[{"kind":"database","name":"app_db","state":"active","managed":true,"bytes":4096}]}`
 	for _, tc := range []struct {
 		body   string
 		status int

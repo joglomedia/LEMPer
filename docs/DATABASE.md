@@ -163,7 +163,9 @@ archive still matches its receipt and whose site grant remains current. Each
 recovery point carries its own site, database, request ID, digest and size and
 marks download and isolated restore independently. A tampered or missing
 archive, changed generation or revoked grant removes it from the list, and the
-catalog exposes no host path or archive content.
+catalog exposes no host path or archive content. The same view reports the live
+size of each database when the local MariaDB catalog responds; a stopped or
+unavailable service leaves the size unknown without hiding the resource list.
 
 Add `site.database.download` alongside `site.read` when the same hosting user
 may retrieve an archive that an earlier export staged. The form is bound to

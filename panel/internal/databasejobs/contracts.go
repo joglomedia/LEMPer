@@ -60,6 +60,7 @@ type Resource struct {
 	Name    string `json:"name"`
 	State   string `json:"state"`
 	Managed bool   `json:"managed,omitempty"`
+	Bytes   *int64 `json:"bytes,omitempty"`
 }
 
 type Catalog struct {
@@ -115,7 +116,9 @@ func (c Catalog) Valid() bool {
 		if resources[key] || (resource.Kind != "database" && resource.Kind != "login") ||
 			(resource.Kind == "database" && !database.MatchString(resource.Name)) ||
 			(resource.Kind == "login" && (!login.MatchString(resource.Name) || resource.Name == "root" || resource.Name == "lemper")) ||
-			(resource.State != "active" && resource.State != "pending") {
+			(resource.State != "active" && resource.State != "pending") ||
+			(resource.Bytes != nil && (resource.Kind != "database" || *resource.Bytes < 0 ||
+				*resource.Bytes > 9007199254740991)) {
 			return false
 		}
 		resources[key] = true
