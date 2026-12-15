@@ -252,16 +252,20 @@ object with `backed_up_at` and `verified_at` in Unix seconds. An authorized fiel
 with unavailable evidence is null. The publisher omits each field for sites
 without its grant. [Grant status access](PACKAGING.md#show-database-and-backup-status-for-a-site)
 
-The backup object can also include `restorable: true` when the private receipt
-records an exact Restic snapshot. Only version 2 receipts carry a snapshot ID;
-version 1 receipts remain timestamp-only and are never offered for restore.
+The backup object can also include `restorable: true` and a `recovery_points`
+array when the private receipt records verified Restic snapshots. Each recovery
+point contains `snapshot`, `backed_up_at` and `verified_at`; the list is bounded
+to eight unique snapshots, newest first, and its first entry matches the
+site-level times. Version 3 receipts carry the list, version 2 receipts expose
+their single snapshot as one recovery point, and version 1 receipts remain
+timestamp-only and are never offered for restore.
 `site.backup.restore` requires `site.read` and `site.backup.read` on the same
 site. The tenant application gateway rechecks the current subject snapshot,
-site binding, generation and action before copying that site root from the
-recorded snapshot into root-protected staging. It checks the account's live hard
-quota before extraction, verifies the staged tree against the snapshot manifest,
-and records a private replay receipt. A restore never changes live files and is
-not an implicit promotion.
+site binding, generation, action and selected snapshot before copying that site
+root into root-protected staging. It checks the account's live hard quota before
+extraction, verifies the staged tree against the snapshot manifest, and records a
+private replay receipt. A restore never changes live files and is not an
+implicit promotion.
 
 `site.database.create` also requires `site.read`. It admits database catalog and
 creation requests through the tenant application gateway, not a direct MariaDB

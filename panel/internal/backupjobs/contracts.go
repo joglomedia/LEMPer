@@ -36,11 +36,12 @@ type RestoreRequest struct {
 	Site       string `json:"site"`
 	Generation int32  `json:"generation"`
 	RequestID  string `json:"request_id"`
+	Snapshot   string `json:"snapshot"`
 }
 
 func (r RestoreRequest) Valid() bool {
 	return identifier.MatchString(r.Subject) && identifier.MatchString(r.Site) && r.Generation > 0 &&
-		requestID.MatchString(r.RequestID)
+		requestID.MatchString(r.RequestID) && snapshotID.MatchString(r.Snapshot)
 }
 
 type RestoreResult struct {
@@ -58,7 +59,7 @@ type RestoreResult struct {
 
 func (r RestoreResult) ValidFor(request RestoreRequest) bool {
 	return request.Valid() && r.Site == request.Site && r.RequestID == request.RequestID &&
-		domain.MatchString(r.Domain) && r.State == "applied" && snapshotID.MatchString(r.Snapshot) &&
+		domain.MatchString(r.Domain) && r.State == "applied" && r.Snapshot == request.Snapshot &&
 		r.BackedUpAt > 0 && r.VerifiedAt >= r.BackedUpAt && r.Files >= 0 && r.Bytes >= 0 &&
 		staging.MatchString(r.Staging)
 }

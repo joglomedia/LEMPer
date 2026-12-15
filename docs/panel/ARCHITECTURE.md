@@ -29,8 +29,8 @@ accepts only an active panel-managed schema, refuses a registered site's databas
 releases the claim after confirming the schema is absent. Login deletion accepts only an active
 panel-managed login with no privilege on a live schema and releases the claim after confirming
 the account is absent. Restore
-accepts only the exact snapshot in a version 2 site receipt, applies the live hard quota before
-extraction and verifies the isolated staging copy. A root-private receipt records the one-time
+accepts only a snapshot listed by the current version 2 or 3 site receipt, applies the live hard
+quota before extraction and verifies the isolated staging copy. A root-private receipt records the one-time
 password or request state so a retry is idempotent. The browser response contains a
 generated password once; the catalog and inventory snapshots contain only resource names.
 Existing or partially created SQL objects fail closed for operator reconciliation.
@@ -275,9 +275,10 @@ A separate tenant route, `/backup/restore`, submits a restore request through
 `/run/lemper-panel-apps/tenant.sock`. The request needs `site.read` and
 `site.backup.read` plus `site.backup.restore`. The root adapter loads only the
 current enrollment and published inventory, rechecks the exact site binding and
-generation, and requires a version 2 receipt with an exact snapshot ID. It reads
-the snapshot manifest, refuses the copy if the site's regular files and inodes
-cannot fit the account's live hard quota, then restores only that site root under
+generation, and requires the selected snapshot to belong to the current verified
+receipt history. It reads that snapshot's manifest, refuses the copy if the
+site's regular files and inodes cannot fit the account's live hard quota, then
+restores only that site root under
 `/var/lib/lemper-panel-restores/<installation>/<request-id>/tree<site-root>`.
 The staged copy is root-owned and mode `0700`; every archived node is compared
 with the restored tree, and a private receipt binds the result to the request ID.

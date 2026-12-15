@@ -7,7 +7,7 @@ import (
 
 func restoreRequest() RestoreRequest {
 	return RestoreRequest{Subject: "customer-01", Site: "site-one", Generation: 3,
-		RequestID: strings.Repeat("a", 32)}
+		RequestID: strings.Repeat("a", 32), Snapshot: strings.Repeat("b", 64)}
 }
 
 func TestRestoreRequestValidation(t *testing.T) {
@@ -23,6 +23,8 @@ func TestRestoreRequestValidation(t *testing.T) {
 		{"generation negative", func(r *RestoreRequest) { r.Generation = -1 }, false},
 		{"request id", func(r *RestoreRequest) { r.RequestID = strings.Repeat("A", 32) }, false},
 		{"request id length", func(r *RestoreRequest) { r.RequestID = "abc" }, false},
+		{"snapshot", func(r *RestoreRequest) { r.Snapshot = strings.Repeat("B", 64) }, false},
+		{"snapshot length", func(r *RestoreRequest) { r.Snapshot = strings.Repeat("b", 63) }, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			request := restoreRequest()
@@ -37,7 +39,7 @@ func TestRestoreRequestValidation(t *testing.T) {
 func TestRestoreResultRequiresMatchingAppliedReceipt(t *testing.T) {
 	request := restoreRequest()
 	result := RestoreResult{Site: request.Site, Domain: "shared.test", RequestID: request.RequestID,
-		State: "applied", Snapshot: strings.Repeat("b", 64), BackedUpAt: 1700000000, VerifiedAt: 1700000010,
+		State: "applied", Snapshot: request.Snapshot, BackedUpAt: 1700000000, VerifiedAt: 1700000010,
 		Files: 4, Bytes: 8192, Staging: strings.Repeat("c", 64) + "/" + request.RequestID}
 	for _, tc := range []struct {
 		name   string
@@ -50,6 +52,7 @@ func TestRestoreResultRequiresMatchingAppliedReceipt(t *testing.T) {
 		{"domain", func(r *RestoreResult) { r.Domain = "Shared.Test" }, false},
 		{"request id", func(r *RestoreResult) { r.RequestID = strings.Repeat("d", 32) }, false},
 		{"snapshot", func(r *RestoreResult) { r.Snapshot = strings.Repeat("b", 63) }, false},
+		{"different snapshot", func(r *RestoreResult) { r.Snapshot = strings.Repeat("c", 64) }, false},
 		{"backed up at", func(r *RestoreResult) { r.BackedUpAt = 0 }, false},
 		{"verification order", func(r *RestoreResult) { r.VerifiedAt = r.BackedUpAt - 1 }, false},
 		{"negative files", func(r *RestoreResult) { r.Files = -1 }, false},

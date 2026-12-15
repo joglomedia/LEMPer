@@ -12,7 +12,10 @@ import (
 
 var loginName = regexp.MustCompile("^[a-z_][a-z0-9_-]{0,31}$")
 var databaseName = regexp.MustCompile("^app_[a-z0-9]{1,60}$")
+var backupSnapshot = regexp.MustCompile("^[0-9a-f]{64}$")
 var errDashboard = errors.New("invalid hosting dashboard")
+
+const maxRecoveryPoints = 8
 
 // Dashboard supplies metadata and worker routing alongside the v1 snapshot.
 // Only the snapshot and the worker's own current grants authorize actions.
@@ -38,6 +41,12 @@ type SiteDetails struct {
 type SiteBackup struct {
 	BackedUpAt, VerifiedAt time.Time
 	Restorable             bool
+	RecoveryPoints         []SiteRecoveryPoint
+}
+
+type SiteRecoveryPoint struct {
+	Snapshot               string
+	BackedUpAt, VerifiedAt time.Time
 }
 
 func requiredObject(data []byte, fields map[string]any, optional ...string) error {
@@ -109,13 +118,53 @@ func (s *SiteDetails) decode(data []byte) (string, error) {
 	if backup != nil && !bytes.Equal(backup, []byte("null")) {
 		var backedUpAt, verifiedAt int64
 		var restorable bool
+		var pointsRaw json.RawMessage
 		if err := requiredObject(backup, map[string]any{"backed_up_at": &backedUpAt, "verified_at": &verifiedAt,
-			"restorable": &restorable}, "restorable"); err != nil ||
+			"restorable": &restorable, "recovery_points": &pointsRaw}, "restorable", "recovery_points"); err != nil ||
 			backedUpAt <= 0 || verifiedAt < backedUpAt {
 			return "", errDashboard
 		}
+		points, err := decodeRecoveryPoints(pointsRaw)
+		if err != nil || len(points) > 0 && (!restorable || points[0].BackedUpAt.Unix() != backedUpAt ||
+			points[0].VerifiedAt.Unix() != verifiedAt) {
+			return "", errDashboard
+		}
 		s.Backup = &SiteBackup{BackedUpAt: time.Unix(backedUpAt, 0).UTC(), VerifiedAt: time.Unix(verifiedAt, 0).UTC(),
-			Restorable: restorable}
+			Restorable: restorable, RecoveryPoints: points}
 	}
 	return id, nil
+}
+
+// Recovery points are optional for compatibility with earlier publications.
+// When present they must be a bounded, unique, newest-first list whose first
+// entry matches the site's last verified backup.
+func decodeRecoveryPoints(raw json.RawMessage) ([]SiteRecoveryPoint, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	if bytes.Equal(raw, []byte("null")) {
+		return nil, errDashboard
+	}
+	var values []json.RawMessage
+	if err := json.Unmarshal(raw, &values); err != nil || len(values) == 0 || len(values) > maxRecoveryPoints {
+		return nil, errDashboard
+	}
+	points := make([]SiteRecoveryPoint, 0, len(values))
+	seen := make(map[string]bool, len(values))
+	var previous int64
+	for index, value := range values {
+		var snapshot string
+		var backedUpAt, verifiedAt int64
+		if err := requiredObject(value, map[string]any{"snapshot": &snapshot, "backed_up_at": &backedUpAt,
+			"verified_at": &verifiedAt}); err != nil || !backupSnapshot.MatchString(snapshot) ||
+			backedUpAt <= 0 || verifiedAt < backedUpAt || seen[snapshot] ||
+			index > 0 && backedUpAt > previous {
+			return nil, errDashboard
+		}
+		seen[snapshot] = true
+		previous = backedUpAt
+		points = append(points, SiteRecoveryPoint{Snapshot: snapshot,
+			BackedUpAt: time.Unix(backedUpAt, 0).UTC(), VerifiedAt: time.Unix(verifiedAt, 0).UTC()})
+	}
+	return points, nil
 }

@@ -21,6 +21,7 @@ setup() {
     fx_installation=$(printf '%064d' 7)
     fx_request_id=0123456789abcdef0123456789abcdef
     fx_snapshot=$(printf '%064d' 3)
+    fx_snapshot_alt=$(printf '%064d' 4)
     fx_uid=$(id -u daemon)
     fx_calls="$BATS_TEST_TMPDIR/calls"
     : > "$fx_calls"
@@ -62,12 +63,13 @@ setup() {
     lemper_panel_site_backup_restore_point() {
         printf 'restore-point\n' >> "$fx_calls"
         [[ "$fx_restore_point_fail" != true ]] || return 4
-        jq -nc --arg snapshot "$fx_snapshot" '{snapshot:$snapshot, backed_up_at:1700000000, verified_at:1700000010}'
+        [[ $# == 4 && ( "$4" == "$fx_snapshot" || "$4" == "$fx_snapshot_alt" ) ]] || return 4
+        jq -nc --arg snapshot "$4" '{snapshot:$snapshot, backed_up_at:1700000000, verified_at:1700000010}'
     }
     # shellcheck disable=SC2329 # Invoked by the sourced restore module.
     lemper_restic_site_archive_facts() {
         printf 'facts\n' >> "$fx_calls"
-        [[ "$1" == "$fx_snapshot" && "$2" == "$fx_root" ]] || return 1
+        [[ ( "$1" == "$fx_snapshot" || "$1" == "$fx_snapshot_alt" ) && "$2" == "$fx_root" ]] || return 1
         printf '%s\t%s\t%s\n' "$fx_facts_files" "$fx_facts_inodes" "$fx_facts_bytes"
     }
     # shellcheck disable=SC2329 # Invoked by the sourced restore module.
@@ -81,14 +83,14 @@ setup() {
     # shellcheck disable=SC2329 # Invoked by the sourced restore module.
     lemper_restic_restore_site() {
         printf 'restore\n' >> "$fx_calls"
-        [[ "$1" == "$fx_snapshot" && "$2" == "$fx_root" ]] || return 1
+        [[ ( "$1" == "$fx_snapshot" || "$1" == "$fx_snapshot_alt" ) && "$2" == "$fx_root" ]] || return 1
         [[ "$fx_restore_fail" != true ]] || return 1
         install -d -m 0700 "$3$fx_root" && printf 'restored\n' > "$3$fx_root/index.html"
     }
     # shellcheck disable=SC2329 # Invoked by the sourced restore module.
     lemper_panel_backup_verify_restore() {
         printf 'verify\n' >> "$fx_calls"
-        [[ "$1" == "$fx_snapshot" && "$2" == "$fx_root" && -d "$3" ]] || return 1
+        [[ ( "$1" == "$fx_snapshot" || "$1" == "$fx_snapshot_alt" ) && "$2" == "$fx_root" && -d "$3" ]] || return 1
         [[ "$fx_verify_fail" != true ]]
     }
 }
@@ -96,7 +98,8 @@ setup() {
 backup_request() {
     jq -nc --arg subject "${1:-tenant-one}" --arg site "${2:-site-one}" \
         --arg request_id "${3:-$fx_request_id}" --argjson generation "${4:-2}" \
-        '{subject:$subject, site:$site, generation:$generation, request_id:$request_id}'
+        --arg snapshot "${5:-$fx_snapshot}" \
+        '{subject:$subject, site:$site, generation:$generation, request_id:$request_id, snapshot:$snapshot}'
 }
 
 parse_request() { printf '%s' "$1" | lemper_panel_backup_request; }
@@ -118,11 +121,28 @@ staging_tree() { printf '%s\n' "$fx_tree/var/lib/lemper-panel-restores/$fx_insta
         "$(jq -c '.extra="x"' <<< "$valid")" \
         "$(jq -c '.generation=2.5' <<< "$valid")" \
         "${valid/\"site\":/\"site\":\"dup\",\"site\":}" \
+        "${valid/\"snapshot\":/\"snapshot\":\"dup\",\"snapshot\":}" \
+        "$(jq -c 'del(.snapshot)' <<< "$valid")" \
+        "$(jq -c --arg snapshot "$(printf 'A%.0s' {1..64})" '.snapshot = $snapshot' <<< "$valid")" \
+        "$(jq -c '.snapshot = "short"' <<< "$valid")" \
         "$valid $valid" \
         "$(printf '%4096s' '' | tr ' ' x)"; do
         run parse_request "$invalid"
         [ "$status" -ne 0 ]
     done
+}
+
+@test "restore selects the reviewed snapshot and refuses an unlisted one" {
+    run restore "$(backup_request tenant-one site-one "$fx_request_id" 2 "$fx_snapshot_alt")"
+    [ "$status" -eq 0 ]
+    jq -e --arg snapshot "$fx_snapshot_alt" '.state == "applied" and .snapshot == $snapshot' <<< "$output"
+    [ "$(grep -c '^restore-point$' "$fx_calls")" = 1 ]
+
+    fx_request_id=11111111111111111111111111111111
+    run restore "$(backup_request tenant-one site-one "$fx_request_id" 2 "$(printf '%064d' 9)")"
+    [ "$status" -eq 4 ]
+    [ ! -e "$fx_state/backup/$fx_installation/restore-$fx_request_id.json" ]
+    [ "$(grep -c '^restore$' "$fx_calls")" = 1 ]
 }
 
 @test "restore stages and verifies one exact snapshot then retries the applied receipt" {

@@ -62,8 +62,42 @@ function lemper_restic_site_archive_facts() {
 
 function lemper_restic_site_receipt_target() {
     [[ ! -e "$1" && ! -L "$1" ]] || {
-        lemper_panel_publication_private_file "$1" && [[ "$(stat -c %g -- "$1")" == 0 ]]
+        lemper_panel_publication_private_file "$1" && [[ "$(stat -c %g -- "$1")" == 0 &&
+            "$(stat -c %s -- "$1")" -le 32768 ]]
     }
+}
+
+# Return verified recovery points already recorded for the exact site binding.
+# A malformed, foreign or oversized receipt contributes no history so a fresh
+# verified snapshot can replace it without trusting earlier contents.
+function lemper_restic_site_history() {
+    local file="$1" binding="$2"
+    [[ -f "$file" && ! -L "$file" && "$(stat -c %s -- "$file")" -le 32768 ]] ||
+        { printf '[]\n'; return 0; }
+    jq --stream -es '
+        (map(select(length == 2) | .[0]) | length == (unique | length)) and
+        ([.[] | select(length == 1) | .[0][:-1]] | all(. == [] or . == ["binding"]
+            or . == ["recovery_points"]
+            or (length == 2 and .[0] == "recovery_points" and (.[1] | type == "number"))))
+    ' "$file" >/dev/null 2>&1 || { printf '[]\n'; return 0; }
+    jq -ces --argjson binding "$binding" '
+        def timestamp: type == "number" and . > 0 and floor == . and . <= now;
+        def snapshot: type == "string" and test("\\A[0-9a-f]{64}\\z");
+        def point: type == "object" and keys == ["backed_up_at","snapshot","verified_at"]
+            and (.snapshot | snapshot) and (.backed_up_at | timestamp)
+            and (.verified_at | timestamp) and .backed_up_at <= .verified_at;
+        select(type == "object" and .binding == $binding)
+        | if .version == 2 and keys == ["backed_up_at","binding","snapshot","verified_at","version"]
+             and (.snapshot | snapshot) and (.backed_up_at | timestamp)
+             and (.verified_at | timestamp) and .backed_up_at <= .verified_at then
+              [{snapshot, backed_up_at, verified_at}]
+          elif .version == 3 and keys == ["backed_up_at","binding","recovery_points","snapshot","verified_at","version"]
+               and (.recovery_points | type == "array" and length > 0 and length <= 8
+                    and all(.[]; point)) then
+              [.recovery_points[] | select(point)]
+          else []
+          end
+    ' "$file" 2>/dev/null || printf '[]\n'
 }
 
 # Restore any earlier receipts if a later recheck or atomic rename fails.
@@ -91,7 +125,7 @@ function lemper_restic_backup_sites() (
     local LC_ALL=C tree="$1" store="$1/var/lib/lemper-panel-site-backups"
     shift
     [[ "$EUID" == 0 && $# -ge 1 && $# -le 64 ]] || return 1
-    local site binding root identity previous metadata snapshot snapshot_time backed_up_at verified_at stage
+    local site binding root identity previous metadata snapshot snapshot_time backed_up_at verified_at history stage
     local roots=() publishing=()
     local -A bindings=() identities=()
     lemper_restic_environment && lemper_directory_trusted "$store" && [[ -d "${store%/*}" ]] || return 1
@@ -133,9 +167,20 @@ function lemper_restic_backup_sites() (
     trap 'exit 130' INT
     trap 'exit 143' TERM
     for site in "$@"; do
-        jq -ce --argjson backed_up_at "$backed_up_at" --argjson verified_at "$verified_at" \
-            --arg snapshot "$snapshot" '{version:2,binding:.,snapshot:$snapshot,$backed_up_at,$verified_at}' \
-            <<< "${bindings[$site]}" > "$stage/new.$site" &&
+        history=$(lemper_restic_site_history "$store/$site.json" "${bindings[$site]}") || return 1
+        jq -ce --argjson binding "${bindings[$site]}" --argjson history "$history" \
+            --argjson backed_up_at "$backed_up_at" --argjson verified_at "$verified_at" \
+            --arg snapshot "$snapshot" '
+            [ {snapshot:$snapshot, backed_up_at:$backed_up_at, verified_at:$verified_at} ]
+            + ($history | map(select(.snapshot != $snapshot)))
+            | reduce .[] as $point ([]; if any(.[]; .snapshot == $point.snapshot)
+                  then . else . + [$point] end)
+            | [range(0;length) as $i | .[$i] + {rank:$i}]
+            | sort_by([-.backed_up_at, .rank])
+            | .[0:8] | map(del(.rank))
+            | {version:3, binding:$binding, snapshot:.[0].snapshot,
+               backed_up_at:.[0].backed_up_at, verified_at:.[0].verified_at, recovery_points:.}
+        ' > "$stage/new.$site" &&
             lemper_exec chown 0:0 -- "$stage/new.$site" || return 1
         if [[ -f "$store/$site.json" ]]; then
             lemper_exec cp -p -- "$store/$site.json" "$stage/old.$site" || return 1

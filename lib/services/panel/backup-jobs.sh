@@ -23,14 +23,16 @@ function lemper_panel_backup_request() (
     raw=$(timeout -k 1s 2s head -c 4097 | jq -Rers 'select(utf8bytelength <= 4096 and index("\u0000") == null)') || return 3
     jq -Rse 'gsub("\"(?:[^\"\\\\]|\\\\.)*\"";"S") | test("\\A(?:[S{}:,\\[\\]\\x20\\t\\r\\n]|\\b[1-9][0-9]{0,9}\\b)*\\z")' \
         <<< "$raw" >/dev/null || return 3
-    jq --stream -es '[.[] | select(length == 2)] | length == 4' <<< "$raw" >/dev/null || return 3
+    jq --stream -es '[.[] | select(length == 2)] | length == 5' <<< "$raw" >/dev/null || return 3
     jq -cesS '
         def digest: type == "string" and test("\\A[0-9a-f]{32}\\z");
+        def snapshot: type == "string" and test("\\A[0-9a-f]{64}\\z");
         select(length == 1) | .[0]
-        | select(type == "object" and keys == ["generation","request_id","site","subject"]
+        | select(type == "object" and keys == ["generation","request_id","site","snapshot","subject"]
             and (.subject | type == "string" and test("\\A[a-z][a-z0-9_-]{0,63}\\z"))
             and (.site | type == "string" and test("\\A[a-z][a-z0-9_-]{0,63}\\z"))
             and (.request_id | digest)
+            and (.snapshot | snapshot)
             and (.generation | type == "number" and floor == . and . > 0 and . <= 2147483647))
     ' <<< "$raw" || return 3
 )
@@ -130,7 +132,7 @@ function lemper_panel_backup_restore() {
     local directory receipt saved state staging restore_root target rc
 
     site=$(jq -er .site <<< "$request") && generation=$(jq -er .generation <<< "$request") &&
-        request_id=$(jq -er .request_id <<< "$request") || return 3
+        request_id=$(jq -er .request_id <<< "$request") && snapshot=$(jq -er .snapshot <<< "$request") || return 3
     claims=$(lemper_panel_backup_authority "$tree" "$subject") || return "$?"
     grant=$(jq -ce --arg site "$site" --argjson generation "$generation" '
         .resources[] | select(.kind == "site" and .id == $site and .generation == $generation and
@@ -161,7 +163,7 @@ function lemper_panel_backup_restore() {
     fi
 
     if [[ -z "$saved" ]]; then
-        point=$(lemper_panel_site_backup_restore_point "$tree" "$claim" "$installation") || return 4
+        point=$(lemper_panel_site_backup_restore_point "$tree" "$claim" "$installation" "$snapshot") || return 4
         snapshot=$(jq -er .snapshot <<< "$point") && backed_up_at=$(jq -er .backed_up_at <<< "$point") &&
             verified_at=$(jq -er .verified_at <<< "$point") || return 1
         facts=$(lemper_restic_site_archive_facts "$snapshot" "$site_root") || return 4

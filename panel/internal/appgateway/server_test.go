@@ -158,13 +158,13 @@ func TestAppsGatewayStrictProtocol(t *testing.T) {
 
 func TestBackupGatewayContract(t *testing.T) {
 	request := backupjobs.RestoreRequest{Subject: "tenant-one", Site: "site-one", Generation: 2,
-		RequestID: strings.Repeat("a", 32)}
+		RequestID: strings.Repeat("a", 32), Snapshot: strings.Repeat("b", 64)}
 	validRestore, err := json.Marshal(request)
 	if err != nil {
 		t.Fatal(err)
 	}
 	receipt := backupjobs.RestoreResult{Site: request.Site, Domain: "shared.test", RequestID: request.RequestID,
-		State: "applied", Snapshot: strings.Repeat("b", 64), BackedUpAt: 1700000000, VerifiedAt: 1700000010,
+		State: "applied", Snapshot: request.Snapshot, BackedUpAt: 1700000000, VerifiedAt: 1700000010,
 		Files: 4, Bytes: 8192, Staging: strings.Repeat("c", 64) + "/" + request.RequestID}
 	lifetime, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -187,7 +187,10 @@ func TestBackupGatewayContract(t *testing.T) {
 		strings.Replace(string(validRestore), `"subject":"tenant-one"`, `"Subject":"tenant-one"`, 1),
 		strings.Replace(string(validRestore), `"site":"site-one"`, `"site":"../site"`, 1),
 		strings.Replace(string(validRestore), `"generation":2`, `"generation":0`, 1),
-		strings.Replace(string(validRestore), `"request_id":`, `"snapshot":"from-browser",`, 1),
+		strings.Replace(string(validRestore), `,"snapshot":"`+request.Snapshot+`"`, ``, 1),
+		strings.Replace(string(validRestore), `"snapshot":"`+request.Snapshot+`"`, `"snapshot":"short"`, 1),
+		strings.Replace(string(validRestore), `"snapshot":"`+request.Snapshot+`"`, `"snapshot":"`+strings.Repeat("B", 64)+`"`, 1),
+		strings.Replace(string(validRestore), `"request_id":`, `"root":"/private","request_id":`, 1),
 		string(validRestore) + strings.Repeat(" ", backupjobs.MaxRequest),
 	} {
 		if w := gatewayRequest(h, t.Context(), backupjobs.RestorePath, invalid); w.Code != http.StatusBadRequest {

@@ -111,6 +111,18 @@ record_restorable_site_backup() {
         '{version:2,$binding,$snapshot,backed_up_at:1700000000,verified_at:1700000010}' > "$receipts/$site.json")
 }
 
+record_multi_site_backup() {
+    local site="$1" binding newest older
+    binding=$(locked_site_binding "$site") || return 1
+    newest=$(printf '%064d' 7)
+    older=$(printf '%064d' 6)
+    (umask 077; jq -n --argjson binding "$binding" --arg newest "$newest" --arg older "$older" '
+        {version:3,$binding,snapshot:$newest,backed_up_at:1700000100,verified_at:1700000110,
+         recovery_points:[{snapshot:$newest,backed_up_at:1700000100,verified_at:1700000110},
+                          {snapshot:$older,backed_up_at:1700000000,verified_at:1700000010}]}' \
+        > "$receipts/$site.json")
+}
+
 @test "optional site status fields follow independent grants and preserve the file worker manifest" {
     use_direct_export
     site_status_fixture
@@ -311,8 +323,9 @@ record_restorable_site_backup() {
     run lemper_panel_site_backup_receipt "$tree" "$claim" "$installation"
     [ "$status" -eq 0 ]
     jq -e --arg snapshot "$snapshot" '. == {id:"site-alice",backed_up_at:1700000000,
-        verified_at:1700000010,restorable:true}' <<< "$output"
-    run lemper_panel_site_backup_restore_point "$tree" "$claim" "$installation"
+        verified_at:1700000010,restorable:true,
+        recovery_points:[{snapshot:$snapshot,backed_up_at:1700000000,verified_at:1700000010}]}' <<< "$output"
+    run lemper_panel_site_backup_restore_point "$tree" "$claim" "$installation" "$snapshot"
     [ "$status" -eq 0 ]
     jq -e --arg snapshot "$snapshot" '. == {snapshot:$snapshot,backed_up_at:1700000000,
         verified_at:1700000010}' <<< "$output"
@@ -320,20 +333,61 @@ record_restorable_site_backup() {
         '.extra = ""' '.version = 1' '.backed_up_at = 0'; do
         jq "$change" "$receipt" > "$receipt.changed"
         mv -- "$receipt.changed" "$receipt"
-        run lemper_panel_site_backup_restore_point "$tree" "$claim" "$installation"
+        run lemper_panel_site_backup_restore_point "$tree" "$claim" "$installation" "$snapshot"
         [ "$status" -ne 0 ]
         rm -f -- "$receipt"
         record_restorable_site_backup site-alice
     done
     lemper_panel_publish_inventory "$tree"
-    jq -e '.sites[0].backup == {backed_up_at:1700000000,verified_at:1700000010,restorable:true}' "$dashboard"
+    jq -e --arg snapshot "$snapshot" '.sites[0].backup == {backed_up_at:1700000000,verified_at:1700000010,
+        restorable:true,recovery_points:[{snapshot:$snapshot,backed_up_at:1700000000,verified_at:1700000010}]}' \
+        "$dashboard"
 
     rm -f -- "$receipt"
     record_site_backup site-alice
-    run lemper_panel_site_backup_restore_point "$tree" "$claim" "$installation"
+    run lemper_panel_site_backup_restore_point "$tree" "$claim" "$installation" "$snapshot"
     [ "$status" -ne 0 ]
     lemper_panel_publish_inventory "$tree"
     jq -e '.sites[0].backup == {backed_up_at:1700000000,verified_at:1700000010}' "$dashboard"
+}
+
+@test "a version 3 receipt publishes bounded recovery points and selects one exact snapshot" {
+    site_status_fixture
+    edit_json "$enrollment" '.resources[0].actions += ["site.backup.read","site.backup.restore"]'
+    record_multi_site_backup site-alice
+    local claim installation newest older
+    claim=$(jq -c '.binding | del(.dev,.ino,.installation)' "$receipt")
+    installation=$(cat "$fence")
+    newest=$(printf '%064d' 7)
+    older=$(printf '%064d' 6)
+    run lemper_panel_site_backup_receipt "$tree" "$claim" "$installation"
+    [ "$status" -eq 0 ]
+    jq -e --arg newest "$newest" --arg older "$older" '. == {id:"site-alice",backed_up_at:1700000100,
+        verified_at:1700000110,restorable:true,recovery_points:[
+          {snapshot:$newest,backed_up_at:1700000100,verified_at:1700000110},
+          {snapshot:$older,backed_up_at:1700000000,verified_at:1700000010}]}' <<< "$output"
+    run lemper_panel_site_backup_restore_point "$tree" "$claim" "$installation" "$older"
+    [ "$status" -eq 0 ]
+    jq -e --arg older "$older" '. == {snapshot:$older,backed_up_at:1700000000,verified_at:1700000010}' <<< "$output"
+    run lemper_panel_site_backup_restore_point "$tree" "$claim" "$installation" "$(printf '%064d' 9)"
+    [ "$status" -ne 0 ]
+    lemper_panel_publish_inventory "$tree"
+    jq -e --arg newest "$newest" --arg older "$older" '.sites[0].backup == {backed_up_at:1700000100,
+        verified_at:1700000110,restorable:true,recovery_points:[
+          {snapshot:$newest,backed_up_at:1700000100,verified_at:1700000110},
+          {snapshot:$older,backed_up_at:1700000000,verified_at:1700000010}]}' "$dashboard"
+
+    cp -- "$receipt" "$receipt.original"
+    for change in '.recovery_points[1].backed_up_at = 1700000200' \
+        '.recovery_points[1].snapshot = .recovery_points[0].snapshot' \
+        '.backed_up_at = 1700000000' \
+        '. as $doc | .recovery_points = [$doc.recovery_points[0]] + [range(0;8) | $doc.recovery_points[0]]' \
+        '.recovery_points[1].extra = ""' \
+        '.recovery_points[1].verified_at = .recovery_points[1].backed_up_at - 1'; do
+        jq "$change" "$receipt.original" > "$receipt"
+        run lemper_panel_site_backup_restore_point "$tree" "$claim" "$installation" "$older"
+        [ "$status" -ne 0 ]
+    done
 }
 
 lemper_php_inventory() {

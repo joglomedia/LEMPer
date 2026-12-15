@@ -79,3 +79,46 @@ func TestDashboardOptionalSiteMetadata(t *testing.T) {
 		}
 	}
 }
+
+func TestDashboardRecoveryPointsAreBoundedVerifiedAndNewestFirst(t *testing.T) {
+	const prefix = `{"version":1,"subject":"person-a","login":"customer","uid":1001,"quota":null,"sites":[{"id":"site-a","generation":2,"runtime":"","backup":`
+	const suffix = `}]}`
+	newest, older := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	valid := `{"backed_up_at":900,"verified_at":950,"restorable":true,"recovery_points":[` +
+		`{"snapshot":"` + newest + `","backed_up_at":900,"verified_at":950},` +
+		`{"snapshot":"` + older + `","backed_up_at":800,"verified_at":850}]}`
+	d, err := ParseDashboard([]byte(prefix+valid+suffix), "person-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	points := d.Sites["site-a"].Backup.RecoveryPoints
+	if len(points) != 2 || points[0].Snapshot != newest || points[1].Snapshot != older ||
+		points[0].BackedUpAt.Unix() != 900 || points[1].VerifiedAt.Unix() != 850 ||
+		points[0].BackedUpAt.Location() != time.UTC {
+		t.Fatalf("unexpected recovery points %+v", points)
+	}
+	for _, invalid := range []string{
+		`{"backed_up_at":900,"verified_at":950,"restorable":true,"recovery_points":[]}`,
+		`{"backed_up_at":900,"verified_at":950,"restorable":true,"recovery_points":null}`,
+		`{"backed_up_at":900,"verified_at":950,"restorable":true,"recovery_points":[` +
+			`{"snapshot":"short","backed_up_at":900,"verified_at":950}]}`,
+		`{"backed_up_at":900,"verified_at":950,"restorable":true,"recovery_points":[` +
+			`{"snapshot":"` + newest + `","backed_up_at":900,"verified_at":950,"path":"/private"}]}`,
+		`{"backed_up_at":900,"verified_at":950,"restorable":true,"recovery_points":[` +
+			`{"snapshot":"` + newest + `","backed_up_at":900,"verified_at":850}]}`,
+		`{"backed_up_at":900,"verified_at":950,"restorable":true,"recovery_points":[` +
+			`{"snapshot":"` + newest + `","backed_up_at":900,"verified_at":950},` +
+			`{"snapshot":"` + newest + `","backed_up_at":800,"verified_at":850}]}`,
+		`{"backed_up_at":900,"verified_at":950,"restorable":true,"recovery_points":[` +
+			`{"snapshot":"` + older + `","backed_up_at":800,"verified_at":850},` +
+			`{"snapshot":"` + newest + `","backed_up_at":900,"verified_at":950}]}`,
+		`{"backed_up_at":900,"verified_at":950,"recovery_points":[` +
+			`{"snapshot":"` + newest + `","backed_up_at":900,"verified_at":950}]}`,
+		`{"backed_up_at":900,"verified_at":950,"restorable":true,"recovery_points":[` +
+			`{"snapshot":"` + newest + `","backed_up_at":800,"verified_at":850}]}`,
+	} {
+		if _, err := ParseDashboard([]byte(prefix+invalid+suffix), "person-a"); err == nil {
+			t.Errorf("accepted invalid recovery points %s", invalid)
+		}
+	}
+}

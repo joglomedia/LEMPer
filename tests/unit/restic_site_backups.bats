@@ -194,9 +194,10 @@ restic() {
         [ "$(stat -c '%u:%g:%a:%h' -- "$receipts/$site.json")" = 0:0:600:1 ]
         jq -e --arg site "$site" --arg root "$path" --arg login "$login" --arg installation "$fixture_id" --arg snapshot "$snapshot" \
             --argjson uid "$(id -u "$login")" --arg dev "$(stat -c %d -- "$path")" --arg ino "$(stat -c %i -- "$path")" '
-            keys == ["backed_up_at","binding","snapshot","verified_at","version"] and .version == 2
+            keys == ["backed_up_at","binding","recovery_points","snapshot","verified_at","version"] and .version == 3
             and .snapshot == $snapshot
             and .binding == {$site,domain:($site + ".example"),subject:$login,$login,$uid,generation:5,$root,$dev,$ino,$installation}
+            and .recovery_points == [{snapshot:$snapshot,backed_up_at:.backed_up_at,verified_at:.verified_at}]
             and (.backed_up_at | floor == . and . > 0) and .verified_at >= .backed_up_at and .verified_at <= now' \
             "$receipts/$site.json"
     done
@@ -212,4 +213,32 @@ restic() {
     run backup_sites site-a site-b
     [ "$status" -ne 0 ]
     sha256sum --check --status "$fixture/prior-proofs"
+}
+
+@test "backup-sites keeps a bounded deduplicated recovery history and upgrades a version 2 receipt" {
+    mkdir -m0700 -- "$receipts"
+    fixture_id=$(printf '%064d' 1)
+    run backup_sites site-a site-b
+    [ "$status" -eq 0 ]
+    local old_snapshot="$fixture_id" old_binding i
+    old_binding=$(lemper_with_lock lemper_panel_site_backup_binding "$fixture" site-a) || return 1
+    (umask 077; jq -n --argjson binding "$old_binding" --arg snapshot "$old_snapshot" \
+        '{version:2,$binding,$snapshot,backed_up_at:1600000000,verified_at:1600000010}' > "$receipts/site-a.json")
+    for i in 2 3 4 5 6 7 8 9; do
+        fixture_id=$(printf '%064d' "$i")
+        run backup_sites site-a site-b
+        [ "$status" -eq 0 ]
+    done
+    jq -e --arg old "$old_snapshot" '
+        .version == 3 and (.recovery_points | length == 8)
+        and .recovery_points[0].snapshot == ("0" * 63 + "9")
+        and .recovery_points[-1].snapshot == ("0" * 63 + "2")
+        and any(.recovery_points[]; .snapshot == $old) == false
+        and (.recovery_points | map(.snapshot) | length == (unique | length))
+    ' "$receipts/site-a.json"
+
+    fixture_id=$(printf '%064d' 9)
+    run backup_sites site-a site-b
+    [ "$status" -eq 0 ]
+    jq -e '.recovery_points | length == 8 and (map(.snapshot) | length == (unique | length))' "$receipts/site-a.json"
 }

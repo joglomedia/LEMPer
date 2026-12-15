@@ -120,11 +120,11 @@ Database dumps have their own backup and restore workflow.
 
 To let an authorized user copy that verified backup into isolated staging, also
 add `site.backup.restore`. It requires `site.read` and `site.backup.read` on the
-same site. New verification receipts record the exact Restic snapshot and are
-restorable; older timestamp-only receipts remain display-only until the operator
-runs `lemperctl data backup-sites` again. The restore form appears only for a
-restorable backup, and submission is bound to the reviewed site, generation and
-request ID.
+same site. New verification receipts retain up to eight verified Restic snapshots
+and the page offers one restore form per recovery point. Version 2 receipts
+remain readable as one recovery point; older timestamp-only receipts remain
+display-only until the operator runs `lemperctl data backup-sites` again. Each
+submission is bound to the reviewed site, generation, request ID and snapshot.
 
 The tenant action checks the account's live hard block and inode quotas before
 extracting, stages only the selected site root under

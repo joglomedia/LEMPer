@@ -17,7 +17,7 @@ func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f
 func TestBackupClientValidatesReceiptAndMapsStatus(t *testing.T) {
 	request := restoreRequest()
 	receipt := RestoreResult{Site: request.Site, Domain: "shared.test", RequestID: request.RequestID,
-		State: "applied", Snapshot: strings.Repeat("b", 64), BackedUpAt: 1700000000, VerifiedAt: 1700000010,
+		State: "applied", Snapshot: request.Snapshot, BackedUpAt: 1700000000, VerifiedAt: 1700000010,
 		Files: 4, Bytes: 8192, Staging: strings.Repeat("c", 64) + "/" + request.RequestID}
 	encoded, err := json.Marshal(receipt)
 	if err != nil {
@@ -40,7 +40,7 @@ func TestBackupClientValidatesReceiptAndMapsStatus(t *testing.T) {
 			data, err := io.ReadAll(r.Body)
 			var wire map[string]any
 			expected := map[string]any{"subject": "customer-01", "site": "site-one", "generation": float64(3),
-				"request_id": request.RequestID}
+				"request_id": request.RequestID, "snapshot": request.Snapshot}
 			if r.URL.String() != "http://gateway/v1/backup/restore" || r.Method != http.MethodPost ||
 				err != nil || json.Unmarshal(data, &wire) != nil || !maps.Equal(wire, expected) {
 				t.Fatal("unexpected restore request")

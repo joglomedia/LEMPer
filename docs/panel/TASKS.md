@@ -99,8 +99,10 @@ claim, refuses a schema bound to a registered site, drops only the exact name an
 claim after live catalog verification. Login deletion requires an active managed login, refuses
 any privilege on a live schema and a site-bound legacy login, drops the exact local account and
 releases the claim after live catalog verification. Verified site restore rechecks the same site
-binding, requires an exact version 2 snapshot, applies the live hard quota as a pre-extraction
-gate, copies only the selected site root to root-protected staging and verifies the staged tree.
+binding, requires an exact snapshot from the current verified receipt history, applies the live
+hard quota as a pre-extraction gate, copies only the selected site root to root-protected staging
+and verifies the staged tree. Verified receipts retain a bounded recovery-point list so the tenant
+can choose an earlier verified snapshot.
 Database export rechecks the active managed claim and live schema, dumps one schema with a
 consistent single transaction, publishes a compressed archive atomically under root-private
 staging and records its digest and size. It exposes no absolute host path or archive contents and

@@ -313,7 +313,7 @@ type hostingPage struct {
 	UploadURL, MkdirURL, TrashURL string
 	CSRF                          string
 	MaxUploadMiB                  int
-	Restore                       *backupRestoreForm
+	RestorePoints                 []backupRestoreForm
 	Restored                      *backupRestoreView
 	RestoreRetry                  *backupRestoreForm
 }
@@ -380,12 +380,17 @@ func (h *accessHandler) serveSites(w http.ResponseWriter, r *http.Request, subje
 			}
 			if site.RestoreBackup && site.Backup != nil && site.Backup.Restorable {
 				if session := cookieValue(r.CookiesNamed(h.sessionName), 256); session != "" {
-					input := backupjobs.RestoreRequest{Subject: subject, Site: site.ID,
-						Generation: site.Generation, RequestID: appRequestID()}
-					data.Restore = &backupRestoreForm{
-						CSRF: siteActionToken(session, h.actionCSRF(w, r), "backup-restore",
-							input.Subject, input.Site, input.Generation, input.RequestID),
-						Site: input.Site, SiteName: site.Name, Generation: input.Generation, RequestID: input.RequestID}
+					nonce := h.actionCSRF(w, r)
+					for _, point := range site.Backup.RecoveryPoints {
+						input := backupjobs.RestoreRequest{Subject: subject, Site: site.ID, Generation: site.Generation,
+							RequestID: appRequestID(), Snapshot: point.Snapshot}
+						data.RestorePoints = append(data.RestorePoints, backupRestoreForm{
+							CSRF: siteBackupRestoreToken(session, nonce, input.Subject, input.Site,
+								input.Generation, input.RequestID, input.Snapshot),
+							Site: input.Site, SiteName: site.Name, Generation: input.Generation,
+							RequestID: input.RequestID, Snapshot: input.Snapshot,
+							BackedUpAt: point.BackedUpAt, VerifiedAt: point.VerifiedAt})
+					}
 				}
 			}
 		}

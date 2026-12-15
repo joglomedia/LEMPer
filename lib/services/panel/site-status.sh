@@ -118,14 +118,20 @@ function lemper_panel_site_backup_document() {
         "$(stat -c %s -- "$receipt")" -le 32768 ]] && binding=$(lemper_panel_site_backup_identity "$claim" "$installation") ||
         return 1
     # jq's object parser otherwise keeps only the last occurrence of a key.
-    # The receipt and its binding are the only two containers in this format.
+    # Reject repeated leaf paths and container nesting outside the receipt,
+    # binding and bounded recovery-point list.
     jq --stream -es '
         (map(select(length == 2) | .[0]) | length == (unique | length)) and
-        (map(select(length == 1) | .[0][:-1]) | sort == [[], ["binding"]])
+        ([.[] | select(length == 1) | .[0][:-1]] | all(. == [] or . == ["binding"]
+            or . == ["recovery_points"]
+            or (length == 2 and .[0] == "recovery_points" and (.[1] | type == "number"))))
     ' "$receipt" >/dev/null || return 1
     jq -ces --argjson binding "$binding" '
         def timestamp: type == "number" and . > 0 and floor == . and . <= now;
         def snapshot: type == "string" and test("\\A[0-9a-f]{64}\\z");
+        def point: type == "object" and keys == ["backed_up_at","snapshot","verified_at"]
+            and (.snapshot | snapshot) and (.backed_up_at | timestamp)
+            and (.verified_at | timestamp) and .backed_up_at <= .verified_at;
         select(length == 1) | .[0] | select(type == "object"
             and .binding == $binding
             and (.backed_up_at | timestamp) and (.verified_at | timestamp) and .backed_up_at <= .verified_at)
@@ -133,7 +139,18 @@ function lemper_panel_site_backup_document() {
               {id:$binding.site, version:1, backed_up_at, verified_at}
           elif .version == 2 and keys == ["backed_up_at","binding","snapshot","verified_at","version"]
                and (.snapshot | snapshot) then
-              {id:$binding.site, version:2, snapshot, backed_up_at, verified_at}
+              {id:$binding.site, version:2, snapshot, backed_up_at, verified_at,
+               recovery_points:[{snapshot, backed_up_at, verified_at}]}
+          elif .version == 3 and keys == ["backed_up_at","binding","recovery_points","snapshot","verified_at","version"]
+               and (.snapshot | snapshot)
+               and (.recovery_points | type == "array" and length > 0 and length <= 8
+                    and all(.[]; point)
+                    and (length == (map(.snapshot) | unique | length))
+                    and ([range(1;length) as $i | .[$i].backed_up_at <= .[$i - 1].backed_up_at] | all))
+               and .recovery_points[0].snapshot == .snapshot
+               and .recovery_points[0].backed_up_at == .backed_up_at
+               and .recovery_points[0].verified_at == .verified_at then
+              {id:$binding.site, version:3, snapshot, backed_up_at, verified_at, recovery_points}
           else empty
           end
     ' "$receipt"
@@ -142,12 +159,16 @@ function lemper_panel_site_backup_document() {
 function lemper_panel_site_backup_receipt() {
     local document
     document=$(lemper_panel_site_backup_document "$@") || return 1
-    jq -c 'if .version == 2 then {id, backed_up_at, verified_at, restorable:true}
+    jq -c 'if .version == 2 or .version == 3 then
+               {id, backed_up_at, verified_at, restorable:true, recovery_points}
            else {id, backed_up_at, verified_at} end' <<< "$document"
 }
 
 function lemper_panel_site_backup_restore_point() {
     local document
-    document=$(lemper_panel_site_backup_document "$@") || return 1
-    jq -ce 'select(.version == 2) | {snapshot, backed_up_at, verified_at}' <<< "$document"
+    [[ $# == 4 && "$4" =~ ^[0-9a-f]{64}$ ]] || return 1
+    document=$(lemper_panel_site_backup_document "$1" "$2" "$3") || return 1
+    jq -ce --arg snapshot "$4" '
+        .recovery_points[] | select(.snapshot == $snapshot) | {snapshot, backed_up_at, verified_at}
+    ' <<< "$document"
 }

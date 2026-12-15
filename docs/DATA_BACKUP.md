@@ -59,9 +59,11 @@ sudo /opt/lemper/current/scripts/panel_publish_inventory.sh
 
 The command confirms that the new snapshot contains every requested directory,
 then reads back its archived data. On success it writes a private verification
-receipt for each site under `/var/lib/lemper-panel-site-backups/`. Allow time
-and repository bandwidth to read the selected sites in full. Use `--dry-run`
-to check the site selection before starting.
+receipt for each site under `/var/lib/lemper-panel-site-backups/`. The receipt
+keeps the newest eight verified snapshots for that site, newest first and
+without duplicate IDs, so a customer can choose an earlier recovery point.
+Allow time and repository bandwidth to read the selected sites in full. Use
+`--dry-run` to check the site selection before starting.
 
 The operator can include sites belonging to different customers in one snapshot.
 Each dashboard receives only that site's timestamps. Ordinary backups, including
@@ -71,15 +73,18 @@ the existing daily schedule, do not refresh those timestamps.
 ## Restore a verified site to panel staging
 
 A hosting user with `site.read`, `site.backup.read` and `site.backup.restore` on
-the same site can copy that site's last verified snapshot into isolated staging
-from the panel. Version 2 verification receipts record the exact Restic snapshot
-ID. Receipts written by older releases remain timestamp-only and are not offered
-for restore until the operator repeats `lemperctl data backup-sites` for the site.
+the same site can choose one verified recovery point and copy it into isolated
+staging from the panel. Version 3 receipts record a bounded list of exact Restic
+snapshot IDs; version 2 receipts remain readable as a single recovery point.
+Version 1 receipts remain timestamp-only and are not offered for restore until
+the operator repeats `lemperctl data backup-sites` for the site. A receipt whose
+binding no longer matches the current site, owner or installation is ignored.
 
 The root panel adapter rechecks the current enrollment, published inventory,
-site binding and generation. It reads the snapshot manifest and refuses the copy
-if the archived regular files and inodes cannot fit the account's live hard
-quota. It then restores only that site root under
+site binding, generation and the selected snapshot in the current verified
+receipt. It reads that snapshot's manifest and refuses the copy if the archived
+regular files and inodes cannot fit the account's live hard quota. It then
+restores only that site root under
 `/var/lib/lemper-panel-restores/<installation>/<request-id>/tree<site-root>` and
 compares every archived directory, regular file and symlink with the staged tree.
 Staging is root-owned with mode `0700`. The tenant web process never reads the

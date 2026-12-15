@@ -3,6 +3,7 @@ package server
 import (
 	"crypto/hmac"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"time"
@@ -11,8 +12,9 @@ import (
 )
 
 type backupRestoreForm struct {
-	CSRF, Site, SiteName, RequestID string
-	Generation                      int32
+	CSRF, Site, SiteName, RequestID, Snapshot string
+	Generation                                int32
+	BackedUpAt, VerifiedAt                    time.Time
 }
 
 type backupRestoreView struct {
@@ -30,7 +32,7 @@ func (h *accessHandler) serveBackupRestore(w http.ResponseWriter, r *http.Reques
 		requestError(w, http.StatusForbidden)
 		return
 	}
-	fields := []string{"csrf", "site", "generation", "request_id"}
+	fields := []string{"csrf", "site", "generation", "request_id", "snapshot"}
 	form, status := parseBoundedForm(w, r, fields, false, true, maxFormBytes)
 	if status != 0 {
 		requestError(w, status)
@@ -39,11 +41,11 @@ func (h *accessHandler) serveBackupRestore(w http.ResponseWriter, r *http.Reques
 	raw := form.Get("generation")
 	generation, err := strconv.ParseInt(raw, 10, 32)
 	input := backupjobs.RestoreRequest{Subject: subject, Site: form.Get("site"), Generation: int32(generation),
-		RequestID: form.Get("request_id")}
+		RequestID: form.Get("request_id"), Snapshot: form.Get("snapshot")}
 	nonce := h.csrfToken(r)
 	if err != nil || raw != strconv.FormatInt(generation, 10) || nonce == "" ||
-		!hmac.Equal([]byte(siteActionToken(session, nonce, "backup-restore",
-			input.Subject, input.Site, input.Generation, input.RequestID)), []byte(form.Get("csrf"))) {
+		!hmac.Equal([]byte(siteBackupRestoreToken(session, nonce, input.Subject, input.Site,
+			input.Generation, input.RequestID, input.Snapshot)), []byte(form.Get("csrf"))) {
 		requestError(w, http.StatusForbidden)
 		return
 	}
@@ -65,7 +67,7 @@ func (h *accessHandler) serveBackupRestore(w http.ResponseWriter, r *http.Reques
 		view := hostingPage{Title: "Backup restore", Route: "/backup/restore", Error: backupError(err)}
 		if errors.Is(err, backupjobs.ErrUnavailable) || errors.Is(err, backupjobs.ErrBusy) {
 			view.RestoreRetry = &backupRestoreForm{CSRF: form.Get("csrf"), Site: input.Site,
-				Generation: input.Generation, RequestID: input.RequestID}
+				Generation: input.Generation, RequestID: input.RequestID, Snapshot: input.Snapshot}
 		}
 		status := http.StatusServiceUnavailable
 		switch {
@@ -85,6 +87,11 @@ func (h *accessHandler) serveBackupRestore(w http.ResponseWriter, r *http.Reques
 		Snapshot: result.Snapshot, Staging: result.Staging, Files: result.Files, Bytes: result.Bytes,
 		BackedUpAt: time.Unix(result.BackedUpAt, 0).UTC(), VerifiedAt: time.Unix(result.VerifiedAt, 0).UTC()}
 	h.renderPage(w, http.StatusOK, "hosting", hostingPage{Title: "Backup restore", Route: "/backup/restore", Restored: restored})
+}
+
+func siteBackupRestoreToken(session, nonce, subject, site string, generation int32, requestID, snapshot string) string {
+	review := fmt.Sprintf("%s:%s:%s:%d:%s:%s", nonce, subject, site, generation, requestID, snapshot)
+	return sessionActionCSRF(session, "backup-restore", review)
 }
 
 func backupError(err error) string {

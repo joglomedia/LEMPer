@@ -196,9 +196,11 @@ under separate site grants. One Restic snapshot can cover several customers. Aft
 reassignment, the new owner's site needs its own verified backup. The 0.14.0 pilot
 adds administrator review and graceful reload of the managed Nginx instance,
 with configuration validation, affected registered sites and a worker-generation check.
-The next Task 17 slice lets a site with the restore grant copy its exact verified
-snapshot into root-protected staging. The action rechecks the current binding and
-live hard quota, verifies the staged tree and never replaces live files.
+The next Task 17 slice lets a site with the restore grant choose one of its bounded
+verified recovery points and copy that exact snapshot into root-protected staging.
+The action rechecks the current binding, receipt history and live hard quota,
+verifies the staged tree and never replaces live files. A later verification
+retains the newest eight unique snapshots for that site.
 [Scoped Nginx control and offline recovery](SERVICE_CONTROLS.md) ·
 [Site status enrollment and staging restore](PACKAGING.md#show-database-and-backup-status-for-a-site)
 

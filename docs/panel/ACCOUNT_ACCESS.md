@@ -60,8 +60,11 @@ Open **Hosting dashboard** and select the site. **Assigned database** shows the
 database name recorded for that site. **Last verified site backup** shows when
 the site's files were backed up and when the backup was verified, in UTC.
 Each field appears when the operator grants access. **Unavailable** means the
-panel has no matching evidence for the current assignment. Ask the operator
-about SQL backups or restoring files. [Operator setup](PACKAGING.md#show-database-and-backup-status-for-a-site)
+panel has no matching evidence for the current assignment. When file restore is
+also granted, **Restore a verified backup** lists each verified recovery point;
+choose one to copy it into isolated staging without changing live files. Ask the
+operator about SQL backups or promotion of staged files.
+[Operator setup](PACKAGING.md#show-database-and-backup-status-for-a-site)
 
 ## Manage site files
 
