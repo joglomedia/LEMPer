@@ -21,6 +21,7 @@ function lemper_panel_command_help() {
         '       lemperctl panel disable {admin|tenant} SUBJECT' \
         '       lemperctl panel stage-snappymail SUBJECT SITE' \
         '       lemperctl panel promote-site SITE REQUEST_ID [--confirm]' \
+        '       lemperctl panel promote-database SITE EXPORT_REQUEST_ID [--confirm]' \
         '       lemperctl panel migration review [--decommission LOGIN]' \
         '       lemperctl panel migration invite SUBJECT --output /protected/credentials' \
         '       lemperctl panel migration confirm SUBJECT RESOURCE' \
@@ -101,6 +102,45 @@ function lemper_panel_command() (
             jq -r '"Promoted \(.site) (\(.domain)) from \(.snapshot).",
                 "Live tree: \(.site_root)",
                 "Previous tree retained at \(.previous)"' <<< "$result"
+            return ;;
+        promote-database)
+            local confirm=false result
+            [[ ( $# == 2 || ( $# == 3 && "$3" == --confirm ) ) &&
+                "$1" =~ ^[a-z][a-z0-9_-]{0,63}$ && "$2" =~ ^[0-9a-f]{32}$ ]] ||
+                { lemper_panel_command_help >&2; return 2; }
+            [[ $# == 2 ]] || confirm=true
+            [[ "$EUID" == 0 ]] || { error "Promoting a database archive requires root."; return 1; }
+            for module in services/panel/lifecycle services/panel/publication services/panel/inventory \
+                services/panel/account-host services/panel/app-authority services/panel/db-jobs \
+                services/panel/database-promotion services/hosting/plans services/hosting/quota \
+                services/hosting/sites services/hosting/database services/mariadb/database; do
+                lemper_load_module "$module" || return 1
+            done
+            if [[ "$confirm" != true || "${DRYRUN:-false}" == true ]]; then
+                result=$(lemper_with_lock lemper_panel_database_promotion_target '' "$1" "$2") || {
+                    error "Could not resolve the applied export receipt, current claim and archive."
+                    return 1
+                }
+                jq -r '"Site: \(.site) (\(.domain))",
+                    "Database: \(.database)",
+                    "Export request: \(.request_id)",
+                    "Archive: \(.archive_path)",
+                    "Previous schema archive after replacement: \(.previous_path)",
+                    "State: \(.state)"' <<< "$result"
+                if [[ "$confirm" == true ]]; then
+                    info "Would replace the live database with the reviewed archive."
+                else
+                    info "Review the archive, then repeat with --confirm to replace the live database."
+                fi
+                return 0
+            fi
+            result=$(lemper_with_lock lemper_panel_database_promote '' "$1" "$2") || {
+                error "Database promotion failed. Inspect the promotion receipt and previous archive before retrying."
+                return 1
+            }
+            jq -r '"Promoted database \(.database) for \(.site) (\(.domain)).",
+                "Live tables: \(.tables)",
+                "Previous schema archived at \(.previous_path)"' <<< "$result"
             return ;;
         stage-snappymail)
             [[ $# == 2 && "$1" =~ ^[a-z][a-z0-9_-]{0,63}$ && "$2" =~ ^[a-z][a-z0-9_-]{0,63}$ ]] ||

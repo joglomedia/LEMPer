@@ -152,7 +152,8 @@ current site binding and generation, verifies the staged archive's root ownershi
 digest, and streams it with no-store and nosniff headers. The request carries no filename or path,
 consumes no capacity and changes no data; a pending receipt, revoked grant, missing archive or
 digest mismatch fails closed. The archive remains available after the managed schema is deleted
-while the site grant stays current, and database promotion over live data remains operator review.
+while the site grant stays current; promoting the archive over the live schema is a separate
+reviewed root action, not a tenant grant.
 [Tenant database download](../DATABASE.md#export-a-panel-managed-database)
 
 A separate `site.database.restore` grant rebuilds one applied export into
@@ -162,7 +163,9 @@ the applied export receipt and verifies the archive again before recreating the
 target and importing with local infile disabled. The source schema may already
 be deleted. The copy consumes one database slot, changes no source schema or
 live data and remains retryable under the same request ID after a failed
-import. Promotion over live data remains future work.
+import. Promoting the applied archive over the live schema is the separate
+reviewed root action described in
+[database recovery](../DATA_BACKUP.md#promote-a-managed-database-archive-over-live-data).
 [Tenant database restore](../DATABASE.md#export-a-panel-managed-database)
 
 The database catalog lists the newest bounded set of applied exports that still

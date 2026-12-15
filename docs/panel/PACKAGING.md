@@ -155,7 +155,7 @@ decision. A root-private receipt under
 records pending or applied state; retry the same request ID after an
 interruption, and an applied replay returns the recorded result without the
 staging tree. Promotion changes site files only; database archive promotion over
-a live schema remains future work.
+a live schema is a separate root action described below.
 
 ## Create a database within a site grant
 
@@ -292,8 +292,42 @@ receipt. The source schema may already be deleted. Restore consumes one
 database-plan slot and changes no source schema or live data. A failed import
 stays pending and remains retryable under the same request ID; a genuine claim
 or target conflict fails closed. Remove the isolated schema later with the
-existing `site.database.delete` grant. Promotion over live data remains future
-work. [Restore and recovery](../DATABASE.md#export-a-panel-managed-database)
+existing `site.database.delete` grant. Promoting an applied archive over the
+live schema is a separate root action, not a tenant grant.
+[Restore and recovery](../DATABASE.md#export-a-panel-managed-database)
+
+### Promote a database archive over the live schema
+
+After a verified isolated restore, root may promote one applied database export
+over the live schema from the server shell. There is no tenant browser route.
+
+```bash
+sudo lemperctl panel promote-database SITE EXPORT_REQUEST_ID
+sudo lemperctl panel promote-database SITE EXPORT_REQUEST_ID --confirm
+```
+
+The preview reports the site, bound database, archive digest and rollback path
+without changing state. `--confirm` requires the current site generation, an
+active panel-managed database claim and a live schema. It re-verifies the
+archived file's root ownership, `0600` mode, size and SHA-256 digest, dumps the
+existing live schema to
+`/var/lib/lemper-panel-promotions/database/<installation>/<request-id>/previous/database.sql.gz`,
+then drops, recreates and imports the reviewed archive with local infile
+disabled.
+
+The cutover is blocking: applications using the schema may see errors while the
+schema is dropped and re-imported. A failed import restores the previous dump
+and leaves the receipt pending; retry the same request ID after correcting the
+cause. The imported table count and rollback facts are recorded in a
+root-private receipt at
+`/var/lib/lemper-panel-promotions/database/<installation>/promote-<request-id>.json`.
+An applied replay checks the live table count against that receipt instead of
+promoting twice.
+
+Promotion changes only the schema contents. It does not change the database
+login, database-level grants, site binding or plan capacity. Review table-level
+grants and any routines or events the export did not capture before confirming.
+[Database promotion](../DATA_BACKUP.md#promote-a-managed-database-archive-over-live-data)
 
 ## Give an administrator read-only stack access
 

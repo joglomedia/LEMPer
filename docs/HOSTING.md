@@ -153,7 +153,9 @@ binding. It rechecks the current site binding and generation, requires an
 applied receipt and re-verifies the archive's owner, mode, size and digest. The
 copy consumes one database slot, changes no source schema or live data and can
 be removed with `site.database.delete`. A failed import remains retryable under
-the same request ID; database archive promotion over live data remains future work.
+the same request ID. Promoting an applied archive over the live schema is a
+separate reviewed root action; see
+[database promotion](DATA_BACKUP.md#promote-a-managed-database-archive-over-live-data).
 [Tenant database creation](DATABASE.md#let-a-hosting-user-create-a-database-in-the-panel)
 [Tenant database deletion](DATABASE.md#delete-a-panel-managed-database)
 [Tenant database login deletion](DATABASE.md#delete-a-panel-managed-database-login)

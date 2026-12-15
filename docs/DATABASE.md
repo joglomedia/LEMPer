@@ -155,8 +155,10 @@ only while the staged file still matches its recorded digest and size; a
 tampered or missing staging tree is discarded and exported again. A changed
 claim, site binding or live schema fails closed. Protected handoff remains a
 separate reviewed operator action; download and isolated restore have their own
-grants below. Promotion of a database archive over a live schema remains future
-work; site-file promotion is a separate operator action described in
+grants below. Promoting an applied archive over the live schema is a separate
+root action described in
+[database promotion](DATA_BACKUP.md#promote-a-managed-database-archive-over-live-data);
+site-file promotion stays independent in
 [site backup recovery](DATA_BACKUP.md#promote-a-verified-site-restore-over-live-files).
 [Grant and browser workflow](panel/PACKAGING.md#export-a-panel-managed-database)
 
@@ -199,9 +201,35 @@ Restore consumes one database-plan slot and changes no source schema or live
 data. A failed import remains retryable under the same request ID and leaves the
 isolated target pending; a genuine claim or target conflict fails closed.
 Remove the isolated schema later with the existing `site.database.delete`
-grant. Promotion of the archive over live data remains future work; the
-implemented promotion action applies only to verified site-file restores.
+grant.
 [Restore and browser workflow](panel/PACKAGING.md#restore-a-database-export-to-an-isolated-schema)
+
+### Promote a staged database archive over a live schema
+
+Root reviews the applied export and current claim, then promotes it separately:
+
+```bash
+sudo lemperctl panel promote-database site-bakery EXPORT_REQUEST_ID
+sudo lemperctl panel promote-database site-bakery EXPORT_REQUEST_ID --confirm
+```
+
+The first command only previews the site, database, archive and rollback path.
+Confirmation requires the current site generation and an active managed
+database claim. It re-verifies the archive's root ownership, `0600` mode, size
+and SHA-256 digest, then dumps the live schema to
+`/var/lib/lemper-panel-promotions/database/<installation>/<request-id>/previous/database.sql.gz`
+before replacing it. The replacement drops and recreates the live schema and
+imports the reviewed archive with local infile disabled. The command records
+the imported table count in a root-private receipt under
+`/var/lib/lemper-panel-promotions/database/<installation>/promote-<request-id>.json`.
+
+The cutover is blocking: applications using the schema may see errors while it
+runs. A failed import restores the previous dump and leaves the receipt pending
+for the same request ID. An applied replay checks the live table count against
+the receipt and does not require a second promotion. The action does not change
+the database login, database-level grants, site binding or plan capacity, but
+review table-level grants and any routines or events that the export did not
+capture before confirming.
 
 ## SQL backups and restoration
 

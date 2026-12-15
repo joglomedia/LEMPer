@@ -38,7 +38,9 @@ Database restore rebuilds one applied export into a new panel-managed schema
 with no login or site binding. The adapter rechecks the binding, receipt and
 archive digest before importing with local infile disabled; the source schema
 may already be deleted. A failed import stays retryable under the same request
-ID, and database promotion over live data remains operator review.
+ID. Database promotion over the live schema is a separate reviewed root action
+that rechecks the claim, archived digest and receipt before dumping and
+replacing the live schema.
 [Database workflow and recovery](../DATABASE.md#let-a-hosting-user-create-a-database-in-the-panel)
 [Managed database deletion](../DATABASE.md#delete-a-panel-managed-database)
 [Managed database login deletion](../DATABASE.md#delete-a-panel-managed-database-login)
@@ -323,7 +325,8 @@ following symlinks and verifies root ownership, `0600` mode, size and SHA-256
 digest. It streams the archive as an `application/gzip` attachment with
 `no-store` and `nosniff`. Download consumes no capacity and changes no data; it
 remains available after the managed schema is deleted while the site grant
-stays current. Promotion remains operator review.
+stays current. Promotion over the live schema remains a separate reviewed root
+action outside these tenant grants.
 
 A further tenant route, `/database/restore`, rebuilds one applied export
 through the same socket. The request needs `site.read` and
