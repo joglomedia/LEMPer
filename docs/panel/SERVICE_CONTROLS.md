@@ -576,6 +576,14 @@ to review and install any prerequisites for those two components.
   filters and local policy under `/etc/fail2ban` are retained. Remove Fail2ban
   only through the core removal path because that action stops protection and
   discards managed jails.
+- **Monit** supports `service.monit.install` and `service.monit.update` for the
+  distribution package. The host-local job configures the loopback-only
+  authenticated `lemper-monit.service` after installation, or validates the
+  managed configuration and restarts the active unit after an update. Monit
+  configuration, alert settings, credentials and monitoring state under
+  `/etc/lemper/monitoring` and `/var/lib/lemper-monit` are retained. Remove
+  Monit only through the core stack removal path so the dedicated unit is
+  disabled before the package is removed.
 - **ModSecurity** supports `service.modsec.install` for an initial installation
   on running LEMPer-managed distribution Nginx. The review lists the connector,
   CRS, and required new packages. The job installs the approved archives,
@@ -646,6 +654,11 @@ For ImageMagick, pass `imagemagick` after the request ID. The root-owned
 receipt at `/var/lib/lemper-panel-services/INSTALLATION/imagemagick-packages/REQUEST_ID.json`
 records the reviewed package changes. Check those packages and run `dpkg --audit`
 before acknowledging an interrupted or unconfirmed transaction.
+
+For Monit, pass `monit` after the request ID. Check `dpkg-query -W monit`,
+validate `/etc/lemper/monitoring/monitrc` with `lemperctl monitor check`, and
+restart `lemper-monit.service` from the host after an interrupted install or
+update. Acknowledge only after the systemd package job has exited.
 
 For Bun, pass `bun` after the request ID. The receipt records the proposed
 version, native archive and published checksum. Verify `/usr/local/bin/bun`
@@ -738,9 +751,9 @@ to enroll individual sites.
 | Pure-FTPd and vsftpd | Review and start or restart a managed standalone package with explicit FTPS. |
 | Mailer | Review and start or restart managed Dovecot, the primary Postfix instance, OpenDKIM and the dedicated submission author filter. Mailbox management has a separate panel workflow. |
 | Certbot | Inventory for service lifecycle. Certificate requests use their own panel workflow. |
-| Fail2ban | Review and start or reload the managed package unit. |
+| Fail2ban | Review and queue APT package install or update, or start and reload the managed package unit. Package removal uses the core stack removal path. |
 | CrowdSec | Review and start or restart a managed local API and detection engine. |
-| Monit | Review and start or restart the dedicated LEMPer monitoring unit. |
+| Monit | Review and queue APT package install or update, or start and restart the dedicated LEMPer monitoring unit. Package removal uses the core stack removal path. |
 | ModSecurity | Review and queue connector and CRS installation, combined ModSecurity updates, standalone OWASP CRS updates, or dependency-checked connector removal. Review and switch the loaded policy between detection-only and enforcement. Review per-site enrollment or removal for one registered virtual host. |
 | nftables | Inventory. |
 | Restic | Review and queue APT package install, update or removal. The host-local job has a durable receipt and offline recovery. |

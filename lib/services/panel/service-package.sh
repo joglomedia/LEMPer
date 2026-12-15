@@ -45,7 +45,7 @@ function lemper_panel_package_unit() {
     [[ "$id" =~ ^[a-f0-9]{64}$ ]] || return 1
     case "$component" in
         restic) printf 'lemper-panel-package-%s.service\n' "$id" ;;
-        quota|imagemagick|bun|modsec|fail2ban) printf 'lemper-panel-package-%s-%s.service\n' "$component" "$id" ;;
+        quota|imagemagick|bun|modsec|fail2ban|monit) printf 'lemper-panel-package-%s-%s.service\n' "$component" "$id" ;;
         *) return 1 ;;
     esac
 }
@@ -124,23 +124,29 @@ function lemper_panel_package_launch() {
         --property=LimitCORE=0 -- "$adapter" "$id" --package-worker
 }
 
+function lemper_panel_package_operation() {
+    local verb="$1" component action review status mode=submit
+    [[ "$verb" =~ ^(restic|quota|imagemagick|bun|modsec|fail2ban|monit)-(review-)?(install|update|update-crs|remove)(-status)?$ ]] || return 1
+    component="${BASH_REMATCH[1]}" action="${BASH_REMATCH[3]}" review="${BASH_REMATCH[2]}" status="${BASH_REMATCH[4]}"
+    [[ "$action" != update-crs || "$component" == modsec ]] || return 1
+    [[ "$component" != fail2ban && "$component" != monit || "$action" =~ ^(install|update)$ ]] || return 1
+    if [[ -n "$review" ]]; then mode=review; fi
+    if [[ -n "$status" ]]; then
+        [[ "$mode" == submit ]] || return 1
+        mode=status
+    fi
+    printf '%s %s %s\n' "$component" "$action" "$mode"
+}
+
 function lemper_panel_package_job() (
     set -o pipefail
     umask 077
     local tree="$1" lock="$2" verb="$3" adapter="$4" inventory="$1/run/lemper-panel-inventory"
-    local mode=submit component action request subject policy generation dir id file plan revision='' record pending=false fd inventory_fd latest
+    local mode component action request subject policy generation dir id file plan revision='' record pending=false fd inventory_fd latest target
     local approved='' requested_revision
-    [[ "$EUID" == 0 && "${DRYRUN:-false}" != true &&
-        "$verb" =~ ^(restic|quota|imagemagick|bun|modsec)-(review-)?(install|update|update-crs|remove)(-status)?$ ||
-        "$verb" =~ ^fail2ban-(review-)?(install|update)(-status)?$ ]] || return 3
-    component="${BASH_REMATCH[1]}"
-    action="${BASH_REMATCH[3]}"
-    [[ "$action" != update-crs || "$component" == modsec ]] || return 3
-    if [[ -n "${BASH_REMATCH[2]}" ]]; then mode=review; fi
-    if [[ -n "${BASH_REMATCH[4]}" ]]; then
-        [[ "$mode" == submit ]] || return 3
-        mode=status
-    fi
+    [[ "$EUID" == 0 && "${DRYRUN:-false}" != true ]] || return 3
+    target=$(lemper_panel_package_operation "$verb") || return 3
+    read -r component action mode <<< "$target"
     request=$(lemper_panel_service_request "$verb") || return "$?"
     if [[ "$mode" != status ]]; then
         lemper_lock_path "$lock" && exec {fd}>>"$lock" || return 1

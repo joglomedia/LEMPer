@@ -602,6 +602,26 @@ func TestFail2banPackageOperationsOfferInstallAndUpdateOnly(t *testing.T) {
 	}
 }
 
+func TestMonitPackageOperationsOfferInstallAndUpdateOnly(t *testing.T) {
+	id := strings.Repeat("a", 64)
+	for _, action := range []Action{"install", "update"} {
+		o := ComponentOperation{"monit", action}
+		if !o.Valid() || !o.IsPackage() || ComponentGrantOperation(o.Grant()) != o ||
+			PackageStatusOperation(o.PackageStatusPath()) != o {
+			t.Fatalf("missing Monit package route for %s", action)
+		}
+		received, found := PackageReceiptOperation("/services/monit/" + string(action) + "/jobs/" + id)
+		if received != o || found != id {
+			t.Fatalf("Monit receipt route lost the %s operation", action)
+		}
+	}
+	for _, action := range []Action{"start", "restart", "remove"} {
+		if (ComponentOperation{"monit", action}).IsPackage() {
+			t.Fatalf("Monit %s must not be a package action", action)
+		}
+	}
+}
+
 func TestModSecurityPackageUpdateImpact(t *testing.T) {
 	o := ComponentOperation{"modsec", "update"}
 	if !o.IsPackage() || ComponentGrantOperation(o.Grant()) != o || PackageStatusOperation(o.PackageStatusPath()) != o {

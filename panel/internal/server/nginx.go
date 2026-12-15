@@ -215,7 +215,7 @@ func servicePage(php servicejobs.PHPService, action servicejobs.PHPAction, compo
 			view.Title = "CrowdSec"
 			view.LocalEndpoint = "127.0.0.1 (configured API port)"
 		case "monit":
-			view.Title = "Monit"
+			view.Title, view.PackageOperation = "Monit", component.IsPackage()
 			view.LocalEndpoint = "127.0.0.1 (configured monitoring port)"
 		case "restic":
 			view.Title, view.PackageOperation = "Restic", true

@@ -240,6 +240,7 @@ func TestPackageReviewAndReceiptAreActionScoped(t *testing.T) {
 		{"bun", "Bun", "quota", "Bun configuration, caches"},
 		{"modsec", "ModSecurity", "quota", "Nginx site configuration"},
 		{"fail2ban", "Fail2ban", "quota", "SSH protection configuration"},
+		{"monit", "Monit", "quota", "Monit configuration"},
 	} {
 		t.Run(fixture.name, func(t *testing.T) {
 			service := "/services/" + fixture.name
@@ -269,7 +270,11 @@ func TestPackageReviewAndReceiptAreActionScoped(t *testing.T) {
 				requireResponse(t, getAccess(h, install, session), 200,
 					"APT package changes", "libnginx-mod-http-modsecurity", "modsecurity-crs", "detection-only policy")
 			}
-			if fixture.name != "fail2ban" {
+			if fixture.name == "monit" {
+				requireResponse(t, getAccess(h, install, session), 200,
+					"loopback-only authenticated monitoring", "Monit configuration")
+			}
+			if fixture.name != "fail2ban" && fixture.name != "monit" {
 				requireResponse(t, getAccess(h, service+"/remove/jobs", session), 403)
 			}
 			requireRedirect(t, getAccess(h, install+"/jobs"), "/login")

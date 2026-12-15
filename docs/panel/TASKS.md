@@ -118,7 +118,7 @@ data unchanged; a failed import stays retryable under the same request ID. The d
 lists only applied exports whose private archive still matches its receipt and whose site grant
 remains current, marking download and isolated restore independently. It also reports live schema
 bytes when the local catalog responds and leaves them unknown rather than hiding resources. Reviewed
-Fail2ban package install and update are implemented; package lifecycle for the remaining operator
+Fail2ban and Monit package install and update are implemented; package lifecycle for the remaining operator
 components remains open for prioritization.
 [Provider administration priorities and acceptance gates](PROVIDER_ADMIN_ROADMAP.md#operator-experience-and-implementation-order)
 
