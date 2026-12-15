@@ -28,7 +28,7 @@ function lemper_panel_command_help() {
         '       lemperctl panel migration retire' \
         '       lemperctl panel {checkpoint|restore-checkpoint} NAME' \
         '       lemperctl panel acknowledge-mariadb REQUEST_ID' \
-        '       lemperctl panel package-job {show|acknowledge} REQUEST_ID [restic|quota|imagemagick|bun|modsec]' \
+        '       lemperctl panel package-job {show|acknowledge} REQUEST_ID [restic|quota|imagemagick|bun|modsec|fail2ban]' \
         '       lemperctl panel register-postgres-cluster MAJOR CLUSTER [--replace]' \
         '       lemperctl panel postgres-workloads show MAJOR CLUSTER' \
         '       lemperctl panel postgres-workloads set MAJOR CLUSTER [--complete] [site:DOMAIN|unit:UNIT|external:NAME ...]' \
@@ -175,7 +175,7 @@ function lemper_panel_command() (
             return ;;
         package-job)
             [[ ( $# == 2 || $# == 3 ) && "$1" =~ ^(show|acknowledge)$ && "$2" =~ ^[a-f0-9]{64}$ &&
-                "${3:-restic}" =~ ^(restic|quota|imagemagick|bun|modsec)$ ]] ||
+                "${3:-restic}" =~ ^(restic|quota|imagemagick|bun|modsec|fail2ban)$ ]] ||
                 { lemper_panel_command_help >&2; return 2; }
             [[ "$EUID" == 0 ]] || { error "Package job recovery requires root."; return 1; }
             for module in lifecycle publication site-status service-jobs service-package; do

@@ -121,8 +121,11 @@ registered virtual host, validate the full Nginx candidate, retain a vhost
 snapshot, and confirm a graceful reload. Unsupported vhost shapes remain a
 read-only review instead of guessing how to enroll a shared server block.
 Restic, quota tools and distro-packaged ImageMagick provide reviewed package
-install, update and removal. ImageMagick reviews show the package versions and
-dependency changes and show whether PHP Imagick is detected.
+install, update and removal. Fail2ban provides reviewed package install and
+update; its review requires the stock packaged unit and managed binaries, and
+the job restarts protection after the reviewed APT change. ImageMagick reviews
+show the package versions and dependency changes and show whether PHP Imagick
+is detected.
 Bun supports the same lifecycle through verified official release archives and
 keeps the previous executable after an update.
 Their host-local systemd jobs can finish after the panel disconnects. The

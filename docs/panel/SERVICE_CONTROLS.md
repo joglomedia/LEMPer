@@ -568,6 +568,14 @@ to review and install any prerequisites for those two components.
   new version. Removal requires that no Bun process is detected. Confirm that
   applications and scheduled jobs have moved off the shared executable first.
   Removal retains configuration, caches, accounts and application files.
+- **Fail2ban** supports `service.fail2ban.install` and
+  `service.fail2ban.update` for the distribution package. Install and update
+  require the stock packaged unit, managed binaries and no source build under
+  `/usr/local`. The host-local job applies the reviewed APT package and
+  restarts Fail2ban, briefly interrupting SSH and service protection. Jails,
+  filters and local policy under `/etc/fail2ban` are retained. Remove Fail2ban
+  only through the core removal path because that action stops protection and
+  discards managed jails.
 - **ModSecurity** supports `service.modsec.install` for an initial installation
   on running LEMPer-managed distribution Nginx. The review lists the connector,
   CRS, and required new packages. The job installs the approved archives,

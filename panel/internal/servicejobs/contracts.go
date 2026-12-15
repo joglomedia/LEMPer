@@ -165,6 +165,7 @@ func ComponentOperations() []ComponentOperation {
 		{"bun", "install"}, {"bun", "update"}, {"bun", "remove"},
 		{"modsec", "detect"}, {"modsec", "enforce"}, {"modsec", "install"}, {"modsec", "update"}, {"modsec", "update-crs"}, {"modsec", "remove"},
 		{"modsec", "enroll"}, {"modsec", "unenroll"},
+		{"fail2ban", "install"}, {"fail2ban", "update"},
 	}
 }
 

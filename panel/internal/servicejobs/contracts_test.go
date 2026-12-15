@@ -582,6 +582,26 @@ func TestResticPackageReceiptRequiresTheReviewedActionAndRequest(t *testing.T) {
 	}
 }
 
+func TestFail2banPackageOperationsOfferInstallAndUpdateOnly(t *testing.T) {
+	id := strings.Repeat("a", 64)
+	for _, action := range []Action{"install", "update"} {
+		o := ComponentOperation{"fail2ban", action}
+		if !o.Valid() || !o.IsPackage() || ComponentGrantOperation(o.Grant()) != o ||
+			PackageStatusOperation(o.PackageStatusPath()) != o {
+			t.Fatalf("missing Fail2ban package route for %s", action)
+		}
+		received, found := PackageReceiptOperation("/services/fail2ban/" + string(action) + "/jobs/" + id)
+		if received != o || found != id {
+			t.Fatalf("Fail2ban receipt route lost the %s operation", action)
+		}
+	}
+	for _, action := range []Action{"start", "reload", "remove"} {
+		if (ComponentOperation{"fail2ban", action}).IsPackage() {
+			t.Fatalf("Fail2ban %s must not be a package action", action)
+		}
+	}
+}
+
 func TestModSecurityPackageUpdateImpact(t *testing.T) {
 	o := ComponentOperation{"modsec", "update"}
 	if !o.IsPackage() || ComponentGrantOperation(o.Grant()) != o || PackageStatusOperation(o.PackageStatusPath()) != o {

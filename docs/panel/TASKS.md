@@ -117,8 +117,9 @@ consumes one database slot, creates no login or site binding and leaves the sour
 data unchanged; a failed import stays retryable under the same request ID. The database catalog
 lists only applied exports whose private archive still matches its receipt and whose site grant
 remains current, marking download and isolated restore independently. It also reports live schema
-bytes when the local catalog responds and leaves them unknown rather than hiding resources. Operator component
-installation or update remains open for prioritization.
+bytes when the local catalog responds and leaves them unknown rather than hiding resources. Reviewed
+Fail2ban package install and update are implemented; package lifecycle for the remaining operator
+components remains open for prioritization.
 [Provider administration priorities and acceptance gates](PROVIDER_ADMIN_ROADMAP.md#operator-experience-and-implementation-order)
 
 ### Implementation evidence by task

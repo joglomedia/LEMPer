@@ -111,6 +111,8 @@ function lemper_component_driver() {
         package-review:bun) printf '%s\n' 'services/bun/package lemper_bun_package_plan' ;;
         package:modsec) printf '%s\n' 'services/security/modsec_package lemper_modsec_package_apply' ;;
         package-review:modsec) printf '%s\n' 'services/security/modsec_package lemper_modsec_package_plan' ;;
+        package:fail2ban) printf '%s\n' 'services/security/fail2ban_package lemper_fail2ban_package_apply' ;;
+        package-review:fail2ban) printf '%s\n' 'services/security/fail2ban_package lemper_fail2ban_package_plan' ;;
         *:valkey) lemper_component_driver "$1" redis ;;
         *:mysql) lemper_component_driver "$1" mariadb ;;
         *:postgresql) lemper_component_driver "$1" postgres ;;

@@ -209,7 +209,7 @@ func servicePage(php servicejobs.PHPService, action servicejobs.PHPAction, compo
 			view.Title = "Submission author filter"
 			view.LocalEndpoint = "/var/spool/postfix/lemper-mail-author/filter.sock"
 		case "fail2ban":
-			view.Title = "Fail2ban"
+			view.Title, view.PackageOperation = "Fail2ban", component.IsPackage()
 			view.LocalEndpoint = "/run/fail2ban/fail2ban.sock"
 		case "crowdsec":
 			view.Title = "CrowdSec"

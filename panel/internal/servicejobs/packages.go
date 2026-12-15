@@ -40,6 +40,8 @@ func (o ComponentOperation) IsPackage() bool {
 	case "restic", "quota", "imagemagick", "bun", "modsec":
 		return o.Action == "install" || o.Action == "update" || o.Action == "remove" ||
 			(o.Component == "modsec" && o.Action == "update-crs")
+	case "fail2ban":
+		return o.Action == "install" || o.Action == "update"
 	}
 	return false
 }

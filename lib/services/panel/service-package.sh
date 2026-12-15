@@ -45,7 +45,7 @@ function lemper_panel_package_unit() {
     [[ "$id" =~ ^[a-f0-9]{64}$ ]] || return 1
     case "$component" in
         restic) printf 'lemper-panel-package-%s.service\n' "$id" ;;
-        quota|imagemagick|bun|modsec) printf 'lemper-panel-package-%s-%s.service\n' "$component" "$id" ;;
+        quota|imagemagick|bun|modsec|fail2ban) printf 'lemper-panel-package-%s-%s.service\n' "$component" "$id" ;;
         *) return 1 ;;
     esac
 }
@@ -131,7 +131,8 @@ function lemper_panel_package_job() (
     local mode=submit component action request subject policy generation dir id file plan revision='' record pending=false fd inventory_fd latest
     local approved='' requested_revision
     [[ "$EUID" == 0 && "${DRYRUN:-false}" != true &&
-        "$verb" =~ ^(restic|quota|imagemagick|bun|modsec)-(review-)?(install|update|update-crs|remove)(-status)?$ ]] || return 3
+        "$verb" =~ ^(restic|quota|imagemagick|bun|modsec)-(review-)?(install|update|update-crs|remove)(-status)?$ ||
+        "$verb" =~ ^fail2ban-(review-)?(install|update)(-status)?$ ]] || return 3
     component="${BASH_REMATCH[1]}"
     action="${BASH_REMATCH[3]}"
     [[ "$action" != update-crs || "$component" == modsec ]] || return 3
