@@ -20,6 +20,7 @@ function lemper_panel_command_help() {
         '       lemperctl panel recover {admin|tenant} SUBJECT --output /protected/credentials' \
         '       lemperctl panel disable {admin|tenant} SUBJECT' \
         '       lemperctl panel stage-snappymail SUBJECT SITE' \
+        '       lemperctl panel promote-site SITE REQUEST_ID [--confirm]' \
         '       lemperctl panel migration review [--decommission LOGIN]' \
         '       lemperctl panel migration invite SUBJECT --output /protected/credentials' \
         '       lemperctl panel migration confirm SUBJECT RESOURCE' \
@@ -62,6 +63,45 @@ function lemper_panel_command() (
     export PATH
     shift
     case "$action" in
+        promote-site)
+            local confirm=false result
+            [[ ( $# == 2 || ( $# == 3 && "$3" == --confirm ) ) &&
+                "$1" =~ ^[a-z][a-z0-9_-]{0,63}$ && "$2" =~ ^[0-9a-f]{32}$ ]] ||
+                { lemper_panel_command_help >&2; return 2; }
+            [[ $# == 2 ]] || confirm=true
+            [[ "$EUID" == 0 ]] || { error "Promoting a verified site restore requires root."; return 1; }
+            for module in services/panel/lifecycle services/panel/publication services/panel/inventory \
+                services/panel/site-status services/panel/backup-jobs services/panel/site-promotion \
+                services/restic/backup services/restic/site-backups services/nginx/site services/hosting/plans; do
+                lemper_load_module "$module" || return 1
+            done
+            if [[ "$confirm" != true || "${DRYRUN:-false}" == true ]]; then
+                result=$(lemper_with_lock lemper_panel_site_promotion_target '' "$1" "$2") || {
+                    error "Could not resolve the applied restore receipt, current binding and staged tree."
+                    return 1
+                }
+                jq -r '"Site: \(.site) (\(.domain))",
+                    "Recovery point: \(.snapshot)",
+                    "Staged tree: \(.staged)",
+                    "Live tree: \(.site_root)",
+                    "Files: \(.files), bytes: \(.bytes)",
+                    "Previous tree after promotion: \(.previous)",
+                    "State: \(.state)"' <<< "$result"
+                if [[ "$confirm" == true ]]; then
+                    info "Would promote the reviewed recovery point over the live site root."
+                else
+                    info "Review the staged tree, then repeat with --confirm to promote it."
+                fi
+                return 0
+            fi
+            result=$(lemper_with_lock lemper_panel_site_promote '' "$1" "$2") || {
+                error "Promotion failed. Inspect the promotion receipt and the retained previous tree before retrying."
+                return 1
+            }
+            jq -r '"Promoted \(.site) (\(.domain)) from \(.snapshot).",
+                "Live tree: \(.site_root)",
+                "Previous tree retained at \(.previous)"' <<< "$result"
+            return ;;
         stage-snappymail)
             [[ $# == 2 && "$1" =~ ^[a-z][a-z0-9_-]{0,63}$ && "$2" =~ ^[a-z][a-z0-9_-]{0,63}$ ]] ||
                 { lemper_panel_command_help >&2; return 2; }

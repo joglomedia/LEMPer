@@ -152,7 +152,7 @@ current site binding and generation, verifies the staged archive's root ownershi
 digest, and streams it with no-store and nosniff headers. The request carries no filename or path,
 consumes no capacity and changes no data; a pending receipt, revoked grant, missing archive or
 digest mismatch fails closed. The archive remains available after the managed schema is deleted
-while the site grant stays current, and promotion over live data remains operator review.
+while the site grant stays current, and database promotion over live data remains operator review.
 [Tenant database download](../DATABASE.md#export-a-panel-managed-database)
 
 A separate `site.database.restore` grant rebuilds one applied export into
@@ -196,11 +196,16 @@ under separate site grants. One Restic snapshot can cover several customers. Aft
 reassignment, the new owner's site needs its own verified backup. The 0.14.0 pilot
 adds administrator review and graceful reload of the managed Nginx instance,
 with configuration validation, affected registered sites and a worker-generation check.
-The next Task 17 slice lets a site with the restore grant choose one of its bounded
+The Task 17 staging slice lets a site with the restore grant choose one of its bounded
 verified recovery points and copy that exact snapshot into root-protected staging.
 The action rechecks the current binding, receipt history and live hard quota,
 verifies the staged tree and never replaces live files. A later verification
-retains the newest eight unique snapshots for that site.
+retains the newest eight unique snapshots for that site. Root then previews and
+promotes one applied restore with `lemperctl panel promote-site SITE REQUEST_ID`,
+rechecking the claim, snapshot history and staged manifest before atomic renames.
+The previous live tree is retained for rollback and a private receipt makes an
+interrupted swap replayable. Reviewed promotion of a staged database archive is
+the next backup slice.
 [Scoped Nginx control and offline recovery](SERVICE_CONTROLS.md) ·
 [Site status enrollment and staging restore](PACKAGING.md#show-database-and-backup-status-for-a-site)
 
@@ -208,9 +213,11 @@ retains the newest eight unique snapshots for that site.
 an alias routed between domains. Reassign the alias and verify both mailbox views update. A hosting
 user cannot gain database credentials, archive contents or mail routing authority from a status
 view. A staging restore cannot exceed the account quota, change live files or use another site's
-snapshot, and a retry resumes its private receipt. Switch one owned app's runtime and verify a
-sibling app still serves traffic. Edit a DNS record while an operator publishes another change
-through the CLI. Verify the stale edit is refused and unrelated records survive the reviewed retry.
+snapshot, and a retry resumes its private receipt. Site promotion refuses a changed binding or a
+mismatched staged tree, replays an interrupted receipt, restores the live root after a failed
+swap and retains the previous tree. Switch one owned app's runtime and verify a sibling app still
+serves traffic. Edit a DNS record while an operator publishes another change through the CLI.
+Verify the stale edit is refused and unrelated records survive the reviewed retry.
 
 ## 5. Operator actions and migration
 

@@ -84,13 +84,12 @@ function lemper_panel_site_backup_identity() {
     jq -ceS --arg dev "$dev" --arg ino "$ino" --arg installation "$installation" '. + {$dev,$ino,$installation}' <<< "$claim"
 }
 
-# Operator entry point, called under the core lock. Project just the requested
-# independently bound site. No published inventory or tenant input is authority.
-function lemper_panel_site_backup_binding() (
+# Derive the operator-owned claim for one site without reading its live root.
+# This remains usable while a promotion has temporarily moved the root away.
+function lemper_panel_site_backup_claim() (
     [[ $# == 2 && "$EUID" == 0 && "$2" =~ ^[a-z][a-z0-9_-]{0,63}$ ]] || return 1
     set -o pipefail
     local tree="$1" site="$2" inputs="$1/etc/lemper/panel" installation observations subject snapshot claim
-    local login uid domain root
     lemper_panel_publication_installed "$tree" && installation=$(lemper_panel_site_installation "$tree") &&
         lemper_directory_trusted "$inputs" && lemper_panel_publication_private_file "$inputs/enrollments.json" &&
         lemper_panel_publication_private_file "$inputs/current-bindings.json" || return 1
@@ -103,6 +102,16 @@ function lemper_panel_site_backup_binding() (
         snapshot=$(lemper_panel_inventory "$inputs/enrollments.json" <(printf '%s\n' "$observations") "$subject") &&
         claim=$(lemper_panel_site_backup_claims <(printf '%s\n' "$snapshot") <(printf '%s\n' "$observations")) &&
         [[ -n "$claim" ]] || return 1
+    printf '%s\n' "$claim"
+)
+
+# Operator entry point, called under the core lock. Project just the requested
+# independently bound site. No published inventory or tenant input is authority.
+function lemper_panel_site_backup_binding() (
+    [[ $# == 2 && "$EUID" == 0 && "$2" =~ ^[a-z][a-z0-9_-]{0,63}$ ]] || return 1
+    local tree="$1" site="$2" installation claim login uid domain root
+    claim=$(lemper_panel_site_backup_claim "$tree" "$site") || return $?
+    installation=$(lemper_panel_site_installation "$tree") || return 1
     IFS=$'\t' read -r domain login uid root < <(jq -er '[.domain,.login,.uid,.root] | join("\t")' <<< "$claim") &&
         lemper_panel_publication_account "$login" "$uid" >/dev/null &&
         lemper_panel_publication_site "$domain" "$login" "$uid" "$root" "$tree" >/dev/null &&

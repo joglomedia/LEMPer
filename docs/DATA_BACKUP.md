@@ -91,12 +91,38 @@ Staging is root-owned with mode `0700`. The tenant web process never reads the
 repository or the resulting tree directly.
 
 Restore does not change live files and does not promote the copy. An operator
-reviews the staging tree, ownership and application behavior before a separate
-promotion step. A private receipt under
+reviews the staging tree, ownership and application behavior before running the
+separate promotion described below. A private receipt under
 `/var/lib/lemper-panel-apps/backup/<installation>/restore-<request-id>.json`
 records pending or applied state, so retry the same request ID after a lost
 response rather than starting another restore. A changed site binding, missing
 snapshot or quota refusal fails closed and leaves live content untouched.
+
+## Promote a verified site restore over live files
+
+Root runs the promotion separately from the tenant staging request:
+
+```bash
+sudo lemperctl panel promote-site site-bakery REQUEST_ID
+sudo lemperctl panel promote-site site-bakery REQUEST_ID --confirm
+```
+
+The first command previews the reviewed site, recovery point, staged tree, live
+tree and retained previous tree without changing state. `--confirm` requires an
+applied site restore receipt and the current operator-owned site claim. It
+rechecks the selected snapshot against the current verified receipt history,
+verifies the staged tree against the snapshot manifest and the receipt's file
+and byte counts, and requires the live root, staged tree and parent directory to
+share a filesystem. The swap uses atomic renames under the shared operation
+lock and retains the old live tree at
+`<site-root>.lemper-rollback-<request-id>`.
+
+A root-private receipt under
+`/var/lib/lemper-panel-promotions/<installation>/promote-<request-id>.json`
+records pending or applied state. Retry the same request ID after an interrupted
+swap; an applied replay returns the recorded result without requiring the
+staging tree. Promotion has no tenant browser route. It changes only site files;
+database archive promotion over a live schema remains future work.
 
 ## Export a managed database to panel staging
 
@@ -115,8 +141,8 @@ anything over live data. A private receipt under
 `/var/lib/lemper-panel-apps/database/<installation>/export-<request-id>.json`
 makes an interrupted attempt retryable; an applied receipt is replayed only
 after the staged file again matches its recorded digest and size. Download and
-isolated restore have separate reviewed grants; promotion remains a separate
-operator action.
+isolated restore have separate reviewed grants; database archive promotion
+remains a separate operator action.
 
 A separate `site.database.download` grant lets the same hosting user retrieve
 an applied archive. The web process submits the site, generation, request ID
@@ -137,7 +163,7 @@ local infile disabled and records a private replay receipt with the table count.
 The source schema may already be deleted. The copy consumes one database-plan
 slot, changes no source schema or live data and can be removed with the existing
 `site.database.delete` grant. A failed import stays retryable under the same
-request ID; promotion over live data remains separate future work.
+request ID; database archive promotion over live data remains future work.
 
 ## Scheduling and retention
 
@@ -163,8 +189,9 @@ previous path-list copy and refuse replacing unmarked existing systemd units.
 ## Restore and removal
 
 The operator restore below selects whole paths from a repository snapshot. Panel
-tenants use the site-scoped staging flow above; they cannot call this CLI path or
-promote files into a live site root.
+tenants use the site-scoped staging flow above; they cannot call this CLI path.
+Only the root operator can promote a reviewed site restore with
+`lemperctl panel promote-site`.
 
 ```bash
 sudo lemperctl data restore latest --target /var/backups/lemper/data-restore

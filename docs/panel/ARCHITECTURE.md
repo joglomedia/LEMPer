@@ -38,7 +38,7 @@ Database restore rebuilds one applied export into a new panel-managed schema
 with no login or site binding. The adapter rechecks the binding, receipt and
 archive digest before importing with local infile disabled; the source schema
 may already be deleted. A failed import stays retryable under the same request
-ID, and promotion over live data remains operator review.
+ID, and database promotion over live data remains operator review.
 [Database workflow and recovery](../DATABASE.md#let-a-hosting-user-create-a-database-in-the-panel)
 [Managed database deletion](../DATABASE.md#delete-a-panel-managed-database)
 [Managed database login deletion](../DATABASE.md#delete-a-panel-managed-database-login)
@@ -283,8 +283,20 @@ restores only that site root under
 The staged copy is root-owned and mode `0700`; every archived node is compared
 with the restored tree, and a private receipt binds the result to the request ID.
 A failed or interrupted attempt stays pending for the same request. The route
-never promotes staged files over live content; promotion remains an operator
-review.
+never promotes staged files over live content; site promotion is the separate
+operator review described below.
+
+The operator review is implemented as `lemperctl panel promote-site SITE
+REQUEST_ID [--confirm]`. It resolves the applied restore receipt and the current
+operator-owned claim without trusting tenant input, rechecks the selected snapshot
+against the verified receipt history, and verifies the staged tree against the
+snapshot manifest and recorded counts. Staged, live and parent directories must
+share a filesystem. Confirmation swaps them with atomic renames under the shared
+operation lock and retains the old live tree at
+`<site-root>.lemper-rollback-<request-id>`. A root-private promotion receipt binds
+the request, binding, snapshot, paths, inode identities, counts and state, so an
+interrupted swap is replayable under the same request ID and an applied replay
+does not need the staging tree. The tenant route never calls this path.
 
 A separate tenant route, `/database/export`, submits a database export through
 the same tenant socket. The request needs `site.read` and `site.database.export`

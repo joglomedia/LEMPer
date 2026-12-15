@@ -134,6 +134,29 @@ and promotes the staged copy separately. If the response is lost, retry the same
 request ID; the private receipt lets an interrupted restore resume without
 starting a second copy.
 
+## Promote a verified site restore over live files
+
+Promotion is a separate root operator action, not a tenant route. Preview the
+applied restore receipt and staged tree first, then repeat with `--confirm`:
+
+```bash
+sudo lemperctl panel promote-site site-bakery REQUEST_ID
+sudo lemperctl panel promote-site site-bakery REQUEST_ID --confirm
+```
+
+The preview changes nothing. Confirmation rechecks the current operator-owned
+claim, the selected snapshot in the verified receipt history, the staged tree
+manifest and its recorded file and byte counts. It requires the live root,
+staged tree and parent directory on the same filesystem, then swaps them with
+atomic renames under the shared operation lock. The previous live tree is
+retained at `<site-root>.lemper-rollback-<request-id>` for a separate recovery
+decision. A root-private receipt under
+`/var/lib/lemper-panel-promotions/<installation>/promote-<request-id>.json`
+records pending or applied state; retry the same request ID after an
+interruption, and an applied replay returns the recorded result without the
+staging tree. Promotion changes site files only; database archive promotion over
+a live schema remains future work.
+
 ## Create a database within a site grant
 
 To let a hosting user create one managed MariaDB schema and login, add

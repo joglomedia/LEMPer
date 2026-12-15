@@ -155,7 +155,9 @@ only while the staged file still matches its recorded digest and size; a
 tampered or missing staging tree is discarded and exported again. A changed
 claim, site binding or live schema fails closed. Protected handoff remains a
 separate reviewed operator action; download and isolated restore have their own
-grants below.
+grants below. Promotion of a database archive over a live schema remains future
+work; site-file promotion is a separate operator action described in
+[site backup recovery](DATA_BACKUP.md#promote-a-verified-site-restore-over-live-files).
 [Grant and browser workflow](panel/PACKAGING.md#export-a-panel-managed-database)
 
 **Databases** lists the newest bounded set of applied exports whose private
@@ -197,7 +199,8 @@ Restore consumes one database-plan slot and changes no source schema or live
 data. A failed import remains retryable under the same request ID and leaves the
 isolated target pending; a genuine claim or target conflict fails closed.
 Remove the isolated schema later with the existing `site.database.delete`
-grant. Promotion over live data remains a separate reviewed operator action.
+grant. Promotion of the archive over live data remains future work; the
+implemented promotion action applies only to verified site-file restores.
 [Restore and browser workflow](panel/PACKAGING.md#restore-a-database-export-to-an-isolated-schema)
 
 ## SQL backups and restoration
