@@ -15,6 +15,24 @@
 # | Authors: Edi Septriyanto <me@masedi.net>                                |
 # +-------------------------------------------------------------------------+
 
+# The gateway cannot assign inventory files to their consumer groups. Run
+# the fixed publisher separately after the job has released both locks.
+function lemper_panel_service_refresh() {
+    local root="$1" result="$2"
+    jq -e 'has("state") and has("request_id")' <<< "$result" >/dev/null || return 0
+    lemper_panel_refresh_after_job "$root"
+}
+
+function lemper_panel_refresh_after_job() {
+    local root="$1"
+    lemper_exec /usr/bin/systemd-run --quiet --wait --collect --service-type=exec \
+        --property=ProtectSystem=strict --property=ProtectHome=read-only --property=PrivateTmp=yes \
+        --property=NoNewPrivileges=yes --property=UMask=0077 --property=LimitCORE=0 \
+        --property='CapabilityBoundingSet=CAP_DAC_OVERRIDE CAP_CHOWN' \
+        --property='ReadWritePaths=/run/lemper /run/lemper-panel-inventory' \
+        -- "$root/scripts/panel_publish_inventory.sh" >/dev/null
+}
+
 function lemper_panel_service_request() {
     local verb="$1" raw mode=submit count=4
     case "$verb" in

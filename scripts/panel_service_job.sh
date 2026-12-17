@@ -38,7 +38,7 @@ root=$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P) || exit 1
             lemper_load_module "$module" || exit 1
         done
         if [[ "${2:-}" == --package-worker ]]; then
-            lemper_panel_package_worker '' /run/lemper/operation.lock "$1" "${LEMPER_PANEL_PACKAGE_COMPONENT:-restic}"
+            lemper_panel_package_worker '' /run/lemper/operation.lock "$1" "${LEMPER_PANEL_PACKAGE_COMPONENT:-restic}" "$root"
             exit "$?"
         fi
         [[ $# == 1 ]] || exit 3
@@ -69,16 +69,34 @@ root=$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P) || exit 1
     fi
     if [[ "$1" == firewall-policy-apply ]]; then
         [[ $# == 1 ]] || exit 3
-        lemper_panel_firewall_policy_job '' /run/lemper/operation.lock apply
-        exit "$?"
+        result=$(lemper_panel_firewall_policy_job '' /run/lemper/operation.lock apply)
+        rc=$?
+        [[ -z "$result" ]] || printf '%s\n' "$result"
+        if [[ "$rc" == 0 ]]; then
+            lemper_panel_service_refresh "$root" "$result" || logger -t lemper-panel "Service inventory refresh failed"
+        fi
+        exit "$rc"
     fi
     if [[ "$1" == postgres-*-disable ]] && lemper_panel_postgres_cluster_target "${1%-disable}" >/dev/null; then
         if [[ $# == 1 ]]; then
-            lemper_panel_postgres_boot_worker "$root/scripts/panel_service_job.sh" "$1" "${LEMPER_PANEL_INSTALLATION:-}"
-            exit "$?"
+            result=$(lemper_panel_postgres_boot_worker "$root/scripts/panel_service_job.sh" "$1" "${LEMPER_PANEL_INSTALLATION:-}")
+            rc=$?
+            [[ -z "$result" ]] || printf '%s\n' "$result"
+            if [[ "$rc" == 0 ]]; then
+                lemper_panel_service_refresh "$root" "$result" || logger -t lemper-panel "Service inventory refresh failed"
+            fi
+            exit "$rc"
         fi
     elif [[ $# == 2 ]]; then
         exit 3
     fi
-    lemper_panel_service_job '' /run/lemper/operation.lock "$1"
+    result=$(lemper_panel_service_job '' /run/lemper/operation.lock "$1")
+    rc=$?
+    [[ -z "$result" ]] || printf '%s\n' "$result"
+    # A confirmed mutation must refresh the snapshot the dashboard reads.
+    # Reviews carry no request ID and do not change the observed state.
+    if [[ "${2:-}" != --postgres-boot-worker && "$rc" == 0 ]]; then
+        lemper_panel_service_refresh "$root" "$result" || logger -t lemper-panel "Service inventory refresh failed"
+    fi
+    exit "$rc"
 } 2>/dev/null

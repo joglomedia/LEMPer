@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -100,7 +101,7 @@ func TestStackSessionAndAuthorization(t *testing.T) {
 		t.Fatal("grant denial exposed backend details")
 	}
 	granted = true
-	requireResponse(t, getAccess(admin, "/stack", adminSession), http.StatusOK, "Last observed")
+	requireResponse(t, getAccess(admin, "/stack", adminSession), http.StatusOK, "Inventory at page load")
 	granted = false
 	requireResponse(t, getAccess(admin, "/stack", adminSession), http.StatusForbidden)
 	enrolled = false
@@ -221,5 +222,42 @@ func TestStackRequestValidation(t *testing.T) {
 	}
 	for _, path := range []string{"/%73tack", "/stack/", "/lcp/"} {
 		requireResponse(t, getAccess(handler, path, session), http.StatusNotFound)
+	}
+}
+
+type liveBackend struct {
+	nginxBackend
+	states map[string]string
+}
+
+func (b *liveBackend) UnitStates(_ context.Context, names []string) map[string]string {
+	if len(names) != 1 || names[0] != "knot" {
+		panic("unexpected service selection")
+	}
+	return b.states
+}
+
+func TestStackLiveState(t *testing.T) {
+	store := openStore(t, filepath.Join(t.TempDir(), "admin.db"), Admin)
+	session := stackSession(t, store, Admin)
+	d := &inventory.AdminDashboard{Subject: operatorID, Stack: "stack-local", Generation: 1, ObservedAt: observedAt,
+		Components: []inventory.AdminComponent{{Name: "knot", State: "stopped"}, {Name: "restic", State: "installed"}},
+		Catalog:    []inventory.AdminCatalogEntry{{Name: "dns", Units: []string{"knot"}}, {Name: "restic", Units: []string{"restic"}}}}
+	backend := &liveBackend{states: map[string]string{"knot": "active"}}
+	h, err := NewAdminServicesHandler(store, func(string) bool { return true }, func(string) (*inventory.AdminDashboard, error) { return d, nil }, nil, nil, backend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, state := range []string{"active", "stopped", "unknown"} {
+		if state == "unknown" {
+			backend.states = nil
+		} else {
+			backend.states["knot"] = state
+		}
+		view := getAccess(h, "/stack", session)
+		requireResponse(t, view, 200, `src="/assets/stack-live.js"`, `<bdi>knot</bdi> <span class="status-badge" data-state="`+state+`"`, `<bdi>restic</bdi> <span class="status-badge" data-state="installed"`)
+		if d.Components[0].State != "stopped" {
+			t.Fatal("changed publication")
+		}
 	}
 }

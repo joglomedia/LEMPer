@@ -7,6 +7,39 @@ provisioning markers. Listed components can have distribution, architecture or
 package-source requirements. The administrator sees only the panel controls
 granted to that account. [Core service lifecycle](../CLI.md#service-lifecycle)
 
+## Live service states
+
+Each authorized **Stack overview** request reads the listed systemd units
+directly as the panel administrator service account. The page checks again
+three seconds after each response while the tab is visible and checks on
+return. With JavaScript disabled, reload to query the units again. Starting
+and stopping are transitional states. A missing or failed probe shows
+**Unknown**. A connection error marks the previous display as stale.
+
+Installation, ownership and newly discovered units come from published
+inventory. The table shows its inventory time separately from the service
+check time. Account and site details stay at their page-load values.
+
+After a service mutation returns a receipt, the gateway waits for a separate
+systemd job to publish the inventory. This lets the publisher assign file groups
+without granting that permission to the gateway. If publication fails, check
+`journalctl -t lemper-panel` and the service on the host. The receipt still
+records the action outcome. Successful package workers use the same publisher
+after releasing their locks. Rejected package reviews and status queries do
+not trigger publication.
+
+Panel installation and upgrades enable `lemper-panel-reconcile.timer`. It
+checks for external changes, including service crashes and starts through
+`lemperctl`, about a minute after activation and a minute after each run
+finishes. A busy operation or inventory lock defers the check to the next run.
+The timer updates an existing installation with published administrator grants.
+It does not initialize inventory or change grants. If the operator identity
+or grants no longer match, the dashboard is withdrawn until full publication.
+
+To check the inventory schedule,
+run `systemctl list-timers lemper-panel-reconcile.timer`. For reconciliation
+errors, check `journalctl -u lemper-panel-reconcile.service`.
+
 ## Review and reload Nginx
 
 An operator with the local stack's `service.nginx.reload` grant can validate the

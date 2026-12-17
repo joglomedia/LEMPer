@@ -508,6 +508,29 @@ systemctl() {
     [ ! -e "$dashboard" ]
 }
 
+@test "stack reconciliation skips busy jobs, updates external changes and rejects changed grants" {
+    local dashboard="$current/admin/person-ops.dashboard.json" primary="$current/admin/person-ops.json"
+    local state=stopped fd original
+    bind_local_stack
+    lemper_panel_stack_components() { printf 'knot\t%s\tdns\n' "$state"; }
+    lemper_panel_publish_inventory "$tree"
+    original=$(stat -c %i "$primary" "$current/tenant/person-alice.json")
+    state=active
+    exec {fd}>>"$lock"
+    flock "$fd"
+    lemper_panel_reconcile_stack "$tree"
+    jq -e '.components[0].state == "stopped"' "$dashboard"
+    exec {fd}>&-
+    lemper_panel_reconcile_stack "$tree"
+    jq -e '.components == [{name:"knot",state:"active"}]' "$dashboard"
+    [ "$(stat -c '%u:%g:%a' "$dashboard")" = 0:24002:640 ]
+    edit_json "$enrollment" '.resources[1].generation += 1'
+    run lemper_panel_reconcile_stack "$tree"
+    [ "$status" -ne 0 ]
+    [ ! -e "$dashboard" ]
+    [ "$(stat -c %i "$primary" "$current/tenant/person-alice.json")" = "$original" ]
+}
+
 @test "stack dashboard reports local status and ownership gaps with identifier-only rows" {
     local dashboard="$current/admin/person-ops.dashboard.json" accounts="$tree/etc/lemper/accounts"
     bind_local_stack

@@ -4,6 +4,7 @@
 <html lang="en">
 <head>
     {{template "head" "Stack overview"}}
+    {{if .Live}}<script src="/assets/stack-live.js" defer></script>{{end}}
 </head>
 <body>
     <a class="skip-link" href="#main">Skip to content</a>
@@ -14,8 +15,7 @@
             {{if .Error}}
                 <p class="error" role="alert">{{.Error}}</p>
             {{else}}
-                <p class="page-intro">Local host · Last observed <time datetime="{{.Dashboard.ObservedAt}}">{{.Observed}}</time></p>
-                <p class="page-intro">Health and ownership reflect the last inventory publication. Republish inventory from the command line to refresh this view.</p>
+                <p class="page-intro">Local host · Inventory at page load <time datetime="{{.Dashboard.ObservedAt}}">{{.Observed}}</time></p>
                 <dl class="stack-summary" aria-label="Inventory totals">
                     <div class="well"><dt>Components</dt><dd>{{if .Catalog}}{{len .Catalog}}{{else}}{{len .Dashboard.Components}}{{end}}</dd></div>
                     <div class="well"><dt>Managed sites</dt><dd>{{len .Dashboard.Sites}}</dd></div>
@@ -24,8 +24,9 @@
                 <div class="stack-overview">
                     <section class="card{{if .Catalog}} stack-catalog{{end}}" aria-labelledby="components">
                         <h2 id="components">Services and components</h2>
+                        {{if .Live}}<p id="service-check">{{if .Checked}}Service states checked at {{.Checked}}{{else}}Live service states unavailable{{end}}</p>{{end}}
                         {{if .Catalog}}
-                            <p>The catalog lists commands supported by LEMPer. Installation status reflects this host’s inventory.</p>
+                            <p>Installation and ownership from inventory at {{.Observed}}.</p>
                             <table class="stack-table stack-catalog-table" aria-labelledby="components">
                                 <thead><tr><th scope="col">Component</th><th scope="col">Installation</th><th scope="col">Observed instances</th><th scope="col">Panel controls</th></tr></thead>
                                 <tbody>
@@ -102,6 +103,8 @@
 {{define "stack-component-state" -}}
     {{if eq . "active"}}Active
     {{- else if eq . "stopped"}}Stopped
+    {{- else if eq . "starting"}}Starting
+    {{- else if eq . "stopping"}}Stopping
     {{- else if eq . "failed"}}Failed
     {{- else if eq . "absent"}}Absent
     {{- else if eq . "installed"}}Installed

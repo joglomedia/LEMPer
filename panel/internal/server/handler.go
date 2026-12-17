@@ -25,6 +25,9 @@ var logoSVG string
 //go:embed assets/lemper-icon.svg
 var iconSVG string
 
+//go:embed assets/stack-live.js
+var stackLiveJS string
+
 //go:embed assets/upload-progress.js
 var uploadProgressJS string
 
@@ -60,6 +63,9 @@ func NewHandler(role Role) (http.Handler, error) {
 		routes["/assets/fonts/archivo.woff2"] = response{"font/woff2", archivoFont}
 		routes["/assets/fonts/commissioner.woff2"] = response{"font/woff2", commissionerFont}
 		routes["/assets/fonts/source-code-pro.woff2"] = response{"font/woff2", sourceCodeProFont}
+	}
+	if role == Admin {
+		routes["/assets/stack-live.js"] = response{"text/javascript; charset=utf-8", stackLiveJS}
 	}
 	if role == Tenant {
 		routes["/assets/upload-progress.js"] = response{"text/javascript; charset=utf-8", uploadProgressJS}

@@ -1,9 +1,11 @@
 package server
 
 import (
+	"context"
 	_ "embed"
 	"errors"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/joglomedia/LEMPer/panel/internal/accountjobs"
@@ -45,6 +47,8 @@ func NewAdminServicesHandler(store *auth.Store, enrolled func(string) bool, over
 }
 
 type stackPage struct {
+	Live      bool
+	Checked   string
 	Dashboard *inventory.AdminDashboard
 	Observed  string
 	Error     string
@@ -141,8 +145,39 @@ func (h *accessHandler) serveStack(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	_, components := h.services.(servicejobs.ComponentBackend)
+	probe, live := h.services.(interface {
+		UnitStates(context.Context, []string) map[string]string
+	})
+	checked := ""
+	if live {
+		copyDashboard := *dashboard
+		copyDashboard.Components = slices.Clone(dashboard.Components)
+		dashboard = &copyDashboard
+		var names []string
+		for _, unit := range dashboard.Components {
+			if unit.State != "installed" {
+				names = append(names, unit.Name)
+			}
+		}
+		states := probe.UnitStates(r.Context(), names)
+		for i, unit := range dashboard.Components {
+			if unit.State == "installed" {
+				continue
+			}
+			state := states[unit.Name]
+			if state == "" {
+				state = "unknown"
+			}
+			dashboard.Components[i].State = state
+		}
+		if len(states) > 0 {
+			checked = time.Now().UTC().Format("15:04:05 UTC")
+		}
+		w.Header().Set("Content-Security-Policy", w.Header().Get("Content-Security-Policy")+"; script-src 'self'; connect-src 'self'")
+	}
 	showNginx := h.services != nil && dashboard.CanReloadNginx
 	h.renderPage(w, http.StatusOK, "stack", stackPage{
+		Live: live, Checked: checked,
 		Dashboard: dashboard, Observed: observed.UTC().Format("2006-01-02 15:04:05 UTC"),
 		ShowNginx: showNginx, PHPLinks: phpLinks, Catalog: stackComponents(dashboard, showNginx, phpLinks, components),
 	})

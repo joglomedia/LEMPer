@@ -228,6 +228,22 @@ setup() {
     [ "$status" -ne 0 ]
 }
 
+@test "package install and update actions project for the localhost stack only" {
+    local approved="$BATS_TEST_TMPDIR/packages.json" op
+    op=$(jq -er '.resources[] | select(.kind=="stack") | .owner' "$enrollment")
+    jq '(.resources[] | select(.kind=="stack")).actions +=
+        ["service.fail2ban.install","service.fail2ban.update",
+         "service.monit.install","service.monit.update"]' "$enrollment" > "$approved"
+    run lemper_panel_inventory "$approved" "$observed" "$op"
+    [ "$status" -eq 0 ]
+    jq -e 'any(.grants[]; .kind == "stack" and
+        (.actions | contains(["service.fail2ban.install","service.fail2ban.update",
+                              "service.monit.install","service.monit.update"])))' <<< "$output"
+    jq '.resources[] | select(.kind=="stack") | .actions += ["service.monit.remove"]' "$approved" > "$changed"
+    run lemper_panel_inventory "$changed" "$observed" "$op"
+    [ "$status" -ne 0 ]
+}
+
 @test "legacy reconciliation matches approved custom roots and flags unclear mappings without granting access" {
     run lemper_panel_review_legacy "$enrollment" "$observed" "$fixtures/legacy.json"
     [ "$status" -eq 0 ]

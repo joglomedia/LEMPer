@@ -67,6 +67,22 @@ setup() {
     lemper_panel_publication_gid() { [[ "$1" == admin ]] && echo 22001; }
 }
 
+@test "service refresh skips reviews and waits for the isolated publisher on receipts" {
+    local receipt='{"state":"started","request_id":"fixture","health":"active"}'
+    lemper_exec() {
+        [[ "$1" == /usr/bin/systemd-run && " $* " == *" --wait "* ]] || return 1
+        printf '%s\n' "${!#}" >> "$tree/published"
+        [[ ! -e "$tree/fail" ]]
+    }
+    lemper_panel_service_refresh "$tree" '{"validation":"valid","health":"stopped"}'
+    [[ ! -e "$tree/published" ]]
+    lemper_panel_service_refresh "$tree" "$receipt"
+    [[ "$(cat "$tree/published")" == "$tree/scripts/panel_publish_inventory.sh" ]]
+    touch "$tree/fail"
+    run lemper_panel_service_refresh "$tree" "$receipt"
+    [[ "$status" == 1 ]]
+}
+
 function ftp_fixture() {
     local target="$1" unit package fragment manifest="$tree/var/lib/dpkg/info" cert="$tree/etc/ssl/private/ftp-test.pem"
     unit=$(lemper_panel_runtime_service_unit_name "$target")
@@ -1984,7 +2000,14 @@ CONTROL
     exec {fd}>&-
 
     printf '0.16.2\n' > "$tree/candidate"
-    run lemper_panel_package_worker "$tree" "$lock" "$request_id"
+    lemper_panel_refresh_after_job() {
+        [[ "$1" == "$tree" ]] && flock -n "$lock" true && flock -n "$tree/run/lemper-panel-inventory" true &&
+            printf 'refresh\n' >> "$tree/publications"
+        return 1
+    }
+    logger() { printf '%s\n' "$*" >> "$tree/messages"; }
+    run lemper_panel_package_worker "$tree" "$lock" "$request_id" restic "$tree"
+    [[ ! -e "$tree/publications" && ! -e "$tree/messages" ]]
     [[ "$status" == 0 && ! -e "$tree/transactions" && ! -e "${receipt%/*}/pending" ]]
     run package_job restic-install "$submission"
     [[ "$status" == 0 && "$(wc -l < "$tree/signals")" == 1 ]]
@@ -1999,8 +2022,9 @@ CONTROL
     [[ "$status" == 0 && "$(wc -l < "$tree/signals")" == 2 ]]
     run lemper_panel_package_operator "$tree" acknowledge "$request_id"
     [[ "$status" != 0 ]]
-    run lemper_panel_package_worker "$tree" "$lock" "$request_id"
+    run lemper_panel_package_worker "$tree" "$lock" "$request_id" restic "$tree"
     [[ "$status" == 0 && "$(<"$tree/transactions")" == applied ]]
+    [[ "$(<"$tree/publications")" == refresh && -s "$tree/messages" ]]
     run package_job restic-install-status "$status_request"
     [[ "$status" == 0 ]]
     jq -e --arg id "$request_id" '.state == "succeeded" and .health == "active" and .request_id == $id' <<< "$output"

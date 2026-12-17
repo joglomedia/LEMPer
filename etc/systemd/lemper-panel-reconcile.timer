@@ -1,0 +1,10 @@
+[Unit]
+Description=Refresh the LEMPer Stack overview periodically
+
+[Timer]
+OnActiveSec=1min
+OnUnitInactiveSec=1min
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

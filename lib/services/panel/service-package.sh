@@ -259,7 +259,14 @@ function lemper_panel_package_worker() (
     if [[ "$component" == modsec && "$action" != install ]]; then apply_args+=("$dir/$id.modsec-policy"); fi
     if lemper_component_apply package "$component" "${apply_args[@]}" >/dev/null 2>&1; then state=succeeded; fi
     lemper_panel_package_finish "$file" "$record" "$state" >/dev/null || return 1
-    [[ "$state" == succeeded ]]
+    [[ "$state" == succeeded ]] || return 1
+    # A rejected review also exits zero, but only a completed transaction
+    # reaches this point. Publication must not change its durable outcome.
+    if [[ -n "${5:-}" ]]; then
+        exec {inventory_fd}<&- {fd}>&-
+        lemper_panel_refresh_after_job "$5" || logger -t lemper-panel "Package inventory refresh failed"
+    fi
+    return 0
 )
 
 function lemper_panel_package_operator() {
