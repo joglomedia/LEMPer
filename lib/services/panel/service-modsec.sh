@@ -118,6 +118,7 @@ function lemper_panel_modsec_transaction() {
         lemper_panel_modsec_engine "$tuning" "$target" > "$draft" &&
         lemper_exec cp -p -- "$tuning" "$backup" && lemper_exec sync -- "$backup" "$directory" || return 1
     lemper_panel_service_begin "$directory" "$request_id" "$claim" || return "$?"
+    lemper_panel_service_phase applying
     if ! lemper_panel_modsec_replace "$draft" "$tuning" "$permissions" ||
         ! evidence=$(lemper_panel_modsec_profile "$tree") || [[ "$evidence" != "$target $profile_stamp "* ]] ||
         [[ "$(lemper_panel_modsec_nginx_candidate "$tree" "$scratch")" != "$baseline" ]]; then
@@ -128,6 +129,7 @@ function lemper_panel_modsec_transaction() {
             lemper_panel_service_finish "$directory" "$request_id" "$claim" "$outcome" || return 1
         fi
     elif lemper_panel_service_signal "$tree" >/dev/null 2>&1 &&
+        lemper_panel_service_phase verifying &&
         lemper_panel_service_confirm "$tree" "$master" "$before" "$instance" && cmp -s -- "$draft" "$tuning"; then
         outcome=reloaded
         lemper_panel_service_finish "$directory" "$request_id" "$claim" "$outcome" || return 1

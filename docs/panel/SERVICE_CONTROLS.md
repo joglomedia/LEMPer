@@ -2,19 +2,33 @@
 
 Open **Stack overview** to see every component registered with LEMPer Stack,
 including optional components that have no installation evidence on this host.
-The catalog shows detected installations, systemd observations and LEMPer
-provisioning markers. Listed components can have distribution, architecture or
-package-source requirements. The administrator sees only the panel controls
-granted to that account. [Core service lifecycle](../CLI.md#service-lifecycle)
+The overview is an inventory and health view: each component row has a single
+**Manage** link that opens its component console at `/services/{component}/`.
+The console shows detected installation and LEMPer ownership, live systemd
+health and boot state, and the reviewed actions available for that component.
+Its action list is derived from those observations, registered operation
+support, package capabilities and the administrator's current grants. A
+component without a supported panel operation—such as an absent CrowdSec
+installation—shows an explanatory notice instead of an **Install** button; use
+host tooling or `lemperctl` for operations the panel does not offer. Listed
+components can have distribution, architecture or package-source requirements.
+[Core service lifecycle](../CLI.md#service-lifecycle)
 
 ## Live service states
 
-Each authorized **Stack overview** request reads the listed systemd units
-directly as the panel administrator service account. The page checks again
-three seconds after each response while the tab is visible and checks on
-return. With JavaScript disabled, reload to query the units again. Starting
-and stopping are transitional states. A missing or failed probe shows
-**Unknown**. A connection error marks the previous display as stale.
+Each authorized **Stack overview** or component-console request reads the
+listed systemd units directly as the panel administrator service account. The
+overview checks again 2.5 seconds after each response while the tab is visible
+and checks on return. Search by component or instance and filter by state.
+Filters persist across updates. With JavaScript disabled, reload to query the
+units again. Starting and stopping are transitional states. A missing or failed
+probe shows **Unknown**. A connection error marks the previous display as stale.
+The component console uses the same live probe for health and persistent boot
+state, displays those separately from the published inventory time, and limits
+state-dependent actions to the observations it can verify. Reload the console
+to refresh these readings. Package-only entries have no systemd boot state.
+Opening an action starts a review. The gateway checks package availability,
+branch ownership and workload dependencies during review and confirmation.
 
 Installation, ownership and newly discovered units come from published
 inventory. The table shows its inventory time separately from the service
@@ -36,6 +50,22 @@ The timer updates an existing installation with published administrator grants.
 It does not initialize inventory or change grants. If the operator identity
 or grants no longer match, the dashboard is withdrawn until full publication.
 
+## Following a confirmed operation
+
+After review and confirmation, the activity log shows elapsed time, the request
+ID and the steps reported by the adapter, such as applying and verifying a change.
+The panel only shows known stages. A stage alone does not confirm success.
+Check the final result and the service health on the component console.
+
+For package jobs, the browser switches to the receipt URL and checks the job
+1.8 seconds after each response while visible. Reload that URL to resume, or
+open **Latest job** from the package review. Brief steps may finish between
+checks. Without JavaScript, use **Refresh job status** on the receipt.
+
+If the connection drops during submission, the operation may still finish.
+Check the receipt or verify the host state before opening another review.
+Only read requests retry automatically.
+
 To check the inventory schedule,
 run `systemctl list-timers lemper-panel-reconcile.timer`. For reconciliation
 errors, check `journalctl -u lemper-panel-reconcile.service`.
@@ -46,6 +76,9 @@ An operator with the local stack's `service.nginx.reload` grant can validate the
 current Nginx configuration, review which registered sites share the instance and
 request a graceful reload. A reload applies to **every listener and virtual host**
 on that instance, including panel origins and sites outside the LEMPer registry.
+Open the Nginx component console at `/services/nginx/` and choose the reload
+review. The existing `/services/nginx` route remains the Nginx reload review so
+existing links and bookmarks keep their meaning.
 
 ## Enable the control
 
@@ -64,12 +97,13 @@ on that instance, including panel origins and sites outside the LEMPer registry.
    sudo /opt/lemper/current/scripts/panel_publish_inventory.sh
    ```
 
-3. On the administrator HTTPS origin, open the Nginx control at `/services/nginx`.
-   Review the configuration check, current service state and affected registered
-   domains. Submit within ten minutes of administrator sign-in, using an unused
-   authenticator code. If you just used a code to sign in, wait for the next one.
-   When the configuration or grant changes, open a fresh review. An invalid
-   configuration needs correction on the host before it can be reloaded.
+3. On the administrator HTTPS origin, open the Nginx component console at
+   `/services/nginx/` and choose the reload review. Review the configuration
+   check, current service state and affected registered domains. Submit within
+   ten minutes of administrator sign-in, using an unused authenticator code. If
+   you just used a code to sign in, wait for the next one. When the configuration
+   or grant changes, open a fresh review. An invalid configuration needs
+   correction on the host before it can be reloaded.
 
 To withdraw control while preserving the operator's overview, remove
 `service.nginx.reload`, increment the grant generation and republish.
@@ -132,7 +166,11 @@ and republish inventory after changing the grant.
 | `.enable` | Enable a disabled instance at boot after native validation. Verify persistent activation and preserve the current running state. |
 | `.disable` | Disable an enabled instance at boot when no enabled registered site depends on that branch. Verify persistent deactivation and preserve the current running state. |
 
-In **Stack overview**, open a PHP-FPM branch from the PHP component row.
+In the **PHP** component console at `/services/php/`, choose a reported PHP-FPM branch.
+Each branch has its own console at `/services/php-fpm/{branch}/`.
+The existing `/services/php-fpm` route remains the PHP 8.3 start review, and
+`/services/php-fpm/{branch}/{action}` remains the branch review compatibility
+route.
 The review shows its installed version, package source, runtime and boot
 state, and registered sites with known references. Other workloads can share
 its pools. Actions require the branch-specific LEMPer marker, the stock
@@ -164,8 +202,9 @@ In the administrator's local stack grant, keep `health.read` and add the
 operations the administrator needs from `service.dns.start`,
 `service.dns.stop`, `service.dns.restart`, `service.dns.reload`,
 `service.dns.enable` and `service.dns.disable`.
-Advance the grant generation and republish inventory. Open the desired action
-on the **dns** row in **Stack overview**.
+Advance the grant generation and republish inventory. Open **Manage** on the
+**dns** row in **Stack overview** and choose the desired action on the Knot
+component console.
 
 The review identifies the published zones and verifies the LEMPer-managed
 Knot unit, current configuration, boot activation and committed zone revisions.
@@ -193,7 +232,7 @@ sudo lemperctl panel acknowledge-dns REQUEST_ID
 For Redis, grant `service.redis.start` or `service.redis.restart`. For Valkey,
 use `service.valkey.start` or `service.valkey.restart`. Keep `health.read`,
 advance the local stack grant generation, and republish inventory. The controls
-appear on the corresponding row in **Stack overview**.
+appear on the corresponding Redis or Valkey component console.
 
 The review checks the LEMPer marker, package-provided systemd unit and tools,
 and LEMPer’s managed standalone configuration on local port 6379. Configuration
@@ -216,7 +255,7 @@ configurations and cluster deployments use the host CLI.
 
 ## Start or restart a Memcached instance
 
-The **memcached** row in **Stack overview** exposes separate actions for the
+The **memcached** component console exposes separate actions for the
 `memcache` and `www-data` service accounts. Grant `start` or `restart` for the
 required target using `service.memcached-memcache` or
 `service.memcached-www-data` as the grant prefix. Keep `health.read`, advance
@@ -241,11 +280,12 @@ sudo lemperctl panel acknowledge-cache memcached-memcache REQUEST_ID
 ## Start or restart MariaDB
 
 Grant `service.mariadb.start` or `service.mariadb.restart` alongside `health.read`,
-advance the stack grant generation, then republish inventory. Open the
-**mariadb** row in **Stack overview** and review the action. **Start** requires a
-stopped unit. **Restart** requires a running unit and interrupts connections
-across the instance, including hosting sites, jobs and mail services that use
-these databases. Submit with a fresh sign-in and a new authenticator code.
+advance the stack grant generation, then republish inventory. Open **Manage** on
+the **mariadb** row in **Stack overview** and review the action on the MariaDB
+component console. **Start** requires a stopped unit. **Restart** requires a
+running unit and interrupts connections across the instance, including hosting
+sites, jobs and mail services that use these databases. Submit with a fresh
+sign-in and a new authenticator code.
 
 The controls support a LEMPer-managed package unit with a standalone profile,
 the standard `/var/lib/mysql` data directory, a loopback bind address, and the
@@ -278,11 +318,11 @@ sudo lemperctl panel register-postgres-cluster 16 analytics
 
 Grant `service.postgres-16-analytics.start` or
 `service.postgres-16-analytics.restart` alongside `health.read` on the
-operator's stack resource, advance its generation and republish inventory.
-In **Stack overview**, open **Start 16/analytics** for a stopped cluster or
-**Restart 16/analytics** for a running cluster. Restart disconnects its clients
-and applies the configuration on disk. Submit with a fresh sign-in and a new
-authenticator code.
+operator's stack resource, advance its generation and republish inventory. Open
+the **PostgreSQL** component console from **Stack overview**, then choose
+**Start 16/analytics** for a stopped cluster or **Restart 16/analytics** for a
+running cluster. Restart disconnects its clients and applies the configuration
+on disk. Submit with a fresh sign-in and a new authenticator code.
 
 Registration requires the packaged `postgresql@MAJOR-CLUSTER.service` unit,
 standard configuration and data directories, and a loopback or Unix-only
@@ -328,9 +368,10 @@ A newly registered or replaced cluster needs its own workload review.
 sudo lemperctl panel postgres-workloads set 16 analytics --complete
 ```
 
-In **Stack overview**, open **Stop 16/analytics** or **Disable at boot
-16/analytics**. The panel offers submission after it verifies the empty
-complete list, systemd dependencies, and local TCP and Unix-socket clients.
+In the **PostgreSQL** component console, open **Stop 16/analytics** or
+**Disable at boot 16/analytics**. The panel offers submission after it verifies
+the empty complete list, systemd dependencies, and local TCP and Unix-socket
+clients.
 It repeats the checks when the request is submitted. Stop checks that the
 cluster's process and Unix socket have gone away. Disable at boot verifies
 the current runtime and moves the cluster to PostgreSQL's `manual` startup
@@ -361,10 +402,10 @@ request ID alone.
 ## Start or restart MongoDB
 
 Grant `service.mongodb.start` or `service.mongodb.restart` alongside
-`health.read`, advance the stack grant generation, and republish inventory.
-Choose an action on the **mongodb** row in **Stack overview**. **Start**
-requires a stopped instance. **Restart** requires a running instance and
-disconnects its clients. Submit with a fresh sign-in and a new authenticator
+`health.read`, advance the stack grant generation, and republish inventory. Open
+the **MongoDB** component console from **Stack overview** and choose an action.
+**Start** requires a stopped instance. **Restart** requires a running instance
+and disconnects its clients. Submit with a fresh sign-in and a new authenticator
 code.
 
 The controls support a standalone instance with completed LEMPer administrator
@@ -391,8 +432,8 @@ sudo lemperctl panel acknowledge-mongodb REQUEST_ID
 Retain `health.read` and grant `service.pureftpd.start` or
 `service.pureftpd.restart` for Pure-FTPd, or `service.vsftpd.start` or
 `service.vsftpd.restart` for vsftpd. Advance the stack grant generation
-and republish inventory. Open the corresponding component in **Stack overview**
-and submit with a fresh sign-in and a new authenticator code.
+and republish inventory. Open the Pure-FTPd or vsftpd component console from
+**Stack overview** and submit with a fresh sign-in and a new authenticator code.
 
 The controls support LEMPer-managed standalone packages with explicit FTPS on
 port 21. The review checks the unit, configuration and certificate. **Start**
@@ -421,8 +462,8 @@ For vsftpd, use `vsftpd` in the CLI commands and `vsftpd.service` for the journa
 Keep `health.read` and grant the operations the operator needs from
 `service.postfix.start`, `service.postfix.restart`, `service.dovecot.start`,
 and `service.dovecot.restart`. Advance the stack grant generation and republish
-inventory. Open **Mailer** in **Stack overview** and submit with a fresh sign-in
-and a new authenticator code.
+inventory. Open the **Mailer** component console from **Stack overview** and
+submit with a fresh sign-in and a new authenticator code.
 
 The controls support the managed virtual-mailbox configuration and the stock
 package units for Dovecot and the primary Postfix instance. When the mail stack
@@ -459,7 +500,7 @@ Keep `health.read` and grant the operations the operator needs from
 `service.opendkim.start`, `service.opendkim.restart`,
 `service.lemper-mail-author.start` and `service.lemper-mail-author.restart`.
 Advance the stack grant generation and republish inventory. The controls appear
-under **Mailer** in **Stack overview**. Use a fresh sign-in and a new
+under the **Mailer** component console. Use a fresh sign-in and a new
 authenticator code to submit a reviewed operation.
 
 OpenDKIM requires signing to be enabled in the managed mailer, the stock unit
@@ -491,8 +532,8 @@ Use `opendkim` or `lemper-mail-author` as the acknowledgement target.
 
 Keep `health.read` and grant `service.fail2ban.start` or
 `service.fail2ban.reload` as needed. Advance the stack grant generation and
-republish inventory. Open **Fail2ban** in **Stack overview**. Submit the
-review with a fresh sign-in and a new authenticator code.
+republish inventory. Open the **Fail2ban** component console from **Stack
+overview**. Submit the review with a fresh sign-in and a new authenticator code.
 
 The controls use the LEMPer-installed package, its stock systemd unit, the
 local control socket at `/run/fail2ban/fail2ban.sock`, and protected configuration
@@ -520,8 +561,16 @@ sudo lemperctl panel acknowledge-fail2ban REQUEST_ID
 Keep `health.read` and grant the operations the operator needs from
 `service.crowdsec.start`, `service.crowdsec.restart`, `service.monit.start`
 and `service.monit.restart`. Advance the stack grant generation and republish
-inventory. Open **CrowdSec** or **Monit** in **Stack overview**. Submit a
-reviewed action with a fresh sign-in and a new authenticator code.
+inventory. Open the **CrowdSec** or **Monit** component console from **Stack
+overview**. Submit a reviewed action with a fresh sign-in and a new authenticator
+code.
+
+LEMPer does not currently register a panel installation operation for CrowdSec.
+An absent CrowdSec component therefore shows an unsupported-installation notice
+instead of an **Install** button. Install and manage CrowdSec with host tooling
+or `lemperctl`; the console offers start and restart only when the managed
+installation is present and the operator has the matching grant. Monit supports
+reviewed package install and update actions through the same console.
 
 CrowdSec uses the managed package unit with a loopback local API, local SQLite
 state and the standard protected configurations and hub paths. Optional
@@ -557,9 +606,14 @@ sudo lemperctl panel acknowledge-monit REQUEST_ID
 ## Install, update, or remove a package
 
 Give the operator `health.read` and the needed package action grants, advance
-the stack grant generation, and republish inventory. Open the action for the
-component under **Stack overview**. Submit with a fresh administrator session
-and a new authenticator code.
+the stack grant generation, and republish inventory. Open the component console
+from **Stack overview** and choose the action. Submit with a fresh administrator
+session and a new authenticator code.
+
+An absent package component shows **Install** only when the panel has a
+registered install operation and the operator has its grant. Installed package
+components hide **Install** and offer only the applicable update, removal or
+lifecycle actions.
 
 The review shows the host platform, installed version and candidate from the
 component's package or release source. Update and removal require LEMPer
@@ -633,7 +687,7 @@ to review and install any prerequisites for those two components.
   updates restart Nginx and can briefly interrupt sites and the panel. Keep host
   access available to inspect and recover an interrupted update.
 - **OWASP CRS updates** use `service.modsec.update-crs`. Open **Update OWASP CRS**
-  under **Stack overview → ModSecurity** to review the installed rules version
+  in the **ModSecurity** component console to review the installed rules version
   and its APT candidate. The job updates only `modsecurity-crs` within its
   installed major version. The installed rule files must match the distribution
   package, and the APT review must contain a single package change. Use host
@@ -642,7 +696,7 @@ to review and install any prerequisites for those two components.
   It validates the updated rules against the saved policy before activation and
   confirms new Nginx workers under the existing master.
 - **ModSecurity connector removal** uses `service.modsec.remove`. Open
-  **Remove connector** under **Stack overview → ModSecurity**. The review checks
+  **Remove connector** in the **ModSecurity** component console. The review checks
   the active Nginx include tree and the saved configurations in
   `/etc/nginx/sites-available/` and `/etc/nginx/sites-enabled/`, including their
   nested includes and older TLS variants. References to the policy or connector,
@@ -650,8 +704,8 @@ to review and install any prerequisites for those two components.
   removal. Resolve configuration references on the host and validate and reload
   Nginx before requesting a new review.
 - **ModSecurity site enrollment** uses `service.modsec.enroll` and
-  `service.modsec.unenroll`. Open **Site enrollment** under
-  **Stack overview → ModSecurity** and select a registered site. Enrollment
+  `service.modsec.unenroll`. Open **Site enrollment** in the **ModSecurity**
+  component console and select a registered site. Enrollment
   inserts the LEMPer include into one verified virtual host; unenrollment removes
   only that exact include. A dedicated review and result are bound to the site
   and its current virtual-host bytes.
@@ -711,8 +765,8 @@ connector state. Verify Nginx and the served sites before running
 
 ## ModSecurity policy
 
-Under **Stack overview → ModSecurity**, **Detection only** applies the CRS
-in audit mode and **Enforce rules** applies the configured blocking rules.
+In the **ModSecurity** component console, **Detection only** applies the CRS in
+audit mode and **Enforce rules** applies the configured blocking rules.
 Both actions edit the shared `SecRuleEngine` directive in the generated
 `/etc/modsecurity/lemper-tuning.conf`. The policy applies wherever Nginx loads
 the LEMPer ModSecurity include. The review shows the configured and proposed
@@ -771,9 +825,16 @@ to enroll individual sites.
 
 ## Component lifecycle coverage
 
+The component console filters these actions by installation, ownership, live
+health and boot state, registered operation support and the operator's current
+grants. Absent package components with a registered install operation show
+**Install**; installed components hide it and offer the applicable update,
+removal or lifecycle actions. Actions that depend on unavailable state evidence
+are omitted or accompanied by an explanatory notice.
+
 | Stack components | Panel actions |
 |---|---|
-| Nginx | Review and reload. |
+| Nginx | Open the component console, then review and reload. |
 | PHP-FPM | Review and start, restart or enable at boot, per branch. Boot deactivation requires no enabled registered sites using the branch. |
 | Redis and Valkey | Review and start or restart managed standalone packages. |
 | Memcached | Review and start or restart either managed Unix-socket instance. |
@@ -785,7 +846,7 @@ to enroll individual sites.
 | Mailer | Review and start or restart managed Dovecot, the primary Postfix instance, OpenDKIM and the dedicated submission author filter. Mailbox management has a separate panel workflow. |
 | Certbot | Inventory for service lifecycle. Certificate requests use their own panel workflow. |
 | Fail2ban | Review and queue APT package install or update, or start and reload the managed package unit. Package removal uses the core stack removal path. |
-| CrowdSec | Review and start or restart a managed local API and detection engine. |
+| CrowdSec | Review and start or restart a managed local API and detection engine. No panel install operation is registered; absent installations show an unsupported notice and use host tooling or `lemperctl`. |
 | Monit | Review and queue APT package install or update, or start and restart the dedicated LEMPer monitoring unit. Package removal uses the core stack removal path. |
 | ModSecurity | Review and queue connector and CRS installation, combined ModSecurity updates, standalone OWASP CRS updates, or dependency-checked connector removal. Review and switch the loaded policy between detection-only and enforcement. Review per-site enrollment or removal for one registered virtual host. |
 | nftables | Inventory. |

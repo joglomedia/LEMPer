@@ -74,7 +74,8 @@ function lemper_panel_package_result() {
         fi
     fi
     jq -c --arg state "$state" '{service,action,request_id:.request.request_id,$state,
-        health:(if $state != "succeeded" then "unknown" elif .action == "remove" then "absent" else "active" end)}' <<< "$record"
+        health:(if $state != "succeeded" then "unknown" elif .action == "remove" then "absent" else "active" end)}
+        + (if $state == "running" and (.phase | IN("preparing","applying","verifying")) then {phase} else {} end)' <<< "$record"
 }
 
 function lemper_panel_package_revision() {
@@ -255,6 +256,16 @@ function lemper_panel_package_worker() (
     scratch=$(lemper_exec mktemp -d /var/tmp/.lemper-package.XXXXXXXX) || return 1
     trap 'rm -rf -- "$scratch"' EXIT
     record=$(jq -c '.state = "running"' <<< "$record") && lemper_panel_service_note "$file" "$record" || return 1
+    # This callback exists only in the locked worker subshell. Report a
+    # transient phase without changing the claim or the final receipt.
+    local progress_file="$file" progress_record="$record"
+    lemper_package_phase() {
+        local update
+        case "$1" in preparing|applying|verifying) ;; *) return 0 ;; esac
+        update=$(jq -c --arg phase "$1" '. + {$phase}' <<< "$progress_record") &&
+            lemper_panel_service_note "$progress_file" "$update" || :
+    }
+    lemper_package_phase preparing
     apply_args=("$action" "$plan" "$scratch")
     if [[ "$component" == modsec && "$action" != install ]]; then apply_args+=("$dir/$id.modsec-policy"); fi
     if lemper_component_apply package "$component" "${apply_args[@]}" >/dev/null 2>&1; then state=succeeded; fi

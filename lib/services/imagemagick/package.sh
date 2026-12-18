@@ -159,6 +159,7 @@ function lemper_imagemagick_package_apply() (
         mapfile -t automatic < <(jq -r '.[] | select(.action == "install" and .name != "imagemagick") | .name' <<< "$changes")
     fi
     current=$(lemper_imagemagick_package_plan '' "$action") && [[ "$current" == "$plan" ]] || return 1
+    if declare -F lemper_package_phase >/dev/null; then lemper_package_phase applying; fi
     umask 022
     export DEBIAN_FRONTEND=noninteractive
     if [[ "$action" == remove ]]; then
@@ -169,8 +170,9 @@ function lemper_imagemagick_package_apply() (
         return
     fi
     lemper_exec dpkg --force-confold --install "${transaction[@]}" &&
-        lemper_apt_transaction_state "$changes" after "$arch" >/dev/null &&
-        lemper_imagemagick_package_native '' "$cli" "$arch" &&
+        lemper_apt_transaction_state "$changes" after "$arch" >/dev/null || return 1
+    if declare -F lemper_package_phase >/dev/null; then lemper_package_phase verifying; fi
+    lemper_imagemagick_package_native '' "$cli" "$arch" &&
         timeout -k 1s 5s /usr/bin/env -i "$binary" -version >/dev/null || return 1
     if (( ${#automatic[@]} )); then lemper_exec apt-mark auto "${automatic[@]}" || return 1; fi
     if [[ "$action" == install ]]; then

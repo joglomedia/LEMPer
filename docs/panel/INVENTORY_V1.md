@@ -204,22 +204,33 @@ changing only `table inet lemper`. Apply arms the two-minute rollback timer befo
 records a pending receipt. Confirmation remains a fresh host operation. The browser-facing
 panel apply route stays disabled until the disposable-host recovery matrix passes.
 
-The overview always includes Nginx, MariaDB, PHP-FPM discovery, Knot, Postfix and Dovecot.
-The catalog uses the core registry to include optional components as well. Its installation
-state is `installed`, `absent` or `unknown`. Ownership records `managed` when a LEMPer
-marker is observed and `unmarked` otherwise. For PHP, a managed component means a marker was
-observed for at least one instance. Each action independently verifies its own target.
+The **Stack overview** is an inventory and health view. Installation and ownership come
+from the published inventory; live health and boot state are probed separately by the
+unprivileged web service and shown with their own check time. The overview always
+includes Nginx, MariaDB, PHP-FPM discovery, Knot, Postfix and Dovecot. The catalog uses
+the core registry to include optional components as well. Its installation state is
+`installed`, `absent` or `unknown`. Ownership records `managed` when a LEMPer marker is
+observed and `unmarked` otherwise. For PHP, a managed component means a marker was
+observed for at least one instance. Each component row links to its console at
+`/services/{component}/`; the console derives state-filtered actions from these
+observations and the current grants. Each action independently verifies its own target.
 The component observations include configured Memcached instances, the unit for
 a single PostgreSQL `main` cluster, the installed OpenDKIM and submission author
 filter units, and the two panel sockets.
 A host with no local DNS or mail still gets explicit `absent` rows for those units.
 
+`GET /api/v1/stack` returns only the authorized component rows, their observations,
+inventory and live-check timestamps, status and **Manage** links. It does not include
+accounts, sites, raw grants, operator identity or security observations. The HTML
+overview also includes the accounts and sites sections; the refresh API does not.
+
 A verified enrollment agrees with current identity and ownership evidence. **No panel enrollment**
 means the core resource is observable without a current panel grant. **Unverified** flags
 missing or conflicting evidence for review. The publisher withholds the owner of an unverified
 site. These rows let an administrator find gaps without granting tenants access to those sites.
-The timestamp describes the last publication. Unit state describes systemd's view of the unit
-at that time. DNS resolution, mail delivery and application readiness require their own probes.
+The timestamp describes the last publication. Unit state in the published companion describes
+systemd's view at publication time; the overview and component console query live health and boot
+state separately. DNS resolution, mail delivery and application readiness require their own probes.
 [Operator setup](PACKAGING.md#give-an-administrator-read-only-stack-access)
 
 ## Wire format and decisions

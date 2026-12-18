@@ -205,6 +205,7 @@ function lemper_modsec_site_transaction() (
     [[ "$action" == enroll ]] || target=absent
     lemper_exec cp -p -- "$vhost" "$snapshot" && lemper_exec sync -- "$snapshot" "$directory" || return 1
     lemper_panel_service_begin "$directory" "$request_id" "$claim" || return "$?"
+    lemper_panel_service_phase applying
     if ! lemper_panel_modsec_replace "$draft" "$vhost" "$permissions" ||
         ! scan=$(lemper_modsec_site_scan "$vhost" "$site"); then
         scan=''
@@ -213,6 +214,7 @@ function lemper_modsec_site_transaction() (
     if [[ "$rc" == 0 && -n "$scan" && "${scan%%$'\t'*}" == "$target" && "$graph" != "$baseline" ]] &&
         cmp -s -- "$draft" "$vhost"; then
         if lemper_panel_service_signal '' >/dev/null 2>&1 &&
+            lemper_panel_service_phase verifying &&
             lemper_panel_service_confirm "$tree" "$master" "$before" "$instance" && cmp -s -- "$draft" "$vhost"; then
             outcome=reloaded health=active
             lemper_panel_service_finish "$directory" "$request_id" "$claim" "$outcome" || return 1

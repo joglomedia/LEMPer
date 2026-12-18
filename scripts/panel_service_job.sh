@@ -25,6 +25,11 @@ export PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C
 # shellcheck disable=SC2034 # Read by core and panel execution helpers.
 DRYRUN=false
 root=$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P) || exit 1
+# Preserve a channel for fixed stage names before suppressing diagnostics.
+if [[ "${LEMPER_PANEL_PROGRESS:-}" == 1 ]]; then
+    exec 3>&2
+    printf 'lemper-phase=checking\n' >&3
+fi
 {
     # shellcheck source=lib/core/loader.sh
     . "$root/lib/core/loader.sh" || exit 1

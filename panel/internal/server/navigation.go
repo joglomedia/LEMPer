@@ -60,7 +60,7 @@ func (h *accessHandler) navigation(name string, data any) panelNavigation {
 		add(h.accounts != nil, "accounts", "Hosting accounts", "/accounts")
 		_, plans := h.accounts.(accountjobs.PlansBackend)
 		add(plans, "plans", "Hosting plans", "/plans")
-		add(showNginx, "nginx", "Nginx configuration", "/services/nginx")
+		add(showNginx, "nginx", "Nginx configuration", "/services/nginx/")
 	} else {
 		add(h.hosting != nil, "hosting", "Sites and directories", "/sites")
 		add(showApps, "apps", "Web apps", "/apps")

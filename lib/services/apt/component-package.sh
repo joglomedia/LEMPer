@@ -215,6 +215,7 @@ function lemper_apt_component_apply() (
             archive=$(lemper_apt_component_download "$package" "$version" "$sha" "$arch" "$directory") || return 1
     fi
     current=$("$plan_component" '' "$action") && [[ "$current" == "$plan" ]] || return 1
+    if declare -F lemper_package_phase >/dev/null; then lemper_package_phase applying; fi
     umask 022
     export DEBIAN_FRONTEND=noninteractive
     if [[ "$action" == remove ]]; then
@@ -226,6 +227,7 @@ function lemper_apt_component_apply() (
     fi
     lemper_exec dpkg --force-confold --install "$archive" &&
         [[ "$(lemper_apt_component_installed "$package")" == "$version" ]] || return 1
+    if declare -F lemper_package_phase >/dev/null; then lemper_package_phase verifying; fi
     for tool; do [[ -x "$tool" && ! -L "$tool" ]] || return 1; done
     "$probe" || return 1
     if [[ "$action" == install ]]; then

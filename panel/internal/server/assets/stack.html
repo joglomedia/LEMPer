@@ -3,14 +3,14 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    {{template "head" "Stack overview"}}
-    {{if .Live}}<script src="/assets/stack-live.js" defer></script>{{end}}
+    {{if .Console}}{{template "head" .Console.Title}}{{else}}{{template "head" "Stack overview"}}{{end}}
 </head>
 <body>
     <a class="skip-link" href="#main">Skip to content</a>
     <div class="panel-layout{{if not $nav.Visible}} panel-layout-public{{end}}">
         {{template "panel-navigation" $nav}}
         <main id="main" class="stack" tabindex="-1">
+            {{if .Console}}{{template "service-console" .}}{{else}}
             <h1>Stack overview</h1>
             {{if .Error}}
                 <p class="error" role="alert">{{.Error}}</p>
@@ -22,6 +22,7 @@
                     <div class="well"><dt>Managed accounts</dt><dd>{{len .Dashboard.Accounts}}</dd></div>
                 </dl>
                 <div class="stack-overview">
+                    {{if and .Live .Catalog}}{{template "island"}}{{end}}
                     <section class="card{{if .Catalog}} stack-catalog{{end}}" aria-labelledby="components">
                         <h2 id="components">Services and components</h2>
                         {{if .Live}}<p id="service-check">{{if .Checked}}Service states checked at {{.Checked}}{{else}}Live service states unavailable{{end}}</p>{{end}}
@@ -35,13 +36,12 @@
                                             <th scope="row"><bdi>{{.Name}}</bdi></th>
                                             <td><span class="status-badge" data-state="{{.Installation}}">{{template "stack-component-state" .Installation}}</span>{{if eq .Ownership "managed"}}<br>LEMPer marker present{{end}}</td>
                                             <td>{{with .Instances}}{{range .}}<div><bdi>{{.Name}}</bdi> <span class="status-badge" data-state="{{.State}}">{{template "stack-component-state" .State}}</span></div>{{end}}{{else}}—{{end}}</td>
-                                            <td>{{with .Actions}}<ul class="aliases">{{range .}}<li><a href="{{.URL}}">{{.Label}}</a></li>{{end}}</ul>{{else}}—{{end}}</td>
+                                            <td><a class="button" href="{{.Manage.URL}}" aria-label="Manage {{.Name}}">Manage</a></td>
                                         </tr>
                                     {{end}}
                                 </tbody>
                             </table>
                         {{else}}
-                        {{with .PHPLinks}}<ul class="aliases">{{range .}}<li><a href="{{.URL}}">{{.Label}}</a></li>{{end}}</ul>{{end}}
                         {{if .Dashboard.Components}}
                             <table class="stack-table" aria-labelledby="components">
                                 <thead><tr><th scope="col">Component</th><th scope="col">State</th></tr></thead>
@@ -94,6 +94,7 @@
                     </div>
                 </div>
             {{end}}
+            {{end}}
         </main>
     </div>
 </body>
@@ -116,4 +117,37 @@
     {{- else if eq . "unenrolled"}}No panel enrollment
     {{- else}}Unverified
     {{- end -}}
+{{end}}
+{{define "service-console"}}
+    {{with .Console}}
+        <a href="{{.Parent}}">← {{if eq .Parent "/stack"}}Stack overview{{else}}PHP branches{{end}}</a>
+        <h1>{{.Title}}</h1>
+        <p class="page-intro"><span class="status-badge" data-state="{{.Installation}}">{{template "stack-component-state" .Installation}}</span>
+            · {{if eq .Parent "/services/php/"}}Branch ownership checked during review{{else if eq .Ownership "managed"}}LEMPer marker present{{else}}No LEMPer marker{{end}}
+            · Inventory {{$.Observed}}</p>
+        <div class="stack-overview">
+            <section class="card">
+                <h2>Instances</h2>
+                {{if .Units}}
+                    <p>{{if $.Checked}}Checked at {{$.Checked}}{{else}}Live service states unavailable{{end}}</p>
+                    <table class="stack-table">
+                        <thead><tr><th scope="col">Unit</th><th scope="col">Health</th><th scope="col">At boot</th></tr></thead>
+                        <tbody>{{range .Units}}
+                            <tr><th scope="row">{{.Name}}</th><td><span class="status-badge" data-state="{{.Health}}">{{template "stack-component-state" .Health}}</span></td><td>{{.Boot}}</td></tr>
+                        {{end}}</tbody>
+                    </table>
+                {{else}}<p>No systemd units reported.</p>{{end}}
+            </section>
+            <section class="card">
+                <h2>Manage</h2>
+                {{if .Notice}}<p>{{.Notice}}</p>{{else}}
+                    <p>Review each change before confirming it.</p>
+                    {{range .Groups}}
+                        <h3>{{.Title}}</h3>
+                        <div class="console-links">{{range .Links}}<a class="button" href="{{.URL}}">{{.Label}}</a>{{end}}</div>
+                    {{end}}
+                {{end}}
+            </section>
+        </div>
+    {{end}}
 {{end}}

@@ -278,7 +278,9 @@ function lemper_panel_php_locked() {
     [[ -n "$revision" && "$(jq -er .revision <<< "$request")" == "$revision" ]] || return 4
     lemper_panel_service_note "$directory/$id.json" "$(jq -c '. + {outcome:"unconfirmed"}' <<< "$claim")" &&
         lemper_panel_service_note "$directory/pending" "$id" || return 1
+    lemper_panel_service_phase applying
     if lemper_panel_php_change "$tree" "$action" "$branch" >/dev/null 2>&1; then
+        lemper_panel_service_phase verifying
         if [[ "$boot_action" == true ]]; then
             if lemper_panel_php_confirm_boot "$success" "$state" "$health" "$branch"; then confirmed=true; output_boot="$success"; fi
         elif lemper_panel_php_confirm "$scratch" "$old_invocation" "$branch"; then

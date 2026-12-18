@@ -54,16 +54,16 @@ type stackPage struct {
 	Error     string
 	ShowNginx bool
 	Catalog   []stackComponent
-	PHPLinks  []panelLink
+	Console   *serviceConsole
 }
 
 type stackComponent struct {
 	inventory.AdminCatalogEntry
 	Instances []inventory.AdminComponent
-	Actions   []panelLink
+	Manage    panelLink
 }
 
-func stackComponents(d *inventory.AdminDashboard, nginx bool, phpLinks []panelLink, components bool) []stackComponent {
+func stackComponents(d *inventory.AdminDashboard) []stackComponent {
 	observed := make(map[string]inventory.AdminComponent, len(d.Components))
 	for _, unit := range d.Components {
 		observed[unit.Name] = unit
@@ -74,18 +74,7 @@ func stackComponents(d *inventory.AdminDashboard, nginx bool, phpLinks []panelLi
 		for _, name := range entry.Units {
 			row.Instances = append(row.Instances, observed[name])
 		}
-		switch entry.Name {
-		case "nginx":
-			if nginx {
-				row.Actions = []panelLink{{"nginx", "Review reload", "/services/nginx"}}
-			}
-		case "php":
-			row.Actions = phpLinks
-		default:
-			if components {
-				row.Actions = componentServiceLinks(d, entry.Name)
-			}
-		}
+		row.Manage = panelLink{"manage", "Manage", "/services/" + entry.Name + "/"}
 		rows = append(rows, row)
 	}
 	return rows
@@ -97,7 +86,7 @@ func (h *accessHandler) serveStack(w http.ResponseWriter, r *http.Request) {
 		methodNotAllowed(w, "GET, HEAD")
 		return
 	}
-	if r.URL.RawQuery != "" || r.URL.ForceQuery {
+	if r.URL.RawQuery != "" || r.URL.ForceQuery || r.ContentLength != 0 || len(r.TransferEncoding) != 0 {
 		requestError(w, http.StatusBadRequest)
 		return
 	}
@@ -136,17 +125,9 @@ func (h *accessHandler) serveStack(w http.ResponseWriter, r *http.Request) {
 		h.stackError(w, http.StatusServiceUnavailable)
 		return
 	}
-	var phpLinks []panelLink
-	if _, php := h.services.(servicejobs.PHPBackend); php {
-		for _, service := range servicejobs.PHPServices() {
-			if links := phpServiceLinks(dashboard, service); len(links) > 0 {
-				phpLinks = append(phpLinks, panelLink{string(service), "PHP " + service.Branch() + " FPM", links[0].URL})
-			}
-		}
-	}
-	_, components := h.services.(servicejobs.ComponentBackend)
+	var states map[string]servicejobs.UnitState
 	probe, live := h.services.(interface {
-		UnitStates(context.Context, []string) map[string]string
+		UnitStates(context.Context, []string) map[string]servicejobs.UnitState
 	})
 	checked := ""
 	if live {
@@ -159,12 +140,12 @@ func (h *accessHandler) serveStack(w http.ResponseWriter, r *http.Request) {
 				names = append(names, unit.Name)
 			}
 		}
-		states := probe.UnitStates(r.Context(), names)
+		states = probe.UnitStates(r.Context(), names)
 		for i, unit := range dashboard.Components {
 			if unit.State == "installed" {
 				continue
 			}
-			state := states[unit.Name]
+			state := states[unit.Name].Health
 			if state == "" {
 				state = "unknown"
 			}
@@ -173,13 +154,27 @@ func (h *accessHandler) serveStack(w http.ResponseWriter, r *http.Request) {
 		if len(states) > 0 {
 			checked = time.Now().UTC().Format("15:04:05 UTC")
 		}
-		w.Header().Set("Content-Security-Policy", w.Header().Get("Content-Security-Policy")+"; script-src 'self'; connect-src 'self'")
 	}
 	showNginx := h.services != nil && dashboard.CanReloadNginx
+	catalog := stackComponents(dashboard)
+	if r.URL.Path == "/api/v1/stack" {
+		writeCatalog(w, catalog, checked, dashboard.ObservedAt)
+		return
+	}
+	var console *serviceConsole
+	if r.URL.Path != "/stack" {
+		console = h.console(r.URL.Path, dashboard, catalog, states)
+		if console == nil {
+			requestError(w, 404)
+			return
+		}
+	} else if live && len(catalog) > 0 {
+		enableIslands(w)
+	}
 	h.renderPage(w, http.StatusOK, "stack", stackPage{
 		Live: live, Checked: checked,
 		Dashboard: dashboard, Observed: observed.UTC().Format("2006-01-02 15:04:05 UTC"),
-		ShowNginx: showNginx, PHPLinks: phpLinks, Catalog: stackComponents(dashboard, showNginx, phpLinks, components),
+		ShowNginx: showNginx, Console: console, Catalog: catalog,
 	})
 }
 

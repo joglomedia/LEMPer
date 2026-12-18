@@ -79,19 +79,38 @@ host records determine resource ownership and authority. [Panel build](../../scr
 
 ### Browser assets and Bun
 
-Go templates render HTML and standard forms. The binary embeds local styles, brand assets and
-the upload-progress enhancement. The normal form remains available without JavaScript.
-[Embedded assets](../../panel/internal/server/assets) · [Panel visual requirements](PRD.md#visual-and-interaction-requirements)
+Go serves the authenticated HTML shell, standard forms and same-origin APIs. Bun builds
+[Astro pages and Svelte 5 islands](../../panel/web/src) for the administrator's component
+catalog and service activity. The Go binary embeds the generated fragments, local CSS and
+JavaScript. The build externalizes Astro's bootstrap so these pages can keep a same-origin
+script policy with no inline script exception. The server needs no JavaScript runtime.
+[Build instructions](PACKAGING.md#prepare-a-signed-bundle)
 
-**Bun is the only JavaScript toolchain for the panel.** When dependency installation, asset bundling
-or JavaScript tests are needed, pin Bun in development and CI, commit `bun.lock` alongside the panel
-package manifest, use `bun install --frozen-lockfile` and run scripts with Bun. Verify the build
-with Node.js, npm and npx absent. Go can embed a browser-ready vendored asset directly. Each binary
-ships its CSS, JavaScript and copies of the canonical brand assets built from this checkout. The
-panel can run on hosts without the optional Bun component. The embedded upload progress
-script enhances the native form. From `panel/`, run its dependency-free tests with
-`bun test internal/server/upload_progress.test.js` using Bun 1.4.2, as in CI.
-[Existing LEMPer Bun support](../FEATURES.md#optional-services)
+Other administrator and tenant screens still use Go templates. File uploads retain their
+separate progress script. From `panel/`, run `bun test internal/server/upload_progress.test.js`
+to check that enhancement. Service reviews and confirmations also work without JavaScript.
+
+### Service workflow audit
+
+| Previous behavior | Current delivery | Limits |
+|---|---|---|
+| Refresh downloaded the whole stack HTML and replaced the catalog DOM. | The Stack island reads `GET /api/v1/stack` and updates keyed rows, preserving filters. Go returns only the authorized components, observations, timestamps, status and **Manage** links; lifecycle action lists live on each component console. | Systemd is sampled on demand. Installation and ownership depend on published inventory. |
+| A confirmed service POST waited for the adapter's final response. | The Activity island requests `application/x-ndjson` on the existing reviewed POST. Go sends confirmation, available Bash phases and a final result or error. | A broken connection can leave the outcome unknown. The browser never resubmits automatically. |
+| A queued package receipt needed manual refresh. | The island follows `GET /api/v1/services/{component}/{action}/jobs/{id}` until terminal state. The receipt page resumes tracking on reload. | This reads the current record. Short phases can pass between reads. |
+
+CSRF, fresh authentication, review, grant and generation checks stay in the existing handlers.
+The privileged service gateway still runs the registered adapter over a private Unix socket.
+For opted-in submissions, the adapter emits fixed phase names on a dedicated descriptor.
+The gateway accepts at most eight recognized markers and forwards them as private HTTP 102
+responses. Go flushes browser events with Nginx buffering disabled for that response.
+The final receipt remains authoritative. Command lines, shell diagnostics and raw stdout
+stay out of the event stream. Package workers persist a bounded phase in the running record
+and clear it on completion.
+
+For subsequent migrations, keep each resource's authorization and receipt checks in Go.
+Prioritize other durable jobs such as cache operations. If many open dashboards make
+per-tab probes expensive, measure latency and probe counts before introducing a shared
+systemd watcher with per-session event delivery and a snapshot on reconnect.
 
 ## Request and ownership boundaries
 
@@ -215,10 +234,14 @@ status cross the socket. A reload is confirmed by a new worker generation on
 the active instance. [Nginx operation and recovery](SERVICE_CONTROLS.md)
 
 The named administrator signs in with MFA at the separate admin origin. On `GET` or `HEAD /stack`
-the unprivileged service resolves the operator's current local stack grant and reads its protected
-companion. The root publisher inspects systemd, managed account filenames, site records and Nginx
-registration under the core lock. The web service needs only the published observations. It displays the UTC observation time
-alongside the component states and ownership gaps.
+and `/services/{component}/`, the unprivileged service resolves the operator's current local stack
+grant and reads its protected companion. The root publisher inspects systemd, managed account
+filenames, site records and Nginx registration under the core lock. The web service needs only the
+published observations. The overview displays the UTC observation time alongside component states
+and ownership gaps. A component console combines those inventory facts with live health and boot
+probes and derives capability-filtered actions from the current grants. The existing
+`/services/{component}/{action}` review routes remain authoritative for CSRF, fresh MFA, grant,
+generation, receipt and recovery checks.
 [Administrator observations](INVENTORY_V1.md#administrator-observations)
 
 Single-site certificate renewal is the first privileged action. An administrator reviews a

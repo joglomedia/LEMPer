@@ -43,7 +43,7 @@ type securityProtection struct {
 func securityProtections(d *inventory.AdminDashboard) []securityProtection {
 	interesting := map[string]bool{"nftables": true, "fail2ban": true, "crowdsec": true, "modsec": true}
 	var protections []securityProtection
-	for _, row := range stackComponents(d, false, nil, false) {
+	for _, row := range stackComponents(d) {
 		if interesting[row.Name] {
 			protections = append(protections, securityProtection{
 				Name: row.Name, Installation: row.Installation, Ownership: row.Ownership, Instances: row.Instances,

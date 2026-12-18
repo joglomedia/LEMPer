@@ -333,6 +333,7 @@ button:disabled { cursor: wait; opacity: 0.65; }
 .stack-catalog { grid-column: 1 / -1; }
 .stack-catalog-table th:first-child { width: 20%; }
 .stack-catalog-table .aliases { margin: 0; }
+.console-links { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
 .stack-summary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 20px 0 0; }
 .stack-summary > div { margin: 0; padding: 14px 16px; }
 .stack-summary dt { color: var(--muted); font-size: 0.8125rem; }

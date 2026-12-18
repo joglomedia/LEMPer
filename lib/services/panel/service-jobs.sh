@@ -15,11 +15,19 @@
 # | Authors: Edi Septriyanto <me@masedi.net>                                |
 # +-------------------------------------------------------------------------+
 
+function lemper_panel_service_phase() {
+    [[ "${LEMPER_PANEL_PROGRESS:-}" == 1 ]] || return 0
+    case "$1" in
+        applying|verifying|publishing) printf 'lemper-phase=%s\n' "$1" >&3 || : ;;
+    esac
+}
+
 # The gateway cannot assign inventory files to their consumer groups. Run
 # the fixed publisher separately after the job has released both locks.
 function lemper_panel_service_refresh() {
     local root="$1" result="$2"
     jq -e 'has("state") and has("request_id")' <<< "$result" >/dev/null || return 0
+    lemper_panel_service_phase publishing
     lemper_panel_refresh_after_job "$root"
 }
 
@@ -240,7 +248,9 @@ function lemper_panel_service_transaction() {
     local tree="$1" directory="$2" claim="$3" request_id="$4" master="$5" before="$6" instance="$7"
     local outcome=unconfirmed current_health=unknown live
     lemper_panel_service_begin "$directory" "$request_id" "$claim" || return "$?"
+    lemper_panel_service_phase applying
     if lemper_panel_service_signal "$tree" >/dev/null 2>&1 &&
+        lemper_panel_service_phase verifying &&
         lemper_panel_service_confirm "$tree" "$master" "$before" "$instance"; then
         outcome=reloaded current_health=active
         lemper_panel_service_finish "$directory" "$request_id" "$claim" "$outcome" || return 1

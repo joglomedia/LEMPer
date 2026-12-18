@@ -568,6 +568,7 @@ func (s Submission) ValidFor(o ComponentOperation) bool {
 }
 
 type Result struct {
+	Phase     string    `json:"phase,omitempty"`
 	Service   string    `json:"service"`
 	RequestID string    `json:"request_id"`
 	State     string    `json:"state"`
@@ -600,6 +601,10 @@ func (r Result) validBootResult() bool {
 }
 
 func (r Result) Valid() bool {
+	if r.Phase != "" && (r.State != "running" || !(ComponentOperation{r.Service, r.Action}).IsPackage() ||
+		(r.Phase != "preparing" && r.Phase != "applying" && r.Phase != "verifying")) {
+		return false
+	}
 	if !token.MatchString(r.RequestID) || !validHealth(r.Health) {
 		return false
 	}

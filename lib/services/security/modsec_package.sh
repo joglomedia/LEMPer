@@ -390,6 +390,7 @@ function lemper_modsec_package_apply() (
     read -r _ master _ <<< "$instance"
     before=$(lemper_panel_service_workers "$master" | LC_ALL=C sort) && [[ -n "$before" ]] || return 1
 
+    if declare -F lemper_package_phase >/dev/null; then lemper_package_phase applying; fi
     umask 022
     export DEBIAN_FRONTEND=noninteractive
     if [[ "$action" == remove ]]; then

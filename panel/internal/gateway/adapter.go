@@ -36,6 +36,10 @@ func RunAdapter(ctx context.Context, timeout time.Duration, path, action, instal
 	stdout := boundedOutput{limit: maxResponse}
 	cmd.Stdin = bytes.NewReader(body)
 	cmd.Stdout = &stdout
+	if progress, ok := ctx.Value(progressKey{}).(*phaseWriter); ok {
+		cmd.Env = append(cmd.Env, "LEMPER_PANEL_PROGRESS=1")
+		cmd.Stderr = progress
+	}
 	// Keep both the command payload and its diagnostics out of service logs.
 	err = cmd.Run()
 	if ctx.Err() != nil || stdout.overflow {

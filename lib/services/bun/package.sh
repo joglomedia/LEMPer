@@ -116,6 +116,7 @@ function lemper_bun_package_apply() (
         jq -e '.reason == "ready"' <<< "$plan" >/dev/null && lemper_load_module services/bun/binary || return 1
     if [[ "$action" == remove ]]; then
         current=$(lemper_bun_package_plan '' remove) && [[ "$current" == "$plan" ]] || return 1
+        if declare -F lemper_package_phase >/dev/null; then lemper_package_phase applying; fi
         lemper_exec rm -f -- "$selector" "$destination/bun" "$destination/bun.previous" &&
             lemper_exec rm -- "$marker" &&
             lemper_exec sync -- "${selector%/*}" "$destination" "${marker%/*}" || return 1
@@ -125,8 +126,9 @@ function lemper_bun_package_apply() (
     else
         version=$(jq -er .candidate <<< "$plan") && asset=$(jq -er .archive <<< "$plan") && checksum=$(jq -er .checksum <<< "$plan") &&
             lemper_bun_prepare_binary "$version" "$asset" "$checksum" "$scratch" &&
-            current=$(lemper_bun_package_plan '' "$action" "$version" "$checksum") && [[ "$current" == "$plan" ]] &&
-            lemper_bun_activate_binary '' "$scratch/bun" &&
+            current=$(lemper_bun_package_plan '' "$action" "$version" "$checksum") && [[ "$current" == "$plan" ]] || return 1
+        if declare -F lemper_package_phase >/dev/null; then lemper_package_phase applying; fi
+        lemper_bun_activate_binary '' "$scratch/bun" &&
             [[ "$(lemper_bun_binary_version "$selector")" == "$version" ]]
     fi
 )

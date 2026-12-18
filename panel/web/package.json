@@ -1,0 +1,14 @@
+{
+  "name": "lemper-panel-web",
+  "private": true,
+  "type": "module",
+  "packageManager": "bun@1.4.2",
+  "scripts": {
+    "build": "ASTRO_TELEMETRY_DISABLED=1 astro build"
+  },
+  "dependencies": {
+    "@astrojs/svelte": "9.1.6",
+    "astro": "7.4.13",
+    "svelte": "5.59.1"
+  }
+}

@@ -22,6 +22,7 @@ const (
 )
 
 type nginxBackend struct {
+	units     map[string]servicejobs.UnitState
 	review    servicejobs.Review
 	reviewErr error
 	reloadErr error
@@ -90,7 +91,7 @@ func TestModSecurityReviewUsesTheModeGrant(t *testing.T) {
 	store := openStore(t, filepath.Join(t.TempDir(), "admin.db"), Admin)
 	session := stackSession(t, store, Admin)
 	_, dashboard, nginx := nginxFixture(t, store)
-	dashboard.Catalog = []inventory.AdminCatalogEntry{{Name: "modsec"}}
+	dashboard.Catalog = []inventory.AdminCatalogEntry{{Name: "modsec", Installation: "installed", Ownership: "managed"}}
 	dashboard.ServiceActions = []string{"service.modsec.enforce"}
 	h, err := NewAdminServicesHandler(store, func(s string) bool { return s == operatorID },
 		func(string) (*inventory.AdminDashboard, error) { return dashboard, nil }, nil, nil, &modsecServiceBackend{nginx})
@@ -98,7 +99,7 @@ func TestModSecurityReviewUsesTheModeGrant(t *testing.T) {
 		t.Fatal(err)
 	}
 	const enforce = "/services/modsec/enforce"
-	requireResponse(t, getAccess(h, "/stack", session), 200, "Enforce rules", enforce)
+	requireResponse(t, getAccess(h, "/services/modsec/", session), 200, "Enforce rules", enforce)
 	requireResponse(t, getAccess(h, enforce, session), 200, "Configured mode", "Detection only", "Proposed mode",
 		"Enforcement", "Enforce rules")
 	requireResponse(t, getAccess(h, "/services/modsec/detect", session), 403)
@@ -110,7 +111,7 @@ func TestModSecuritySiteEnrollmentUsesOneRegisteredVhost(t *testing.T) {
 		const chooser, sitePath = "/services/modsec/enrollment", "/services/modsec/enroll/site.example"
 		store := openStore(t, filepath.Join(t.TempDir(), "admin.db"), Admin)
 		_, dashboard, nginx := nginxFixture(t, store)
-		dashboard.Catalog = []inventory.AdminCatalogEntry{{Name: "modsec"}}
+		dashboard.Catalog = []inventory.AdminCatalogEntry{{Name: "modsec", Installation: "installed", Ownership: "managed"}}
 		dashboard.Sites = []inventory.AdminSite{
 			{Domain: "site.example", Owner: "alice", State: "active"},
 			{Domain: "other.test", Owner: "bob", State: "active"},
@@ -140,11 +141,11 @@ func TestModSecuritySiteEnrollmentUsesOneRegisteredVhost(t *testing.T) {
 		}
 		session := &http.Cookie{Name: "__Host-lemper-admin-session", Value: token}
 		requireResponse(t, getAccess(h, chooser, session), 403)
-		if strings.Contains(getAccess(h, "/stack", session).Body.String(), chooser) {
+		if strings.Contains(getAccess(h, "/services/modsec/", session).Body.String(), chooser) {
 			t.Fatal("the stack offered enrollment without an enrollment grant")
 		}
 		dashboard.ServiceActions = []string{"service.modsec.enroll"}
-		requireResponse(t, getAccess(h, "/stack", session), 200, `href="`+chooser+`"`)
+		requireResponse(t, getAccess(h, "/services/modsec/", session), 200, `href="`+chooser+`"`)
 		requireResponse(t, getAccess(h, chooser, session), 200, "Enroll a virtual host", "site.example", "other.test",
 			"/services/modsec/enroll/site.example", "Review enrollment")
 		if strings.Contains(getAccess(h, chooser, session).Body.String(), "/services/modsec/unenroll/site.example") {
@@ -248,7 +249,7 @@ func TestPackageReviewAndReceiptAreActionScoped(t *testing.T) {
 			store := openStore(t, filepath.Join(t.TempDir(), "admin.db"), Admin)
 			session := stackSession(t, store, Admin)
 			_, dashboard, nginx := nginxFixture(t, store)
-			dashboard.Catalog = []inventory.AdminCatalogEntry{{Name: fixture.name}, {Name: fixture.other}}
+			dashboard.Catalog = []inventory.AdminCatalogEntry{{Name: fixture.name, Installation: "absent"}, {Name: fixture.other}}
 			dashboard.ServiceActions = []string{"service." + fixture.name + ".install"}
 			backend := &packageServiceBackend{nginxBackend: nginx, state: "running", health: "unknown"}
 			h, err := NewAdminServicesHandler(store, func(s string) bool { return s == operatorID },
@@ -256,7 +257,7 @@ func TestPackageReviewAndReceiptAreActionScoped(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			requireResponse(t, getAccess(h, "/stack", session), 200, `href="`+install+`"`)
+			requireResponse(t, getAccess(h, service+"/", session), 200, `href="`+install+`"`)
 			requireResponse(t, getAccess(h, install, session), 200, fixture.title, fixture.data, "Package review", "Latest job")
 			if fixture.name == "imagemagick" {
 				requireResponse(t, getAccess(h, install, session), 200,
@@ -287,6 +288,10 @@ func TestPackageReviewAndReceiptAreActionScoped(t *testing.T) {
 			}
 			backend.state, backend.health = "succeeded", "active"
 			requireResponse(t, getAccess(h, install+"/jobs", session), 200, fixture.title+" package operation completed")
+			api := "/api/v1" + install + "/jobs/"
+			requireResponse(t, getAccess(h, api+strings.Repeat("b", 64), session), 200, `"state":"succeeded"`)
+			requireResponse(t, getAccess(h, api+strings.Repeat("c", 64), session), 503)
+			requireResponse(t, getAccess(h, api+"invalid", session), 404)
 		})
 	}
 }
@@ -295,7 +300,7 @@ func TestModSecurityPackageUpdateReviewsNginxRestart(t *testing.T) {
 	store := openStore(t, filepath.Join(t.TempDir(), "admin.db"), Admin)
 	session := stackSession(t, store, Admin)
 	_, dashboard, nginx := nginxFixture(t, store)
-	dashboard.Catalog = []inventory.AdminCatalogEntry{{Name: "modsec"}}
+	dashboard.Catalog = []inventory.AdminCatalogEntry{{Name: "modsec", Installation: "installed", Ownership: "managed"}}
 	dashboard.ServiceActions = []string{"service.modsec.update"}
 	backend := &packageServiceBackend{nginxBackend: nginx, state: "running", health: "unknown"}
 	h, err := NewAdminServicesHandler(store, func(s string) bool { return s == operatorID },
@@ -304,7 +309,7 @@ func TestModSecurityPackageUpdateReviewsNginxRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	const update = "/services/modsec/update"
-	requireResponse(t, getAccess(h, "/stack", session), 200, "Update", update)
+	requireResponse(t, getAccess(h, "/services/modsec/", session), 200, "Update", update)
 	requireResponse(t, getAccess(h, update, session), 200, "ModSecurity", "APT package changes", "1.0.3-1build2", "1.0.3-1build3",
 		"restarts Nginx", "briefly unavailable")
 	requireResponse(t, getAccess(h, update+"/jobs", session), 200, "Package job running")
@@ -315,7 +320,7 @@ func TestModSecurityCRSUpdateHasItsOwnGrantAndReceipt(t *testing.T) {
 	store := openStore(t, filepath.Join(t.TempDir(), "admin.db"), Admin)
 	session := stackSession(t, store, Admin)
 	_, dashboard, nginx := nginxFixture(t, store)
-	dashboard.Catalog = []inventory.AdminCatalogEntry{{Name: "modsec"}}
+	dashboard.Catalog = []inventory.AdminCatalogEntry{{Name: "modsec", Installation: "installed", Ownership: "managed"}}
 	dashboard.ServiceActions = []string{"service.modsec.update-crs"}
 	backend := &packageServiceBackend{nginxBackend: nginx, state: "succeeded", health: "active"}
 	h, err := NewAdminServicesHandler(store, func(s string) bool { return s == operatorID },
@@ -324,7 +329,7 @@ func TestModSecurityCRSUpdateHasItsOwnGrantAndReceipt(t *testing.T) {
 		t.Fatal(err)
 	}
 	const rules = "/services/modsec/update-crs"
-	requireResponse(t, getAccess(h, "/stack", session), 200, "Update OWASP CRS", rules)
+	requireResponse(t, getAccess(h, "/services/modsec/", session), 200, "Update OWASP CRS", rules)
 	requireResponse(t, getAccess(h, rules, session), 200, "Installed CRS version", "3.3.4-1", "3.3.5-2", "modsecurity-crs",
 		"graceful Nginx reload", "ModSecurity policy, CRS setup")
 	requireResponse(t, getAccess(h, rules+"/jobs", session), 200, "ModSecurity package operation completed")
@@ -335,7 +340,7 @@ func TestModSecurityRemoveConnectorHasItsOwnGrantAndReceipt(t *testing.T) {
 	store := openStore(t, filepath.Join(t.TempDir(), "admin.db"), Admin)
 	session := stackSession(t, store, Admin)
 	_, dashboard, nginx := nginxFixture(t, store)
-	dashboard.Catalog = []inventory.AdminCatalogEntry{{Name: "modsec"}}
+	dashboard.Catalog = []inventory.AdminCatalogEntry{{Name: "modsec", Installation: "installed", Ownership: "managed"}}
 	dashboard.ServiceActions = []string{"service.modsec.remove"}
 	backend := &packageServiceBackend{nginxBackend: nginx, state: "succeeded", health: "absent"}
 	h, err := NewAdminServicesHandler(store, func(s string) bool { return s == operatorID },
@@ -344,7 +349,7 @@ func TestModSecurityRemoveConnectorHasItsOwnGrantAndReceipt(t *testing.T) {
 		t.Fatal(err)
 	}
 	const remove = "/services/modsec/remove"
-	requireResponse(t, getAccess(h, "/stack", session), 200, "Remove connector", remove)
+	requireResponse(t, getAccess(h, "/services/modsec/", session), 200, "Remove connector", remove)
 	requireResponse(t, getAccess(h, remove, session), 200, "libnginx-mod-http-modsecurity", "graceful Nginx reload",
 		"ModSecurity engine, CRS, policy files, and audit logs")
 	requireResponse(t, getAccess(h, remove+"/jobs", session), 200, "ModSecurity package operation completed")
@@ -379,7 +384,9 @@ func TestNamedPostgresControlsRequireTheClusterGrant(t *testing.T) {
 	store := openStore(t, filepath.Join(t.TempDir(), "admin.db"), Admin)
 	session := stackSession(t, store, Admin)
 	_, dashboard, nginx := nginxFixture(t, store)
-	dashboard.Catalog = []inventory.AdminCatalogEntry{{Name: "postgres"}}
+	dashboard.Catalog = []inventory.AdminCatalogEntry{{Name: "postgres", Installation: "installed", Ownership: "managed", Units: []string{"postgresql@16-analytics"}}}
+	dashboard.Components = []inventory.AdminComponent{{Name: "postgresql@16-analytics", State: "active"}}
+	nginx.units = map[string]servicejobs.UnitState{"postgresql@16-analytics": {Health: "stopped"}}
 	dashboard.ServiceActions = []string{"service.postgres-16-analytics.start"}
 	backend := &postgresServiceBackend{nginxBackend: nginx}
 	h, err := NewAdminServicesHandler(store, func(s string) bool { return s == operatorID },
@@ -387,7 +394,7 @@ func TestNamedPostgresControlsRequireTheClusterGrant(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	stack := getAccess(h, "/stack", session)
+	stack := getAccess(h, "/services/postgres/", session)
 	requireResponse(t, stack, 200, `href="/services/postgres-16-analytics/start"`, "Start 16/analytics")
 	if strings.Contains(stack.Body.String(), sibling) {
 		t.Fatal("the stack offered an action on the sibling cluster")
@@ -458,7 +465,11 @@ func TestPHPStartUsesItsOwnGrantAndReview(t *testing.T) {
 		session := &http.Cookie{Name: "__Host-lemper-admin-session", Value: token}
 		requireResponse(t, getAccess(h, reviewPath, session), 403)
 		dashboard.ServiceActions = []string{"service.php83.start", "service.php84.start"}
-		requireResponse(t, getAccess(h, "/stack", session), 200, `href="/services/php-fpm"`)
+		dashboard.Catalog = []inventory.AdminCatalogEntry{{Name: "php", Installation: "installed", Ownership: "managed", Units: []string{"php8.3-fpm"}}}
+		dashboard.Components = []inventory.AdminComponent{{Name: "php8.3-fpm", State: "active"}}
+		nginx.units = map[string]servicejobs.UnitState{"php8.3-fpm": {Health: "stopped"}}
+		requireResponse(t, getAccess(h, "/services/php/", session), 200, `href="/services/php-fpm/8.3/"`)
+		requireResponse(t, getAccess(h, "/services/php-fpm/8.3/", session), 200, `href="/services/php-fpm"`)
 		page := getAccess(h, reviewPath, session)
 		requireResponse(t, page, 200, "8.3.6-0ubuntu1", "first.test", "Boot activation", `action="/services/php-fpm/start"`)
 		form := dnsFields(t, page, startPath)
@@ -485,7 +496,8 @@ func TestPHPStartUsesItsOwnGrantAndReview(t *testing.T) {
 		const restartPath, enablePath, disablePath = "/services/php-fpm/restart", "/services/php-fpm/enable", "/services/php-fpm/disable"
 		requireResponse(t, getAccess(h, restartPath, session), 403)
 		dashboard.ServiceActions = []string{"service.php83.restart", "service.php83.enable", "service.php83.disable"}
-		requireResponse(t, getAccess(h, "/stack", session), 200, `href="/services/php-fpm/restart"`)
+		nginx.units["php8.3-fpm"] = servicejobs.UnitState{Health: "active", Boot: "enabled"}
+		requireResponse(t, getAccess(h, "/services/php-fpm/8.3/", session), 200, `href="/services/php-fpm/restart"`)
 		b.phpReview.Action, b.phpReview.Health = servicejobs.PHPRestart, "active"
 		page = getAccess(h, restartPath, session, csrf)
 		requireResponse(t, page, 200, "PHP requests across its pools may be interrupted", `action="/services/php-fpm/restart"`)
@@ -573,7 +585,11 @@ func TestNginxReviewAccess(t *testing.T) {
 	}
 	d.CanReloadNginx = true
 	b.reviewErr = fmt.Errorf("private diagnostic: %w", servicejobs.ErrUnavailable)
-	requireResponse(t, getAccess(h, "/stack", session), 200, `href="/services/nginx"`)
+	d.Catalog = []inventory.AdminCatalogEntry{{Name: "nginx", Installation: "installed", Ownership: "managed", Units: []string{"nginx"}}}
+	d.Components = []inventory.AdminComponent{{Name: "nginx", State: "active"}}
+	b.units = map[string]servicejobs.UnitState{"nginx": {Health: "active"}}
+	requireResponse(t, getAccess(h, "/stack", session), 200, `href="/services/nginx/"`, "Manage")
+	requireResponse(t, getAccess(h, "/services/nginx/", session), 200, `href="/services/nginx"`)
 	if len(b.readBy) != 0 {
 		t.Fatal("stack overview contacted the service gateway")
 	}
@@ -706,6 +722,19 @@ func testNginxReload(t *testing.T) {
 		t.Fatal("gateway did not receive the reviewed input and session actor")
 	}
 	requireResponse(t, post(), 403)
+	stream := func() *httptest.ResponseRecorder {
+		req := formRequest(nginxReload, form.Encode())
+		req.Header.Set("Accept", "application/x-ndjson")
+		return sendAccess(h, req, session, csrf)
+	}
+	requireResponse(t, stream(), 403)
+	time.Sleep(time.Minute)
+	form.Set("totp", code())
+	out := stream()
+	requireResponse(t, out, 200, `"phase":"accepted"`, `"state":"reloaded"`)
+	if !out.Flushed || out.Header().Get("X-Accel-Buffering") != "no" || out.Header().Get("Content-Type") != "application/x-ndjson" {
+		t.Fatal("progress stream buffered")
+	}
 	for _, tc := range []struct {
 		err           error
 		state, health string
@@ -742,4 +771,8 @@ func testNginxReload(t *testing.T) {
 	}
 	requireResponse(t, post(), 401)
 	requireRedirect(t, getAccess(h, nginxPath, session), "/login")
+}
+
+func (b *nginxBackend) UnitStates(context.Context, []string) map[string]servicejobs.UnitState {
+	return b.units
 }

@@ -1969,6 +1969,10 @@ CONTROL
     }
     lemper_component_apply() {
         if [[ "$1:$2" == package-review:restic ]]; then package_fixture_review "$3" "$4"; return; fi
+        lemper_package_phase applying
+        local receipt_file="$state_dir/$request_id.json"
+        jq -e '.state == "running" and .phase == "applying"' "$receipt_file" >/dev/null || return 1
+        lemper_panel_package_result "$(cat "$receipt_file")" "$receipt_file" restic > "$tree/progress" || return 1
         [[ "$1:$2:$3" == package:restic:install && -d "$5" ]] &&
             jq -e '.candidate == "0.16.2"' <<< "$4" >/dev/null &&
             printf '%s\n' applied >> "$tree/transactions"
@@ -1988,6 +1992,7 @@ CONTROL
     [[ "$status" == 0 ]]
     jq -e '.state == "queued" and .health == "unknown"' <<< "$output"
     receipt="$state/$LEMPER_PANEL_INSTALLATION/restic-packages/$request_id.json"
+    local state_dir="${receipt%/*}"
     [[ "$(stat -c '%a' "$receipt")" == 600 ]]
     exec {fd}>>"$lock"
     flock -n "$fd"
@@ -2024,6 +2029,7 @@ CONTROL
     [[ "$status" != 0 ]]
     run lemper_panel_package_worker "$tree" "$lock" "$request_id" restic "$tree"
     [[ "$status" == 0 && "$(<"$tree/transactions")" == applied ]]
+    jq -e '.phase == "applying" and .state == "running"' "$tree/progress"
     [[ "$(<"$tree/publications")" == refresh && -s "$tree/messages" ]]
     run package_job restic-install-status "$status_request"
     [[ "$status" == 0 ]]

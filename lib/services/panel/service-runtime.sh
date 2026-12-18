@@ -362,22 +362,26 @@ function lemper_panel_runtime_service_locked() {
     lemper_panel_service_note "$dir/$id.json" "$(jq -c '. + {outcome:"unconfirmed"}' <<< "$claim")" &&
         lemper_panel_service_note "$dir/pending" "$id" || return 1
     local confirmed=false result_health=active
+    lemper_panel_service_phase applying
     case "$action" in
         stop)
             result_health=stopped
             if lemper_panel_runtime_service_change "$tree" "$target" "$action" "$major" >/dev/null 2>&1 &&
+                lemper_panel_service_phase verifying &&
                 lemper_panel_postgres_confirm_stop "$tree" "$unit_name" "$port"; then confirmed=true; fi ;;
         disable)
             result_health="$health"
             local start_file="$tree/etc/postgresql/$major/$cluster/start.conf"
             if lemper_panel_postgres_disable_boot "$unit_name" "${unit[UnitFileState]}" "$start_file" "$dir/$id.start.conf" \
                 "$start_mode" "$scratch" >/dev/null 2>&1 &&
+                lemper_panel_service_phase verifying &&
                 lemper_panel_postgres_confirm_disabled "$tree" "$unit_name" "$start_file" "$scratch" "$port" unit; then
                 confirmed=true
                 output_boot=disabled
             fi ;;
         *)
             if lemper_panel_runtime_service_change "$tree" "$target" "$action" "$major" >/dev/null 2>&1 &&
+                lemper_panel_service_phase verifying &&
                 lemper_panel_runtime_service_confirm "$target" "$unit_name" "${unit[InvocationID]:-}" "$password" "$port" \
                     "$runtime_pid" "$scratch" "$action"; then confirmed=true; fi ;;
     esac

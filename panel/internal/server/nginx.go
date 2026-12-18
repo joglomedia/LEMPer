@@ -37,7 +37,6 @@ type nginxPage struct {
 	PostURL          string
 	Title            string
 	Action           servicejobs.PHPAction
-	Actions          []panelLink
 	Review           *servicejobs.Review
 	Result           *servicejobs.Result
 	CSRF             string
@@ -356,11 +355,6 @@ func (h *accessHandler) serveService(w http.ResponseWriter, r *http.Request, pos
 		return
 	}
 	view.Review = &observation
-	if php.Valid() {
-		view.Actions = phpServiceLinks(dashboard, php)
-	} else if operation.Valid() {
-		view.Actions = componentServiceLinks(dashboard, operation.Component)
-	}
 	if observation.Revision != "" {
 		nonce := h.actionCSRF(w, r)
 		if fresh {
@@ -371,6 +365,9 @@ func (h *accessHandler) serveService(w http.ResponseWriter, r *http.Request, pos
 		} else {
 			view.Reauth, view.CSRF = true, nonce
 		}
+	}
+	if view.RequestID != "" {
+		enableIslands(w)
 	}
 	h.renderPage(w, http.StatusOK, "nginx", view)
 }
@@ -429,6 +426,11 @@ func (h *accessHandler) servePackageReceipt(w http.ResponseWriter, r *http.Reque
 		h.serviceError(w, err, false, view)
 		return
 	}
+	if strings.HasPrefix(r.URL.Path, "/api/v1/") {
+		writeJSON(w, result)
+		return
+	}
+	enableIslands(w)
 	view.Result = &result
 	h.renderPage(w, http.StatusOK, "nginx", view)
 }
@@ -504,7 +506,6 @@ func (h *accessHandler) serveEnrollmentChooser(w http.ResponseWriter, r *http.Re
 			view.Sites = append(view.Sites, site)
 		}
 	}
-	view.Actions = componentServiceLinks(dashboard, "modsec")
 	h.renderPage(w, http.StatusOK, "nginx", view)
 }
 
@@ -547,6 +548,10 @@ func (h *accessHandler) submitService(w http.ResponseWriter, r *http.Request, se
 		return
 	}
 	if !setAdminWriteDeadline(w, servicejobs.ClientTimeout) {
+		return
+	}
+	if r.Header.Get("Accept") == "application/x-ndjson" {
+		h.streamService(w, r, session, service, input, submit, view)
 		return
 	}
 	result, err := submit(r.Context(), input)

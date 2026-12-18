@@ -916,3 +916,19 @@ func TestKnotBootReviewAndResult(t *testing.T) {
 		t.Fatal("accepted a confirmed activation with the wrong boot state")
 	}
 }
+
+func TestPackagePhaseOnlyDescribesRunningTransactions(t *testing.T) {
+	result := Result{Service: "restic", Action: "install", State: "running", Health: "unknown", RequestID: strings.Repeat("a", 64), Phase: "applying"}
+	if !result.Valid() {
+		t.Fatal("missing package progress")
+	}
+	result.Phase = "arbitrary diagnostic"
+	if result.Valid() {
+		t.Fatal("untrusted phase accepted")
+	}
+	result.Phase = "preparing"
+	result.State = "queued"
+	if result.Valid() {
+		t.Fatal("phase on a non-running job")
+	}
+}

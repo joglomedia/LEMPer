@@ -29,6 +29,23 @@ tenant invitations and recovery.
 
 ## Prepare a signed bundle
 
+When changing the administrator islands, use Bun 1.4.2 from the checkout root.
+
+```bash
+(
+    cd panel/web &&
+    bun install --frozen-lockfile --ignore-scripts &&
+    bun test src/api.test.js &&
+    bun --bun run build
+)
+```
+
+Include the sources, `panel/web/bun.lock` and regenerated
+`panel/internal/server/assets/web/` files in the same change. CI checks that
+the generated files match. Go embeds these files directly from the checkout.
+Release the corresponding Bash adapters with the panel so both sides understand
+the running package phase. Hosts need neither Bun nor Node.js for the panel.
+
 The release consists of two static Linux binaries (`amd64` and `arm64`), `SHA256SUMS` and its
 detached signature `SHA256SUMS.sig`. To build your own pilot bundle, run the following on a
 trusted Linux build machine with the Go version in `panel/go.mod`, OpenSSL and an RSA signing
@@ -350,8 +367,11 @@ grants and any routines or events the export did not capture before confirming.
 
 3. Run `sudo /opt/lemper/current/scripts/panel_publish_inventory.sh`. Bootstrap or sign in as
    the named administrator at the admin HTTPS origin, then choose **Open stack overview**.
-   The page shows the UTC observation time. Run the publisher again after service or ownership
-   changes to refresh it. A service restart alone does not refresh the page.
+   The page shows the UTC inventory time, while live health and boot state are probed separately.
+   Each component row has a **Manage** link that opens its console at `/services/{component}/`,
+   where reviewed actions are filtered by installation, ownership, live state and the current
+   grants. Run the publisher again after installation or ownership changes to refresh those
+   facts. Live probes refresh service state without a new publication.
    [Bootstrap and MFA sign-in](ACCOUNT_ACCESS.md)
 
 4. To withdraw dashboard access, empty this resource's `actions`, increment its generation

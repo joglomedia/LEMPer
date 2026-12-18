@@ -96,6 +96,29 @@ func TestRequestLimits(t *testing.T) {
 	}
 }
 
+func TestAdminIslandAssets(t *testing.T) {
+	for _, fragment := range []string{islandHTML, activityHTML} {
+		if strings.Contains(fragment, "<script>") || strings.Contains(fragment, "<style") ||
+			!strings.Contains(fragment, `src="/assets/islands/runtime.js"`) {
+			t.Fatal("island requires an external bootstrap under the panel CSP")
+		}
+	}
+	for _, role := range []Role{Tenant, Admin, Worker} {
+		handler, err := NewHandler(role)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{"runtime.js", "stack.css", "activity.css"} {
+			asset := sendAccess(handler, httptest.NewRequest(http.MethodGet, "/assets/islands/"+name, nil))
+			if role == Admin {
+				requireResponse(t, asset, http.StatusOK, "astro-island")
+			} else {
+				requireResponse(t, asset, http.StatusNotFound)
+			}
+		}
+	}
+}
+
 func TestUploadProgressAsset(t *testing.T) {
 	const path = "/assets/upload-progress.js"
 	for _, role := range []Role{Tenant, Admin, Worker} {

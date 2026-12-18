@@ -9,6 +9,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"time"
 )
 
@@ -24,6 +25,9 @@ func PostJSON(ctx context.Context, client *http.Client, route string, input, out
 		return http.StatusServiceUnavailable
 	}
 	r.Header.Set("Content-Type", "application/json")
+	if trace := httptrace.ContextClientTrace(ctx); trace != nil && trace.Got1xxResponse != nil {
+		r.Header.Set("X-Lemper-Progress", "1")
+	}
 	res, err := client.Do(r)
 	if err != nil {
 		return http.StatusServiceUnavailable

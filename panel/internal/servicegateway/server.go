@@ -219,7 +219,11 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		execute = func() (any, error) {
 			// Let the adapter finish recording an admitted operation on browser disconnect.
-			result, err := submit(h.lifetime, input)
+			ctx := h.lifetime
+			if r.Header.Get("X-Lemper-Progress") == "1" {
+				ctx = gateway.ServiceProgress(ctx, w)
+			}
+			result, err := submit(ctx, input)
 			if err == nil && (result.Service != service || result.Action != wire || !result.ValidFor(input) ||
 				(componentSubmit.IsSiteBound() && result.Site != input.Site)) {
 				err = servicejobs.ErrUnavailable

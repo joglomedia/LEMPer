@@ -28,11 +28,7 @@
         {{template "panel-navigation" $nav}}
         <main id="main" class="services" tabindex="-1">
             <h1>{{$title}}</h1>
-            {{if gt (len .Actions) 1}}
-                <nav aria-label="{{$title}} operations">
-                    <ul class="aliases">{{range .Actions}}<li><a href="{{.URL}}"{{if eq .ID (printf "%s" $.Action)}} aria-current="page"{{end}}>{{.Label}}</a></li>{{end}}</ul>
-                </nav>
-            {{end}}
+            {{if not .Denied}}<a href="{{.ConsoleURL}}">Back to service</a>{{end}}
             {{if and .PackageOperation (not .Denied)}}<p>{{if .Result}}<a href="{{.PostURL}}">Review package</a>{{else}}<a href="{{.PostURL}}/jobs">Latest job</a>{{end}}</p>{{end}}
             {{if .Message}}<p class="error" role="alert">{{.Message}}</p>{{end}}
             {{$endpoint := .LocalEndpoint}}
@@ -269,7 +265,7 @@
                 </section>
             {{end}}
             {{with .Result}}
-                <section class="card" id="{{if $.PHP}}php-fpm{{else if $.Component}}{{$.Component}}{{else}}nginx{{end}}-result" data-state="{{.State}}" data-health="{{.Health}}" aria-labelledby="result-title">
+                <section class="card" id="{{if $.PHP}}php-fpm{{else if $.Component}}{{$.Component}}{{else}}nginx{{end}}-result" data-state="{{.State}}" data-health="{{.Health}}" aria-labelledby="result-title"{{if $.PackageOperation}} data-receipt="{{$.PostURL}}/jobs/{{.RequestID}}"{{end}}>
                     {{if $.PackageOperation}}
                         {{if eq .State "succeeded"}}<h2 id="result-title">{{$.Title}} package operation completed</h2>
                         {{else if eq .State "queued"}}<h2 id="result-title">Package job queued</h2>
@@ -321,6 +317,7 @@
                     </dl>
                 </section>
             {{end}}
+            {{if or .RequestID (and .PackageOperation .Result)}}{{template "activity"}}{{end}}
         </main>
     </div>
 </body>

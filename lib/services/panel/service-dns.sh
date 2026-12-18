@@ -244,7 +244,9 @@ function lemper_panel_dns_service_locked() {
         lemper_panel_service_note "$directory/pending" "$request_id" || return 1
     outcome=unconfirmed result_health=unknown
     result_boot=''
+    lemper_panel_service_phase applying
     if lemper_panel_dns_service_change "$tree" "$action" >/dev/null 2>&1; then
+        lemper_panel_service_phase verifying
         if [[ "$boot_action" == true ]]; then
             if lemper_panel_dns_service_confirm_boot "$success" "$health" "${unit[MainPID]}" "${unit[InvocationID]:-}"; then
                 confirmed=true result_health="$health" result_boot="$success"

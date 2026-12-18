@@ -1,11 +1,12 @@
 package server
 
 import (
-	_ "embed"
+	"embed"
 	"fmt"
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 )
 
 type Role string
@@ -25,8 +26,18 @@ var logoSVG string
 //go:embed assets/lemper-icon.svg
 var iconSVG string
 
-//go:embed assets/stack-live.js
-var stackLiveJS string
+//go:embed all:assets/web/assets/islands
+var islands embed.FS
+
+//go:embed assets/web/index.html
+var islandHTML string
+
+//go:embed assets/web/activity/index.html
+var activityHTML string
+
+func enableIslands(w http.ResponseWriter) {
+	w.Header().Set("Content-Security-Policy", w.Header().Get("Content-Security-Policy")+"; script-src 'self'; connect-src 'self'")
+}
 
 //go:embed assets/upload-progress.js
 var uploadProgressJS string
@@ -65,7 +76,25 @@ func NewHandler(role Role) (http.Handler, error) {
 		routes["/assets/fonts/source-code-pro.woff2"] = response{"font/woff2", sourceCodeProFont}
 	}
 	if role == Admin {
-		routes["/assets/stack-live.js"] = response{"text/javascript; charset=utf-8", stackLiveJS}
+		const dir = "assets/web/assets/islands"
+		files, err := islands.ReadDir(dir)
+		if err != nil {
+			return nil, err
+		}
+		for _, file := range files {
+			name := file.Name()
+			kind := "text/javascript; charset=utf-8"
+			if strings.HasSuffix(name, ".css") {
+				kind = "text/css; charset=utf-8"
+			} else if !strings.HasSuffix(name, ".js") {
+				continue
+			}
+			body, err := islands.ReadFile(dir + "/" + name)
+			if err != nil {
+				return nil, err
+			}
+			routes["/assets/islands/"+name] = response{kind, string(body)}
+		}
 	}
 	if role == Tenant {
 		routes["/assets/upload-progress.js"] = response{"text/javascript; charset=utf-8", uploadProgressJS}

@@ -48,3 +48,73 @@ Headless Chrome ran the deployed script against simulated responses. A
 stopped row became active on the first poll and stopped on the second.
 Handler tests kept the inventory fixed while changing the live probe.
 These checks did not exercise an authenticated browser mutation on UAT.
+
+## Service islands engineering checks, 2026-12-17
+
+Tested the working tree based on `610716f`. These were isolated checks.
+The shared UAT host and installed panel were unchanged.
+
+- The Go 1.27.4 container on Debian 13 arm64 passed `go test ./...` and
+  `go vet ./...`. Built static Linux arm64 and amd64 binaries. Only arm64
+  exercised the Linux tests. Gateway tests used a synthetic adapter to
+  check progress filtering and final receipt delivery.
+- Ubuntu 24.04.5 arm64 with Bash 5.2 and Bats 1.14.0 passed 11 selected
+  service and package tests using fixtures. No service or package was
+  changed on a hosting server.
+- Bun 1.4.2 passed the three API client tests. The official Linux arm64
+  Bun image reproduced the macOS assets from the frozen lockfile.
+- Headless Chrome at a 390-pixel viewport used the generated islands with
+  simulated endpoints. A stopped unit became active with the search filter
+  intact. One install POST followed the exact receipt through two status
+  reads to completion.
+
+Authenticated browser acceptance through Nginx and systemd remains open.
+On a disposable host, compare a confirmed start and stop with systemd,
+check delivery of intermediate events before the response ends, and reload
+a running package receipt. Verify that reloading sends no second submission.
+
+## Podman redeployment, 2026-12-17
+
+Deployed the working tree based on `610716f` to `lemper-panel-live-uat`,
+Ubuntu 24.04.5 arm64. The repository release builder used Go 1.27.4 and
+the existing UAT signing key for Linux amd64 and arm64. The host verified
+the signature and both checksums. Only arm64 ran on this host. The installed
+v0.16.0 binary had SHA-256
+`9f6df71e7778e782bc6658c1522576ca8ff5d23522ba0187ba9cae97378b578a`.
+The new CLI snapshot was `local-yMncfSqm`. The previous snapshot was
+`local-AO4FENcx`, with the prior bundle and receipt retained under
+`/var/cache/lemper/panel-backup.NvCvuhH6`.
+
+Both HTTPS login pages returned 200 with the UAT CA. The admin and tenant
+health checks passed. All ten browser assets and twelve changed Bash files
+matched the checkout. Both web services and the service gateway ran the
+installed binary. Anonymous requests to the stack page and API redirected
+to login. The tenant origin returned 404 for the admin runtime.
+
+The existing Nginx 1.30.8 binary was outside dpkg ownership. Its master
+retained PID 263 through reload. Knot and Fail2ban kept PIDs 23384 and
+25648 and passed their native status checks. Stack reconciliation succeeded.
+No authenticated browser action or package transaction was exercised during
+this deployment.
+
+## Manage/detail verification
+
+These checks have **not yet run**. Run them on a disposable Debian or Ubuntu
+fixture with the generated assets and a disposable browser session:
+
+- An absent CrowdSec component has no **Install** control and shows the
+  unsupported-install notice with host-tooling guidance.
+- Installed components hide **Install** and show only applicable lifecycle,
+  update or removal actions.
+- Action visibility follows live health, boot state, installation/ownership and
+  the operator's grants; missing grants and unavailable probes show explicit
+  notices instead of active controls.
+- `/services/nginx/` opens the Nginx component console while `/services/nginx`
+  remains the reload review; `/services/php/` opens the PHP console while
+  `/services/php-fpm` remains the PHP 8.3 start review.
+- `/stack/` remains `404`, and a console with JavaScript disabled still renders
+  its inventory, state, notices and authorized review links.
+- Console responses keep the strict same-origin CSP with no inline script or
+  style exception.
+- Inventory-only components, unmanaged installations and components with no
+  registered panel operations show clear notices and no misleading action.

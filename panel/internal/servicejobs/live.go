@@ -10,13 +10,15 @@ import (
 
 var unitName = regexp.MustCompile(`^[a-z][a-z0-9_.@-]{0,63}$`)
 
+type UnitState struct{ Health, Boot string }
+
 // UnitStates reads only the service names from a validated local dashboard.
 // Run as the web user, without the mutation gateway or a shell.
-func (*client) UnitStates(ctx context.Context, names []string) map[string]string {
+func (*client) UnitStates(ctx context.Context, names []string) map[string]UnitState {
 	if len(names) == 0 || len(names) > 512 {
 		return nil
 	}
-	args := []string{"show", "--no-pager", "--property=Id,LoadState,ActiveState", "--"}
+	args := []string{"show", "--no-pager", "--property=Id,LoadState,ActiveState,UnitFileState", "--"}
 	ids := make(map[string]string)
 	for _, name := range names {
 		if !unitName.MatchString(name) {
@@ -43,19 +45,19 @@ func (*client) UnitStates(ctx context.Context, names []string) map[string]string
 	return parseStates(string(data), ids)
 }
 
-func parseStates(data string, ids map[string]string) map[string]string {
-	states := make(map[string]string)
+func parseStates(data string, ids map[string]string) map[string]UnitState {
+	states := make(map[string]UnitState)
 	for _, block := range strings.Split(strings.TrimSpace(data), "\n\n") {
 		fields := map[string]string{}
 		for _, line := range strings.Split(block, "\n") {
 			key, value, ok := strings.Cut(line, "=")
-			if !ok || value == "" || fields[key] != "" {
+			if _, duplicate := fields[key]; !ok || duplicate || (value == "" && key != "UnitFileState") {
 				return nil
 			}
 			fields[key] = value
 		}
 		id := fields["Id"]
-		if id == "" || states[id] != "" {
+		if id == "" || states[id].Health != "" {
 			return nil
 		}
 		state := "unknown"
@@ -73,15 +75,19 @@ func parseStates(data string, ids map[string]string) map[string]string {
 		case "loaded:deactivating":
 			state = "stopping"
 		}
-		states[id] = state
+		boot := "unknown"
+		if b := fields["UnitFileState"]; fields["LoadState"] == "loaded" && (b == "enabled" || b == "disabled") {
+			boot = b
+		}
+		states[id] = UnitState{state, boot}
 	}
-	out := make(map[string]string)
+	out := make(map[string]UnitState)
 	for id, name := range ids {
 		state := states[id]
-		if name == "postfix" && state != "" && state != "absent" && states["postfix@-.service"] != "absent" {
-			state = states["postfix@-.service"]
+		if name == "postfix" && state.Health != "" && state.Health != "absent" && states["postfix@-.service"].Health != "absent" {
+			state.Health = states["postfix@-.service"].Health
 		}
-		if state != "" {
+		if state.Health != "" {
 			out[name] = state
 		}
 	}

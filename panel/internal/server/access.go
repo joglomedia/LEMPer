@@ -32,7 +32,10 @@ import (
 var indexHTML string
 
 var (
-	pages     = template.Must(template.New("index").Parse(indexHTML + hostingHTML + fileActionsHTML + stackHTML + tlsHTML + accountsHTML + contactsHTML + accountSiteHTML + plansHTML + appsHTML + mailHTML + dnsHTML + nginxHTML + cacheHTML + securityHTML + databaseHTML))
+	pages = template.Must(template.New("index").Parse(
+		`{{define "island"}}` + islandHTML + `{{end}}{{define "activity"}}` + activityHTML + `{{end}}` +
+			indexHTML + hostingHTML + fileActionsHTML + stackHTML + tlsHTML + accountsHTML + contactsHTML +
+			accountSiteHTML + plansHTML + appsHTML + mailHTML + dnsHTML + nginxHTML + cacheHTML + securityHTML + databaseHTML))
 	subjectID = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,63}$`)
 )
 
@@ -166,7 +169,7 @@ func (h *accessHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			h.serveHosting(w, r, path)
 			return
 		}
-		if h.overview != nil && path == "/stack" {
+		if h.role == Admin && h.overview != nil && (path == "/stack" || path == "/api/v1/stack" || consolePath(path)) {
 			h.serveStack(w, r)
 			return
 		}
@@ -189,6 +192,12 @@ func (h *accessHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if h.role == Admin && h.services != nil {
+			if base, api := strings.CutPrefix(path, "/api/v1/"); api {
+				if operation, id := servicejobs.PackageReceiptOperation("/" + base); operation.IsPackage() && id != "" {
+					h.servePackageReceipt(w, r, operation, id)
+					return
+				}
+			}
 			if path == servicejobs.ComponentSiteChooserPath {
 				h.serveEnrollmentChooser(w, r)
 				return
