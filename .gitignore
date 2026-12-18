@@ -8,6 +8,7 @@
 .claude/
 .qoder/
 dev*.md
+dev_*/
 install.log
 lemper.log
 lemper_install.log

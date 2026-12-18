@@ -40,6 +40,15 @@ function lemper_panel_publication_installed() {
     templates+=(lemper-panel-dns-edit.socket lemper-panel-dns-edit.service)
     names+=(lemper-panel-services.socket lemper-panel-services.service)
     templates+=(lemper-panel-services.socket lemper-panel-services.service)
+    # The previous compatible panel has no cache control gateway.
+    if lemper_panel_publication_private_file "$marker" && grep -Fq '  lemper-panel-cache-control.socket' "$marker"; then
+        names+=(lemper-panel-cache-control.socket lemper-panel-cache-control.service)
+        templates+=(lemper-panel-cache-control.socket lemper-panel-cache-control.service)
+    fi
+    if lemper_panel_publication_private_file "$marker" && grep -Fq '  lemper-panel-reconcile.timer' "$marker"; then
+        names+=(lemper-panel-reconcile.timer lemper-panel-reconcile.service)
+        templates+=(lemper-panel-reconcile.timer lemper-panel-reconcile.service)
+    fi
     local -A destination=(
         [lemper-panel]="$tree/usr/local/lib/lemper-panel/lemper-panel"
         [lemper-panel-tenant.conf]="$tree/etc/nginx/conf.d/lemper-panel-tenant.conf"
@@ -701,7 +710,7 @@ function lemper_panel_publication_tls_targets() {
 
 function lemper_panel_publication_build() {
     local tree="$1" stage="$2" current="$3" tenant_only="${4:-}" file role subject gid tenant_gid admin_gid
-    local installation=""
+    local installation="" stack_only="${5:-false}"
     local inputs="$tree/etc/lemper/panel" enrollment="$tree/etc/lemper/panel/enrollments.json"
     local bindings="$tree/etc/lemper/panel/current-bindings.json"
     lemper_panel_publication_installed "$tree" || return 1
@@ -741,7 +750,7 @@ function lemper_panel_publication_build() {
         ' "$stage/enrollments" > "$stage/subjects" || return 1
     [[ -s "$stage/subjects" ]] || return 0
     lemper_load_module services/panel/site-status && : > "$stage/databases" || return 1
-    if jq -e 'any(.resources[]; .kind == "site" and (.actions | index("site.database.read") != null))' \
+    if [[ "$stack_only" != true ]] && jq -e 'any(.resources[]; .kind == "site" and (.actions | index("site.database.read") != null))' \
         "$stage/enrollments" >/dev/null; then
         lemper_panel_site_databases "$tree" > "$stage/databases" || { : > "$stage/databases" || return 1; }
     fi
@@ -759,12 +768,15 @@ function lemper_panel_publication_build() {
         lemper_exec install -d -o 0 -g "$admin_gid" -m 0710 -- "$stage/current/admin" &&
         lemper_exec install -d -o 0 -g 0 -m 0711 -- "$stage/current/workers" || return 1
     while IFS=$'\t' read -r role subject; do
+        if [[ "$stack_only" == true && "$role" != admin ]]; then continue; fi
         file="$stage/current/$role/$subject.json"
         gid="$tenant_gid"
         [[ "$role" != admin ]] || gid="$admin_gid"
         lemper_panel_inventory "$stage/enrollments" "$stage/verified-observations" "$subject" > "$stage/snapshot" &&
             lemper_exec install -o 0 -g "$gid" -m 0640 -- "$stage/snapshot" "$file" || return 1
-        lemper_panel_publication_tls_targets "$stage" "$subject" "$role" || return 1
+        if [[ "$stack_only" != true ]]; then
+            lemper_panel_publication_tls_targets "$stage" "$subject" "$role" || return 1
+        fi
         if [[ "$role" == tenant ]]; then
             lemper_panel_publication_companions "$stage" "$subject" "$tenant_gid" "$tree" "$installation" &&
                 lemper_panel_publication_apps "$stage" "$subject" || return 1
@@ -837,6 +849,40 @@ function lemper_panel_publication_withdraw_locked() {
     lemper_exec rm -f -- "$manifest" "$current/tenant/$subject.json" "$current/tenant/$subject.dashboard.json" \
         "$current/apps/$subject.json" "$current/tls/tenant.$subject.json"
 }
+
+# A timer must never withdraw or republish primary grants. Skip busy ticks and
+# replace each dashboard only when both the identity and grants still match.
+function lemper_panel_reconcile_stack() (
+    local tree="$1" store="$1/run/lemper-panel-inventory" lock="$1/run/lemper/operation.lock"
+    local current="$store/current" stage fd inventory_fd primary subject dashboard rc
+    local DRYRUN=false
+    umask 077
+    [[ -d "$current/admin" ]] || return 0
+    lemper_lock_path "$lock" && exec {fd}>>"$lock" || return 1
+    flock -n -E 5 "$fd" || { [[ $? == 5 ]] && return 0; return 1; }
+    lemper_directory_trusted "$store" && exec {inventory_fd}<"$store" || return 1
+    flock -n -E 5 "$inventory_fd" || { [[ $? == 5 ]] && return 0; return 1; }
+    lemper_directory_trusted "$current/admin" && lemper_directory_trusted "$current/account-operators" || return 1
+    stage=$(lemper_exec mktemp -d "$store/.stack.XXXXXXXX") || return 1
+    trap 'lemper_exec rm -rf --one-file-system -- "$stage"' EXIT
+    lemper_panel_publication_build "$tree" "$stage" "$stage/next" '' true || return 1
+    rc=0
+    for primary in "$current"/admin/*.json; do
+        [[ -f "$primary" && "$primary" != *.dashboard.json ]] || continue
+        subject="${primary##*/}"
+        dashboard="${subject%.json}.dashboard.json"
+        if ! cmp -s -- "$primary" "$stage/next/admin/$subject" ||
+            ! cmp -s -- "$current/account-operators/$subject" "$stage/next/account-operators/$subject" ||
+            [[ ! -f "$stage/next/admin/$dashboard" ]]; then
+            lemper_exec rm -f -- "$current/admin/$dashboard" || return 1
+            if jq -e 'any(.grants[]; .kind=="stack" and .name=="localhost" and (.actions | index("health.read")))' \
+                "$primary" >/dev/null; then rc=1; fi
+            continue
+        fi
+        lemper_exec mv -Tf -- "$stage/next/admin/$dashboard" "$current/admin/$dashboard" || return 1
+    done
+    return "$rc"
+)
 
 function lemper_panel_publish_inventory() (
     [[ $# == 1 && "$EUID" == 0 ]] || return 1

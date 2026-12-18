@@ -129,6 +129,31 @@ function lemper_site_create_execute() {
     local domain="$1" owner="$2" webroot="$3" php="$4" skeleton="$5" ssl="$6" type="$7"
     shift 7
     lemper_nginx_site_exists "$domain" && { error "Site already exists."; return 1; }
+    lemper_load_module services/hosting/plans && lemper_load_module services/hosting/sites || return 1
+    # Read by the legacy skeleton adapter under this same operation lock.
+    local LEMPER_HOSTING_DATABASE_OWNER="" hosting_root database_uid needs_database=false
+    if [[ "$skeleton" == true ]]; then
+        case "$type" in
+            wordpress|wordpress-ms) [[ -f "$webroot/wp-includes/class-wp.php" ]] || needs_database=true ;;
+            laravel|lumen) [[ -f "$webroot/artisan" ]] || needs_database=true ;;
+        esac
+    fi
+    if [[ "$needs_database" == true ]]; then
+        hosting_root=$(lemper_hosting_root) && lemper_directory_trusted "$hosting_root/assignments" || return 1
+        if [[ -e "$hosting_root/assignments/$owner.conf" || -L "$hosting_root/assignments/$owner.conf" ]]; then
+            lemper_load_module services/hosting/database &&
+                database_uid=$(id -u -- "$owner") &&
+                lemper_hosting_database_capacity "$owner" "$database_uid" 1 1 "$hosting_root" || return "$?"
+            # shellcheck disable=SC2034 # Scoped input to the legacy skeleton adapter.
+            LEMPER_HOSTING_DATABASE_OWNER="$owner"
+        fi
+    fi
+    if [[ "$skeleton" == true ]]; then
+        lemper_load_module services/hosting/apps &&
+            DRYRUN=true lemper_hosting_app_admit "$owner" "$domain" / cli || return "$?"
+    fi
+    lemper_hosting_site_admit "$owner" "$domain" create || return "$?"
+    if [[ "$skeleton" == true ]]; then lemper_hosting_app_admit "$owner" "$domain" / cli || return "$?"; fi
     lemper_exec install -d -m 0755 "${LEMPER_NGINX_DIR:-/etc/nginx}/site-apps" || return 1
     lemper_legacy_site_create "$@" || return 1
     [[ "$skeleton" != true ]] || lemper_site_application_check_files "$type" "$webroot" || return 1
@@ -142,7 +167,9 @@ function lemper_site_create_execute() {
     local actual
     actual=$(lemper_nginx_site_webroots "${LEMPER_NGINX_DIR:-/etc/nginx}/sites-available/$domain.conf")
     [[ -z "$actual" ]] || webroot="$actual"
-    lemper_site_record "$domain" "$owner" "$webroot" "php@$php" "$skeleton"
+    lemper_site_record "$domain" "$owner" "$webroot" "php@$php" "$skeleton" &&
+        lemper_hosting_site_finish "$owner" "$domain" committed || return 1
+    if [[ "$skeleton" == true ]]; then lemper_hosting_app_finish "$owner" "$domain" / committed; fi
 }
 
 function lemper_site_change() {
@@ -246,6 +273,12 @@ function lemper_site_change_execute() {
     local -n targets="$3" requested="$4"
     local -A seen=()
     local unique=()
+    for domain in "${targets[@]}"; do
+        if lemper_nginx_site_paused "${LEMPER_NGINX_DIR:-/etc/nginx}/sites-enabled/$domain.conf"; then
+            error "$domain: resume the managed site in the administrator panel before changing its configuration."
+            return 1
+        fi
+    done
     if [[ "$purge" == true ]]; then
         for domain in "${targets[@]}"; do lemper_site_purge_preflight "$domain" || return 1; done
     fi
@@ -331,7 +364,25 @@ function lemper_site_adopt() {
         read -rp "Assert ownership of $domain, $webroot and its recorded application database? [y/N]: " answer || return 1
         [[ "$answer" == y || "$answer" == Y ]] || return 1
     fi
-    lemper_with_lock lemper_site_record "$domain" "$owner" "$webroot" "$runtime" true
+    lemper_with_lock lemper_site_adopt_execute "$domain" "$owner" "$webroot" "$runtime"
+}
+
+function lemper_site_adopt_execute() {
+    local domain="$1" owner="$2" webroot="$3" runtime="$4" actual hosting_root uid
+    actual=$(lemper_nginx_site_webroots "${LEMPER_NGINX_DIR:-/etc/nginx}/sites-available/$domain.conf") &&
+        [[ -n "$actual" && "$(realpath -m -- "$actual")" == "$webroot" && "$(safe_webroot "$webroot" "$owner")" == "$webroot" ]] ||
+        return 1
+    lemper_load_module services/hosting/plans && lemper_load_module services/hosting/sites &&
+        lemper_load_module services/hosting/apps && lemper_load_module services/hosting/database &&
+        hosting_root=$(lemper_hosting_root) || return 1
+    if [[ -e "$hosting_root/assignments/$owner.conf" || -L "$hosting_root/assignments/$owner.conf" ]]; then
+        uid=$(id -u -- "$owner") &&
+            lemper_hosting_database_capacity "$owner" "$uid" 0 0 "$hosting_root" "$domain" || return "$?"
+    fi
+    lemper_hosting_app_check_adoption "$owner" "$domain" &&
+        lemper_hosting_site_admit "$owner" "$domain" adopt &&
+        lemper_site_record "$domain" "$owner" "$webroot" "$runtime" true &&
+        lemper_hosting_site_finish "$owner" "$domain" committed
 }
 
 function init_lemper_site() {

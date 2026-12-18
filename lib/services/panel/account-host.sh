@@ -62,34 +62,13 @@ function lemper_panel_host_login() {
     is_valid_username "${1:-}" && [[ "$1" != root && "$1" != nobody && "$1" != lp-* ]]
 }
 
-function lemper_panel_host_profile_mount() (
-    local profile="$1/etc/lemper/lemper.conf" key="$1/etc/lemper/.config_key" value
-    local encoding=()
-    set +x
-    set -o pipefail
-    lemper_directory_trusted "${profile%/*}" || return 1
-    if ! lemper_panel_host_exists "$profile"; then printf '/home\n'; return 0; fi
-    lemper_panel_host_file "$profile" 600 || return 1
-    if core_is_config_encrypted "$profile"; then
-        lemper_panel_host_file "$key" 600 || return 1
-        if [[ "$(head -c 8 -- "$profile")" == U2FsdGVk ]]; then encoding=(-a); fi
-        value=$(openssl enc -aes-256-cbc -d "${encoding[@]}" -md sha256 -pbkdf2 -pass "file:$key" -in "$profile" |
-            lemper_panel_host_read_mount /dev/stdin) ||
-            value=$(openssl enc -aes-256-cbc -d "${encoding[@]}" -md sha256 -pass "file:$key" -in "$profile" |
-                lemper_panel_host_read_mount /dev/stdin) || return 1
-    else
-        value=$(lemper_panel_host_read_mount "$profile") || return 1
-    fi
-    validate_config_value HOSTING_QUOTA_MOUNT "$value" strict || return 1
-    printf '%s\n' "$value"
-)
+function lemper_panel_host_profile_value() { core_installed_profile_value "$@"; }
 
-function lemper_panel_host_read_mount() {
-    safe_parse_dotenv "$1" | awk -F '\t' '
-        BEGIN { mount="/home" }
-        $1 == "HOSTING_QUOTA_MOUNT" { mount=substr($0,index($0,"\t")+1) }
-        END { print mount }
-    '
+function lemper_panel_host_profile_mount() {
+    local value
+    value=$(lemper_panel_host_profile_value "$1" HOSTING_QUOTA_MOUNT /home) &&
+        validate_config_value HOSTING_QUOTA_MOUNT "$value" strict || return 1
+    printf '%s\n' "$value"
 }
 
 function lemper_panel_host_mount() {
@@ -107,7 +86,7 @@ function lemper_panel_host_plan_limits() {
     lemper_hosting_name "$plan" || return 4
     file="$directory/$plan.conf"
     lemper_directory_trusted "$directory" && lemper_panel_host_file "$file" 600 || return 4
-    lemper_hosting_plan_read "$plan" || return 4
+    lemper_hosting_plan_read "$plan" "${2:-available}" || return 4
 }
 
 function lemper_panel_account_plans() {
@@ -313,6 +292,10 @@ function lemper_panel_account_plan() {
     tree=$(lemper_panel_host_tree) || return 1
     # shellcheck disable=SC2034 # Read by the core hosting identity helper.
     local LEMPER_HOSTING_ROOT="$tree/etc/lemper/hosting" LEMPER_HOSTING_ACCOUNT_ROOT="$tree/etc/lemper/accounts"
+    # shellcheck disable=SC2034 # Read by the shared site capacity driver.
+    local LEMPER_SITE_STATE_DIR="$tree/etc/lemper/sites" LEMPER_NGINX_DIR="$tree/etc/nginx"
+    # shellcheck disable=SC2034 # Read by the shared application capacity driver.
+    local LEMPER_HOSTING_TREE="$tree" LEMPER_HOSTING_DB_PANEL=true
     local HOSTING_QUOTA_MOUNT
     lemper_panel_host_managed "$tree" "$login" "$uid" >/dev/null || return $?
     row=$(lemper_panel_host_plan_limits "$plan") || return $?
@@ -355,6 +338,10 @@ function lemper_panel_account_plan() {
         original="${LEMPER_HOSTING_STATE[*]:5:4}"
     fi
     if [[ -z "${pending:-}" ]]; then
+        lemper_hosting_plan_sites_fit "$login" "$uid" "$plan" || return "$?"
+        lemper_hosting_plan_apps_fit "$login" "$uid" "$plan" || return "$?"
+        lemper_hosting_plan_databases_fit "$login" "$uid" "$plan" || return "$?"
+        lemper_hosting_plan_mail_fit "$login" "$uid" "$plan" || return "$?"
         ((quota[0] <= limits[1] && quota[1] <= limits[3])) || return 4
         pending="1 $plan $uid $HOSTING_QUOTA_MOUNT $uuid $original $prior ${limits[*]} pending"
         if lemper_panel_host_exists "$backup"; then lemper_panel_host_file "$backup" 600 || return 4; fi

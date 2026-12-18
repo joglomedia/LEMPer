@@ -72,6 +72,8 @@ func (c *client) call(ctx context.Context, route string, input, output any, maxR
 		return ErrDenied
 	case http.StatusConflict:
 		return ErrConflict
+	case http.StatusUnprocessableEntity:
+		return ErrCapacity
 	case http.StatusTooManyRequests:
 		return ErrBusy
 	default:

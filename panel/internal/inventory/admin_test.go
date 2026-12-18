@@ -44,3 +44,51 @@ func TestAdminDashboardRequiresUnambiguousRedactedObservations(t *testing.T) {
 		})
 	}
 }
+
+func TestStackCatalogRequiresUniqueRegisteredObservations(t *testing.T) {
+	const doc = `{"version":1,"subject":"provider","stack":"stack-host","generation":3,"observed_at":"2026-11-29T05:06:07Z","components":[{"name":"php8.4-fpm","state":"active"}],"catalog":[{"name":"php","installation":"installed","ownership":"managed","units":["php8.4-fpm"]},{"name":"dns","installation":"absent","ownership":"unmarked","units":[]}],"accounts":[],"sites":[]}`
+	d, err := ParseAdminDashboard([]byte(doc), "provider")
+	if err != nil || len(d.Catalog) != 2 || d.Catalog[0].Units[0] != "php8.4-fpm" {
+		t.Fatal("valid catalog rejected")
+	}
+	for _, tc := range []struct{ old, bad string }{
+		{`"units":["php8.4-fpm"]`, `"units":["other.service"]`},
+		{`"units":["php8.4-fpm"]`, `"units":[]`},
+		{`"units":[]`, `"units":["php8.4-fpm"]`},
+		{`"name":"dns"`, `"name":"php"`},
+		{`"ownership":"unmarked"`, `"ownership":"other"`},
+	} {
+		if _, err := ParseAdminDashboard([]byte(strings.Replace(doc, tc.old, tc.bad, 1)), "provider"); err == nil {
+			t.Errorf("accepted invalid catalog change %s", tc.bad)
+		}
+	}
+}
+
+func TestSecurityInventoryRequiresExactReadOnlyEvidence(t *testing.T) {
+	const doc = `{"version":1,"subject":"provider","stack":"stack-host","generation":3,"observed_at":"2026-11-29T05:06:07Z","components":[],"accounts":[],"sites":[],"security":{"firewall_backend":"nftables","firewall_managed":"active","firewall_pending":"armed","firewall_deadline":"2026-11-29T05:08:07Z","listener_state":"complete","listeners":[{"protocol":"tcp","address":"0.0.0.0","port":22},{"protocol":"tcp","address":"::","port":443}]}}`
+	d, err := ParseAdminDashboard([]byte(doc), "provider")
+	if err != nil || d.Security == nil || d.Security.FirewallBackend != "nftables" ||
+		d.Security.FirewallPending != "armed" || len(d.Security.Listeners) != 2 ||
+		d.Security.Listeners[1].Address != "::" || d.Security.Listeners[1].Port != 443 {
+		t.Fatal("valid security inventory rejected")
+	}
+	for _, tc := range []struct{ old, bad string }{
+		{`"firewall_backend":"nftables"`, `"firewall_backend":"iptables"`},
+		{`"firewall_managed":"active"`, `"firewall_managed":"enabled"`},
+		{`"firewall_pending":"armed"`, `"firewall_pending":"pending"`},
+		{`"firewall_deadline":"2026-11-29T05:08:07Z"`, `"firewall_deadline":"2026-11-29T05:08:07+00:00"`},
+		{`"firewall_pending":"armed"`, `"firewall_pending":"none"`},
+		{`"listener_state":"complete"`, `"listener_state":"partial"`},
+		{`"listener_state":"complete"`, `"listener_state":"unavailable"`},
+		{`{"protocol":"tcp","address":"::","port":443}`, `{"protocol":"tcp","address":"::","port":443},{"protocol":"tcp","address":"::","port":443}`},
+		{`"port":443`, `"port":0`},
+		{`"address":"::"`, `"address":"localhost"`},
+		{`"protocol":"tcp","address":"::"`, `"protocol":"sctp","address":"::"`},
+		{`"listener_state"`, `"path":"/private","listener_state"`},
+		{`"security":{`, `"security":{"unexpected":true,`},
+	} {
+		if _, err := ParseAdminDashboard([]byte(strings.Replace(doc, tc.old, tc.bad, 1)), "provider"); err == nil {
+			t.Errorf("accepted invalid security change %s", tc.bad)
+		}
+	}
+}

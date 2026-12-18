@@ -80,8 +80,8 @@ panel_onboarding_quota_fixture() {
     # The gateway was activated before this test mounted a new /home. Start its
     # next request in a fresh systemd mount namespace, as on a mounted host.
     systemctl stop lemper-panel-accounts.service
-    lemperctl hosting plan put uat-starter --disk-soft=0 --disk-hard=1M --files-soft=0 --files-hard=128
-    lemperctl hosting plan put uat-larger --disk-soft=0 --disk-hard=16M --files-soft=0 --files-hard=512
+    lemperctl hosting plan put uat-starter --disk-soft=0 --disk-hard=1M --files-soft=0 --files-hard=128 --max-sites=1
+    lemperctl hosting plan put uat-larger --disk-soft=0 --disk-hard=16M --files-soft=0 --files-hard=512 --max-sites=1
     site_survives
     cmp -- "$work/second-payload" "$second_site_root/second.txt"
 }
@@ -137,6 +137,42 @@ panel_onboarding_apply() {
     panel_onboarding_request "$expected" "$admin_host" "$browser" /accounts/apply \
         --header "Origin: https://$origin" "${data[@]}" || return 1
     panel_onboarding_private_response
+}
+
+panel_onboarding_plan_review() {
+    local label="$1" plan="$2" descriptor field values="$work/onboarding-$1"
+    local selector="//form[@action='/plans/review' and @data-account-subject='$panel_onboarding_subject']"
+    local apply="//form[@action='/plans/apply'][.//input[@name='action' and @value='assign']]"
+    panel_onboarding_request 200 "$admin_host" admin-session /accounts || return 1
+    descriptor=$(panel_onboarding_html "string($selector//input[@name='csrf']/@value)") || return 1
+    [[ -n "$descriptor" ]] || return 1
+    panel_onboarding_request 200 "$admin_host" admin-session /plans/review --header "Origin: https://$admin_host" \
+        --data-urlencode "csrf=$descriptor" --data-urlencode "subject=$panel_onboarding_subject" --data-urlencode "plan=$plan" ||
+        return 1
+    panel_onboarding_private_response || return 1
+    if [[ "$label" == downgrade ]]; then
+        [[ $(panel_onboarding_html "count($apply)") == 0 ]] || return 1
+        panel_onboarding_html 'string(//p[contains(., "Current usage exceeds")])' | grep -Fq 'proposed hard limits'
+        return "$?"
+    fi
+    [[ $(panel_onboarding_html "count($apply)") == 1 ]] || return 1
+    install -d -m 0700 "$values" || return 1
+    for field in csrf action name subject revision request_id disk_soft disk_hard inode_soft inode_hard \
+        max_sites max_apps max_databases max_db_users max_mailboxes max_aliases; do
+        panel_onboarding_html "string($apply//input[@name='$field']/@value)" | tr -d '\n' >"$values/$field" || return 1
+    done
+    [[ -s "$values/csrf" && $(<"$values/request_id") =~ ^[0-9a-f]{32}$ ]]
+}
+
+panel_onboarding_assign_reviewed() {
+    local expected="$1" label="$2" values="$work/onboarding-$2" field data=()
+    for field in csrf action name subject revision request_id disk_soft disk_hard inode_soft inode_hard \
+        max_sites max_apps max_databases max_db_users max_mailboxes max_aliases; do
+        [[ -s "$values/$field" ]] || return 1
+        data+=(--data-urlencode "$field@$values/$field")
+    done
+    panel_onboarding_request "$expected" "$admin_host" admin-session /plans/apply \
+        --header "Origin: https://$admin_host" "${data[@]}" && panel_onboarding_private_response
 }
 
 panel_onboarding_result() {
@@ -310,26 +346,193 @@ panel_onboarding_tenant_and_plan() {
     install -m 0600 -- "$work/onboarding-updated-grants" "$enrollment.next"
     mv -T -- "$enrollment.next" "$enrollment"
     "$panel_publisher"
-    panel_onboarding_form enlarge plan "$panel_onboarding_subject"
-    printf 'uat-larger' >"$work/onboarding-enlarge/plan"
+    panel_onboarding_plan_review enlarge uat-larger
+    [[ $(panel_onboarding_html 'boolean(//dd[contains(., "1 registered, 0 reserved, 1 allowed")])') == true ]]
+    if lemperctl site create extra.panel-uat.test --runtime-user="$panel_onboarding_login" >"$work/site-limit" 2>&1; then
+        return 1
+    fi
+    grep -Fq 'Managed site limit reached' "$work/site-limit"
+    [[ ! -e /etc/nginx/sites-available/extra.panel-uat.test.conf ]]
+    [[ $(lemperctl hosting site-usage "$panel_onboarding_login") == $'REGISTERED RESERVED\n1 0' ]]
     # Save an independent request against the same revision for the stale check.
-    panel_onboarding_form stale-plan plan "$panel_onboarding_subject"
-    printf 'uat-starter' >"$work/onboarding-stale-plan/plan"
-    panel_onboarding_apply 200 enlarge
+    panel_onboarding_plan_review stale-plan uat-starter
+    panel_onboarding_assign_reviewed 200 enlarge
     panel_onboarding_result complete
     panel_onboarding_quota "$uid" 16384 512
     panel_admin_expect_status 200 "$tenant_host" onboarding-active /sites
     panel_admin_expect_xpath '//section[@aria-labelledby="quota"]//dd[contains(., " / 16384 KiB")]' 'updated tenant disk quota'
-    panel_onboarding_apply 409 stale-plan
+    panel_onboarding_assign_reviewed 409 stale-plan
     panel_onboarding_no_invitation
     runuser -u "$panel_onboarding_login" -- dd if=/dev/zero of="$quota_probe" bs=1M count=2 status=none
-    panel_onboarding_form downgrade plan "$panel_onboarding_subject"
-    printf 'uat-starter' >"$work/onboarding-downgrade/plan"
-    panel_onboarding_apply 409 downgrade
+    panel_onboarding_plan_review downgrade uat-starter
     panel_onboarding_no_invitation
     panel_onboarding_quota "$uid" 16384 512
     [[ $(stat -c '%s' -- "$quota_probe") == 2097152 ]]
 }
+
+panel_onboarding_contacts() {
+    local path="/accounts/contact/$panel_onboarding_subject" email='contact@customer.example'
+    local selector="//form[@action='$path']" csrf revision newer_csrf newer_revision
+    panel_onboarding_request 404 "$tenant_host" onboarding-active "$path" || return 1
+    panel_onboarding_request 200 "$admin_host" admin-session "$path" || return 1
+    panel_onboarding_private_response || return 1
+    [[ $(panel_onboarding_html "boolean($selector//input[@name='email' and @value=''])") == true ]] || return 1
+    csrf=$(panel_onboarding_html "string($selector//input[@name='csrf']/@value)") || return 1
+    revision=$(panel_onboarding_html "string($selector//input[@name='revision']/@value)") || return 1
+    local save=(--data-urlencode "csrf=$csrf" --data-urlencode "revision=$revision"
+        --data-urlencode 'display_name=Hosting UAT contact' --data-urlencode "email=$email")
+    panel_onboarding_request 403 "$admin_host" admin-session "$path" \
+        --header "Origin: https://$tenant_host" "${save[@]}" || return 1
+    panel_onboarding_request 200 "$admin_host" admin-session "$path" \
+        --header "Origin: https://$admin_host" "${save[@]}" || return 1
+    panel_onboarding_private_response || return 1
+    [[ $(panel_onboarding_html "string($selector//input[@name='email']/@value)") == "$email" ]] || return 1
+    newer_csrf=$(panel_onboarding_html "string($selector//input[@name='csrf']/@value)") || return 1
+    newer_revision=$(panel_onboarding_html "string($selector//input[@name='revision']/@value)") || return 1
+    [[ "$revision" =~ ^[a-f0-9]{32}$ && "$newer_revision" =~ ^[a-f0-9]{32}$ && "$revision" != "$newer_revision" ]] ||
+        return 1
+    panel_onboarding_request 409 "$admin_host" admin-session "$path" \
+        --header "Origin: https://$admin_host" "${save[@]}" || return 1
+    panel_onboarding_request 200 "$admin_host" admin-session "$path" --header "Origin: https://$admin_host" \
+        --data-urlencode "csrf=$newer_csrf" --data-urlencode "revision=$newer_revision" \
+        --data 'display_name=' --data 'email=' || return 1
+    [[ $(panel_onboarding_html "boolean($selector//input[@name='email' and @value=''] and
+        $selector//input[@name='display_name' and @value=''])") == true ]]
+}
+
+panel_onboarding_site_controls() (
+    local marker=/etc/lemper/installed/nginx created=false uid path="/accounts/site/$panel_onboarding_subject"
+    local selector="//form[@action='$path']" operation state http csrf revision request_id
+    trap 'if [[ "$created" == true ]]; then rm -- "$marker"; fi' EXIT
+    # Package acceptance uses nginx from APT. Attest the same stock instance
+    # as the service controls fixture without replacing its running unit.
+    if [[ ! -e "$marker" && ! -L "$marker" ]]; then
+        install -m 0600 /dev/null "$marker" || return 1
+        created=true
+    fi
+    uid=$(id -u "$panel_onboarding_login") || return 1
+    panel_onboarding_request 404 "$tenant_host" onboarding-active "$path" || return 1
+    panel_onboarding_website 200 || return 1
+    for operation in pause resume; do
+        state=paused http=503
+        if [[ "$operation" == resume ]]; then state=live http=200; fi
+        panel_onboarding_request 200 "$admin_host" admin-session "$path" || return 1
+        [[ $(panel_onboarding_html "string($selector//input[@name='operation']/@value)") == "$operation" ]] || return 1
+        csrf=$(panel_onboarding_html "string($selector//input[@name='csrf']/@value)") || return 1
+        revision=$(panel_onboarding_html "string($selector//input[@name='revision']/@value)") || return 1
+        request_id=$(panel_onboarding_html "string($selector//input[@name='request_id']/@value)") || return 1
+        panel_onboarding_request 200 "$admin_host" admin-session "$path" --header "Origin: https://$admin_host" \
+            --data-urlencode "csrf=$csrf" --data-urlencode "operation=$operation" \
+            --data-urlencode "revision=$revision" --data-urlencode "request_id=$request_id" || return 1
+        [[ $(panel_onboarding_html "boolean(//section[@data-site-state='$state'])") == true ]] || return 1
+        panel_onboarding_website "$http" || return 1
+        if [[ "$operation" == pause ]] && lemperctl site enable "$panel_onboarding_domain" >"$work/site-enable" 2>&1; then
+            printf 'CLI site enable accepted a provider-paused site.\n' >&2
+            return 1
+        fi
+        cmp -s -- "$work/onboarding-site-content" "$panel_onboarding_public/uat-hosted.txt" || return 1
+        panel_onboarding_quota "$uid" 16384 512 || return 1
+        panel_account_home "$tenant_host" onboarding-active "$panel_onboarding_subject" || return 1
+        site_survives || return 1
+    done
+)
+
+panel_onboarding_lifecycle() (
+    local marker=/etc/lemper/installed/nginx created=false uid
+    local path="/accounts/lifecycle/$panel_onboarding_subject" operation state selector field value generation http
+    local -a data
+    trap 'if [[ "$created" == true ]]; then rm -- "$marker"; fi' EXIT
+    if [[ ! -e "$marker" && ! -L "$marker" ]]; then
+        install -m 0600 /dev/null "$marker" || return 1
+        created=true
+    fi
+    uid=$(id -u "$panel_onboarding_login") || return 1
+    generation=$(jq -er '.grants[0].generation' "$panel_publication/tenant/$panel_onboarding_subject.json") || return 1
+    cp -- "$work/onboarding-active.cookies" "$work/before-suspension.cookies" || return 1
+    selector="//form[@action='$path']"
+    panel_onboarding_request 404 "$tenant_host" onboarding-active "$path" || return 1
+    for operation in suspend reinstate; do
+        panel_onboarding_request 200 "$admin_host" admin-session "$path" || return 1
+        [[ $(panel_onboarding_html "string($selector//input[@name='operation']/@value)") == "$operation" ]] || return 1
+        data=()
+        for field in csrf operation revision request_id; do
+            value=$(panel_onboarding_html "string($selector//input[@name='$field']/@value)") || return 1
+            printf '%s' "$value" >"$work/lifecycle-$field" || return 1
+            data+=(--data-urlencode "$field@$work/lifecycle-$field")
+        done
+        state=suspended http=503
+        if [[ "$operation" == reinstate ]]; then state=active http=200; fi
+        panel_onboarding_request 200 "$admin_host" admin-session "$path" \
+            --header "Origin: https://$admin_host" "${data[@]}" || return 1
+        [[ $(panel_onboarding_html "boolean(//section[@data-site-state='$state'])") == true ]] || return 1
+        panel_onboarding_website "$http" || return 1
+        panel_onboarding_quota "$uid" 16384 512 || return 1
+        site_survives || return 1
+        cp -- "$work/before-suspension.cookies" "$work/revoked-tenant.cookies" || return 1
+        panel_account_home "$tenant_host" revoked-tenant || return 1
+        panel_account_login deny "$tenant_host" old-tenant-credentials "$panel_onboarding_subject" onboarding-active || return 1
+        if [[ "$operation" == suspend ]]; then
+            "$panel_publisher" || return 1
+            [[ ! -e "$panel_publication/tenant/$panel_onboarding_subject.json" ]] || return 1
+        fi
+    done
+    jq -e --argjson generation "$generation" 'any(.grants[]; .generation == ($generation + 1))' \
+        "$panel_publication/tenant/$panel_onboarding_subject.json" >/dev/null || return 1
+    panel_account_issue_credentials tenant "$panel_onboarding_subject" reinstated recover tenant || return 1
+    openssl rand -hex 24 | tr -d '\n' > "$work/onboarding-active.password" || return 1
+    panel_account_redeem accept "$tenant_host" reinstated "$panel_onboarding_subject" reinstated onboarding-active || return 1
+    panel_account_login accept "$tenant_host" onboarding-active "$panel_onboarding_subject" onboarding-active || return 1
+    panel_account_home "$tenant_host" onboarding-active "$panel_onboarding_subject"
+)
+
+panel_onboarding_retention_change() {
+    local path="$1" operation="$2" state="$3" selector="//form[@action='$1']" field value
+    local -a data=()
+    panel_onboarding_request 200 "$admin_host" admin-session "$path" || return 1
+    [[ $(panel_onboarding_html "string($selector//input[@name='operation']/@value)") == "$operation" ]] || return 1
+    for field in csrf operation revision request_id; do
+        value=$(panel_onboarding_html "string($selector//input[@name='$field']/@value)") || return 1
+        printf '%s' "$value" >"$work/retention-$field" || return 1
+        data+=(--data-urlencode "$field@$work/retention-$field")
+    done
+    panel_onboarding_request 200 "$admin_host" admin-session "$path" \
+        --header "Origin: https://$admin_host" "${data[@]}" || return 1
+    [[ $(panel_onboarding_html "boolean(//section[@data-site-state='$state'])") == true ]]
+}
+
+panel_onboarding_retention() (
+    local marker=/etc/lemper/installed/nginx created=false uid
+    local lifecycle="/accounts/lifecycle/$panel_onboarding_subject" retention="/accounts/retention/$panel_onboarding_subject"
+    local bindings="$panel_inputs/current-bindings.json"
+    trap 'if [[ "$created" == true ]]; then rm -- "$marker"; fi' EXIT
+    if [[ ! -e "$marker" && ! -L "$marker" ]]; then
+        install -m 0600 /dev/null "$marker" || return 1
+        created=true
+    fi
+    uid=$(id -u "$panel_onboarding_login") || return 1
+    panel_onboarding_request 404 "$tenant_host" onboarding-active "$retention" || return 1
+    panel_onboarding_retention_change "$lifecycle" suspend suspended || return 1
+    panel_onboarding_retention_change "$retention" terminate retained || return 1
+    [[ $(panel_onboarding_html 'boolean(//p[contains(., "Retention deadline")])') == true ]] || return 1
+    [[ $(panel_onboarding_html "boolean(//tbody//bdi[.='$panel_onboarding_domain'])") == true ]] || return 1
+    jq -e --arg subject "$panel_onboarding_subject" '
+        all(.identities[]; .subject != $subject) and all(.resources[]; .owner != $subject)
+    ' "$bindings" >/dev/null || return 1
+    panel_onboarding_website 503 && panel_onboarding_quota "$uid" 16384 512 && site_survives || return 1
+    panel_onboarding_request 409 "$admin_host" admin-session "$lifecycle" || return 1
+    panel_onboarding_retention_change "$retention" recover suspended || return 1
+    [[ ! -e "$panel_publication/tenant/$panel_onboarding_subject.json" ]] || return 1
+    panel_onboarding_website 503 || return 1
+    panel_account_login deny "$tenant_host" retained-tenant "$panel_onboarding_subject" onboarding-active || return 1
+    panel_onboarding_retention_change "$lifecycle" reinstate active || return 1
+    panel_onboarding_website 200 && panel_onboarding_quota "$uid" 16384 512 || return 1
+    panel_account_issue_credentials tenant "$panel_onboarding_subject" retention-recovery recover tenant || return 1
+    openssl rand -hex 24 | tr -d '\n' >"$work/onboarding-active.password" || return 1
+    panel_account_redeem accept "$tenant_host" retention-recovery "$panel_onboarding_subject" retention-recovery onboarding-active ||
+        return 1
+    panel_account_login accept "$tenant_host" onboarding-active "$panel_onboarding_subject" onboarding-active || return 1
+    panel_account_home "$tenant_host" onboarding-active "$panel_onboarding_subject"
+)
 
 panel_onboarding_imap() (
     local expected="$1" incoming outgoing greeting

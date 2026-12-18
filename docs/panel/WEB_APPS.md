@@ -78,6 +78,14 @@ The mail service, mailbox credentials and aliases have their own lifecycle.
 
 ### Recover a deployment request
 
+A hosting plan can limit managed app deployments separately from managed sites.
+Staging uses no app slot. Publishing takes one slot, and an interrupted
+publication holds it until the request is reconciled. When the panel reports
+that the limit has been reached, the provider can review registered apps and
+reservations with `lemperctl hosting app-usage USER`, remove an unused
+registration, or assign a plan with more capacity. Reopen **Web apps** once
+capacity is available. [Managed app limits](../HOSTING.md#limit-managed-apps)
+
 After a lost connection, select **Retry this request** if the panel offers it.
 The original request ID lets the gateway recognize a project it already published.
 If the panel reports **Operator recovery required**, give the provider that ID and

@@ -1,4 +1,5 @@
 {{define "accounts"}}
+{{$nav := .Navigation}}{{with .Content}}{{$ := .}}
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -6,16 +7,13 @@
 </head>
 <body>
     <a class="skip-link" href="#main">Skip to content</a>
-    <div class="container">
-        {{template "brand"}}
+    <div class="panel-layout{{if not $nav.Visible}} panel-layout-public{{end}}">
+        {{template "panel-navigation" $nav}}
         <main id="main" class="accounts" tabindex="-1">
-            <nav class="stack-nav" aria-label="Administration">
-                <a href="/">Account</a>
-                <a href="/stack">Stack overview</a>
-                {{if .TLSRenewal}}<a href="/tls">TLS certificates</a>{{end}}
-                <a href="/accounts"{{if .Catalog}} aria-current="page"{{end}}>Hosting accounts</a>
-            </nav>
-            <h1>Hosting accounts</h1>
+            <div class="card-heading">
+                <h1>Hosting accounts</h1>
+                {{if .OnboardRequest}}<a class="button" href="#account-onboard">Add hosting account</a>{{end}}
+            </div>
             {{if .Actor}}<p>Signed in as <strong><bdi>{{.Actor}}</bdi></strong>.</p>{{end}}
             {{if .Message}}<p class="error" role="alert">{{.Message}}</p>{{end}}
             {{if .Reauth}}
@@ -52,6 +50,33 @@
                 </section>
             {{end}}
             {{with .Catalog}}
+                <div class="workspace-grid">
+                <div>
+                    <section class="card" aria-labelledby="tenant-directory">
+                        <h2 id="tenant-directory">Tenant directory</h2>
+                        <form method="get" action="/accounts">
+                            <label for="account-search">Find by account, login, domain or plan</label>
+                            <input id="account-search" name="q" type="search" value="{{$.Search}}" maxlength="256">
+                            <button type="submit">Search</button>
+                            {{if $.Search}}<a href="/accounts">Clear search</a>{{end}}
+                        </form>
+                        {{if $.Rows}}
+                            <table class="data-table" aria-labelledby="tenant-directory">
+                                <thead><tr><th scope="col">Account</th><th scope="col">Plan</th><th scope="col">Status</th></tr></thead>
+                                <tbody>
+                                    {{range $.Rows}}
+                                    <tr>
+                                        <th scope="row"><a href="#managed-account-{{.Subject}}"><bdi>{{.Subject}}</bdi></a></th>
+                                        <td>{{.Plan}}</td>
+                                        <td><span class="status-badge" data-state="{{.State}}">{{.State}}</span></td>
+                                    </tr>
+                                    {{end}}
+                                </tbody>
+                            </table>
+                        {{else}}<p>{{if $.Search}}No account matches this search.{{else}}No managed hosting accounts are available.{{end}}</p>{{end}}
+                    </section>
+                </div>
+                <div>
                 <section class="card" aria-labelledby="account-plans">
                     <h2 id="account-plans">Available plans</h2>
                     {{if .Plans}}
@@ -83,7 +108,9 @@
                         </form>
                     </section>
                 {{end}}
-                <h2 class="accounts-managed-heading">Managed accounts</h2>
+                </div>
+                </div>
+                {{if $.Rows}}<h2 class="section-heading">Manage accounts</h2>{{end}}
                 {{range $.Rows}}
                     <section class="card" data-account-subject="{{.Subject}}" data-account-state="{{.State}}" aria-labelledby="managed-account-{{.Subject}}">
                         <h3 id="managed-account-{{.Subject}}"><bdi>{{.Subject}}</bdi></h3>
@@ -93,6 +120,22 @@
                             <dt>Plan</dt><dd>{{.Plan}}</dd>
                             <dt>Status</dt><dd>{{.State}}</dd>
                         </dl>
+                        {{if and $.ContactsEnabled (eq .State "active") (not $.Reauth)}}
+                            <p><a href="/accounts/contact/{{.Subject}}">Edit contact details</a></p>
+                        {{end}}
+                        {{if and $.SitesEnabled (eq .State "active") (not $.Reauth)}}
+                            <p><a href="/accounts/site/{{.Subject}}">Manage site availability</a></p>
+                        {{end}}
+                        {{if and $.LifecycleEnabled (not $.Reauth)}}
+                            {{if or (eq .State "active") (eq .State "suspended") .LifecyclePending}}
+                                <p><a href="/accounts/lifecycle/{{.Subject}}">{{if .LifecyclePending}}Review pending account change{{else if eq .State "suspended"}}Review reinstatement{{else}}Review suspension{{end}}</a></p>
+                            {{end}}
+                        {{end}}
+                        {{if and $.RetentionEnabled (not $.Reauth)}}
+                            {{if or (eq .State "suspended") (eq .State "retained") .RetentionPending}}
+                                <p><a href="/accounts/retention/{{.Subject}}">{{if .RetentionPending}}Review pending retention change{{else if eq .State "retained"}}Review recovery{{else}}Review retained-data termination{{end}}</a></p>
+                            {{end}}
+                        {{end}}
                         {{if not $.Reauth}}
                             {{with .Resume}}
                                 <form method="post" action="/accounts/apply" data-account-operation="{{.Operation}}" data-account-subject="{{.Subject}}" data-account-retry>
@@ -103,17 +146,21 @@
                             {{end}}
                         {{end}}
                         {{if .PlanRequest}}
-                            <form method="post" action="/accounts/apply" data-account-operation="plan" data-account-subject="{{.Subject}}">
+                            <form method="post" action="{{if $.PlansEnabled}}/plans/review{{else}}/accounts/apply{{end}}" data-account-operation="plan" data-account-subject="{{.Subject}}">
                                 {{template "csrf" $}}
+                                {{if $.PlansEnabled}}
+                                <input type="hidden" name="subject" value="{{.Subject}}">
+                                {{else}}
                                 {{template "accounts-existing" .}}
                                 <input type="hidden" name="operation" value="plan">
                                 <input type="hidden" name="request_id" value="{{.PlanRequest}}">
+                                {{end}}
                                 <label for="plan-{{.Subject}}">New hosting plan</label>
                                 <select id="plan-{{.Subject}}" name="plan" required>
                                     <option value="">Choose a plan</option>
                                     {{range $.Catalog.Plans}}<option value="{{.Name}}">{{.Name}}</option>{{end}}
                                 </select>
-                                <button type="submit">Change plan</button>
+                                <button type="submit">{{if $.PlansEnabled}}Review plan change{{else}}Change plan{{end}}</button>
                             </form>
                         {{end}}
                         {{if .OffboardRequest}}
@@ -130,12 +177,13 @@
                             </details>
                         {{end}}
                     </section>
-                {{else}}<p>No managed hosting accounts are available.</p>{{end}}
+                {{end}}
             {{end}}
         </main>
     </div>
 </body>
 </html>
+{{end}}
 {{end}}
 
 {{define "accounts-existing"}}

@@ -22,7 +22,25 @@ grants. Task 15 lets a named administrator validate and reload managed Nginx aft
 affected sites. Task 16 migrates verified TinyFileManager accounts in cohorts, including
 read-only custom storage, and rehearses panel database recovery after a failed signed update.
 The first Task 17 slice lets a customer deploy a provider-staged SnappyMail release to an
-empty, dedicated site. [Stage and deploy webmail](WEB_APPS.md#deploy-snappymail)
+empty, dedicated site. A following slice creates a plan-limited MariaDB database and login for a
+granted site and returns the generated password once. A separate grant rotates an active
+account-owned login and returns the new password once. Another removes one active panel-managed
+schema without touching its login, grants, backups or site ownership record, and a further grant
+removes an unused panel-managed login after proving it has no privilege on a live schema. A verified site restore copies only
+that site's recorded snapshot into root-protected staging after a live quota check; it never
+promotes the copy over live files. A separate database export grant stages one active managed
+schema as a compressed archive under root-private storage and returns only its relative path,
+digest and size; a further download grant streams an applied archive after rechecking the site
+binding and verifying its digest. A separate restore grant rebuilds an applied archive into a new
+isolated panel-managed schema without changing the source schema or live data.
+[Stage and deploy webmail](WEB_APPS.md#deploy-snappymail) ·
+[Create a database](../DATABASE.md#let-a-hosting-user-create-a-database-in-the-panel) ·
+[Rotate a database login](../DATABASE.md#rotate-a-panel-managed-database-login) ·
+[Delete a panel-managed database](../DATABASE.md#delete-a-panel-managed-database) ·
+[Delete a panel-managed database login](../DATABASE.md#delete-a-panel-managed-database-login) ·
+[Export a panel-managed database](../DATABASE.md#export-a-panel-managed-database) ·
+[Download a staged database export](../DATABASE.md#export-a-panel-managed-database) ·
+[Restore a verified site](../DATA_BACKUP.md#restore-a-verified-site-to-panel-staging)
 [Migration and recovery runbook](MIGRATION.md)
 [Manage DNS zones](DNS_ACCESS.md) · [Manage mailboxes](MAILBOXES.md) · [Manage web apps](WEB_APPS.md) ·
 [Manage hosting accounts](HOSTING_ACCOUNTS.md) · [Tenant and administrator TLS renewal](TLS_RENEWAL.md) ·
@@ -69,12 +87,40 @@ again. The operator runbook describes transaction and audit retention.
 | Task | Depends on | Done when |
 |---|---|---|
 | 16. Migrate TinyFileManager and rehearse recovery | 06 and verified legacy mappings | Migrate one cohort with fresh invitations. Each owner verifies their roots, including approved custom storage. Rehearse a failed panel update and rollback with sessions invalidated, then retire the old file route once all cohorts are accounted for. Confirm existing hosted sites and other admin tools still work. [Installed cutover checks](../../tests/uat/panel_package_migration.bash) · [Database recovery checks](../../tests/uat/panel_package_recovery.bash) |
-| 17. Expand the tenant and operator action catalogs | 09, 14 or 15, by action | Prioritize the next actions from pilot demand. Candidate slices are deploying one catalog web app into an empty owned project, creating a scoped database, and restoring a tenant-filtered backup to isolated staging. For the operator, add component install/update one service at a time with impact preview, health verification and a rehearsed recovery path. Each slice ships independently. |
+| 17. Expand the tenant and operator action catalogs | 09, 14 or 15, by action | Prioritize the next actions from pilot demand. Delivered slices deploy one catalog web app into an empty owned project, create a scoped MariaDB database and login under a site grant, rotate an active account-owned login, delete one active panel-managed schema, delete an unused panel-managed login, export one active managed schema to root-private staging, download an applied archive through a separate grant, restore an applied database export into an isolated schema, list applied exports as grant-checked recovery points, report live database sizes, restore a tenant-filtered verified snapshot to isolated staging, promote one reviewed site restore over live files with a retained previous tree, and promote one reviewed database archive over the live schema with a previous dump. Candidate slices include, for the operator, installing or updating one component at a time with impact preview, health verification and a rehearsed recovery path. Each slice ships independently. |
 
 **Task 17 status.** SnappyMail is the first app deployment slice because it uses the existing
 webmail catalog entry and verified release asset, and serves customers already managing mail
-in the panel. No pilot demand ranking has been recorded. Scoped database creation, isolated
-backup restore and operator component installation or update are open for prioritization.
+in the panel. Plan-limited MariaDB database creation reuses the managed hosting capacity and
+provisioning drivers, returns the generated password once and keeps a private replay receipt.
+Credential rotation rechecks the active claim and live catalog, verifies the replacement
+credential and reuses its own private receipt. Database deletion requires an active panel-managed
+claim, refuses a schema bound to a registered site, drops only the exact name and releases the
+claim after live catalog verification. Login deletion requires an active managed login, refuses
+any privilege on a live schema and a site-bound legacy login, drops the exact local account and
+releases the claim after live catalog verification. Verified site restore rechecks the same site
+binding, requires an exact snapshot from the current verified receipt history, applies the live
+hard quota as a pre-extraction gate, copies only the selected site root to root-protected staging
+and verifies the staged tree. Verified receipts retain a bounded recovery-point list so the tenant
+can choose an earlier verified snapshot. Operator promotion then rechecks the applied receipt and
+current claim, verifies the staged manifest and counts, swaps the trees with atomic renames under
+the shared operation lock and retains the previous live tree. A private promotion receipt makes an
+interrupted swap retryable and replays an applied request without the staging tree.
+Database export rechecks the active managed claim and live schema, dumps one schema with a
+consistent single transaction, publishes a compressed archive atomically under root-private
+staging and records its digest and size. It exposes no absolute host path or archive contents and
+replays only while the staged file still matches its receipt. Download requires its own grant,
+rechecks the current site binding and streams only an applied archive whose root ownership, mode,
+size and digest still match. Database restore requires its own grant, requires the applied export
+receipt and re-verifies the archive before recreating only an isolated panel-managed schema. It
+consumes one database slot, creates no login or site binding and leaves the source schema and live
+data unchanged; a failed import stays retryable under the same request ID. The database catalog
+lists only applied exports whose private archive still matches its receipt and whose site grant
+remains current, marking download and isolated restore independently. It also reports live schema
+bytes when the local catalog responds and leaves them unknown rather than hiding resources. Reviewed
+Fail2ban and Monit package install and update are implemented; package lifecycle for the remaining operator
+components remains open for prioritization.
+[Provider administration priorities and acceptance gates](PROVIDER_ADMIN_ROADMAP.md#operator-experience-and-implementation-order)
 
 ### Implementation evidence by task
 
@@ -94,7 +140,7 @@ backup restore and operator component installation or update are open for priori
 | 14 | Implemented | Assigned database name and verified site-files backup metadata. [Site status fixture](../../tests/uat/panel_package_site_status.bash) |
 | 15 | Implemented for Nginx | Validation, impact review and verified graceful reload. [Service fixture](../../tests/uat/panel_package_services.bash) |
 | 16 | Implemented tooling | Cohort migration and account-store rollback. Provider cutover and route retirement depend on each site's migration review. [Migration fixture](../../tests/uat/panel_package_migration.bash) · [Recovery fixture](../../tests/uat/panel_package_recovery.bash) |
-| 17 | Partial | Provider-staged SnappyMail deployment is implemented. [Deployment fixture](../../tests/uat/panel_package_deploy.bash) |
+| 17 | Partial | Provider-staged SnappyMail deployment, plan-limited MariaDB database creation, database-login rotation, managed schema and login deletion, managed schema export to staging, gated download of an applied archive, isolated restore of an applied database export, listing applied exports as grant-checked recovery points, live per-database size reporting, verified site restore to staging, reviewed promotion of a verified site restore over live files, and reviewed promotion of a database archive over the live schema are implemented. [Deployment fixture](../../tests/uat/panel_package_deploy.bash) · [Database adapter fixture](../../tests/unit/panel_app_jobs.bats) · [Restore fixture](../../tests/unit/panel_backup_jobs.bats) · [Site promotion fixture](../../tests/unit/panel_site_promotion.bats) · [Database promotion fixture](../../tests/unit/panel_database_promotion.bats) |
 
 For a hosting-provider pilot, demonstrate the full handoff using tasks 08, 06, 09 and 10. Repeat
 with a mail-enabled customer and a Knot-hosted zone using tasks 11–13. Providers using external
@@ -107,5 +153,6 @@ can proceed independently of optional service adoption.
 2. The core CLI manages dedicated FastCGI and reverse-proxy zones. Its fixture verifies enable, rollback, URL and site invalidation, and warm entries on the neighboring site. [Operator commands](../FEATURES.md#dedicated-fastcgi-and-reverse-proxy-caches)
 3. The durable worker and CLI job commands support FastCGI and proxy freshness checks and restart recovery. Enrolled WordPress sites use a separate, UID-bound socket. Automated signed package lifecycle remains open. [Operator cache worker](FASTCGI_CACHE_HANDOFF.md#operator-cache-worker)
 4. The single-site MU plugin bridges Nginx Helper and Autoptimize, persists pending events in WordPress, and can retain retired bundles. [Enrollment and rollback](FASTCGI_CACHE_HANDOFF.md#wordpress-mu-plugin)
-5. **Open.** Add hosting panel purge and status controls for an authorized site.
+5. **Implemented with manual enrollment.** Hosting users can check cache availability, request a separately granted URL or site purge, and follow the worker's receipt. [Panel cache controls](FASTCGI_CACHE_HANDOFF.md#hosting-panel-cache-controls)
 6. **Open.** Automate cache-worker installation, updates and removal, then rehearse migration and rollback for a provider pilot. [Implementation handoff and acceptance matrix](FASTCGI_CACHE_HANDOFF.md)
+7. **Implemented for eligible FastCGI sites.** Hosting users can enable or disable dedicated caching with provider policy approval. Enable provisions the site's worker. Disable retires purge access and retains the journal. [Self-service setup](FASTCGI_CACHE_HANDOFF.md#provider-setup-for-self-service)

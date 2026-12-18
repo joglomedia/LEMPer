@@ -1,3 +1,4 @@
+{{$nav := .Navigation}}{{with .Content}}{{$ := .}}
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -5,10 +6,54 @@
 </head>
 <body>
     <a class="skip-link" href="#main">Skip to content</a>
-    <div class="container">
-        {{template "brand"}}
-        <main id="main" tabindex="-1">
+    <div class="panel-layout{{if not $nav.Visible}} panel-layout-public{{end}}">
+        {{template "panel-navigation" $nav}}
+        <main id="main" class="{{if eq .View "/account"}}account-workspace{{else}}access-workspace{{end}}" tabindex="-1">
             <h1>{{.Title}}</h1>
+            {{if eq .View "/account"}}
+            <p class="page-intro">Signed in as <strong>{{.Subject}}</strong>.</p>
+            {{$hasResources := or .Dashboard .AppCatalog .Database .MailCatalog .DNSCatalog .StackOverview .TLSRenewal .AccountOps}}
+            <div class="workspace-grid{{if not $hasResources}} workspace-single{{end}}">
+                {{if $hasResources}}<div>
+                    {{if or .Dashboard .AppCatalog .Database .MailCatalog .DNSCatalog}}
+                    <section class="card" aria-labelledby="hosting-access">
+                        <h2 id="hosting-access">Hosting resources</h2>
+                        <ul class="action-list">
+                            {{if .Dashboard}}<li><a href="/sites">Open hosting dashboard</a></li>{{end}}
+                            {{if .AppCatalog}}<li><a href="/apps">Manage web apps</a></li>{{end}}
+                            {{if .Database}}<li><a href="/database">Manage databases</a></li>{{end}}
+                            {{if .MailCatalog}}<li><a href="/mail">Manage mailboxes</a></li>{{end}}
+                            {{if .DNSCatalog}}<li><a href="/dns">View DNS zones</a></li>{{end}}
+                        </ul>
+                    </section>
+                    {{end}}
+                    {{if or .StackOverview .TLSRenewal .AccountOps}}
+                    <section class="card" aria-labelledby="quick-access">
+                        <h2 id="quick-access">Quick access</h2>
+                        <ul class="action-list">
+                            {{if .StackOverview}}<li><a href="/stack">Open stack overview</a></li>{{end}}
+                            {{if .TLSRenewal}}<li><a href="/tls">Manage TLS certificates</a></li>{{end}}
+                            {{if .AccountOps}}<li><a href="/accounts">Manage hosting accounts</a></li>{{end}}
+                        </ul>
+                    </section>
+                    {{end}}
+                </div>{{end}}
+                <section class="card" aria-labelledby="actions">
+                    <h2 id="actions">Your account</h2>
+                    <p>Changing your password signs you out everywhere.</p>
+                    {{template "error" .}}
+                    <form method="post" action="/password">
+                        {{template "csrf" .}}
+                        <label for="current-password">Current password</label>
+                        <input id="current-password" name="current_password" type="password" autocomplete="current-password" required>
+                        <label for="new-password">New password</label>
+                        <input id="new-password" name="new_password" type="password" autocomplete="new-password" required>
+                        <button type="submit">Change password</button>
+                    </form>
+                    {{template "logout" .}}
+                </section>
+            </div>
+            {{else}}
             <section class="card" aria-labelledby="actions">
                 {{if eq .View "/login"}}
                     <h2 id="actions">Sign in</h2>
@@ -39,37 +84,18 @@
                         <button type="submit">Set password</button>
                     </form>
                     <p><a href="/login">Return to sign in</a></p>
-                {{else if eq .View "/account"}}
-                    <h2 id="actions">Your account</h2>
-                    <p>Signed in as <strong>{{.Subject}}</strong>.</p>
-                    {{if .Dashboard}}<p><a href="/sites">Open hosting dashboard</a></p>{{end}}
-                    {{if .AppCatalog}}<p><a href="/apps">Manage web apps</a></p>{{end}}
-                    {{if .MailCatalog}}<p><a href="/mail">Manage mailboxes</a></p>{{end}}
-                    {{if .DNSCatalog}}<p><a href="/dns">View DNS zones</a></p>{{end}}
-                    {{if .StackOverview}}<p><a href="/stack">Open stack overview</a></p>{{end}}
-                    {{if .TLSRenewal}}<p><a href="/tls">Manage TLS certificates</a></p>{{end}}
-                    {{if .AccountOps}}<p><a href="/accounts">Manage hosting accounts</a></p>{{end}}
-                    <p>Changing your password signs you out everywhere.</p>
-                    {{template "error" .}}
-                    <form method="post" action="/password">
-                        {{template "csrf" .}}
-                        <label for="current-password">Current password</label>
-                        <input id="current-password" name="current_password" type="password" autocomplete="current-password" required>
-                        <label for="new-password">New password</label>
-                        <input id="new-password" name="new_password" type="password" autocomplete="new-password" required>
-                        <button type="submit">Change password</button>
-                    </form>
-                    {{template "logout" .}}
                 {{else}}
                     <h2 id="actions">Account access is unavailable</h2>
                     <p>Contact your server administrator if you need help with access.</p>
                     {{template "logout" .}}
                 {{end}}
             </section>
+            {{end}}
         </main>
     </div>
 </body>
 </html>
+{{end}}
 {{define "head"}}
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -79,9 +105,49 @@
     <link rel="stylesheet" href="/assets/panel.css">
 {{end}}
 {{define "brand"}}
-    <header class="header">
+    <a class="brand-link" href="/">
         <img class="brand" src="/assets/lemper-logo.svg" width="424" height="96" alt="LEMPer">
-    </header>
+    </a>
+{{end}}
+{{define "panel-navigation"}}
+    {{if .Visible}}
+        <aside class="panel-sidebar">
+            <div class="sidebar-brand">{{template "brand"}}<span class="role-label">{{.Role}}</span></div>
+            {{template "panel-links" .}}
+        </aside>
+        <header class="panel-topbar">
+            {{template "brand"}}
+            <details class="mobile-menu">
+                <summary>{{template "panel-icon" "menu"}} Menu</summary>
+                {{template "panel-links" .}}
+            </details>
+        </header>
+    {{else}}
+        <header class="access-header">{{template "brand"}}</header>
+    {{end}}
+{{end}}
+{{define "panel-links"}}
+    <nav class="panel-links" aria-label="{{.Role}} panel navigation">
+        {{range .Links}}
+            <a href="{{.URL}}"{{if eq .ID $.Active}} aria-current="page"{{end}}>{{.Label}}{{template "panel-icon" .ID}}</a>
+        {{end}}
+    </nav>
+{{end}}
+{{define "panel-icon"}}
+    <svg class="panel-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+        {{if eq . "menu"}}<path d="M4 6h16M4 12h16M4 18h16"/>
+        {{else if eq . "hosting"}}<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M8 9v11"/>
+        {{else if eq . "apps"}}<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M17.5 14v7M14 17.5h7"/>
+        {{else if eq . "files"}}<path d="M3 7a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>
+        {{else if eq . "file"}}<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9Zm0 0v6h6M8 13h8m-8 4h8"/>
+        {{else if eq . "mail"}}<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>
+        {{else if eq . "dns"}}<circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/>
+        {{else if eq . "tls"}}<rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v2"/>
+        {{else if eq . "stack"}}<rect x="3" y="4" width="18" height="6" rx="1"/><rect x="3" y="14" width="18" height="6" rx="1"/><path d="M7 7h.01M7 17h.01M11 7h6m-6 10h6"/>
+        {{else if eq . "nginx"}}<path d="m8 7-5 5 5 5m8-10 5 5-5 5M14 4l-4 16"/>
+        {{else if eq . "accounts"}}<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8" cy="10" r="2"/><path d="M5 17a3 3 0 0 1 6 0m3-7h4m-4 4h4"/>
+        {{else}}<circle cx="12" cy="8" r="4"/><path d="M4 21v-2a5 5 0 0 1 5-5h6a5 5 0 0 1 5 5v2"/>{{end}}
+    </svg>
 {{end}}
 {{define "csrf"}}
     <input type="hidden" name="csrf" value="{{.CSRF}}">

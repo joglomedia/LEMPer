@@ -109,7 +109,7 @@ setup() {
 
 @test "site status and deployment actions require an explicit site read on the same resource" {
     local action
-    for action in site.database.read site.backup.read site.app.deploy; do
+    for action in site.database.read site.database.create site.database.rotate site.database.delete site.database.login.delete site.database.export site.database.download site.database.restore site.backup.read site.app.deploy; do
         jq --arg action "$action" '.resources[1].actions += [$action]' "$enrollment" > "$changed"
         run lemper_panel_inventory "$changed" "$observed" person-02
         [ "$status" -eq 0 ]
@@ -125,6 +125,21 @@ setup() {
     done
 }
 
+@test "backup restore requires site read and backup read on the same site" {
+    jq '.resources[1].actions += ["site.backup.read","site.backup.restore"]' "$enrollment" > "$changed"
+    run lemper_panel_inventory "$changed" "$observed" person-02
+    [ "$status" -eq 0 ]
+    jq -e 'any(.grants[]; .id == "res-02" and (.actions | index("site.backup.restore") != null))' <<< "$output"
+
+    jq '.resources[1].actions = ["site.read","site.backup.restore"]' "$enrollment" > "$changed"
+    run lemper_panel_inventory "$changed" "$observed" person-02
+    [ "$status" -ne 0 ]
+
+    jq '.resources[1].actions = ["site.backup.read","site.backup.restore"]' "$enrollment" > "$changed"
+    run lemper_panel_inventory "$changed" "$observed" person-02
+    [ "$status" -ne 0 ]
+}
+
 @test "service reload projects only for an independently assigned localhost stack with its health grant" {
     local approved="$BATS_TEST_TMPDIR/stack.json" filter op
     op=$(jq -er '.resources[] | select(.kind=="stack") | .owner' "$enrollment")
@@ -134,6 +149,56 @@ setup() {
     jq -e 'any(.grants[]; .kind=="stack" and .name=="localhost"
         and (.actions|contains(["health.read","service.nginx.reload"])))' <<< "$output"
     for filter in '.actions=["service.nginx.reload"]' '.key="other"' '.kind="site"'; do
+        jq "(.resources[] | select(.kind==\"stack\")) |= ($filter)" "$approved" > "$changed"
+        run lemper_panel_inventory "$changed" "$observed" "$op"
+        [[ "$status" != 0 ]]
+    done
+}
+
+@test "security observations require a complete localhost health grant" {
+    local approved="$BATS_TEST_TMPDIR/security.json" filter op
+    op=$(jq -er '.resources[] | select(.kind=="stack") | .owner' "$enrollment")
+    jq '(.resources[] | select(.kind=="stack")).actions += ["security.read"]' "$enrollment" > "$approved"
+    run lemper_panel_inventory "$approved" "$observed" "$op"
+    [ "$status" -eq 0 ]
+    jq -e 'any(.grants[]; .kind=="stack" and .name=="localhost"
+        and (.actions|contains(["health.read","security.read"])))' <<< "$output"
+    for filter in '.actions=["security.read"]' '.key="other"' '.kind="site"'; do
+        jq "(.resources[] | select(.kind==\"stack\")) |= ($filter)" "$approved" > "$changed"
+        run lemper_panel_inventory "$changed" "$observed" "$op"
+        [[ "$status" != 0 ]]
+    done
+}
+
+@test "firewall review requires health, security and a localhost stack" {
+    local approved="$BATS_TEST_TMPDIR/firewall.json" filter op
+    op=$(jq -er '.resources[] | select(.kind=="stack") | .owner' "$enrollment")
+    jq '(.resources[] | select(.kind=="stack")).actions += ["security.read","firewall.review"]' "$enrollment" > "$approved"
+    run lemper_panel_inventory "$approved" "$observed" "$op"
+    [ "$status" -eq 0 ]
+    jq -e 'any(.grants[]; .kind=="stack" and .name=="localhost"
+        and (.actions|contains(["health.read","security.read","firewall.review"])))' <<< "$output"
+    for filter in '.actions=["security.read","firewall.review"]' '.actions-=["security.read"]' \
+        '.actions-=["health.read"]' '.key="other"' '.kind="site"'; do
+        jq "(.resources[] | select(.kind==\"stack\")) |= ($filter)" "$approved" > "$changed"
+        run lemper_panel_inventory "$changed" "$observed" "$op"
+        [[ "$status" != 0 ]]
+    done
+}
+
+@test "firewall apply requires review, security and a localhost stack" {
+    local approved="$BATS_TEST_TMPDIR/firewall-apply.json" filter op
+    op=$(jq -er '.resources[] | select(.kind=="stack") | .owner' "$enrollment")
+    jq '(.resources[] | select(.kind=="stack")).actions += ["security.read","firewall.review","firewall.apply"]' \
+        "$enrollment" > "$approved"
+    run lemper_panel_inventory "$approved" "$observed" "$op"
+    [ "$status" -eq 0 ]
+    jq -e 'any(.grants[]; .kind=="stack" and .name=="localhost"
+        and (.actions|contains(["health.read","security.read","firewall.review","firewall.apply"])))' <<< "$output"
+    for filter in '.actions=["health.read","security.read","firewall.apply"]' \
+        '.actions=["health.read","firewall.review","firewall.apply"]' \
+        '.actions=["security.read","firewall.review","firewall.apply"]' \
+        '.key="other"' '.kind="site"'; do
         jq "(.resources[] | select(.kind==\"stack\")) |= ($filter)" "$approved" > "$changed"
         run lemper_panel_inventory "$changed" "$observed" "$op"
         [[ "$status" != 0 ]]
@@ -160,6 +225,24 @@ setup() {
     done
     jq '.resources[1].actions += ["health.read"]' "$enrollment" > "$changed"
     run lemper_panel_inventory "$changed" "$observed" person-02
+    [ "$status" -ne 0 ]
+}
+
+@test "package lifecycle actions project for the localhost stack only" {
+    local approved="$BATS_TEST_TMPDIR/packages.json" op
+    op=$(jq -er '.resources[] | select(.kind=="stack") | .owner' "$enrollment")
+    jq '(.resources[] | select(.kind=="stack")).actions +=
+        ["service.fail2ban.install","service.fail2ban.update",
+         "service.monit.install","service.monit.update",
+         "service.crowdsec.install","service.crowdsec.update","service.crowdsec.remove"]' "$enrollment" > "$approved"
+    run lemper_panel_inventory "$approved" "$observed" "$op"
+    [ "$status" -eq 0 ]
+    jq -e 'any(.grants[]; .kind == "stack" and
+        (.actions | contains(["service.fail2ban.install","service.fail2ban.update",
+                              "service.monit.install","service.monit.update",
+                              "service.crowdsec.install","service.crowdsec.update","service.crowdsec.remove"])))' <<< "$output"
+    jq '.resources[] | select(.kind=="stack") | .actions += ["service.monit.remove"]' "$approved" > "$changed"
+    run lemper_panel_inventory "$changed" "$observed" "$op"
     [ "$status" -ne 0 ]
 }
 

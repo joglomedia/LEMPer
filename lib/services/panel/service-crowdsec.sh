@@ -1,0 +1,179 @@
+#!/usr/bin/env bash
+
+# +-------------------------------------------------------------------------+
+# | LEMPer Panel CrowdSec Service Evidence                                  |
+# +-------------------------------------------------------------------------+
+# | Copyright (c) 2014-2026 MasEDI.Net (https://masedi.net/lemper)          |
+# +-------------------------------------------------------------------------+
+# | This source file is subject to the GNU General Public License           |
+# | that is bundled with this package in the file LICENSE.md.               |
+# +-------------------------------------------------------------------------+
+# | If you did not receive a copy of the license and are unable to          |
+# | obtain it through the world-wide-web, please send an email              |
+# | to license@lemper.cloud so we can send you a copy immediately.          |
+# +-------------------------------------------------------------------------+
+# | Authors: Edi Septriyanto <me@masedi.net>                                |
+# +-------------------------------------------------------------------------+
+
+function lemper_panel_crowdsec_proof() {
+    local tree="$1" fragment="$2" unit
+    [[ -z "$3" && ( "$fragment" == /lib/systemd/system/crowdsec.service ||
+        "$fragment" == /usr/lib/systemd/system/crowdsec.service ) ]] &&
+        unit=$(realpath -e -- "$tree$fragment") &&
+        [[ "$unit" == "$tree/lib/systemd/system/crowdsec.service" || "$unit" == "$tree/usr/lib/systemd/system/crowdsec.service" ]] &&
+        lemper_panel_service_package_files "$tree" "$tree/var/lib/dpkg/info/crowdsec.md5sums" "$unit" \
+            "$tree/usr/bin/crowdsec" "$tree/usr/bin/cscli"
+}
+
+function lemper_panel_crowdsec_config_files() (
+    set -o pipefail
+    local tree="$1" scratch="$2" root="$1/etc/crowdsec" unsafe file resolved
+    lemper_directory_trusted "$root" && [[ -d "$root" ]] && lemper_panel_root_file "$root/config.yaml" ||
+        return 1
+    unsafe=$(find "$root" \( ! -uid 0 -o \( ! -type l -perm /07022 \) -o \( -type f ! -links 1 \) -o \
+        ! \( -type d -o -type f -o -type l \) \) -print -quit) && [[ -z "$unsafe" ]] || return 1
+    find "$root" \( -type f -o -type l \) -print0 | sort -z > "$scratch/crowdsec.files" || return 1
+    while IFS= read -r -d '' file; do
+        if [[ -L "$file" ]]; then
+            resolved=$(realpath -e -- "$file") || return 1
+            case "$resolved" in
+                "$root/"*|"$tree/var/lib/crowdsec/hub/"*|"$tree/usr/share/crowdsec/hub/"*) ;;
+                *) return 1 ;;
+            esac
+            lemper_panel_root_file "$resolved" && printf '%s\0' "$file" "$resolved" || return 1
+        fi
+    done < "$scratch/crowdsec.files" > "$scratch/crowdsec.links" &&
+        xargs -0 -r sha256sum -z -- < "$scratch/crowdsec.files" > "$scratch/crowdsec.digests"
+)
+
+function lemper_panel_crowdsec_native() {
+    [[ -z "$1" ]] || return 1
+    local file="${3:-/etc/crowdsec/config.yaml}"
+    case "$2" in
+        config) timeout -k 1s 4s /usr/bin/cscli -c "$file" --error -o json config show ;;
+        check) timeout -k 1s 6s /usr/bin/crowdsec -c "$file" -no-capi -t ;;
+        status) timeout -k 1s 3s /usr/bin/cscli -c "$file" --error lapi status ;;
+        *) return 1 ;;
+    esac
+}
+
+function lemper_panel_crowdsec_check() {
+    local tree="$1" scratch="$2" original name check="$2/config.yaml" database="$2/check.db"
+    # CrowdSec's full test opens its SQLite database and initializes logging.
+    # Verify the native settings again before running it against private state.
+    for name in config.yaml config.yaml.local; do
+        original="$tree/etc/crowdsec/$name"
+        if [[ ! -f "$original" ]]; then continue; fi
+        awk -v db="$database" '
+            match($0, /^[[:blank:]]*(db_path|log_media)[[:blank:]]*:[[:blank:]]*/) {
+                option = substr($0, 1, RLENGTH)
+                sub(/[[:blank:]]+$/, "", option)
+                print option, (option ~ /db_path/ ? db : "stdout")
+                next
+            }
+            {print}
+        ' "$original" > "$scratch/$name" || return 1
+    done
+    lemper_panel_crowdsec_native "$tree" config "$check" > "$scratch/crowdsec.check.json" &&
+        jq -es --arg check "$check" --arg database "$database" '
+            def service_settings: del(.FilePath, .DbConfig.DbPath, .Common.LogMedia);
+            length == 2 and (.[1] | .FilePath == $check and .DbConfig.DbPath == $database and .Common.LogMedia == "stdout")
+            and (.[0] | service_settings) == (.[1] | service_settings)
+        ' "$scratch/crowdsec.config" "$scratch/crowdsec.check.json" >/dev/null &&
+        lemper_panel_crowdsec_native "$tree" check "$check" >/dev/null
+}
+
+function lemper_panel_crowdsec_credentials() {
+    local file="$1" port="$2"
+    lemper_panel_root_file "$file" 07077 && [[ "$(stat -c %s -- "$file")" -le 4096 ]] || return 1
+    # Accept the scalar layout generated by cscli and one loopback origin.
+    awk -v url="http://127.0.0.1:$port" '
+        /^[[:blank:]]*(#.*)?$/ {next}
+        /^(url|login|password):[[:blank:]]+/ {
+            key = $0; sub(/:.*/, "", key)
+            value = $0; sub(/^[^:]+:[[:blank:]]+/, "", value)
+            sub(/[[:blank:]]+$/, "", value)
+            quote = substr(value, 1, 1)
+            if ((quote == "\"" || quote == sprintf("%c",39)) && substr(value,length(value)) == quote)
+                value = substr(value,2,length(value)-2)
+            if (++seen[key] != 1) exit 1
+            if (key == "url" && value != url && value != url "/") exit 1
+            if (key != "url" && value !~ /^[[:alnum:]_@.+\/=-]+$/) exit 1
+            next
+        }
+        {exit 1}
+        END {if (seen["url"] != 1 || seen["login"] != 1 || seen["password"] != 1) exit 1}
+    ' "$file"
+}
+
+function lemper_panel_crowdsec_settings() {
+    jq -er '
+        def port: type == "number" and . == floor and . > 0 and . <= 65535;
+        .ConfigPaths.HubDir as $hub
+        | select(.FilePath == "/etc/crowdsec/config.yaml"
+            and .ConfigPaths.ConfigDir == "/etc/crowdsec"
+            and .ConfigPaths.DataDir == "/var/lib/crowdsec/data"
+            and ($hub | IN("/etc/crowdsec/hub", "/var/lib/crowdsec/hub"))
+            and .ConfigPaths.HubIndexFile == ($hub + "/.index.json")
+            and .ConfigPaths.SimulationFilePath == "/etc/crowdsec/simulation.yaml"
+            and .Crowdsec.AcquisitionFilePath == "/etc/crowdsec/acquis.yaml"
+            and (.Crowdsec.AcquisitionDirPath | IN(null, "", "/etc/crowdsec/acquis.d"))
+            and .DbConfig.Type == "sqlite" and .DbConfig.DbPath == "/var/lib/crowdsec/data/crowdsec.db"
+            and .API.Client.CredentialsFilePath == "/etc/crowdsec/local_api_credentials.yaml"
+            and .API.Server.Enable != false and .API.Server.TLS == null
+            and .API.Server.ProfilesPath == "/etc/crowdsec/profiles.yaml"
+            and (.API.Server.OnlineClient.CredentialsFilePath | IN(null, "", "/etc/crowdsec/online_api_credentials.yaml")))
+        | (.API.Server.ListenURI | capture("^127\\.0\\.0\\.1:(?<port>[1-9][0-9]{0,4})$").port
+            | tonumber | select(port)) as $api
+        | (if .Prometheus.Enabled == true then
+              select(.Prometheus.ListenAddr == "127.0.0.1") | .Prometheus.ListenPort | select(port and . != $api)
+           else 0 end) as $metrics
+        | [$api, $metrics, .ConfigPaths.HubIndexFile] | @tsv
+    ' "$1"
+}
+
+function lemper_panel_crowdsec_listeners() {
+    local api="$1" metrics="$2" action="$3"
+    lemper_panel_service_loopback "$api" crowdsec.service "$action" &&
+        { [[ "$metrics" == 0 ]] || lemper_panel_service_loopback "$metrics" crowdsec.service "$action"; }
+}
+
+function lemper_panel_crowdsec_config() (
+    set -o pipefail
+    local tree="$1" action="$2" scratch="$3" api metrics index target stamp part database="$1/var/lib/crowdsec/data/crowdsec.db"
+    [[ -f "$tree/sys/fs/cgroup/cgroup.controllers" ]] &&
+        lemper_directory_trusted "$tree/var/lib/crowdsec/data" &&
+        { [[ ! -e "$database" && ! -L "$database" ]] || lemper_panel_root_file "$database"; } &&
+        lemper_panel_crowdsec_config_files "$tree" "$scratch" &&
+        lemper_panel_crowdsec_native "$tree" config > "$scratch/crowdsec.config" &&
+        lemper_panel_crowdsec_settings "$scratch/crowdsec.config" > "$scratch/crowdsec.settings" &&
+        IFS=$'\t' read -r api metrics index < "$scratch/crowdsec.settings" ||
+        return 1
+    target=$(realpath -e -- "$tree$index") || return 1
+    case "$target" in
+        "$tree/etc/crowdsec/hub/.index.json"|"$tree/var/lib/crowdsec/hub/.index.json"|"$tree/usr/share/crowdsec/hub/.index.json") ;;
+        *) return 1 ;;
+    esac
+    lemper_panel_root_file "$target" &&
+        lemper_panel_crowdsec_credentials "$tree/etc/crowdsec/local_api_credentials.yaml" "$api" &&
+        lemper_panel_crowdsec_listeners "$api" "$metrics" "$action" &&
+        lemper_panel_crowdsec_check "$tree" "$scratch" || return 1
+    stamp=$({
+        for part in config links digests; do sha256sum -z < "$scratch/crowdsec.$part" || return 1; done
+        sha256sum -z -- "$target"
+    } | sha256sum) && printf '%s %s\n' "$api" "$metrics" > "$scratch/crowdsec.ports" || return 1
+    printf '%s\n' "${stamp%% *}"
+)
+
+function lemper_panel_crowdsec_ready() {
+    local api metrics deadline=$((SECONDS + 6))
+    read -r api metrics < "$1" || return 1
+    while (( SECONDS < deadline )); do
+        if lemper_panel_crowdsec_credentials /etc/crowdsec/local_api_credentials.yaml "$api" &&
+            lemper_panel_crowdsec_listeners "$api" "$metrics" active &&
+            lemper_panel_crowdsec_native '' status >/dev/null &&
+            lemper_panel_crowdsec_listeners "$api" "$metrics" active; then return 0; fi
+        sleep 0.2
+    done
+    return 1
+}

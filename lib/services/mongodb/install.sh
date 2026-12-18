@@ -24,32 +24,36 @@ function add_mongodb_repo() {
     lemper_exec apt-get update -q -y
 }
 
+function lemper_mongodb_security_unit_contents() {
+    local phase="$1"
+    [[ "$phase" == bootstrap || "$phase" == normal ]] || return 1
+    printf '%s\n' '# Managed by LEMPer' '[Service]' 'ExecStart='
+    local command='/usr/bin/mongod --config /etc/mongod.conf --bind_ip 127.0.0.1 --port 27017 --nounixsocket --auth'
+    if [[ "$phase" == bootstrap ]]; then
+        # Some systemd builds proceed when PrivateNetwork cannot be applied.
+        # Verify isolation in the process that will become mongod.
+        # shellcheck disable=SC2016 # Expand after the service creates its namespace.
+        local namespace_guard='host=$(/usr/bin/readlink /proc/1/ns/net); current=$(/usr/bin/readlink /proc/self/ns/net);'
+        # shellcheck disable=SC2016
+        namespace_guard+=' if [[ -z "$host" || -z "$current" || "$host" == "$current" ]]; then'
+        namespace_guard+=' echo "MongoDB bootstrap requires an isolated network namespace." >&2; exit 1; fi;'
+        printf "ExecStart=:!/bin/bash -ec '%s exec /usr/bin/setpriv --reuid mongodb --regid mongodb --init-groups %s'\n" \
+            "$namespace_guard" "$command"
+        printf '%s\n' 'PrivateNetwork=true'
+    else
+        printf 'ExecStart=%s --setParameter enableLocalhostAuthBypass=0\n' "$command"
+        printf '%s\n' 'PrivateNetwork=false'
+    fi
+    printf '%s\n' 'PrivateTmp=true'
+}
+
 function lemper_mongodb_security_unit() {
     local file="$1" phase="$2" staged
-    local command='/usr/bin/mongod --config /etc/mongod.conf --bind_ip 127.0.0.1 --port 27017 --nounixsocket --auth'
-    # Shell expansions belong to the service process, after namespace setup.
-    # shellcheck disable=SC2016
-    local namespace_guard='host=$(/usr/bin/readlink /proc/1/ns/net); current=$(/usr/bin/readlink /proc/self/ns/net);'
-    # shellcheck disable=SC2016
-    namespace_guard+=' if [[ -z "$host" || -z "$current" || "$host" == "$current" ]]; then'
-    namespace_guard+=' echo "MongoDB bootstrap requires an isolated network namespace." >&2; exit 1; fi;'
     lemper_directory_trusted "${file%/*}" || return 1
     lemper_exec install -d -m 0755 "${file%/*}" || return 1
     staged=$(mktemp "$file.XXXXXXXX") || return 1
-    if ! {
-        printf '%s\n' '# Managed by LEMPer' '[Service]' 'ExecStart='
-        if [[ "$phase" == bootstrap ]]; then
-            # Some systemd builds proceed when PrivateNetwork cannot be applied.
-            # Verify isolation in the process that will become mongod.
-            printf "ExecStart=:!/bin/bash -ec '%s exec /usr/bin/setpriv --reuid mongodb --regid mongodb --init-groups %s'\n" \
-                "$namespace_guard" "$command"
-            printf '%s\n' 'PrivateNetwork=true'
-        else
-            printf 'ExecStart=%s --setParameter enableLocalhostAuthBypass=0\n' "$command"
-            printf '%s\n' 'PrivateNetwork=false'
-        fi
-        printf '%s\n' 'PrivateTmp=true'
-    } >"$staged" || ! chmod 0644 "$staged" || ! lemper_exec mv -Tf -- "$staged" "$file"; then
+    if ! lemper_mongodb_security_unit_contents "$phase" >"$staged" || ! chmod 0644 "$staged" \
+        || ! lemper_exec mv -Tf -- "$staged" "$file"; then
         rm -f -- "$staged"
         return 1
     fi
@@ -132,7 +136,7 @@ function lemper_mongodb_managed_install() {
     local state="$1" dropin="$2"
     local mongo_user mongo_password staged phase=bootstrap pid attempt
     local -a packages=(mongodb-org mongodb-org-server mongodb-org-shell mongodb-org-tools
-        mongodb-org-mongos mongodb-database-tools mongodb-database-tools-extra mongodb-mongosh)
+        mongodb-org-mongos mongodb-database-tools mongodb-mongosh)
 
     if [[ "${DRYRUN:-false}" == true ]]; then
         info "Would install MongoDB and enroll its administrator in a private network namespace."

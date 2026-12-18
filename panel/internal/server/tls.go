@@ -172,7 +172,7 @@ func (h *accessHandler) tlsSessionCurrent(w http.ResponseWriter, r *http.Request
 
 func (h *accessHandler) renderTLS(w http.ResponseWriter, status int, view tlsPage) {
 	view.Tenant = h.role == Tenant
-	renderPage(w, status, "tls", view)
+	h.renderPage(w, status, "tls", view)
 }
 
 func (h *accessHandler) tlsSignIn(w http.ResponseWriter, r *http.Request, post bool) {

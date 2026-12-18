@@ -212,6 +212,66 @@ bash scripts/test_podman.sh --lint
 bash scripts/test_podman.sh --test
 ```
 
+Record the tested revision, distribution, architecture, and package provenance in
+the UAT report. For panel actions that manage an APT connector, use a disposable
+fixture running distribution-packaged Nginx with the matching ABI. Check the
+shared UAT host's Nginx provenance when interpreting the panel's availability
+message. Record architectures built and exercised separately. For package jobs
+that can trigger service activation, record the serving process before and
+after the job. Exercise validation failure before activation and recovery from
+the host where the package scripts support that path. Confirm that a stale
+review is rejected before a receipt is created. When validation fails after
+mutation, check that the original workers keep serving and that the pending
+job persists until host acknowledgement. For connector removal, inspect the
+distribution's package manifest and removal hooks. Test active and saved
+configurations, including nested includes, and preserve policy inputs shipped
+by the connector in the recovery snapshot. For a package-specific update,
+offer other related updates in UAT and compare installed versions against the
+reviewed transaction after the job. For a site-scoped virtual-host mutation,
+test that the review, confirmation and receipt remain bound to the exact FQDN.
+Change the vhost after review and verify the old confirmation is rejected.
+Exercise an invalid candidate that preserves the original workers, an
+unconfirmed reload that retains the operation fence, exact include removal
+without rewriting unrelated directives, and replay of an accepted request
+without a second reload.
+
+For a read-only panel observation view, publish observations only under their
+own read action and a complete matching resource grant. Test an absent, denied
+or malformed companion, require mutation controls to stay out of the view, and
+verify generated evidence rejects ambiguous input such as loopback or
+unparseable listeners. Do not record a browser acceptance claim without the
+disposable-host check.
+
+For a firewall management-path review, require the localhost stack grant to
+include `health.read`, `security.read` and `firewall.review`. Keep apply,
+confirmation and rollback controls out of the view. Reject missing, duplicate,
+zero, oversized or otherwise malformed port lists before dispatch. Treat
+unavailable sshd or listener evidence as incomplete, not valid, and reject a
+review when the published generation or grant changes before the response is
+rendered. Probe and parser tests do not establish browser apply or UAT
+acceptance.
+
+For a typed firewall policy preview, accept only a bounded list of protocol,
+port and IPv4/IPv6 CIDR rules; reject duplicate rule keys, duplicate sources,
+out-of-range CIDRs and invalid ports before dispatch, and normalize valid source
+networks. Render a
+candidate for `table inet lemper` only, keep loopback, established/related
+connections and ICMP visible, and never emit `flush ruleset` or another table.
+Validate the candidate with `nft -c` when available and treat missing probes or
+nft checks as incomplete evidence. Show IPv4/IPv6 reachability, affected
+listeners and services, and whether current sshd ports remain covered. Keep
+apply, confirmation and rollback out of the preview.
+
+For typed firewall policy apply, require a separate `firewall.apply` grant and a
+current candidate revision bound to the installation, subject, grant authority and
+canonical ruleset. Keep the browser-facing apply route absent until a disposable-host
+acceptance run proves out-of-band confirmation and timer recovery. A host-side reviewed
+apply must validate the current generation, current sshd coverage and `nft -c`, arm the
+rollback timer before mutation, record a root-private pending receipt, and change only
+`table inet lemper`. Preserve provider, UFW/CSF/APF and unrelated tables. Confirmation
+remains a fresh host operation; replaying the same request must return its recorded
+state rather than applying twice.
+
 CI also runs Bashate with repository-specific options; copy the current invocation
 from `.github/workflows/main.yml` when changing shell style. Fix new lint findings;
 use narrowly scoped, explained suppressions only when the construct is intentional.

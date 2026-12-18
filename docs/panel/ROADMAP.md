@@ -1,11 +1,16 @@
 # LEMPer hosting panel delivery roadmap
 
 **Source pilot 0.16.0.** Tasks 01–16 have implementation, and Task 17 delivers staged
-SnappyMail deployment. The remaining work covers provider cutover, a wider action catalog and
+SnappyMail deployment, plan-limited tenant database creation, database-login rotation,
+managed database and login deletion, tenant database export, download, isolated restore,
+recovery-point listing, and verified site restore to isolated staging. The remaining work covers
+provider cutover, a wider action catalog and
 browser and resource validation. The sections below describe the delivered milestones and their
 acceptance criteria. [Task status](TASKS.md) · [Local Podman UAT](../UAT_REPORT.md#hosting-panel-and-stack-on-2026-12-01)
 [Priority tasks and dependencies](TASKS.md) ·
 [Product requirements](PRD.md) · [Architecture](ARCHITECTURE.md) ·
+[Full-panel capability proposal](CAPABILITY_ROADMAP.md) ·
+[Provider administration priorities](PROVIDER_ADMIN_ROADMAP.md) ·
 [Supported platforms](../../README.md#quick-start)
 
 ## 1. Ownership contract and legacy inventory
@@ -71,8 +76,10 @@ peak memory during concurrent transfers on the `micro` profile to set documented
 The core CLI provisions dedicated FastCGI and reverse-proxy zones. The Go worker journals
 operator jobs independently of the panel. An opt-in single-site WordPress MU plugin submits
 through a site-bound socket, and the installed fixture verifies cached HTML and retained stylesheets
-with the panel absent. Panel purge and status controls, automated cache packaging, and provider
-migration and rollback remain open.
+with the panel absent. The tenant panel provides URL purge, site purge and job status for
+operator-enrolled sites. Providers can also delegate enable and disable for managed FastCGI
+sites. The gateway provisions each site's worker and purge grants. Host-level worker
+package lifecycle and provider migration remain open.
 [Cache handoff](FASTCGI_CACHE_HANDOFF.md) · [Contract and fixture evidence](FASTCGI_CACHE_V1.md)
 
 ## 3. Writable file manager
@@ -105,6 +112,72 @@ dedicated site. Its hosting user reviews the release and deploys it into the emp
 with a separate grant. Mailbox and alias provisioning follow their existing workflows.
 [SnappyMail deployment](WEB_APPS.md#deploy-snappymail)
 
+The next 0.16.0 action slice lets a hosting user create one MariaDB schema and login for a
+site with `site.database.create`. The root gateway rechecks the current grant and generation,
+reserves both plan slots before mutation, and returns a generated password once. A private
+receipt makes the same request idempotent. Existing or partial SQL objects fail closed for
+operator reconciliation, and the slice exposes no deletion, credential rotation or arbitrary
+SQL. [Tenant database creation](../DATABASE.md#let-a-hosting-user-create-a-database-in-the-panel)
+
+A separate `site.database.rotate` grant lets the hosting user replace the password of an active
+account-owned login. The gateway rechecks the site generation, active claim and live catalog,
+records a pending receipt before `ALTER USER`, and verifies the new credential. The new password
+is returned once; retries return the same recorded password. Rotation changes every database that
+shares the login and consumes no plan capacity. [Database login rotation](../DATABASE.md#rotate-a-panel-managed-database-login)
+
+A `site.database.delete` grant lets the hosting user remove one active panel-managed schema. The
+gateway requires the current site binding and account claim, refuses a schema still recorded by a
+registered site, drops only the exact name and releases the claim after the live catalog confirms
+the deletion. A private receipt makes an interrupted drop retryable. Logins, grants, backups and
+site ownership metadata are unchanged. [Managed database deletion](../DATABASE.md#delete-a-panel-managed-database)
+
+A `site.database.login.delete` grant lets the hosting user remove one unused panel-managed login.
+The gateway requires the current site binding and account claim and refuses the request while any
+grant still targets a live schema, a global privilege remains, or a registered site's legacy vhost
+names the login. It then drops the exact local account, confirms it is gone and releases the claim;
+a private receipt makes an interrupted drop retryable. Databases, backups and site ownership
+metadata are unchanged. [Login deletion](../DATABASE.md#delete-a-panel-managed-database-login)
+
+A `site.database.export` grant lets the hosting user stage one active panel-managed schema as a
+compressed SQL archive. The gateway requires the current site binding, account claim and live
+schema, uses a consistent single transaction and publishes atomically under root-private staging
+with a digest and size. The tenant receives no absolute path, archive content or download link.
+Export consumes no plan capacity and changes no schema, login, grant, backup or site ownership
+metadata. A private receipt makes an interrupted export retryable and replays only while the
+staged archive still matches its recorded digest and size.
+[Tenant database export](../DATABASE.md#export-a-panel-managed-database)
+
+A separate `site.database.download` grant retrieves one applied export. The gateway requires the
+current site binding and generation, verifies the staged archive's root ownership, mode, size and
+digest, and streams it with no-store and nosniff headers. The request carries no filename or path,
+consumes no capacity and changes no data; a pending receipt, revoked grant, missing archive or
+digest mismatch fails closed. The archive remains available after the managed schema is deleted
+while the site grant stays current; promoting the archive over the live schema is a separate
+reviewed root action, not a tenant grant.
+[Tenant database download](../DATABASE.md#export-a-panel-managed-database)
+
+A separate `site.database.restore` grant rebuilds one applied export into
+`lemper_restore_<request-id>`, a new panel-managed schema with no login or site
+binding. The gateway rechecks the current site binding and generation, requires
+the applied export receipt and verifies the archive again before recreating the
+target and importing with local infile disabled. The source schema may already
+be deleted. The copy consumes one database slot, changes no source schema or
+live data and remains retryable under the same request ID after a failed
+import. Promoting the applied archive over the live schema is the separate
+reviewed root action described in
+[database recovery](../DATA_BACKUP.md#promote-a-managed-database-archive-over-live-data).
+[Tenant database restore](../DATABASE.md#export-a-panel-managed-database)
+
+The database catalog lists the newest bounded set of applied exports that still
+have a verified private archive and a current site grant. Each recovery point
+selects its own site, database, request ID, digest and size, and marks download
+and isolated restore independently from the current actions. A tampered or
+missing archive, changed generation or revoked grant removes it from the list;
+the catalog exposes no host path or archive content. It also reports the live
+size of each database when the local MariaDB catalog responds, leaving sizes
+unknown rather than hiding resources when the service is unavailable.
+[Database recovery points](../DATABASE.md#export-a-panel-managed-database)
+
 The tenant mail view follows current alias routing and supports password rotation for an
 explicitly bound mailbox.
 [Mailbox enrollment](MAILBOXES.md)
@@ -126,15 +199,28 @@ under separate site grants. One Restic snapshot can cover several customers. Aft
 reassignment, the new owner's site needs its own verified backup. The 0.14.0 pilot
 adds administrator review and graceful reload of the managed Nginx instance,
 with configuration validation, affected registered sites and a worker-generation check.
+The Task 17 staging slice lets a site with the restore grant choose one of its bounded
+verified recovery points and copy that exact snapshot into root-protected staging.
+The action rechecks the current binding, receipt history and live hard quota,
+verifies the staged tree and never replaces live files. A later verification
+retains the newest eight unique snapshots for that site. Root then previews and
+promotes one applied restore with `lemperctl panel promote-site SITE REQUEST_ID`,
+rechecking the claim, snapshot history and staged manifest before atomic renames.
+The previous live tree is retained for rollback and a private receipt makes an
+interrupted swap replayable. Reviewed promotion of a staged database archive is
+the next backup slice.
 [Scoped Nginx control and offline recovery](SERVICE_CONTROLS.md) ·
-[Site status enrollment](PACKAGING.md#show-database-and-backup-status-for-a-site)
+[Site status enrollment and staging restore](PACKAGING.md#show-database-and-backup-status-for-a-site)
 
 **Exit criteria.** Fixtures cover an installed and absent service, a reassigned backup resource and
 an alias routed between domains. Reassign the alias and verify both mailbox views update. A hosting
 user cannot gain database credentials, archive contents or mail routing authority from a status
-view. Switch one owned app's runtime and verify a sibling app still serves traffic. Edit a DNS
-record while an operator publishes another change through the CLI. Verify the stale edit is
-refused and unrelated records survive the reviewed retry.
+view. A staging restore cannot exceed the account quota, change live files or use another site's
+snapshot, and a retry resumes its private receipt. Site promotion refuses a changed binding or a
+mismatched staged tree, replays an interrupted receipt, restores the live root after a failed
+swap and retains the previous tree. Switch one owned app's runtime and verify a sibling app still
+serves traffic. Edit a DNS record while an operator publishes another change through the CLI.
+Verify the stale edit is refused and unrelated records survive the reviewed retry.
 
 ## 5. Operator actions and migration
 

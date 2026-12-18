@@ -1,0 +1,16 @@
+[Unit]
+Description=Reconcile LEMPer Stack overview observations
+ConditionPathIsDirectory=/run/lemper-panel-inventory/current/admin
+
+[Service]
+Type=oneshot
+ExecStart=/opt/lemper/current/scripts/panel_publish_inventory.sh --stack-only
+TimeoutStartSec=90s
+UMask=0077
+LimitCORE=0
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_DAC_OVERRIDE CAP_CHOWN
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+ReadWritePaths=/run/lemper /run/lemper-panel-inventory

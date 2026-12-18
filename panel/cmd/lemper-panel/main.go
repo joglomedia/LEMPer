@@ -13,7 +13,9 @@ import (
 	"github.com/joglomedia/LEMPer/panel/internal/activation"
 	"github.com/joglomedia/LEMPer/panel/internal/appgateway"
 	"github.com/joglomedia/LEMPer/panel/internal/appjobs"
+	"github.com/joglomedia/LEMPer/panel/internal/backupjobs"
 	"github.com/joglomedia/LEMPer/panel/internal/cacheworker"
+	"github.com/joglomedia/LEMPer/panel/internal/databasejobs"
 	"github.com/joglomedia/LEMPer/panel/internal/dnsgateway"
 	"github.com/joglomedia/LEMPer/panel/internal/dnsjobs"
 	"github.com/joglomedia/LEMPer/panel/internal/fileworker"
@@ -50,6 +52,15 @@ func run(args []string, stdout io.Writer) error {
 		return cacheworker.Serve(listener, args[1])
 	case len(args) > 0 && args[0] == "cache-job":
 		return cacheworker.RunClient(args[1:], stdout)
+	case len(args) == 2 && args[0] == "cache-verify":
+		return cacheworker.VerifyControl(args[1])
+	case len(args) == 1 && args[0] == "cache-control-gateway":
+		listener, err := activation.Listener()
+		if err != nil {
+			return err
+		}
+		defer listener.Close()
+		return cacheworker.ServeControl(listener)
 	case len(args) == 1 && args[0] == "version":
 		_, err := fmt.Fprintln(stdout, version)
 		return err
@@ -96,6 +107,16 @@ func run(args []string, stdout io.Writer) error {
 		return dnsgateway.Serve(listener)
 	case len(args) == 3 && args[0] == "probe-fpm-peer":
 		return runFPMProbe(args[1], args[2])
+	case len(args) == 2 && args[0] == "probe-mariadb-peer":
+		return runMariaDBProbe(args[1])
+	case len(args) == 3 && args[0] == "probe-postgres-peer":
+		return runPostgresProbe(args[1], args[2])
+	case len(args) == 2 && args[0] == "probe-mongodb-peer":
+		return runMongoDBProbe(args[1])
+	case len(args) == 3 && args[0] == "probe-mail-filter":
+		return runMailFilterProbe(args[1], args[2])
+	case len(args) == 2 && args[0] == "probe-fail2ban-peer":
+		return runFail2banProbe(args[1])
 	case len(args) == 1 && args[0] == "worker":
 		role = server.Worker
 	case len(args) == 2 && args[0] == "serve" && args[1] == "tenant":
@@ -107,7 +128,7 @@ func run(args []string, stdout io.Writer) error {
 			((args[1] == "check-unused" || args[1] == "active-revision" || args[1] == "reissue-pending") && args[2] == "tenant")):
 		return manageAccess(args[1], server.Role(args[2]), args[3], stdout)
 	default:
-		return errors.New("usage: lemper-panel {serve tenant|serve admin|worker|gateway|accounts-gateway|apps-gateway|mail-gateway|services-gateway|dns-gateway|dns-edit-gateway|cache-worker SITE|cache-job submit|cache-job status|version|access {issue|recover|disable} {admin|tenant} SUBJECT}")
+		return errors.New("usage: lemper-panel {serve tenant|serve admin|worker|gateway|accounts-gateway|apps-gateway|mail-gateway|services-gateway|dns-gateway|dns-edit-gateway|cache-worker SITE|cache-control-gateway|cache-verify SITE|cache-job submit|cache-job status|version|access {issue|recover|disable} {admin|tenant} SUBJECT}")
 	}
 
 	listener, err := activation.Listener()
@@ -127,7 +148,7 @@ func run(args []string, stdout io.Writer) error {
 		defer store.Close()
 		check := func(subject string) bool { return enrolled(role, subject) }
 		if role == server.Tenant {
-			handler, err = server.NewHostingDNSEditHandler(store, check, hostingBackend{}, appsBackend{gateway: appjobs.NewClient()}, tlsjobs.NewTenantClient(), mailjobs.NewClient(), dnsjobs.NewClient(), dnsjobs.NewEditClient())
+			handler, err = server.NewHostingBackupHandler(store, check, hostingBackend{}, appsBackend{gateway: appjobs.NewClient()}, tlsjobs.NewTenantClient(), mailjobs.NewClient(), dnsjobs.NewClient(), dnsjobs.NewEditClient(), cacheworker.PanelClient{}, databasejobs.NewClient(), backupjobs.NewClient())
 		} else {
 			handler, err = server.NewAdminServicesHandler(store, check, currentAdmin, tlsjobs.NewClient(), accountjobs.NewClient(), servicejobs.NewClient())
 		}

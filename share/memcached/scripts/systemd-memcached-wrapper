@@ -17,11 +17,20 @@
 
 # Foreground wrapper: systemd tracks the actual memcached process.
 function memcached_systemd_main() {
-    [[ "$EUID" == 0 && $# -le 1 ]] || return 1
+    [[ $# -le 1 ]] || return 1
+    local config="${1:-/etc/memcached.conf}" instance
+    if [[ "$EUID" != 0 ]]; then
+        case "$config" in
+            /etc/memcached_memcache.conf) instance=memcache ;;
+            /etc/memcached_www-data.conf) instance=www-data ;;
+            *) return 1 ;;
+        esac
+        [[ "$(/usr/bin/id -u -- "$instance")" == "$EUID" ]] || return 1
+    fi
     local parameters=() words=() logfile
     # shellcheck source=share/memcached/scripts/config.bash
     . "$(dirname "${BASH_SOURCE[0]}")/config.bash" || return 1
-    memcached_config "${1:-/etc/memcached.conf}" || return 1
+    memcached_config "$config" || return 1
     exec /usr/bin/memcached "${parameters[@]}"
 }
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then memcached_systemd_main "$@"; fi

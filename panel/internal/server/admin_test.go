@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/joglomedia/LEMPer/panel/internal/auth"
 	"github.com/joglomedia/LEMPer/panel/internal/inventory"
+	"github.com/joglomedia/LEMPer/panel/internal/servicejobs"
 )
 
 const (
@@ -100,7 +102,7 @@ func TestStackSessionAndAuthorization(t *testing.T) {
 		t.Fatal("grant denial exposed backend details")
 	}
 	granted = true
-	requireResponse(t, getAccess(admin, "/stack", adminSession), http.StatusOK, "Last observed")
+	requireResponse(t, getAccess(admin, "/stack", adminSession), http.StatusOK, "Inventory at page load")
 	granted = false
 	requireResponse(t, getAccess(admin, "/stack", adminSession), http.StatusForbidden)
 	enrolled = false
@@ -145,11 +147,16 @@ func TestStackDashboard(t *testing.T) {
 	requireResponse(t, view, http.StatusOK,
 		`href="/assets/panel.css"`, `src="/assets/lemper-logo.svg"`, `href="/stack" aria-current="page"`,
 		`<time datetime="`+observedAt+`">2026-11-29 05:06:07 UTC</time>`,
-		`<bdi>nginx</bdi></th><td>Active</td>`, `<bdi>knot</bdi></th><td>Stopped</td>`,
-		`<bdi>postfix</bdi></th><td>Failed</td>`, `<bdi>dovecot</bdi></th><td>Absent</td>`,
-		`<bdi>php8.4-fpm</bdi></th><td>Unknown</td>`, `<bdi>wp-cli</bdi></th><td>Installed</td>`,
-		`<bdi>verified-user</bdi></th><td>Verified</td>`, `<bdi>managed-user</bdi></th><td>No panel enrollment</td>`,
-		`<bdi>unverified-user</bdi></th><td>Unverified</td>`, `<th scope="col">Verified owner</th>`,
+		`<bdi>nginx</bdi></th><td><span class="status-badge" data-state="active">Active</span>`,
+		`<bdi>knot</bdi></th><td><span class="status-badge" data-state="stopped">Stopped</span>`,
+		`<bdi>postfix</bdi></th><td><span class="status-badge" data-state="failed">Failed</span>`,
+		`<bdi>dovecot</bdi></th><td><span class="status-badge" data-state="absent">Absent</span>`,
+		`<bdi>php8.4-fpm</bdi></th><td><span class="status-badge" data-state="unknown">Unknown</span>`,
+		`<bdi>wp-cli</bdi></th><td><span class="status-badge" data-state="installed">Installed</span>`,
+		`<bdi>verified-user</bdi></th><td><span class="status-badge" data-state="verified">Verified</span>`,
+		`<bdi>managed-user</bdi></th><td><span class="status-badge" data-state="unenrolled">No panel enrollment</span>`,
+		`<bdi>unverified-user</bdi></th><td><span class="status-badge" data-state="unverified">Unverified</span>`,
+		`<th scope="col">Verified owner</th>`,
 		`<bdi>verified.test</bdi>`, `<td><bdi>verified-user</bdi></td>`,
 		`<bdi>managed.test</bdi>`, `<td><bdi>managed-user</bdi></td>`, `<bdi>unverified.test</bdi>`, `<td>Unavailable</td>`)
 	if strings.Contains(view.Body.String(), "private-owner") {
@@ -217,4 +224,144 @@ func TestStackRequestValidation(t *testing.T) {
 	for _, path := range []string{"/%73tack", "/stack/", "/lcp/"} {
 		requireResponse(t, getAccess(handler, path, session), http.StatusNotFound)
 	}
+}
+
+type liveBackend struct {
+	nginxBackend
+	states map[string]string
+}
+
+func (b *liveBackend) UnitStates(_ context.Context, names []string) map[string]servicejobs.UnitState {
+	if len(names) != 1 || names[0] != "knot" {
+		panic("unexpected service selection")
+	}
+	if b.states == nil {
+		return nil
+	}
+	return map[string]servicejobs.UnitState{"knot": {Health: b.states["knot"]}}
+}
+
+func TestStackLiveState(t *testing.T) {
+	store := openStore(t, filepath.Join(t.TempDir(), "admin.db"), Admin)
+	session := stackSession(t, store, Admin)
+	d := &inventory.AdminDashboard{Subject: operatorID, Stack: "stack-local", Generation: 1, ObservedAt: observedAt,
+		Components: []inventory.AdminComponent{{Name: "knot", State: "stopped"}, {Name: "restic", State: "installed"}},
+		Catalog:    []inventory.AdminCatalogEntry{{Name: "dns", Units: []string{"knot"}}, {Name: "restic", Units: []string{"restic"}}}}
+	backend := &liveBackend{states: map[string]string{"knot": "active"}}
+	h, err := NewAdminServicesHandler(store, func(string) bool { return true }, func(string) (*inventory.AdminDashboard, error) { return d, nil }, nil, nil, backend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, state := range []string{"active", "stopped", "unknown"} {
+		if state == "unknown" {
+			backend.states = nil
+		} else {
+			backend.states["knot"] = state
+		}
+		view := getAccess(h, "/stack", session)
+		requireResponse(t, view, 200, `src="/assets/islands/runtime.js"`, `<bdi>knot</bdi> <span class="status-badge" data-state="`+state+`"`, `<bdi>restic</bdi> <span class="status-badge" data-state="installed"`)
+		requireResponse(t, getAccess(h, "/api/v1/stack", session), 200, `"name":"knot","state":"`+state+`"`)
+		if d.Components[0].State != "stopped" {
+			t.Fatal("changed publication")
+		}
+	}
+	requireRedirect(t, getAccess(h, "/api/v1/stack"), "/login")
+	requireResponse(t, getAccess(h, "/api/v1/stack?unit=foreign", session), 400)
+	d.Accounts = []inventory.AdminAccount{{Login: "private-account"}}
+	d.Sites = []inventory.AdminSite{{Domain: "private.example"}}
+	api := getAccess(h, "/api/v1/stack", session)
+	if api.Header().Get("Content-Type") != "application/json" || api.Header().Get("Cache-Control") != "no-store" ||
+		strings.Contains(api.Body.String(), "private") || strings.Contains(api.Body.String(), operatorID) {
+		t.Fatal("catalog response must contain only the authorized component projection")
+	}
+}
+
+func TestConsoleActionOrder(t *testing.T) {
+	for _, component := range []string{"crowdsec", "dns"} {
+		c := serviceConsole{Installation: "installed", Ownership: "managed",
+			Units: []consoleUnit{{Health: "active", Boot: "enabled", CanStop: true}}}
+		var links []panelLink
+		for _, action := range []string{"stop", "disable", "restart", "start", "reload"} {
+			links = append(links, panelLink{action, action, "/services/" + component + "/" + action})
+		}
+		c.actions(component, links, false, true)
+		var got []string
+		for _, group := range c.Groups {
+			for _, link := range group.Links {
+				got = append(got, link.ID)
+			}
+		}
+		if strings.Join(got, " ") != "reload restart stop disable" {
+			t.Errorf("%s actions: %v", component, got)
+		}
+	}
+}
+
+func TestComponentConsole(t *testing.T) {
+	store := openStore(t, filepath.Join(t.TempDir(), "admin.db"), Admin)
+	session := stackSession(t, store, Admin)
+	_, d, b := nginxFixture(t, store)
+	d.CanReloadNginx = false
+	d.Catalog = []inventory.AdminCatalogEntry{
+		{Name: "crowdsec", Installation: "absent", Ownership: "unmarked"},
+		{Name: "dns", Installation: "installed", Ownership: "managed", Units: []string{"knot"}},
+		{Name: "restic", Installation: "installed", Ownership: "managed"},
+	}
+	d.Components = []inventory.AdminComponent{{Name: "knot", State: "active"}}
+	d.ServiceActions = []string{"service.crowdsec.start", "service.crowdsec.restart", "service.dns.start", "service.dns.restart", "service.dns.enable", "service.dns.disable", "service.restic.install", "service.restic.update", "service.restic.remove"}
+	h, err := NewAdminServicesHandler(store, func(string) bool { return true }, func(string) (*inventory.AdminDashboard, error) { return d, nil }, nil, nil, &packageServiceBackend{nginxBackend: b})
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireRedirect(t, getAccess(h, "/services/dns/"), "/login")
+	requireResponse(t, getAccess(h, "/services/dns/?unit=knot", session), 400)
+	requireResponse(t, getAccess(h, "/services/unknown/", session), 404)
+	requireResponse(t, getAccess(h, "/services/php-fpm/8.3/", session), 404)
+	for _, path := range []string{"/stack", "/api/v1/stack"} {
+		res := getAccess(h, path, session)
+		requireResponse(t, res, 200, "Manage", "/services/crowdsec/", "/services/dns/", "/services/restic/")
+		if strings.Contains(res.Body.String(), "/start") || strings.Contains(res.Body.String(), "/install") {
+			t.Fatal("overview exposed operations")
+		}
+	}
+	check := func(path string, want, avoid []string) {
+		t.Helper()
+		res := getAccess(h, path, session)
+		requireResponse(t, res, 200, want...)
+		for _, v := range avoid {
+			if strings.Contains(res.Body.String(), v) {
+				t.Fatalf("%s offered %q", path, v)
+			}
+		}
+	}
+	check("/services/crowdsec/", []string{"Install is unavailable"}, []string{"/start", "/restart", "/install"})
+	d.ServiceActions = append(d.ServiceActions, "service.crowdsec.install", "service.crowdsec.update", "service.crowdsec.remove", "service.crowdsec.reload", "service.crowdsec.enable", "service.crowdsec.disable")
+	check("/services/crowdsec/", []string{"crowdsec/install"}, []string{"crowdsec/start", "crowdsec/update", "crowdsec/remove"})
+	d.Catalog[0].Installation = "unknown"
+	check("/services/crowdsec/", []string{"dpkg --audit"}, []string{"crowdsec/start", "crowdsec/install", "crowdsec/enable"})
+	d.Catalog[0] = inventory.AdminCatalogEntry{Name: "crowdsec", Installation: "installed", Ownership: "managed", Units: []string{"crowdsec"}}
+	d.Components = append(d.Components, inventory.AdminComponent{Name: "crowdsec", State: "active"})
+	b.units = map[string]servicejobs.UnitState{"crowdsec": {Health: "active", Boot: "disabled"}}
+	check("/services/crowdsec/", []string{"crowdsec/update", "crowdsec/restart", "crowdsec/reload", "crowdsec/enable"}, []string{"crowdsec/install", "crowdsec/remove"})
+	d.ServiceActions = append(d.ServiceActions, "service.crowdsec.stop")
+	check("/services/crowdsec/", []string{"crowdsec/restart"}, []string{"crowdsec/stop"})
+	b.units["crowdsec"] = servicejobs.UnitState{Health: "active", Boot: "enabled", CanStop: true}
+	check("/services/crowdsec/", []string{"crowdsec/stop", "Stop"}, []string{"crowdsec/start"})
+	b.units["crowdsec"] = servicejobs.UnitState{Health: "stopped", Boot: "disabled", CanStop: true}
+	check("/services/crowdsec/", []string{"crowdsec/remove", "crowdsec/start", "crowdsec/enable"}, []string{"crowdsec/stop", "crowdsec/reload", "crowdsec/update", "crowdsec/install"})
+	b.units = nil
+	check("/services/restic/", []string{"/restic/update", "/restic/remove"}, []string{"/restic/install"})
+	d.Catalog[2].Installation = "absent"
+	check("/services/restic/", []string{"/restic/install"}, []string{"/restic/update", "/restic/remove"})
+	const dns = "/services/dns/"
+	check(dns, []string{"Live service states unavailable"}, []string{"dns/start", "dns/restart", "dns/enable", "dns/disable"})
+	b.units = map[string]servicejobs.UnitState{"knot": {Health: "stopped", Boot: "enabled"}}
+	check(dns, []string{"dns/start", "dns/disable"}, []string{"dns/restart", "dns/enable"})
+	b.units["knot"] = servicejobs.UnitState{Health: "active", Boot: "disabled"}
+	check(dns, []string{"dns/restart", "dns/enable"}, []string{"dns/start", "dns/disable", "dns/stop", "dns/reload"})
+	d.Catalog[1].Ownership = "unmarked"
+	check(dns, []string{"No LEMPer ownership"}, []string{"dns/restart", "dns/enable"})
+	d.Catalog[1].Ownership = "managed"
+	d.ServiceActions = nil
+	check(dns, []string{"No actions"}, []string{"dns/restart", "dns/enable"})
 }

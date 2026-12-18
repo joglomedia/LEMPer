@@ -89,7 +89,7 @@ func TestAccountsAdminCatalogAndRevocation(t *testing.T) {
 	requireResponse(t, page, http.StatusOK, `data-account-operation="onboard"`, `data-account-operation="plan"`,
 		`data-account-operation="offboard"`, `type="checkbox" name="operation" value="offboard" required`,
 		"customer.test", "2048 KiB disk", "100 inodes", "It keeps the site, mail, files, and quota.")
-	if page.Header().Get("Cache-Control") != "no-store" || page.Header().Get("Referrer-Policy") != "no-referrer" {
+	if page.Header().Get("Cache-Control") != "no-store" || page.Header().Get("Referrer-Policy") != "same-origin" {
 		t.Fatal("catalog response lacks privacy headers")
 	}
 	catalogErr = accountjobs.ErrDenied
@@ -150,7 +150,7 @@ func TestAccountsPendingResumeAndInvitation(t *testing.T) {
 	result.State, result.Stage, result.Invitation = "complete", "complete", token
 	done := postAccess(h, accountApplyPath, form, newCSRF, session)
 	requireResponse(t, done, http.StatusOK, `id="account-invitation">`+token+`</code>`)
-	if done.Header().Get("Cache-Control") != "no-store" || done.Header().Get("Referrer-Policy") != "no-referrer" ||
+	if done.Header().Get("Cache-Control") != "no-store" || done.Header().Get("Referrer-Policy") != "same-origin" ||
 		strings.Contains(done.Body.String(), "data-account-retry") || strings.Contains(done.Header().Get("Location"), token) ||
 		len(received) != 3 || received[1] != input || received[2] != input {
 		t.Fatal("completion did not use the immutable submission and private response")

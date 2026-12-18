@@ -100,7 +100,13 @@ useradd() {
     [[ "$1 $2 $3 $4 $6 $8 ${10} ${12} ${14}" == '-M -N -l -g -u -d -s -c --' ]] || return 1
     printf '%s:x:%s:%s:%s:%s:%s\n' "${15}" "$7" "$5" "${13}" "$9" "${11}" >> "$fixture_tree/passwd"
 }
-id() { [[ "$1" == -G ]] && echo "${test_groups:-$uid}"; }
+id() {
+    case "$1" in
+        -G) echo "${test_groups:-$uid}" ;;
+        -u) [[ "$2" == -- ]] && getent passwd "$3" | cut -d: -f3 ;;
+        *) return 1 ;;
+    esac
+}
 passwd() { printf '%s L 2026-11-01 0 99999 7 -1\n' "$3"; }
 # shellcheck disable=SC2317,SC2329 # Called through the sourced host module.
 sudo() { printf 'User %s is not allowed to run sudo on unit-test.\n' "$4"; }
@@ -252,6 +258,7 @@ fixture_site_reload() {
 }
 
 @test "panel site resumes without touching uploaded data after a reload failure" {
+    printf '1 256 1 100 sites=1\n' > "$fixture_tree/etc/lemper/hosting/plans/small.conf"
     lemper_panel_account_user "$login" small "$request" >/dev/null
     lemper_panel_account_plan "$login" "$uid" small
     touch "$fixture_tree/invalid-nginx"

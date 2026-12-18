@@ -3,6 +3,234 @@
 Use `lemperctl db` for MySQL/MariaDB operations. `lemper-cli` remains an alias.
 The following behavior is implemented in the v4 working tree.
 
+## Provision managed databases
+
+Use the provider CLI to create local MariaDB resources bound to a Linux hosting
+account. Supply an explicit lowercase schema name and use a protected password
+file for the login. Omit `--dbuser` when creating a schema without an initial
+grant. The optional grant requires an existing, confirmed login for the same
+hosting account and applies to the exact schema.
+
+```bash
+sudo lemperctl db account create --hosting-user=customer --dbuser=customer_app \
+  --dbpass-file=/root/customer-app.pass
+sudo lemperctl db create --hosting-user=customer --dbname=customer_app --dbuser=customer_app
+sudo lemperctl hosting db-usage customer
+```
+
+WordPress and Laravel-family site installers reserve both resources before
+creating either one when the runtime account has a hosting plan. The provider
+panel can configure the limits and review assignments. Tenant database views
+show assigned site metadata. Provider-level SQL, unmanaged CLI operations,
+and remote servers are outside the plan's ownership and accounting.
+
+After an interrupted managed creation, check both names and any grants in
+MariaDB before confirming the records. The CLI can retry a reserved name
+when the object is still absent. If a partially created object is present,
+the provider must reconcile it before retrying. Dropping a confirmed object
+frees its slot. Use `hosting release-db` and review any remaining grants
+before reusing that managed name.
+[Plan limits and reservation commands](HOSTING.md#limit-managed-databases-and-database-users)
+
+### Let a hosting user create a database in the panel
+
+Add `site.database.create` to an enrolled site's existing `actions`, keep
+`site.read`, advance its generation and publish the inventory. The grant is
+limited to the site and account in that enrollment. A hosting user
+then opens **Databases**, chooses a granted site, and enters a lowercase schema
+name plus a login name. The form never accepts a password.
+
+The panel generates a 32-character alphanumeric password on the host, reserves
+one schema slot and one database-user slot through the same plan-capacity path
+as the CLI, and creates the pair with the installed MariaDB root credential.
+The password is returned once in the creation result. It is not part of the
+inventory snapshot, catalog listing or browser storage. Store it in the
+application configuration immediately; a catalog refresh does not show it
+again. The created names are owned by the hosting account but are not written
+into the site's `DATABASE` ownership record. Configure and verify the
+application binding separately.
+
+A root-private replay receipt under
+`/var/lib/lemper-panel-apps/database/INSTALLATION/REQUEST_ID.json` records the
+request, generated password and pending or applied state. Retrying the same
+request ID returns the recorded password without reserving another slot. The
+panel creates a pending receipt after the capacity check but before any SQL
+mutation. If either requested SQL object already exists, or an interrupted
+attempt left a partial object, creation fails closed with a conflict. Give the
+request ID shown in the browser to the operator, inspect the live objects and
+reservations with `lemperctl hosting db-usage USER`, then confirm or release
+each record as described above. This creation slice does not delete databases
+or run arbitrary SQL. Credential rotation is the separate action below.
+[Site grant and browser workflow](panel/PACKAGING.md#create-a-database-within-a-site-grant)
+
+### Rotate a panel-managed database login
+
+Add `site.database.rotate` to an enrolled site's existing `actions`, keep
+`site.read`, advance its generation and publish the inventory. The account must
+already own an active database-login claim. A hosting user opens **Databases**,
+chooses a granted site and selects that login.
+
+The panel generates a new 32-character alphanumeric password on the host and
+records a root-private pending receipt before issuing `ALTER USER`. It verifies
+the new credential through the local MariaDB socket, then returns the password
+once. The previous password stops working when the alteration succeeds. A
+shared login changes access for every database that uses it, so update each
+application immediately.
+
+If the probe, response or receipt update fails after the alteration, retry the
+same request ID. The pending receipt reapplies the same password and confirms
+it without generating another credential. A successful replay returns the
+recorded password until a different request ID rotates the login again. The
+catalog continues to show only login names and claim states. Rotation does not
+change database names, grants, reservations or plan capacity, and it cannot
+address `root`, `lemper` or a login the account does not actively own.
+
+### Delete a panel-managed database
+
+Add `site.database.delete` to an enrolled site's existing `actions`, keep
+`site.read`, advance its generation and publish the inventory. The account must
+already own an active database claim created through the panel or the managed
+provisioning CLI. A hosting user opens **Databases**, chooses a granted site,
+selects a database marked **panel-managed** and confirms the permanent removal.
+
+The panel records a root-private pending receipt before `DROP DATABASE`, then
+rechecks the site binding, active claim and live MariaDB catalog. It drops only
+the exact schema and releases the claim only after the catalog confirms the
+schema is gone. Retrying the same request ID resumes an interrupted drop; an
+applied receipt returns the same result.
+
+Deletion refuses a schema that a registered site still records as its
+`DATABASE`, or that has no matching active panel-managed claim. It does not
+delete the database login, revoke grants, remove backups or edit site ownership
+metadata. MariaDB may retain schema grants after the drop, so the creation path
+continues to reject reuse of that name until an operator reviews the grants.
+This action never runs arbitrary SQL and cannot address another account's
+objects. [Grant and browser workflow](panel/PACKAGING.md#delete-a-panel-managed-database)
+
+### Delete a panel-managed database login
+
+Add `site.database.login.delete` alongside `site.read` on the enrolled site,
+advance its generation and publish the inventory. The account must own an
+active panel-managed login claim. A hosting user opens **Databases**, chooses a
+granted site, selects a login marked **panel-managed** and confirms the
+permanent removal.
+
+The panel records a root-private pending receipt, rechecks the current site
+binding and active claim, and asks MariaDB for every schema-level, table-level,
+column-level or routine-level grant held by that login. Deletion is refused
+unless none of those grants targets a schema that still exists. Global
+privileges beyond `USAGE` are also refused. This keeps the action to cleanup of
+an unused managed login instead of silently breaking a site's database access.
+
+Only then does the panel run `DROP USER 'login'@'localhost'`, confirm the login
+is absent from the live catalog and release the claim. An interrupted drop can
+be retried with the same request ID. Grants that remain for already-dropped
+schemas are removed with the account. Databases, backups and site ownership
+metadata are unchanged, and the action cannot address `root`, `lemper` or a
+login the account does not actively own.
+[Grant and browser workflow](panel/PACKAGING.md#delete-a-panel-managed-database-login)
+
+### Export a panel-managed database
+
+Add `site.database.export` alongside `site.read` on the enrolled site, advance
+its generation and publish the inventory. The account must own an active
+panel-managed database claim. A hosting user opens **Databases**, chooses a
+granted site and selects a database marked **panel-managed**.
+
+The panel records a root-private pending receipt, rechecks the current site
+binding, active claim and live MariaDB schema, then streams
+`mariadb-dump --single-transaction --databases` through the local root socket.
+The gzip archive is published atomically under
+`/var/lib/lemper-panel-exports/INSTALLATION/REQUEST_ID/database.sql.gz`, with
+root-owned directories at mode `0700` and the archive at mode `0600`. The
+response returns the relative staging path, SHA-256 digest and byte count. It
+does not expose an absolute host path, archive contents or a browser download
+link.
+
+Export consumes no plan capacity and changes no schema, login, grant, backup or
+site ownership record. Because the dump uses a consistent single transaction,
+live writes continue while the archive is produced. A failed or interrupted
+attempt stays pending; retry the same request ID. An applied receipt replays
+only while the staged file still matches its recorded digest and size; a
+tampered or missing staging tree is discarded and exported again. A changed
+claim, site binding or live schema fails closed. Protected handoff remains a
+separate reviewed operator action; download and isolated restore have their own
+grants below. Promoting an applied archive over the live schema is a separate
+root action described in
+[database promotion](DATA_BACKUP.md#promote-a-managed-database-archive-over-live-data);
+site-file promotion stays independent in
+[site backup recovery](DATA_BACKUP.md#promote-a-verified-site-restore-over-live-files).
+[Grant and browser workflow](panel/PACKAGING.md#export-a-panel-managed-database)
+
+**Databases** lists the newest bounded set of applied exports whose private
+archive still matches its receipt and whose site grant remains current. Each
+recovery point carries its own site, database, request ID, digest and size and
+marks download and isolated restore independently. A tampered or missing
+archive, changed generation or revoked grant removes it from the list, and the
+catalog exposes no host path or archive content. The same view reports the live
+size of each database when the local MariaDB catalog responds; a stopped or
+unavailable service leaves the size unknown without hiding the resource list.
+
+Add `site.database.download` alongside `site.read` when the same hosting user
+may retrieve an archive that an earlier export staged. The form is bound to
+the export request ID, site, generation and database; it accepts no filename
+or path. The root gateway rechecks the current site binding and generation,
+requires an applied receipt and re-verifies the staged file's ownership, mode,
+size and SHA-256 digest before streaming it as a gzip attachment. The browser
+receives no absolute host path, and the transfer changes no schema, login,
+grant, backup or plan capacity.
+
+Download reads the recorded archive rather than the live schema, so it remains
+available after the managed database is deleted while the site binding and
+download grant stay current. A pending receipt, revoked grant, changed
+generation, missing archive or digest mismatch fails closed. Retry the same
+request ID after an interrupted transfer.
+[Download and browser workflow](panel/PACKAGING.md#download-a-staged-database-export)
+
+Add `site.database.restore` alongside `site.read` when the same hosting user may
+rebuild an applied archive into an isolated schema. The form is bound to the
+export request ID, site, generation and database; it accepts no filename or
+path. The root gateway rechecks the current site binding and generation,
+requires an applied export receipt and re-verifies the archive's root ownership,
+mode, size and SHA-256 digest. It recreates `lemper_restore_REQUEST_ID` as a
+panel-managed schema with no login or site binding, rewrites the dump's
+`CREATE DATABASE` and `USE` statements to that target and counts the imported
+tables. The source schema may already be deleted.
+
+Restore consumes one database-plan slot and changes no source schema or live
+data. A failed import remains retryable under the same request ID and leaves the
+isolated target pending; a genuine claim or target conflict fails closed.
+Remove the isolated schema later with the existing `site.database.delete`
+grant.
+[Restore and browser workflow](panel/PACKAGING.md#restore-a-database-export-to-an-isolated-schema)
+
+### Promote a staged database archive over a live schema
+
+Root reviews the applied export and current claim, then promotes it separately:
+
+```bash
+sudo lemperctl panel promote-database site-bakery EXPORT_REQUEST_ID
+sudo lemperctl panel promote-database site-bakery EXPORT_REQUEST_ID --confirm
+```
+
+The first command only previews the site, database, archive and rollback path.
+Confirmation requires the current site generation and an active managed
+database claim. It re-verifies the archive's root ownership, `0600` mode, size
+and SHA-256 digest, then dumps the live schema to
+`/var/lib/lemper-panel-promotions/database/<installation>/<request-id>/previous/database.sql.gz`
+before replacing it. The replacement drops and recreates the live schema and
+imports the reviewed archive with local infile disabled. The command records
+the imported table count in a root-private receipt under
+`/var/lib/lemper-panel-promotions/database/<installation>/promote-<request-id>.json`.
+
+The cutover is blocking: applications using the schema may see errors while it
+runs. A failed import restores the previous dump and leaves the receipt pending
+for the same request ID. An applied replay checks the live table count against
+the receipt and does not require a second promotion. The action does not change
+the database login, database-level grants, site binding or plan capacity, but
+review table-level grants and any routines or events that the export did not
+capture before confirming.
+
 ## SQL backups and restoration
 
 Owned sites also support domain shortcuts:

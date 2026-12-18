@@ -38,6 +38,12 @@ function lemper_component_present() {
     while IFS=$'\t' read -r package state; do
         [[ "$state" == 'install ok installed' ]] || continue
         package="${package%%:*}"
+        if [[ "$service" == imagemagick ]]; then
+            # The panel retains shared configuration and libraries on removal.
+            # Only a command-line package counts as an installed component.
+            [[ "$package" =~ ^imagemagick(-[0-9]+[.]q[0-9]+(hdri)?)?$ ]] && return 0
+            continue
+        fi
         case "$package" in "$family"|"$family"-*) return 0 ;; esac
     done < <(dpkg-query -W -f='${binary:Package}\t${Status}\n' "$family*" 2>/dev/null)
     return 1

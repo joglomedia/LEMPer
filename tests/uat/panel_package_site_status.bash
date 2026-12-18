@@ -18,7 +18,7 @@ panel_status_expect() {
     local backup_label="//main//dt[normalize-space(.)='Last verified site backup']"
     local times=null field seconds datetime visible index=0
     if [[ "$backup" == verified ]]; then
-        times=$(jq -ce '{backed_up_at,verified_at}' "$status_receipts/$site.json")
+        times=$(jq -ce '{backed_up_at,verified_at,restorable:true,recovery_points}' "$status_receipts/$site.json")
     fi
     jq -e --arg site "$site" --arg db "$database" --arg backup "$backup" --argjson times "$times" \
         --slurpfile snapshot "$panel_publication/tenant/$subject.json" '
@@ -99,23 +99,25 @@ panel_status_fixtures() {
 }
 
 panel_status_receipt() {
-    local id="$1" owner="$2" domain="$3" root="$4" login="$5" generation="$6" seconds="$7"
+    local id="$1" owner="$2" domain="$3" root="$4" login="$5" generation="$6" seconds="$7" snapshot="$8"
     local file="$status_receipts/$id.json"
     [[ -f "$file" && ! -L "$file" && $(stat -c '%u:%g:%a:%h' -- "$file") == 0:0:600:1 ]]
     jq -e --arg id "$id" --arg owner "$owner" --arg domain "$domain" --arg root "$root" --arg login "$login" \
-        --argjson uid "$(id -u "$login")" --argjson generation "$generation" --argjson seconds "$seconds" '
-        keys == ["backed_up_at","binding","verified_at","version"] and .version == 1
+        --argjson uid "$(id -u "$login")" --argjson generation "$generation" --argjson seconds "$seconds" \
+        --arg snapshot "$snapshot" '
+        keys == ["backed_up_at","binding","recovery_points","snapshot","verified_at","version"] and .version == 3
         and (.binding | .site == $id and .subject == $owner and .domain == $domain and .root == $root
              and .login == $login and .uid == $uid and .generation == $generation)
         and .backed_up_at == $seconds and .backed_up_at > 0
+        and .snapshot == $snapshot and .recovery_points == [{snapshot:$snapshot,backed_up_at:.backed_up_at,verified_at:.verified_at}]
         and (.verified_at | type == "number" and floor == . and . <= now) and .verified_at >= .backed_up_at
     ' "$file" >/dev/null
 }
 
 panel_status_private() {
-    local subject="$1" id="$2" name="$3" database="$4"
+    local subject="$1" name="$2" database="$3"
     if grep -Fq -e "$name" -e "$database" -e "$first_site_root" -e "$unenrolled_site_root" -e "$second_site_root" \
-        -e "$status_archived" -e "$status_receipts" -e /var/backups/lemper/data -e "${id:0:8}" \
+        -e "$status_archived" -e "$status_receipts" -e /var/backups/lemper/data \
         -- "$work/account.html" "$panel_publication/tenant/$subject.dashboard.json" "$panel_publication/tenant/$subject.json"; then
         printf 'Tenant publication or site response contained private backup or peer data.\n' >&2
         return 1
@@ -142,18 +144,18 @@ panel_status_shared_backup() {
     rm -- "$first_site_root/$status_archived"
     [[ -d "$status_receipts" && ! -L "$status_receipts" && $(stat -c '%u:%g:%a' -- "$status_receipts") == 0:0:700 ]]
     generation=$(jq -er '.resources[] | select(.id == "first-site") | .generation' "$status_enrollment")
-    panel_status_receipt first-site "$tenant_subject" "$first_site_host" "$first_site_root" "$fixture_user" "$generation" "$seconds"
-    panel_status_receipt status-peer "$second_subject" "$unenrolled_site_host" "$unenrolled_site_root" "$second_fixture_user" 1 "$seconds"
+    panel_status_receipt first-site "$tenant_subject" "$first_site_host" "$first_site_root" "$fixture_user" "$generation" "$seconds" "$id"
+    panel_status_receipt status-peer "$second_subject" "$unenrolled_site_host" "$unenrolled_site_root" "$second_fixture_user" 1 "$seconds" "$id"
     cp -p -- "$status_receipts/status-peer.json" "$status_fixture/original-receipt.json"
     "$panel_publisher"
     panel_status_expect "$tenant_subject" tenant-session first-site app_statusfirst verified
-    panel_status_private "$tenant_subject" "$id" "$unenrolled_site_host" app_statuspeer
+    panel_status_private "$tenant_subject" "$unenrolled_site_host" app_statuspeer
     panel_status_expect "$second_subject" second-session status-peer app_statuspeer verified
-    panel_status_private "$second_subject" "$id" "$first_site_host" app_statusfirst
+    panel_status_private "$second_subject" "$first_site_host" app_statusfirst
     panel_admin_expect_status 403 "$tenant_host" second-session '/sites?site=first-site'
-    panel_status_private "$second_subject" "$id" "$first_site_host" app_statusfirst
+    panel_status_private "$second_subject" "$first_site_host" app_statusfirst
     panel_admin_expect_status 403 "$tenant_host" tenant-session '/sites?site=status-peer'
-    panel_status_private "$tenant_subject" "$id" "$unenrolled_site_host" app_statuspeer
+    panel_status_private "$tenant_subject" "$unenrolled_site_host" app_statuspeer
     panel_admin_expect_status 200 "$tenant_host" tenant-session "/download?site=first-site&generation=$generation&path=index.html"
     cmp -- "$work/first-payload" "$work/account.html"
     panel_admin_expect_status 403 "$tenant_host" tenant-session "/download?site=first-site&generation=$generation&path=$status_archived"
@@ -189,7 +191,7 @@ panel_status_reassign() {
     cmp -- "$status_receipts/status-peer.json" "$status_fixture/original-receipt.json"
     panel_status_expect "$tenant_subject" tenant-session status-peer app_statusmoved Unavailable
     panel_admin_expect_status 403 "$tenant_host" second-session '/sites?site=status-peer'
-    panel_status_private "$second_subject" "$id" "$unenrolled_site_host" app_statusmoved
+    panel_status_private "$second_subject" "$unenrolled_site_host" app_statusmoved
     panel_status_expect "$second_subject" second-session second-site hidden hidden
 }
 

@@ -67,9 +67,10 @@ function modsec_tuning_value() {
 # Count CRS rules available on disk.
 ##
 function modsec_rule_count() {
-    local count
+    local count rules="${MODSEC_CRS_DIR}/rules"
+    if [[ ! -d "$rules" && "$MODSEC_CRS_DIR" == /etc/modsecurity/crs ]]; then rules=/usr/share/modsecurity-crs/rules; fi
 
-    count=$(grep -h -c '^[[:space:]]*SecRule' "${MODSEC_CRS_DIR}/rules/"*.conf 2>/dev/null \
+    count=$(grep -h -c '^[[:space:]]*SecRule' "$rules/"*.conf 2>/dev/null \
         | awk '{ total += $1 } END { print total + 0 }' || true)
     printf '%s\n' "${count:-0}"
 }

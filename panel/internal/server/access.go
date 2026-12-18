@@ -19,6 +19,8 @@ import (
 	"github.com/joglomedia/LEMPer/panel/internal/accountjobs"
 	"github.com/joglomedia/LEMPer/panel/internal/appjobs"
 	"github.com/joglomedia/LEMPer/panel/internal/auth"
+	"github.com/joglomedia/LEMPer/panel/internal/backupjobs"
+	"github.com/joglomedia/LEMPer/panel/internal/databasejobs"
 	"github.com/joglomedia/LEMPer/panel/internal/dnsjobs"
 	"github.com/joglomedia/LEMPer/panel/internal/inventory"
 	"github.com/joglomedia/LEMPer/panel/internal/mailjobs"
@@ -30,7 +32,10 @@ import (
 var indexHTML string
 
 var (
-	pages     = template.Must(template.New("index").Parse(indexHTML + hostingHTML + fileActionsHTML + stackHTML + tlsHTML + accountsHTML + appsHTML + mailHTML + dnsHTML + nginxHTML))
+	pages = template.Must(template.New("index").Parse(
+		`{{define "island"}}` + islandHTML + `{{end}}{{define "activity"}}` + activityHTML + `{{end}}` +
+			indexHTML + hostingHTML + fileActionsHTML + stackHTML + tlsHTML + accountsHTML + contactsHTML +
+			accountSiteHTML + plansHTML + appsHTML + mailHTML + dnsHTML + nginxHTML + cacheHTML + securityHTML + databaseHTML))
 	subjectID = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,63}$`)
 )
 
@@ -41,6 +46,9 @@ const (
 
 type accessBackends struct {
 	hosting   Hosting
+	cache     CacheBackend
+	backup    backupjobs.Backend
+	db        databasejobs.Backend
 	mail      mailjobs.Backend
 	dns       dnsjobs.Backend
 	dnsEditor dnsjobs.EditBackend
@@ -112,6 +120,10 @@ func (h *accessHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/password", "/logout":
 		post = true
 	default:
+		if route := cacheRoute.FindStringSubmatch(path); h.role == Tenant && h.cache != nil && route != nil {
+			h.serveCache(w, r, route)
+			return
+		}
 		if h.role == Tenant && h.dns != nil && (path == "/dns" || path == "/dns/check") {
 			h.serveDNS(w, r, path == "/dns/check")
 			return
@@ -124,6 +136,31 @@ func (h *accessHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			h.serveMail(w, r, path == "/mail/password")
 			return
 		}
+		if h.role == Tenant && h.db != nil && (path == "/database" || path == "/database/rotate" ||
+			path == "/database/delete" || path == "/database/login-delete" || path == "/database/export" ||
+			path == "/database/export/download" || path == "/database/restore") {
+			action := ""
+			switch path {
+			case "/database/rotate":
+				action = "rotate"
+			case "/database/delete":
+				action = "delete"
+			case "/database/login-delete":
+				action = "login-delete"
+			case "/database/export":
+				action = "export"
+			case "/database/export/download":
+				action = "download"
+			case "/database/restore":
+				action = "restore"
+			}
+			h.serveDatabase(w, r, action)
+			return
+		}
+		if h.role == Tenant && h.backup != nil && path == "/backup/restore" {
+			h.serveBackupRestore(w, r)
+			return
+		}
 		if h.role == Tenant && h.apps != nil && (path == "/apps" || path == "/apps/runtime" || path == "/apps/deploy") {
 			h.serveApps(w, r, path)
 			return
@@ -132,13 +169,55 @@ func (h *accessHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			h.serveHosting(w, r, path)
 			return
 		}
-		if h.overview != nil && path == "/stack" {
+		if h.role == Admin && h.overview != nil && (path == "/stack" || path == "/api/v1/stack" || consolePath(path)) {
 			h.serveStack(w, r)
 			return
 		}
+		if h.role == Admin && h.overview != nil {
+			if path == "/security" {
+				h.serveSecurity(w, r)
+				return
+			}
+			if path == "/security/firewall" {
+				h.serveSecurityFirewall(w, r)
+				return
+			}
+			if path == "/security/firewall/policy" {
+				h.serveSecurityFirewallPolicy(w, r)
+				return
+			}
+		}
 		if h.role == Admin && h.services != nil && (path == "/services/nginx" || path == "/services/nginx/reload") {
-			h.serveNginx(w, r, path == "/services/nginx/reload")
+			h.serveService(w, r, path == "/services/nginx/reload", "", "", servicejobs.ComponentOperation{}, "")
 			return
+		}
+		if h.role == Admin && h.services != nil {
+			if base, api := strings.CutPrefix(path, "/api/v1/"); api {
+				if operation, id := servicejobs.PackageReceiptOperation("/" + base); operation.IsPackage() && id != "" {
+					h.servePackageReceipt(w, r, operation, id)
+					return
+				}
+			}
+			if path == servicejobs.ComponentSiteChooserPath {
+				h.serveEnrollmentChooser(w, r)
+				return
+			}
+			if operation, site := servicejobs.ComponentSiteServiceOperation(path); operation.IsSiteBound() {
+				h.serveService(w, r, r.Method == http.MethodPost, "", "", operation, site)
+				return
+			}
+			if operation, id := servicejobs.PackageReceiptOperation(path); operation.IsPackage() {
+				h.servePackageReceipt(w, r, operation, id)
+				return
+			}
+			if operation := servicejobs.ComponentServiceOperation(path); operation.Valid() {
+				h.serveService(w, r, r.Method == http.MethodPost, "", "", operation, "")
+				return
+			}
+			if service, action, post := phpServiceRoute(path, r.Method); service.Valid() {
+				h.serveService(w, r, post, service, action, servicejobs.ComponentOperation{}, "")
+				return
+			}
 		}
 		if h.tls != nil && tlsRoute(path) {
 			h.serveTLS(w, r, path)
@@ -146,6 +225,35 @@ func (h *accessHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if h.role == Admin && h.accounts != nil && (path == "/accounts" || path == "/accounts/apply") {
 			h.serveAccounts(w, r, path == "/accounts/apply")
+			return
+		}
+		if contacts, ok := h.accounts.(accountjobs.ContactsBackend); h.role == Admin && ok {
+			if route := contactRoute.FindStringSubmatch(path); route != nil {
+				h.serveContact(w, r, contacts, route[1])
+				return
+			}
+		}
+		if sites, ok := h.accounts.(accountjobs.SiteBackend); h.role == Admin && ok {
+			if route := accountSiteRoute.FindStringSubmatch(path); route != nil {
+				h.serveAccountSite(w, r, sites.Site, route[1], accountjobs.SitePath)
+				return
+			}
+		}
+		if lifecycle, ok := h.accounts.(accountjobs.LifecycleBackend); h.role == Admin && ok {
+			if route := accountLifecycleRoute.FindStringSubmatch(path); route != nil {
+				h.serveAccountSite(w, r, lifecycle.Lifecycle, route[1], accountjobs.LifecyclePath)
+				return
+			}
+		}
+		if retention, ok := h.accounts.(accountjobs.RetentionBackend); h.role == Admin && ok {
+			if route := accountRetentionRoute.FindStringSubmatch(path); route != nil {
+				h.serveAccountSite(w, r, retention.Retention, route[1], accountjobs.RetentionPath)
+				return
+			}
+		}
+		if plans, ok := h.accounts.(accountjobs.PlansBackend); h.role == Admin && ok &&
+			(path == "/plans" || path == "/plans/review" || path == "/plans/apply") {
+			h.servePlans(w, r, plans, path)
 			return
 		}
 		h.static.ServeHTTP(w, r)
@@ -235,6 +343,7 @@ type page struct {
 	Failed        bool
 	Dashboard     bool
 	AppCatalog    bool
+	Database      bool
 	MailCatalog   bool
 	DNSCatalog    bool
 	StackOverview bool
@@ -247,16 +356,20 @@ func (h *accessHandler) render(w http.ResponseWriter, r *http.Request, status in
 	if token == "" {
 		token = h.newCSRF(w)
 	}
-	renderPage(w, status, "index", page{
+	h.renderPage(w, status, "index", page{
 		Title: h.title, View: view, Subject: subject, CSRF: token,
-		Admin: h.role == Admin, Failed: failed, Dashboard: h.hosting != nil, AppCatalog: h.apps != nil, MailCatalog: h.mail != nil,
+		Admin: h.role == Admin, Failed: failed, Dashboard: h.hosting != nil, AppCatalog: h.apps != nil, Database: h.db != nil, MailCatalog: h.mail != nil,
 		StackOverview: h.overview != nil, TLSRenewal: h.tls != nil, AccountOps: h.accounts != nil, DNSCatalog: h.dns != nil,
 	})
 }
 
-func renderPage(w http.ResponseWriter, status int, name string, data any) {
+func (h *accessHandler) renderPage(w http.ResponseWriter, status int, name string, data any) {
 	var out bytes.Buffer
-	if err := pages.ExecuteTemplate(&out, name, data); err != nil {
+	view := struct {
+		Navigation panelNavigation
+		Content    any
+	}{h.navigation(name, data), data}
+	if err := pages.ExecuteTemplate(&out, name, view); err != nil {
 		requestError(w, http.StatusInternalServerError)
 		return
 	}

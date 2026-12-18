@@ -124,12 +124,11 @@ EOL
 
 ssl_enable=YES
 ssl_tlsv1=NO
-ssl_tlsv11=NO
-ssl_tlsv12=YES
-ssl_tlsv13=YES
 ssl_sslv2=NO
 ssl_sslv3=NO
-ssl_ciphers=HIGH:!aNULL:!MD5
+# Debian's vsftpd 3.0.3 lacks the TLS 1.1/1.2/1.3 switches.
+# Restrict the pre-TLS 1.3 cipher list to suites that require TLS 1.2.
+ssl_ciphers=HIGH+TLSv1.2:!aNULL:!MD5
 require_ssl_reuse=NO
 allow_anon_ssl=NO
 force_local_data_ssl=YES

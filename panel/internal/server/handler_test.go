@@ -20,7 +20,10 @@ func TestWebAssets(t *testing.T) {
 				contentType string
 				contents    []string
 			}{
-				{"/assets/panel.css", "text/css; charset=utf-8", []string{"#f8f9f4", "#176b49", ":focus-visible"}},
+				{"/assets/panel.css", "text/css; charset=utf-8", []string{"#f7faf3", "#166534", ":focus-visible"}},
+				{"/assets/fonts/archivo.woff2", "font/woff2", []string{"wOF2"}},
+				{"/assets/fonts/commissioner.woff2", "font/woff2", []string{"wOF2"}},
+				{"/assets/fonts/source-code-pro.woff2", "font/woff2", []string{"wOF2"}},
 				{"/assets/lemper-logo.svg", "image/svg+xml", []string{"<svg", "<title id=\"lemper-logo-title\">LEMPer</title>"}},
 				{"/assets/lemper-icon.svg", "image/svg+xml", []string{"<svg", "LEMPer icon</title>"}},
 			} {
@@ -81,7 +84,7 @@ func TestRequestLimits(t *testing.T) {
 				}
 			}
 			if role == Worker {
-				for _, path := range []string{"/", "/assets/panel.css", "/assets/lemper-logo.svg", "/assets/lemper-icon.svg"} {
+				for _, path := range []string{"/", "/assets/panel.css", "/assets/lemper-logo.svg", "/assets/lemper-icon.svg", "/assets/fonts/archivo.woff2"} {
 					response := httptest.NewRecorder()
 					handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))
 					if response.Code != http.StatusNotFound {
@@ -90,6 +93,29 @@ func TestRequestLimits(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestAdminIslandAssets(t *testing.T) {
+	for _, fragment := range []string{islandHTML, activityHTML} {
+		if strings.Contains(fragment, "<script>") || strings.Contains(fragment, "<style") ||
+			!strings.Contains(fragment, `src="/assets/islands/runtime.js"`) {
+			t.Fatal("island requires an external bootstrap under the panel CSP")
+		}
+	}
+	for _, role := range []Role{Tenant, Admin, Worker} {
+		handler, err := NewHandler(role)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{"runtime.js", "stack.css", "activity.css"} {
+			asset := sendAccess(handler, httptest.NewRequest(http.MethodGet, "/assets/islands/"+name, nil))
+			if role == Admin {
+				requireResponse(t, asset, http.StatusOK, "astro-island")
+			} else {
+				requireResponse(t, asset, http.StatusNotFound)
+			}
+		}
 	}
 }
 

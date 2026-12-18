@@ -1,4 +1,5 @@
 {{define "file-actions"}}
+{{$nav := .Navigation}}{{with .Content}}{{$ := .}}
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -6,11 +7,10 @@
 </head>
 <body>
     <a class="skip-link" href="#main">Skip to content</a>
-    <div class="container">
-        {{template "brand"}}
+    <div class="panel-layout{{if not $nav.Visible}} panel-layout-public{{end}}">
+        {{template "panel-navigation" $nav}}
         <main id="main" class="hosting" tabindex="-1">
-            <nav class="hosting-nav" aria-label="Hosting">
-                <a href="/">Account</a>
+            <nav class="context-nav" aria-label="File actions">
                 <a href="{{.SiteURL}}"><bdi>{{.Site.Name}}</bdi></a>
                 <a href="{{.FilesURL}}">Back to files</a>
                 <a href="{{.TrashURL}}"{{if eq .Mode "trash"}} aria-current="page"{{end}}>Trash</a>
@@ -61,4 +61,5 @@
     </div>
 </body>
 </html>
+{{end}}
 {{end}}

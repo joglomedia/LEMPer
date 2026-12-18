@@ -30,8 +30,10 @@ function lemper_panel_apps_claims() {
             | if .kind == "site" and (.actions | index("site.read") != null
                      and length == (unique | length)
                      and (. - ["site.read","files.list","files.download","files.write",
-                               "site.database.read","site.backup.read","site.app.deploy"] | length == 0))
-              then .actions |= map(select(. == "site.read" or . == "site.app.deploy"))
+                               "site.database.read","site.database.create","site.database.rotate","site.database.delete","site.database.login.delete","site.database.export","site.database.download","site.database.restore","site.backup.read","site.backup.restore","site.app.deploy"] | length == 0))
+              then .actions |= map(select(. == "site.read" or . == "site.app.deploy" or
+                    . == "site.database.read" or . == "site.database.create" or . == "site.database.rotate" or . == "site.database.delete" or . == "site.database.login.delete" or . == "site.database.export" or . == "site.database.download" or . == "site.database.restore" or
+                    . == "site.backup.read" or . == "site.backup.restore"))
               elif .kind == "app" and (.actions | index("app.read")) != null
               then .runtimes as $runtimes
                  | .actions |= map(select(. == "app.read" or

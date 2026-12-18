@@ -46,11 +46,15 @@ function lemper_mail_stage() {
     local root stage file
     root=$(lemper_mail_root)
     stage=$(mktemp -d "$root/generations/.mail-v1.XXXXXXXX") || return 1
-    for file in domains accounts aliases; do
-        if [[ -f "$root/current/$file" ]]; then
-            cp -p "$root/current/$file" "$stage/$file" || return 1
+    for file in domains accounts aliases mailbox-owners; do
+        if [[ -e "$root/current/$file" || -L "$root/current/$file" ]]; then
+            if [[ ! -f "$root/current/$file" || -L "$root/current/$file" ]] ||
+                ! cp -p "$root/current/$file" "$stage/$file"; then
+                rm -rf -- "$stage"
+                return 1
+            fi
         else
-            install -m 0600 /dev/null "$stage/$file" || return 1
+            install -m 0600 /dev/null "$stage/$file" || { rm -rf -- "$stage"; return 1; }
         fi
     done
     printf '%s\n' "$stage"
@@ -68,6 +72,20 @@ function lemper_mail_key() {
     chown opendkim:opendkim "$directory/lemper.private" "$directory/lemper.txt" || return 1
     chmod 0600 "$directory/lemper.private" || return 1
     chmod 0644 "$directory/lemper.txt" || return 1
+}
+
+# The owner table contains only explicitly assigned mailboxes. Old generations
+# can omit it. Route and ownership changes publish through the same selector.
+function lemper_mail_owner_rows() {
+    local generation="$1" owners="$1/mailbox-owners"
+    [[ -e "$owners" || -L "$owners" ]] || return 0
+    [[ -f "$owners" && ! -L "$owners" && "$(stat -c '%u:%g:%a:%h' -- "$owners")" == 0:0:600:1 ]] || return 1
+    LC_ALL=C awk -F '\t' '
+        FILENAME == ARGV[1] {addresses[$1] = 1; next}
+        NF != 3 || !($1 in addresses) || seen[$1]++ || $2 !~ /^[a-z_][a-z0-9_-]*$/ || length($2) > 32 ||
+            $2 == "root" || $3 !~ /^[1-9][0-9]*$/ || length($3) > 10 {exit 1}
+        {print}
+    ' "$generation/accounts" "$owners"
 }
 
 # Every account, including a disabled one, has one unique, credential-independent ID.
@@ -120,6 +138,7 @@ function lemper_mail_render() {
         fi
     done < "$stage/accounts"
     lemper_mail_ids_valid "$stage/mailbox-ids" "$stage/accounts" || return 1
+    lemper_mail_owner_rows "$stage" >/dev/null || return 1
     while IFS=$'\t' read -r address target; do
         [[ -n "$address" ]] || continue
         lemper_mail_address_valid "$address" && lemper_mail_address_valid "$target" || return 1
@@ -199,12 +218,14 @@ function lemper_mail_publish() {
     local stage="$1" root previous="" rc=0
     root=$(lemper_mail_root)
     previous=$(readlink "$root/current") || previous=""
-    if ! lemper_mail_render "$stage"; then rm -rf "$stage"; return 1; fi
+    if ! lemper_mail_render "$stage" || ! sync -f -- "$stage"; then rm -rf "$stage"; return 1; fi
     if ! lemper_mail_select "$root" "$stage"; then rm -rf "$stage"; return 1; fi
-    if ! lemper_mail_check || ! lemper_mail_reload; then
+    if ! sync -- "$root" || ! lemper_mail_check || ! lemper_mail_reload; then
         rc=1
         if [[ -n "$previous" ]]; then
-            if ! lemper_mail_select "$root" "$previous" || ! lemper_mail_reload; then error "Mail rollback needs service recovery."; fi
+            if ! lemper_mail_select "$root" "$previous" || ! sync -- "$root" || ! lemper_mail_reload; then
+                error "Mail rollback needs service recovery."
+            fi
         else
             rm -f "$root/current"
         fi

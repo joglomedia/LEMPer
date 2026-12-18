@@ -17,11 +17,11 @@
 
 [[ "${BASH_SOURCE[0]}" == "$0" ]] || return 0
 if [[ $# == 1 && ( "$1" == --help || "$1" == -h ) ]]; then
-    printf 'Usage: panel_publish_inventory.sh (root only)\n'
+    printf 'Usage: panel_publish_inventory.sh [--stack-only] (root only)\n'
     exit 0
 fi
-if [[ $# != 0 || "$EUID" != 0 ]]; then
-    printf 'Panel inventory publication requires root and takes no arguments.\n' >&2
+if [[ "$EUID" != 0 || ( $# != 0 && ( $# != 1 || "$1" != --stack-only ) ) ]]; then
+    printf 'Panel inventory publication requires root and accepts only --stack-only.\n' >&2
     exit 1
 fi
 
@@ -42,6 +42,11 @@ lemper_load_module services/panel/inventory && lemper_load_module services/panel
     lemper_load_module services/hosting/quota && lemper_load_module services/inventory &&
     lemper_load_module services/php/lifecycle || exit 1
 
+if [[ "${1:-}" == --stack-only ]]; then
+    lemper_panel_reconcile_stack '' 2>/dev/null && exit 0
+    printf 'Panel stack reconciliation failed.\n' >&2
+    exit 1
+fi
 if ! lemper_panel_publish_inventory '' 2>/dev/null; then
     printf 'Panel inventory refresh failed.\n' >&2
     exit 1

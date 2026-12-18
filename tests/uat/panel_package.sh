@@ -393,6 +393,7 @@ check worker-export-isolation panel_file_sandbox
 check apps-gateway-and-tenant-origin-boundaries panel_apps_boundaries
 check snappymail-dedicated-vhost-and-site-grant panel_deploy_fixtures
 check snappymail-operator-staging-and-checksum panel_deploy_staging
+check snappymail-shared-managed-app-capacity panel_deploy_capacity
 check snappymail-host-bind-after-review panel_deploy_alias_denial
 check snappymail-tenant-review-authority-and-nonempty-targets panel_deploy_denials
 check snappymail-tenant-deployment-replay-and-served-release panel_deploy_publish
@@ -428,6 +429,10 @@ if [[ -b "$panel_write_quota_device" ]]; then
     check hosting-account-authority-origin-csrf-and-mfa panel_onboarding_authorization
     check hosting-account-onboard-interrupt-and-resume panel_onboarding_resume
     check hosting-tenant-redemption-and-plan-limits panel_onboarding_tenant_and_plan
+    check hosting-admin-contact-authority-and-stale-edit panel_onboarding_contacts
+    check hosting-admin-site-pause-and-resume panel_onboarding_site_controls
+    check hosting-account-suspension-and-reinstatement panel_onboarding_lifecycle
+    check hosting-account-retention-and-recovery panel_onboarding_retention
     check hosting-account-prepare-independent-mailbox panel_onboarding_mail_fixture
     check mail-two-hosting-owners-and-independent-bindings panel_mail_fixtures
     check mail-live-cross-domain-alias-reassignment panel_mail_alias_move

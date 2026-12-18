@@ -23,6 +23,8 @@ setup() {
     printf 'a@example.test:old\nb@example.test:other\n' >"$initial/passwd"
     chmod 0600 "$initial/accounts"
     chmod 0640 "$initial/passwd"
+    printf 'a@example.test\tdaemon\t%s\n' "$(id -u daemon)" > "$initial/mailbox-owners"
+    chmod 0600 "$initial/mailbox-owners"
     ln -s "$initial" "$root/current"
     # Synthetic password includes shell metacharacters, Unicode and trailing space.
     printf '%s' '  synthetic-"&$\é-pass  ' >"$tree/input"
@@ -38,6 +40,7 @@ lemper_panel_mail_catalog() {
     [[ ${withdrawn:-no} == no && "$2" == tenant ]] || return 3
     local selected revision
     selected=$(readlink "$root/current")
+    cmp -- "$initial/mailbox-owners" "$selected/mailbox-owners"
     revision=$(printf '%s' "$selected" | sha256sum)
     jq -nc --arg revision "${revision%% *}" \
         '{mailboxes:[{id:"box",address:"a@example.test",generation:1,aliases:[],can_rotate:true,$revision}]}'
@@ -87,6 +90,26 @@ rotate() { lemper_panel_mail_job "$tree" "$lock" rotate <"$tree/request"; }
     lemper_mail_select "$root" "$root/generations/.mail-v1.new"
     run rotate
     [[ "$status" == 4 && ! -e "$tree/encoder-input" ]]
+}
+
+@test "live mailbox grants must match the recorded hosting owner" {
+    lemper_load_module services/panel/mail-authority
+    touch "$root/managed"
+    printf 'a@example.test\t11111111111111111111111111111111\nb@example.test\t22222222222222222222222222222222\n' \
+        >"$initial/mailbox-ids"
+    chmod 0600 "$initial/mailbox-ids"
+    printf 'alias@other.test\ta@example.test\n' >"$initial/aliases"
+    jq -nc --argjson uid "$(id -u daemon)" '
+        {identities:[{subject:"tenant",login:"daemon",$uid}],
+         resources:[{kind:"mailbox",key:"a@example.test",owner:"tenant",incarnation:"11111111111111111111111111111111"}]}
+    ' >"$tree/bound"
+    run lemper_panel_mail_observation "$tree" "$tree/bound"
+    [[ "$status" == 0 ]]
+    jq -e '.resources[0].key == "a@example.test" and .aliases[0].address == "alias@other.test"' <<<"$output"
+    jq '.identities[0].uid += 1' "$tree/bound" >"$tree/stale"
+    run lemper_panel_mail_observation "$tree" "$tree/stale"
+    [[ "$status" == 0 ]]
+    jq -e '.resources == [] and .aliases == []' <<<"$output"
 }
 
 @test "mail adapter rejects malformed requests, unsafe generations and contended or stale operations" {

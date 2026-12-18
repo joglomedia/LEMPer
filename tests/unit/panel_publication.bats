@@ -103,6 +103,26 @@ record_site_backup() {
         '{version:1,$binding,backed_up_at:1700000000,verified_at:1700000010}' > "$receipts/$site.json")
 }
 
+record_restorable_site_backup() {
+    local site="$1" binding snapshot
+    binding=$(locked_site_binding "$site") || return 1
+    snapshot=$(printf '%064d' 5)
+    (umask 077; jq -n --argjson binding "$binding" --arg snapshot "$snapshot" \
+        '{version:2,$binding,$snapshot,backed_up_at:1700000000,verified_at:1700000010}' > "$receipts/$site.json")
+}
+
+record_multi_site_backup() {
+    local site="$1" binding newest older
+    binding=$(locked_site_binding "$site") || return 1
+    newest=$(printf '%064d' 7)
+    older=$(printf '%064d' 6)
+    (umask 077; jq -n --argjson binding "$binding" --arg newest "$newest" --arg older "$older" '
+        {version:3,$binding,snapshot:$newest,backed_up_at:1700000100,verified_at:1700000110,
+         recovery_points:[{snapshot:$newest,backed_up_at:1700000100,verified_at:1700000110},
+                          {snapshot:$older,backed_up_at:1700000000,verified_at:1700000010}]}' \
+        > "$receipts/$site.json")
+}
+
 @test "optional site status fields follow independent grants and preserve the file worker manifest" {
     use_direct_export
     site_status_fixture
@@ -292,8 +312,86 @@ record_site_backup() {
     jq -e '.sites[0] | .id == "site-alice" and has("backup") and .backup == null' "$dashboard"
 }
 
+@test "a version 2 receipt publishes restorable evidence and only an exact snapshot restore point" {
+    site_status_fixture
+    edit_json "$enrollment" '.resources[0].actions += ["site.backup.read","site.backup.restore"]'
+    record_restorable_site_backup site-alice
+    local claim installation snapshot
+    claim=$(jq -c '.binding | del(.dev,.ino,.installation)' "$receipt")
+    installation=$(cat "$fence")
+    snapshot=$(printf '%064d' 5)
+    run lemper_panel_site_backup_receipt "$tree" "$claim" "$installation"
+    [ "$status" -eq 0 ]
+    jq -e --arg snapshot "$snapshot" '. == {id:"site-alice",backed_up_at:1700000000,
+        verified_at:1700000010,restorable:true,
+        recovery_points:[{snapshot:$snapshot,backed_up_at:1700000000,verified_at:1700000010}]}' <<< "$output"
+    run lemper_panel_site_backup_restore_point "$tree" "$claim" "$installation" "$snapshot"
+    [ "$status" -eq 0 ]
+    jq -e --arg snapshot "$snapshot" '. == {snapshot:$snapshot,backed_up_at:1700000000,
+        verified_at:1700000010}' <<< "$output"
+    for change in 'del(.snapshot)' '.snapshot = "not-a-snapshot"' '.snapshot = (.snapshot | ascii_upcase)' \
+        '.extra = ""' '.version = 1' '.backed_up_at = 0'; do
+        jq "$change" "$receipt" > "$receipt.changed"
+        mv -- "$receipt.changed" "$receipt"
+        run lemper_panel_site_backup_restore_point "$tree" "$claim" "$installation" "$snapshot"
+        [ "$status" -ne 0 ]
+        rm -f -- "$receipt"
+        record_restorable_site_backup site-alice
+    done
+    lemper_panel_publish_inventory "$tree"
+    jq -e --arg snapshot "$snapshot" '.sites[0].backup == {backed_up_at:1700000000,verified_at:1700000010,
+        restorable:true,recovery_points:[{snapshot:$snapshot,backed_up_at:1700000000,verified_at:1700000010}]}' \
+        "$dashboard"
+
+    rm -f -- "$receipt"
+    record_site_backup site-alice
+    run lemper_panel_site_backup_restore_point "$tree" "$claim" "$installation" "$snapshot"
+    [ "$status" -ne 0 ]
+    lemper_panel_publish_inventory "$tree"
+    jq -e '.sites[0].backup == {backed_up_at:1700000000,verified_at:1700000010}' "$dashboard"
+}
+
+@test "a version 3 receipt publishes bounded recovery points and selects one exact snapshot" {
+    site_status_fixture
+    edit_json "$enrollment" '.resources[0].actions += ["site.backup.read","site.backup.restore"]'
+    record_multi_site_backup site-alice
+    local claim installation newest older
+    claim=$(jq -c '.binding | del(.dev,.ino,.installation)' "$receipt")
+    installation=$(cat "$fence")
+    newest=$(printf '%064d' 7)
+    older=$(printf '%064d' 6)
+    run lemper_panel_site_backup_receipt "$tree" "$claim" "$installation"
+    [ "$status" -eq 0 ]
+    jq -e --arg newest "$newest" --arg older "$older" '. == {id:"site-alice",backed_up_at:1700000100,
+        verified_at:1700000110,restorable:true,recovery_points:[
+          {snapshot:$newest,backed_up_at:1700000100,verified_at:1700000110},
+          {snapshot:$older,backed_up_at:1700000000,verified_at:1700000010}]}' <<< "$output"
+    run lemper_panel_site_backup_restore_point "$tree" "$claim" "$installation" "$older"
+    [ "$status" -eq 0 ]
+    jq -e --arg older "$older" '. == {snapshot:$older,backed_up_at:1700000000,verified_at:1700000010}' <<< "$output"
+    run lemper_panel_site_backup_restore_point "$tree" "$claim" "$installation" "$(printf '%064d' 9)"
+    [ "$status" -ne 0 ]
+    lemper_panel_publish_inventory "$tree"
+    jq -e --arg newest "$newest" --arg older "$older" '.sites[0].backup == {backed_up_at:1700000100,
+        verified_at:1700000110,restorable:true,recovery_points:[
+          {snapshot:$newest,backed_up_at:1700000100,verified_at:1700000110},
+          {snapshot:$older,backed_up_at:1700000000,verified_at:1700000010}]}' "$dashboard"
+
+    cp -- "$receipt" "$receipt.original"
+    for change in '.recovery_points[1].backed_up_at = 1700000200' \
+        '.recovery_points[1].snapshot = .recovery_points[0].snapshot' \
+        '.backed_up_at = 1700000000' \
+        '. as $doc | .recovery_points = [$doc.recovery_points[0]] + [range(0;8) | $doc.recovery_points[0]]' \
+        '.recovery_points[1].extra = ""' \
+        '.recovery_points[1].verified_at = .recovery_points[1].backed_up_at - 1'; do
+        jq "$change" "$receipt.original" > "$receipt"
+        run lemper_panel_site_backup_restore_point "$tree" "$claim" "$installation" "$older"
+        [ "$status" -ne 0 ]
+    done
+}
+
 lemper_php_inventory() {
-    [[ "$1" == fpm ]] && printf '8.4\nbad*.service\n'
+    printf '8.4\nbad*.service\n'
 }
 
 lemper_component_present() {
@@ -301,6 +399,18 @@ lemper_component_present() {
 }
 
 dpkg-query() { return 1; }
+
+@test "CrowdSec unit presence does not imply completed package configuration" {
+    lemper_component_ids() { echo crowdsec; }
+    dpkg-query() { [[ "${*: -1}" == crowdsec ]] && echo "$fixture_status"; }
+    printf 'crowdsec\tstopped\tcrowdsec\n' > "$tree/observed"
+    fixture_status=half-configured
+    run lemper_panel_stack_catalog "$tree" "$tree/observed"
+    [[ "$status" == 0 && "$output" == $'crowdsec\tunknown\tunmarked' ]]
+    fixture_status=installed
+    run lemper_panel_stack_catalog "$tree" "$tree/observed"
+    [[ "$status" == 0 && "$output" == $'crowdsec\tinstalled\tunmarked' ]]
+}
 
 systemctl() {
     case "$1:${*: -1}" in
@@ -410,13 +520,36 @@ systemctl() {
     [ ! -e "$dashboard" ]
 }
 
+@test "stack reconciliation skips busy jobs, updates external changes and rejects changed grants" {
+    local dashboard="$current/admin/person-ops.dashboard.json" primary="$current/admin/person-ops.json"
+    local state=stopped fd original
+    bind_local_stack
+    lemper_panel_stack_components() { printf 'knot\t%s\tdns\n' "$state"; }
+    lemper_panel_publish_inventory "$tree"
+    original=$(stat -c %i "$primary" "$current/tenant/person-alice.json")
+    state=active
+    exec {fd}>>"$lock"
+    flock "$fd"
+    lemper_panel_reconcile_stack "$tree"
+    jq -e '.components[0].state == "stopped"' "$dashboard"
+    exec {fd}>&-
+    lemper_panel_reconcile_stack "$tree"
+    jq -e '.components == [{name:"knot",state:"active"}]' "$dashboard"
+    [ "$(stat -c '%u:%g:%a' "$dashboard")" = 0:24002:640 ]
+    edit_json "$enrollment" '.resources[1].generation += 1'
+    run lemper_panel_reconcile_stack "$tree"
+    [ "$status" -ne 0 ]
+    [ ! -e "$dashboard" ]
+    [ "$(stat -c %i "$primary" "$current/tenant/person-alice.json")" = "$original" ]
+}
+
 @test "stack dashboard reports local status and ownership gaps with identifier-only rows" {
     local dashboard="$current/admin/person-ops.dashboard.json" accounts="$tree/etc/lemper/accounts"
     bind_local_stack
     (
         umask 077
         mkdir "$accounts"
-        touch "$tree/etc/memcached_memcache.conf"
+        touch "$tree/etc/memcached_memcache.conf" "$tree/etc/lemper/installed/php-8.4"
         printf 'PASSWORD=private-fixture-value\n' > "$accounts/daemon.conf"
         touch "$accounts/nobody.conf" "$accounts/missinguser.conf" "$accounts/Bad+Username.conf"
     )
@@ -426,8 +559,13 @@ systemctl() {
     edit_json "$enrollment" '.resources += [{id:"stale-site", kind:"site", key:"stale.example",
         owner:"person-alice", root:"/private/claimed/root", generation:1, actions:["site.read"]}]'
     lemper_panel_publish_inventory "$tree"
-    jq -e '
-        (keys == ["accounts","components","generation","observed_at","sites","stack","subject","version"]) and
+    jq -e --argjson registry "$(lemper_component_ids | jq -Rsc 'split("\n") | map(select(length > 0)) | sort')" '
+        ([.catalog[].name] == $registry) and
+        (.catalog | INDEX(.name) |
+         .php == {name:"php",installation:"installed",ownership:"managed",units:["php8.3-fpm","php8.4-fpm","php8.5-fpm"]} and
+         .bun == {name:"bun",installation:"absent",ownership:"unmarked",units:[]} and
+         .restic == {name:"restic",installation:"installed",ownership:"unmarked",units:["restic"]}) and
+        (keys == ["accounts","catalog","components","generation","observed_at","sites","stack","subject","version"]) and
         (.observed_at | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$")) and
         .accounts == [{login:"daemon", state:"verified"}, {login:"missinguser", state:"unverified"},
                       {login:"nobody", state:"unenrolled"}] and
@@ -468,6 +606,48 @@ systemctl() {
     jq -e '.grants[0].id == "stack-host"' "$current/admin/person-ops.json"
     jq -e '.grants[0].actions == ["site.read"]' "$current/tenant/person-alice.json"
     jq -e '.sites[0].id == "site-alice"' "$current/tenant/person-alice.dashboard.json"
+}
+
+@test "security inventory is published only for a complete localhost health and security grant" {
+    local dashboard="$current/admin/person-ops.dashboard.json"
+    bind_local_stack
+    lemper_panel_stack_security_firewall() { printf 'nftables\tactive\tarmed\n'; }
+    lemper_panel_stack_security_deadline() { printf '2026-11-29T05:08:07Z\n'; }
+    lemper_panel_stack_security_listeners() { printf 'tcp\t0.0.0.0\t22\ntcp\t::\t443\n'; }
+    lemper_panel_publish_inventory "$tree"
+    jq -e 'has("security") | not' "$dashboard"
+    edit_json "$enrollment" '(.resources[] | select(.kind == "stack")).actions += ["security.read"]'
+    lemper_panel_publish_inventory "$tree"
+    jq -e '.security == {firewall_backend:"nftables", firewall_managed:"active", firewall_pending:"armed",
+        firewall_deadline:"2026-11-29T05:08:07Z", listener_state:"complete",
+        listeners:[{protocol:"tcp", address:"0.0.0.0", port:22}, {protocol:"tcp", address:"::", port:443}]}' "$dashboard"
+
+    lemper_panel_stack_security_listeners() { return 1; }
+    lemper_panel_publish_inventory "$tree"
+    jq -e '.security.listener_state == "unavailable" and .security.listeners == []' "$dashboard"
+
+    edit_json "$enrollment" '(.resources[] | select(.kind == "stack")).actions = ["security.read"]'
+    run lemper_panel_publish_inventory "$tree"
+    [ "$status" -ne 0 ]
+}
+
+@test "security listener evidence excludes loopback, scoped and malformed sockets" {
+    local input output
+    input=$(printf '%s\n' \
+        'tcp LISTEN 0 128 0.0.0.0:22 0.0.0.0:*' \
+        'tcp LISTEN 0 128 [::]:443 [::]:*' \
+        'tcp LISTEN 0 128 0.0.0.0:22 0.0.0.0:*' \
+        'tcp LISTEN 0 128 *:80 *:*' \
+        'udp UNCONN 0 0 192.0.2.10:53 0.0.0.0:*' \
+        'tcp LISTEN 0 128 127.0.0.1:8080 0.0.0.0:*' \
+        'tcp LISTEN 0 128 [::1]:631 [::]:*' \
+        'tcp LISTEN 0 128 ::ffff:127.0.0.1:80 [::]:*' \
+        'tcp LISTEN 0 128 [fe80::1%eth0]:22 [::]:*' \
+        'udp UNCONN 0 0 andromeda:53 0.0.0.0:*' \
+        'tcp LISTEN 0 128 0.0.0.0:0 0.0.0.0:*' \
+        'tcp LISTEN 0 128 0.0.0.0:65536 0.0.0.0:*')
+    output=$(printf '%s\n' "$input" | lemper_panel_stack_security_parse_listeners)
+    [ "$output" = "$(printf 'tcp\t*\t80\ntcp\t0.0.0.0\t22\ntcp\t::\t443\nudp\t192.0.2.10\t53')" ]
 }
 
 @test "publisher stages path-free tenant dashboard and file grants with exact inode strings and permissions" {

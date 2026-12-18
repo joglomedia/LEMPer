@@ -16,6 +16,8 @@ import (
 
 	"github.com/joglomedia/LEMPer/panel/internal/appjobs"
 	"github.com/joglomedia/LEMPer/panel/internal/auth"
+	"github.com/joglomedia/LEMPer/panel/internal/backupjobs"
+	"github.com/joglomedia/LEMPer/panel/internal/databasejobs"
 	"github.com/joglomedia/LEMPer/panel/internal/dnsjobs"
 	"github.com/joglomedia/LEMPer/panel/internal/inventory"
 	"github.com/joglomedia/LEMPer/panel/internal/mailjobs"
@@ -47,6 +49,7 @@ type Site struct {
 	ReadDatabase      bool
 	Database          string
 	ReadBackup        bool
+	RestoreBackup     bool
 	Backup            *inventory.SiteBackup
 }
 
@@ -92,13 +95,43 @@ func NewHostingDNSHandler(store *auth.Store, enrolled func(string) bool, hosting
 
 // NewHostingDNSEditHandler admits reviewed edits through the dedicated tenant gateway.
 func NewHostingDNSEditHandler(store *auth.Store, enrolled func(string) bool, hosting Hosting, apps appjobs.Backend, tls tlsjobs.Backend, mail mailjobs.Backend, dns dnsjobs.Backend, editor dnsjobs.EditBackend) (http.Handler, error) {
+	return NewHostingCacheHandler(store, enrolled, hosting, apps, tls, mail, dns, editor, nil)
+}
+
+// NewHostingCacheHandler adds per-site cache controls through the tenant-only
+// worker sockets. An unenrolled or stopped worker grants no browser control.
+func NewHostingCacheHandler(store *auth.Store, enrolled func(string) bool, hosting Hosting, apps appjobs.Backend, tls tlsjobs.Backend, mail mailjobs.Backend, dns dnsjobs.Backend, editor dnsjobs.EditBackend, cache CacheBackend) (http.Handler, error) {
 	if hosting == nil {
 		return nil, errors.New("hosting dashboard requires a backend")
 	}
 	if editor != nil && dns == nil {
 		return nil, errors.New("DNS editing requires a catalog")
 	}
-	return newAccessHandler(Tenant, store, enrolled, accessBackends{hosting: hosting, apps: apps, tls: tls, mail: mail, dns: dns, dnsEditor: editor})
+	return newAccessHandler(Tenant, store, enrolled, accessBackends{hosting: hosting, apps: apps, tls: tls, mail: mail, dns: dns, dnsEditor: editor, cache: cache})
+}
+
+// NewHostingDatabaseHandler adds plan-limited database creation through the
+// tenant application gateway.
+func NewHostingDatabaseHandler(store *auth.Store, enrolled func(string) bool, hosting Hosting, apps appjobs.Backend, tls tlsjobs.Backend, mail mailjobs.Backend, dns dnsjobs.Backend, editor dnsjobs.EditBackend, cache CacheBackend, db databasejobs.Backend) (http.Handler, error) {
+	if hosting == nil {
+		return nil, errors.New("hosting dashboard requires a backend")
+	}
+	if editor != nil && dns == nil {
+		return nil, errors.New("DNS editing requires a catalog")
+	}
+	return newAccessHandler(Tenant, store, enrolled, accessBackends{hosting: hosting, apps: apps, tls: tls, mail: mail, dns: dns, dnsEditor: editor, cache: cache, db: db})
+}
+
+// NewHostingBackupHandler adds verified site-file restores into root-protected
+// staging through the same tenant application gateway.
+func NewHostingBackupHandler(store *auth.Store, enrolled func(string) bool, hosting Hosting, apps appjobs.Backend, tls tlsjobs.Backend, mail mailjobs.Backend, dns dnsjobs.Backend, editor dnsjobs.EditBackend, cache CacheBackend, db databasejobs.Backend, backup backupjobs.Backend) (http.Handler, error) {
+	if hosting == nil {
+		return nil, errors.New("hosting dashboard requires a backend")
+	}
+	if editor != nil && dns == nil {
+		return nil, errors.New("DNS editing requires a catalog")
+	}
+	return newAccessHandler(Tenant, store, enrolled, accessBackends{hosting: hosting, apps: apps, tls: tls, mail: mail, dns: dns, dnsEditor: editor, cache: cache, db: db, backup: backup})
 }
 
 const (
@@ -212,7 +245,7 @@ func (h *accessHandler) serveHosting(w http.ResponseWriter, r *http.Request, rou
 			requestError(w, http.StatusForbidden)
 			return
 		}
-		hostingError(w, route, http.StatusForbidden, "Account access is unavailable.")
+		h.hostingError(w, route, http.StatusForbidden, "Account access is unavailable.")
 		return
 	}
 	if route == "/download" {
@@ -280,6 +313,9 @@ type hostingPage struct {
 	UploadURL, MkdirURL, TrashURL string
 	CSRF                          string
 	MaxUploadMiB                  int
+	RestorePoints                 []backupRestoreForm
+	Restored                      *backupRestoreView
+	RestoreRetry                  *backupRestoreForm
 }
 
 type siteLink struct {
@@ -292,22 +328,22 @@ type fileEntry struct {
 	URL, EditURL, MoveURL, TrashURL, Path string
 }
 
-func hostingError(w http.ResponseWriter, route string, status int, message string) {
+func (h *accessHandler) hostingError(w http.ResponseWriter, route string, status int, message string) {
 	title := "Sites"
 	if route != "/sites" {
 		title = "Files"
 	}
-	renderPage(w, status, "hosting", hostingPage{Title: title, Route: route, Error: message})
+	h.renderPage(w, status, "hosting", hostingPage{Title: title, Route: route, Error: message})
 }
 
 func (h *accessHandler) serveHostingPage(w http.ResponseWriter, r *http.Request, route, subject string, target fileRequest) {
 	sites, quota, err := h.hosting.Sites(subject)
 	if err != nil {
-		hostingError(w, route, hostingStatus(err), "Site information is unavailable.")
+		h.hostingError(w, route, hostingStatus(err), "Site information is unavailable.")
 		return
 	}
 	if route == "/sites" {
-		h.serveSites(w, sites, quota, target.site)
+		h.serveSites(w, r, subject, sites, quota, target.site)
 		return
 	}
 	for _, site := range sites {
@@ -316,7 +352,7 @@ func (h *accessHandler) serveHostingPage(w http.ResponseWriter, r *http.Request,
 			return
 		}
 	}
-	hostingError(w, route, http.StatusForbidden, "File browsing is unavailable for this site. Select a site again to refresh its access.")
+	h.hostingError(w, route, http.StatusForbidden, "File browsing is unavailable for this site. Select a site again to refresh its access.")
 }
 
 func siteURL(site string) string {
@@ -329,7 +365,7 @@ func fileURL(route string, site Site, rel string) string {
 	}).Encode()
 }
 
-func (h *accessHandler) serveSites(w http.ResponseWriter, sites []Site, quota *Quota, selected string) {
+func (h *accessHandler) serveSites(w http.ResponseWriter, r *http.Request, subject string, sites []Site, quota *Quota, selected string) {
 	data := hostingPage{Title: "Sites and directories", Route: "/sites", Quota: quota, AppCatalog: h.apps != nil}
 	if selected == "" && len(sites) > 0 {
 		selected = sites[0].ID
@@ -342,6 +378,21 @@ func (h *accessHandler) serveSites(w http.ResponseWriter, sites []Site, quota *Q
 			if site.List {
 				data.BrowseURL = fileURL("/files", site, "")
 			}
+			if site.RestoreBackup && site.Backup != nil && site.Backup.Restorable {
+				if session := cookieValue(r.CookiesNamed(h.sessionName), 256); session != "" {
+					nonce := h.actionCSRF(w, r)
+					for _, point := range site.Backup.RecoveryPoints {
+						input := backupjobs.RestoreRequest{Subject: subject, Site: site.ID, Generation: site.Generation,
+							RequestID: appRequestID(), Snapshot: point.Snapshot}
+						data.RestorePoints = append(data.RestorePoints, backupRestoreForm{
+							CSRF: siteBackupRestoreToken(session, nonce, input.Subject, input.Site,
+								input.Generation, input.RequestID, input.Snapshot),
+							Site: input.Site, SiteName: site.Name, Generation: input.Generation,
+							RequestID: input.RequestID, Snapshot: input.Snapshot,
+							BackedUpAt: point.BackedUpAt, VerifiedAt: point.VerifiedAt})
+					}
+				}
+			}
 		}
 	}
 	status := http.StatusOK
@@ -349,7 +400,7 @@ func (h *accessHandler) serveSites(w http.ResponseWriter, sites []Site, quota *Q
 		status = http.StatusForbidden
 		data.Error = "This site is unavailable. Select a site from the list."
 	}
-	renderPage(w, status, "hosting", data)
+	h.renderPage(w, status, "hosting", data)
 }
 
 func (h *accessHandler) serveFiles(w http.ResponseWriter, r *http.Request, subject string, site Site, rel string) {
@@ -363,7 +414,7 @@ func (h *accessHandler) serveFiles(w http.ResponseWriter, r *http.Request, subje
 	listing, err := h.hosting.Files(r.Context(), subject, site.ID, site.Generation, rel)
 	if err != nil {
 		data.Error = "This folder is unavailable. Select another folder."
-		renderPage(w, hostingStatus(err), "hosting", data)
+		h.renderPage(w, hostingStatus(err), "hosting", data)
 		return
 	}
 	if _, ok := h.writableSite(site); ok {
@@ -405,5 +456,5 @@ func (h *accessHandler) serveFiles(w http.ResponseWriter, r *http.Request, subje
 		}
 		data.Entries = append(data.Entries, row)
 	}
-	renderPage(w, http.StatusOK, "hosting", data)
+	h.renderPage(w, http.StatusOK, "hosting", data)
 }

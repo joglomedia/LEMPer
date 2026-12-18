@@ -1,73 +1,338 @@
 {{define "nginx"}}
+{{$nav := .Navigation}}{{with .Content}}{{$ := .}}
+{{$title := .Title}}{{$button := "Reload Nginx"}}
+{{if .PHP}}{{$button = printf "Start %s" $title}}{{end}}
+{{if eq .Action "stop"}}{{$button = printf "Stop %s" $title}}{{end}}
+{{if eq .Action "restart"}}{{$button = printf "Restart %s" $title}}{{end}}
+{{if eq .Action "enable"}}{{$button = printf "Enable %s at boot" $title}}{{end}}
+{{if eq .Action "disable"}}{{$button = printf "Disable %s at boot" $title}}{{end}}
+{{if .Component}}
+    {{if eq .Action "reload"}}{{$button = printf "Reload %s" $title}}{{end}}
+    {{if eq .Action "start"}}{{$button = printf "Start %s" $title}}{{end}}
+    {{if eq .Action "install"}}{{$button = printf "Install %s" $title}}{{end}}
+    {{if eq .Action "update"}}{{$button = printf "Update %s" $title}}{{end}}
+    {{if eq .Action "remove"}}{{$button = printf "Remove %s" $title}}{{end}}
+    {{if eq .Action "detect"}}{{$button = "Use detection only"}}{{end}}
+    {{if eq .Action "enforce"}}{{$button = "Enforce rules"}}{{end}}
+    {{if eq .Action "enroll"}}{{$button = "Enroll site"}}{{end}}
+    {{if eq .Action "unenroll"}}{{$button = "Remove enrollment"}}{{end}}
+{{end}}
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    {{template "head" "Nginx service"}}
+    {{template "head" $title}}
 </head>
 <body>
     <a class="skip-link" href="#main">Skip to content</a>
-    <div class="container">
-        {{template "brand"}}
+    <div class="panel-layout{{if not $nav.Visible}} panel-layout-public{{end}}">
+        {{template "panel-navigation" $nav}}
         <main id="main" class="services" tabindex="-1">
-            <nav class="stack-nav" aria-label="Administration">
-                <a href="/">Account</a>
-                <a href="/stack">Stack overview</a>
-                {{if not .Denied}}<a href="/services/nginx"{{if .Review}} aria-current="page"{{end}}>Review Nginx configuration</a>{{end}}
-            </nav>
-            <h1>Nginx service</h1>
+            <h1>{{$title}}</h1>
+            {{if not .Denied}}<a href="{{.ConsoleURL}}">Back to service</a>{{end}}
+            {{if and .PackageOperation (not .Denied)}}<p>{{if .Result}}<a href="{{.PostURL}}">Review package</a>{{else}}<a href="{{.PostURL}}/jobs">Latest job</a>{{end}}</p>{{end}}
             {{if .Message}}<p class="error" role="alert">{{.Message}}</p>{{end}}
+            {{$endpoint := .LocalEndpoint}}
+            {{if .Enrollment}}
+                <section class="card" id="modsec-enrollment" aria-labelledby="enrollment-title">
+                    <h2 id="enrollment-title">Enroll a virtual host</h2>
+                    <p>Each action changes the selected site's virtual host to load or remove the LEMPer ModSecurity include. The job validates the full Nginx configuration and confirms a graceful reload.</p>
+                    {{if .Sites}}
+                        <ul class="aliases well">
+                        {{range .Sites}}
+                            <li><bdi>{{.Domain}}</bdi>{{with .Owner}} <span class="hint">({{.}})</span>{{end}}
+                                {{if $.EnrollAllowed}}<a href="/services/modsec/enroll/{{.Domain}}">Review enrollment</a>{{end}}
+                                {{if $.UnenrollAllowed}}<a href="/services/modsec/unenroll/{{.Domain}}">Review removal</a>{{end}}
+                            </li>
+                        {{end}}
+                        </ul>
+                    {{else}}
+                        <p>No registered sites were found. Create or adopt a site on the host before enrolling it.</p>
+                    {{end}}
+                </section>
+            {{end}}
             {{with .Review}}
                 <section class="card" id="nginx-review" data-validation="{{.Validation}}" data-health="{{.Health}}" aria-labelledby="review-title">
-                    <h2 id="review-title">Configuration review</h2>
-                    <dl class="facts">
-                        <dt>Configuration validation</dt><dd>{{if eq .Validation "valid"}}Valid{{else if eq .Validation "invalid"}}Invalid{{else}}Not checked{{end}}</dd>
-                        <dt>Current health</dt><dd>{{template "stack-component-state" .Health}}</dd>
+                    <h2 id="review-title">{{if .Package}}Package review{{else if $.Site}}Site enrollment review{{else if $endpoint}}Service review{{else}}Configuration review{{end}}</h2>
+                    <dl class="facts well">
+                        {{if $.Site}}
+                            <dt>Site</dt><dd><bdi>{{$.Site}}</bdi></dd>
+                            <dt>ModSecurity enrollment</dt><dd>{{if eq .Enrollment "enrolled"}}Enrolled{{else if eq .Enrollment "absent"}}Not enrolled{{else}}Status unavailable{{end}}</dd>
+                        {{end}}
+                        {{if .Package}}
+                            {{with .Package}}
+                                {{if .Distro}}<dt>Platform</dt><dd>{{if eq .Distro "ubuntu"}}Ubuntu{{else}}Debian{{end}} {{.Release}} ({{.Arch}})</dd>{{end}}
+                                <dt>Package source</dt><dd>{{if eq $.Component "bun"}}Official Bun releases{{else}}Configured APT repositories{{end}}</dd>
+                                <dt>{{if eq $.Action "update-crs"}}Installed CRS version{{else}}Installed version{{end}}</dt><dd>{{if .Installed}}{{.Installed}}{{else}}Absent{{end}}</dd>
+                                {{if .Candidate}}<dt>{{if eq $.Component "bun"}}Reviewed Bun version{{else if eq $.Action "update-crs"}}APT CRS candidate{{else}}APT candidate{{end}}</dt><dd>{{.Candidate}}</dd>{{end}}
+                                {{if .Archive}}<dt>Release archive</dt><dd><code>{{.Archive}}</code></dd><dt>Published SHA-256</dt><dd><code>{{.Checksum}}</code></dd>{{end}}
+                                <dt>Retained data</dt><dd>{{if eq $.Component "quota"}}Hosting plans, account data, filesystem quota data, and package configuration{{else if eq $.Component "imagemagick"}}ImageMagick policy, application files, and PHP Imagick packages{{else if eq $.Component "bun"}}Bun configuration, caches, and application files{{else if eq $.Component "fail2ban"}}Fail2ban jails, filters, SSH protection configuration, and local policy{{else if eq $.Component "crowdsec"}}CrowdSec configuration and local data (no purge){{else if eq $.Component "monit"}}Monit configuration, alert settings, credentials, and monitoring state{{else if eq $.Action "update-crs"}}ModSecurity policy, CRS setup, audit logs, and site configuration{{else if and (eq $.Component "modsec") (eq $.Action "remove")}}ModSecurity engine, CRS, policy files, and audit logs{{else if eq $.Component "modsec"}}Nginx site configuration and hosting data{{else}}Backup repositories, credential files, and backup configuration{{end}}</dd>
+                                {{if .PHPImagick}}<dt>PHP Imagick</dt><dd>{{if eq .PHPImagick "present"}}Detected on this host{{else if eq .PHPImagick "absent"}}None detected{{else}}Status unavailable{{end}}</dd>{{end}}
+                            {{end}}
+                        {{else}}
+                        <dt>{{if $endpoint}}Managed configuration checks{{else}}Configuration validation{{end}}</dt><dd><span class="status-badge" data-state="{{.Validation}}">{{if eq .Validation "valid"}}Valid{{else if eq .Validation "invalid"}}Invalid{{else}}Not checked{{end}}</span></dd>
+                        <dt>Current health</dt><dd><span class="status-badge" data-state="{{.Health}}">{{template "stack-component-state" .Health}}</span></dd>
+                        {{if or $.PHP $.Component}}
+                            {{if .Version}}<dt>Installed version</dt><dd>{{.Version}}</dd><dt>Source package</dt><dd>{{.Source}}</dd>{{end}}
+                            {{if .WAFMode}}<dt>Configured mode</dt><dd>{{if eq .WAFMode "On"}}Enforcement{{else if eq .WAFMode "DetectionOnly"}}Detection only{{else}}Off{{end}}</dd>{{end}}
+                            {{if $.TargetWAFMode}}<dt>Proposed mode</dt><dd>{{if eq $.TargetWAFMode "On"}}Enforcement{{else}}Detection only{{end}}</dd>{{end}}
+                            {{if and (eq $.Component "postgres") (eq .Ownership "verified")}}<dt>Cluster</dt><dd>main</dd>{{end}}
+                            {{if .Boot}}<dt>{{if .Impact}}Cluster startup policy{{else}}Boot activation{{end}}</dt><dd>{{.Boot}}</dd>{{end}}
+                            <dt>Management</dt><dd>{{if $.TargetWAFMode}}{{if eq .Ownership "verified"}}Verified LEMPer policy{{else if eq .Ownership "managed"}}LEMPer policy{{else if eq .Ownership "absent"}}Connector absent{{else}}Host-managed policy{{end}}{{else if eq .Ownership "verified"}}LEMPer-managed, verified unit{{else if eq .Ownership "managed"}}LEMPer-managed, custom or unverified unit{{else if eq .Ownership "absent"}}Absent{{else}}Externally managed{{end}}</dd>
+                            <dt>Observed</dt><dd><time datetime="{{.ObservedAt}}">{{.ObservedAt}}</time></dd>
+                        {{end}}
+                        {{end}}
                     </dl>
-                    <h3>Affected registered sites</h3>
-                    {{if .Sites}}
-                        <ul>{{range .Sites}}<li><bdi>{{.}}</bdi></li>{{end}}</ul>
+                    {{if .Package}}
+                        {{with .Package}}
+                            {{if .Changes}}
+                                <h3 id="package-changes">APT package changes</h3>
+                                <table class="data-table" aria-labelledby="package-changes">
+                                    <thead><tr><th scope="col">Package</th><th scope="col">Action</th><th scope="col">Installed</th><th scope="col">Proposed</th></tr></thead>
+                                    <tbody>{{range .Changes}}
+                                        <tr><th scope="row"><code>{{.Name}}</code></th>
+                                            <td>{{if eq .Action "install"}}Install{{else if eq .Action "update"}}Update{{else}}Remove{{end}}</td>
+                                            <td>{{if .Installed}}<bdi>{{.Installed}}</bdi>{{else}}Absent{{end}}</td>
+                                            <td>{{if .Candidate}}<bdi>{{.Candidate}}</bdi>{{else}}Remove package{{end}}</td></tr>
+                                    {{end}}</tbody>
+                                </table>
+                            {{end}}
+                            {{if eq .PHPImagick "present"}}<p>PHP Imagick packages are retained. Running PHP workers can keep the previous ImageMagick libraries loaded until they restart.</p>{{end}}
+                        {{end}}
+                    {{else if $.Site}}
+                        {{if .Pending}}<p class="error">An earlier ModSecurity operation needs reconciliation on the host.</p>
+                        {{else if eq .Ownership "absent"}}<p>Install the distribution’s ModSecurity connector and packaged CRS before enrolling a site.</p>
+                        {{else if and (eq $.Action "enroll") (eq .Enrollment "enrolled")}}<p>This site already loads the LEMPer ModSecurity include.</p>
+                        {{else if and (eq $.Action "unenroll") (eq .Enrollment "absent")}}<p>This site does not load the LEMPer ModSecurity include.</p>
+                        {{else if eq .Enrollment "unknown"}}<p>The site’s virtual host is outside the supported managed shape. Review its server blocks, server_name directives and includes on the host before trying again.</p>
+                        {{else if eq .Validation "invalid"}}<p>The current Nginx configuration is invalid. Fix it on the host and review again.</p>
+                        {{else if not .Revision}}<p>Check that managed Nginx is running and loads the LEMPer ModSecurity policy for this registered site.</p>
+                        {{else if eq $.Action "enroll"}}<p>The job adds the LEMPer ModSecurity include to this site, validates the full configuration and confirms new Nginx workers. Other sites and listeners are unchanged.</p>
+                        {{else}}<p>The job removes the LEMPer ModSecurity include from this site, validates the full configuration and confirms new Nginx workers. Other sites and listeners are unchanged.</p>{{end}}
+                    {{else if $endpoint}}
+                        <p>Supported endpoint <code>{{$endpoint}}</code></p>
+                    {{else if $.TargetWAFMode}}
+                        <p>The policy applies wherever Nginx loads the LEMPer ModSecurity include.</p>
                     {{else}}
-                        <p>No enabled, registered sites were found.</p>
+                    <h3>{{if $.Component}}Published DNS zones{{else}}Affected registered sites{{end}}</h3>
+                    {{if .Sites}}
+                        <ul class="aliases well">{{range .Sites}}<li><bdi>{{.}}</bdi></li>{{end}}</ul>
+                    {{else}}
+                        <p>{{if $.Component}}No published DNS zones were found.{{else}}No enabled, registered sites were found.{{end}}</p>
                     {{end}}
-                    <p>A reload applies to the entire Nginx instance, including other listeners and virtual hosts.</p>
-                    {{if eq .Validation "invalid"}}<p class="error">Fix the configuration and review it again before reloading.</p>{{end}}
-                    {{if ne .Health "active"}}<p class="error">Reload requires an active Nginx service.</p>{{end}}
+                    {{end}}
+                    {{if .Package}}
+                        {{if .Pending}}<p class="error">A package job for {{$.Title}} needs to finish or be reconciled on the host.</p>
+                        {{else if eq .Package.Reason "unsupported"}}<p>This action requires Debian or Ubuntu on amd64 or arm64.</p>
+                        {{else if eq .Package.Reason "absent"}}<p>{{if eq $.Action "update-crs"}}Install the managed ModSecurity connector and packaged CRS to use this action.{{else if and (eq $.Component "modsec") (eq $.Action "remove")}}The ModSecurity connector is already absent.{{else}}Install the package to use this action.{{end}}</p>
+                        {{else if eq .Package.Reason "installed"}}<p>{{if eq $.Component "modsec"}}The ModSecurity connector is already installed.{{else}}The package is already installed.{{end}}</p>
+                        {{else if eq .Package.Reason "unmanaged"}}<p>{{if eq $.Action "update-crs"}}Check the ModSecurity policy and packaged CRS files on the host. This action requires the distribution’s rule files.{{else if eq $.Component "modsec"}}Review the existing ModSecurity packages and configuration on the host.{{else}}Manage this package on the host.{{end}}</p>
+                        {{else if eq .Package.Reason "nginx-required"}}<p>Check that LEMPer-managed distribution Nginx is running, loads packaged modules, and has no unresolved reload request.</p>
+                        {{else if eq .Package.Reason "current"}}<p>{{if eq $.Component "bun"}}Bun is at the configured release version.{{else}}The package is at the current APT candidate version.{{end}}</p>
+                        {{else if eq .Package.Reason "no-candidate"}}<p>{{if eq $.Component "bun"}}Check the configured Bun version and the host’s access to the official release and its checksum.{{else}}Refresh the host’s trusted APT indexes and review again.{{end}}</p>
+                        {{else if eq .Package.Reason "in-use"}}<p>{{if eq $.Component "quota"}}Check hosting quota assignments, quota mount settings, and RPC quota services on the host. Use the host’s maintenance procedure while quotas are in use.{{else if eq $.Component "bun"}}Check running Bun processes before reviewing removal again.{{else if eq $.Component "modsec"}}An active or saved Nginx configuration references the connector. Reconcile the references on the host, then review again.{{else if eq $.Component "crowdsec"}}Check existing files, unit state, credentials and local API dependencies on the host.{{else if eq $.Component "monit"}}Check the LEMPer monitoring configuration and stop any running Monit process before reviewing again.{{else}}Check active Restic processes and the LEMPer backup schedule on the host.{{end}}</p>
+                        {{else if eq .Package.Reason "blocked"}}<p>{{if eq $.Component "bun"}}Check the managed Bun files and <code>BUNJS_VERSION</code> on the host. Updates require a newer release.{{else if eq $.Action "update-crs"}}Check the APT package state and dependencies on the host. This action requires a single update within the installed CRS major version.{{else if and (eq $.Component "modsec") (eq $.Action "remove")}}Check the Nginx include tree and APT dependencies on the host. Removal requires verifiable configuration and a single connector package change.{{else}}Check the host package state and any proposed dependency changes before retrying.{{end}}</p>
+                        {{else if and (eq $.Component "modsec") (eq $.Action "update")}}
+                            {{if .Package.ModSecurityRestartsNginx}}<p>The job validates the saved policy against the updated packages, then restarts Nginx. Sites and the panel can be briefly unavailable. Keep host access available for recovery.</p>
+                            {{else}}<p>The job validates the updated CRS with the current policy and confirms a graceful Nginx reload.</p>{{end}}
+                        {{else if eq $.Action "update-crs"}}<p>The job updates the packaged OWASP rules, validates them against the current policy, and confirms a graceful Nginx reload.</p>
+                        {{else if and (eq $.Component "modsec") (eq $.Action "remove")}}<p>The job removes the Nginx connector package, validates the remaining configuration, and confirms a graceful Nginx reload.</p>
+                        {{else if eq $.Component "modsec"}}<p>The job installs the connector and CRS, validates a detection-only policy and confirms a graceful Nginx reload. Enroll a site to use the policy.</p>
+                        {{else if and (eq $.Component "quota") (eq $.Action "remove")}}<p>The job removes the distribution’s quota tools and keeps configuration and filesystem data.</p>
+                        {{else if eq $.Component "quota"}}<p>The job applies the reviewed package. Filesystem quota setup is a separate host maintenance step.</p>
+                        {{else if and (eq $.Component "imagemagick") (eq $.Action "remove")}}<p>The job removes the two ImageMagick command-line packages. Shared libraries and policy files are retained. Check applications that call ImageMagick commands before confirming.</p>
+                        {{else if eq $.Component "imagemagick"}}<p>The host-local job applies the reviewed APT package changes and preserves existing policy files.</p>
+                        {{else if and (eq $.Component "bun") (eq $.Action "remove")}}<p>Check that applications and scheduled jobs have moved off the shared Bun runtime before confirming.</p>
+                        {{else if and (eq $.Component "bun") (eq $.Action "update")}}<p>The job replaces the system executable and retains the previous binary. Running applications keep their loaded version until restarted.</p>
+                        {{else if eq $.Component "bun"}}<p>The host-local job installs the reviewed Bun executable system-wide.</p>
+                        {{else if eq $.Component "fail2ban"}}<p>The host-local job restarts Fail2ban after applying the reviewed package. SSH and service protection is briefly interrupted; keep an independent host session available.</p>
+                        {{else if eq $.Component "crowdsec"}}<p>{{if eq $.Action "remove"}}Verify that no bouncers depend on this API. Removal requires an inactive, boot-disabled engine. Back up local data first.{{else}}Package scripts may activate or restart CrowdSec. Detection may pause. The job verifies the loopback API. Manage bouncers separately.{{end}}</p>
+                        {{else if eq $.Component "monit"}}<p>The host-local job applies the reviewed package and {{if eq $.Action "install"}}configures and starts{{else}}validates and restarts{{end}} loopback-only authenticated monitoring. Alerts and monitoring can pause briefly; keep a host session available.</p>
+                        {{else if eq $.Action "remove"}}<p>Check that independently scheduled backups have moved off this package before confirming.</p>
+                        {{else}}<p>LEMPer will apply the reviewed package version in a host-local job.</p>{{end}}
+                    {{else if $.TargetWAFMode}}
+                        {{if .Pending}}<p class="error">An earlier Nginx operation needs reconciliation on the host.</p>
+                        {{else if eq .Ownership "absent"}}<p>Install the distribution’s ModSecurity connector on the host.</p>
+                        {{else if eq .WAFMode $.TargetWAFMode}}<p>The policy is already configured for this mode.</p>
+                        {{else if eq .Validation "invalid"}}<p>Fix the Nginx configuration and review the policy again.</p>
+                        {{else if not .Revision}}<p>Check that managed Nginx is running and loads the packaged connector and LEMPer policy.</p>
+                        {{else if eq $.TargetWAFMode "On"}}<p>Enforcement applies the configured blocking rules. Nginx will reload the reviewed policy.</p>
+                        {{else}}<p>Detection only evaluates requests in audit mode. Nginx will reload the reviewed policy.</p>{{end}}
+                    {{else if $.PHP}}
+                        {{if eq $.Action "stop"}}<p>Stopping PHP-FPM shuts down all pools in this branch. Boot settings stay unchanged.</p>
+                        {{else if eq $.Action "restart"}}<p>Restarting replaces the PHP-FPM process. PHP requests across its pools may be interrupted.</p>
+                        {{else if eq $.Action "enable"}}<p>PHP-FPM will be scheduled to start at boot. Its current running state stays the same.</p>
+                        {{else if eq $.Action "disable"}}{{if not .Sites}}<p>PHP-FPM will be removed from automatic startup at boot. Its current running state stays the same.</p>{{end}}
+                        {{else}}<p>Starting PHP-FPM makes its configured pools available to every application using this instance.</p>{{end}}
+                        {{if .Pending}}<p class="error">An earlier PHP-FPM operation needs reconciliation on the host.</p>
+                        {{else if and (eq $.Action "stop") .Sites}}<p class="error">Move the listed sites to another PHP branch before stopping this one.</p>
+                        {{else if and (eq $.Action "disable") .Sites}}<p class="error">The listed sites use this PHP branch. Move them to another branch before disabling automatic startup.</p>
+                        {{else if eq .Validation "invalid"}}<p class="error">Fix the PHP-FPM configuration and review this operation again.</p>
+                        {{else if not .Revision}}<p>This operation is unavailable for the current service and boot state.</p>{{end}}
+                    {{else if $endpoint}}
+                        {{if and (eq $.Action "stop") (not $.PostgresCluster)}}
+                            <p>Stopping {{$title}} interrupts service for all clients. Boot settings stay unchanged. Check dependencies and drain active work before confirming.</p>
+                            {{if eq $.Component "crowdsec"}}<p>Detection and the local API will stop. Bouncers may lose access to decisions.</p>
+                            {{else if eq $.Component "fail2ban"}}<p>Jails will stop and bans may be removed. Keep independent host access available.</p>
+                            {{else if eq $.Component "monit"}}<p>Monitoring and alerts will stop.</p>{{end}}
+                        {{else if eq $.Component "mariadb"}}
+                            {{if eq $.Action "restart"}}<p>Restarting disconnects clients across this MariaDB instance. Sites, mail services, and jobs that use its databases may be interrupted.</p>
+                            {{else}}<p>Starting MariaDB makes its databases available to applications connected to this instance.</p>{{end}}
+                        {{else if $.PostgresCluster}}
+                            {{if eq $.Action "restart"}}<p>Restarting disconnects clients across PostgreSQL cluster {{$.PostgresCluster}}. Applications and jobs using its databases may be interrupted.</p>{{end}}
+                            {{with .Impact}}
+                                <h3>PostgreSQL workloads</h3>
+                                {{if .Bindings}}
+                                    <ul class="aliases well">{{range .Bindings}}<li><code>{{.}}</code></li>{{end}}</ul>
+                                {{end}}
+                                {{if eq .Inventory "absent"}}
+                                    <p>A host administrator must review and record this cluster’s workloads.</p>
+                                {{else if eq .Inventory "invalid"}}
+                                    <p>Reconcile the workload record with the current cluster on the host.</p>
+                                {{else if eq .Inventory "incomplete"}}
+                                    <p>A host administrator must complete the workload record.</p>
+                                {{else if .Bindings}}
+                                    <p>Move or retire the listed workloads and update the record before submitting.</p>
+                                {{else if eq .Links "blocked"}}
+                                    <p>A systemd unit depends on this cluster. Check its dependency on the host.</p>
+                                {{else if eq .Clients "busy"}}
+                                    <p>Clients are connected. Drain their connections and review again.</p>
+                                {{else if or (eq .Links "unknown") (eq .Clients "unknown")}}
+                                    <p>Check systemd dependencies and local client connections on the host.</p>
+                                {{else if and (eq $.Action "disable") (eq $.Review.Boot "disabled")}}
+                                    <p>Automatic startup is already disabled.</p>
+                                {{end}}
+                            {{end}}
+                        {{else if eq $.Component "mongodb"}}
+                            {{if eq $.Action "restart"}}<p>Restarting disconnects clients across this MongoDB instance. Applications and jobs using it may be interrupted.</p>{{end}}
+                        {{else if or (eq $.Component "pureftpd") (eq $.Component "vsftpd")}}
+                            <p>One FTP daemon can use this endpoint. The panel checks its local explicit FTPS control connection.</p>
+                            {{if eq $.Action "restart"}}<p>Restarting can interrupt FTP sessions and file transfers.</p>{{end}}
+                        {{else if eq $.Component "postfix"}}
+                            <p>If the mail stack is stopped, start Dovecot and the configured mail filters before Postfix.</p>
+                            {{if eq $.Action "restart"}}<p>Restarting can interrupt incoming mail and authenticated submission.</p>{{end}}
+                        {{else if eq $.Component "dovecot"}}
+                            {{if eq $.Action "restart"}}<p>Restarting can interrupt IMAP sessions, SMTP authentication, and delivery to local mailboxes.</p>{{end}}
+                        {{else if eq $.Component "opendkim"}}
+                            <p>Postfix connects to OpenDKIM for DKIM signing and verification.</p>
+                            {{if eq $.Action "restart"}}<p>Postfix may temporarily defer incoming mail and authenticated submissions while the filter restarts.</p>{{end}}
+                        {{else if eq $.Component "lemper-mail-author"}}
+                            <p>This filter checks whether an authenticated sender is allowed to use the From address.</p>
+                            {{if eq $.Action "restart"}}<p>Postfix may temporarily defer authenticated submissions while the filter restarts.</p>{{end}}
+                        {{else if eq $.Component "fail2ban"}}
+                            {{if eq $.Action "reload"}}<p>Reloading applies the configuration to the running jails in the same Fail2ban process. The configured and running jail lists must match.</p>
+                            {{else}}<p>Starting Fail2ban activates the jails in its current configuration.</p>{{end}}
+                        {{else if eq $.Component "crowdsec"}}
+                            <p>This action targets the CrowdSec detection engine and its local API.</p>
+                            {{if eq $.Action "disable"}}<p>Detection will not start automatically after reboot. This leaves the current process unchanged.</p>{{end}}
+                            {{if eq $.Action "reload"}}<p>Reloading may briefly interrupt detection and local API access.</p>{{end}}
+                            {{if eq $.Action "restart"}}<p>Detection and access to the local API can be interrupted while CrowdSec restarts.</p>{{end}}
+                        {{else if eq $.Component "monit"}}
+                            <p>This action targets the LEMPer monitoring service.</p>
+                            {{if eq $.Action "restart"}}<p>Monitoring checks and alerts can be delayed while Monit restarts.</p>{{end}}
+                        {{else if eq $.Action "restart"}}<p>Restarting disconnects cache clients. Applications may experience cache misses after reconnecting.</p>{{end}}
+                        {{if .Pending}}<p class="error">An earlier operation needs reconciliation on the host.</p>
+                        {{else if and (eq .Validation "invalid") (or (eq $.Component "postfix") (eq $.Component "dovecot"))}}<p>Check the managed mail configuration, certificate and listeners on the host. For Postfix, also check Dovecot and the configured filters.</p>
+                        {{else if and (eq .Validation "invalid") (or (eq $.Component "opendkim") (eq $.Component "lemper-mail-author"))}}<p>Check the managed filter configuration, committed mail maps and local endpoint on the host.</p>
+                        {{else if and (eq .Validation "invalid") (eq $.Component "fail2ban")}}<p>Check the managed configuration and local socket on the host. For a reload, verify that the configured and running jail lists match.</p>
+                        {{else if and (eq .Validation "invalid") (or (eq $.Component "crowdsec") (eq $.Component "monit"))}}<p>Check the managed configuration, local credentials and loopback listeners on the host.</p>
+                        {{else if eq .Validation "invalid"}}<p>{{if eq $.Component "mariadb"}}Check the local standalone MariaDB configuration on the host.{{else if $.PostgresCluster}}Check the local PostgreSQL cluster configuration on the host.{{else if eq $.Component "mongodb"}}Check the package configuration and managed MongoDB service on the host.{{else if or (eq $.Component "pureftpd") (eq $.Component "vsftpd")}}Check the FTPS configuration, certificate and port 21 on the host.{{else}}Review the managed endpoint settings on the host.{{end}}</p>
+                        {{else if and (not .Revision) (eq $.Component "postgres")}}<p>This operation requires one managed PostgreSQL cluster named main in the requested service state.</p>
+                        {{else if and (not .Revision) $.PostgresCluster (ne .Ownership "verified")}}<p>Check the registration for this PostgreSQL cluster on the host.</p>
+                        {{else if and (not .Revision) (eq .Health "stopped") (eq $.Action "stop")}}<p>The service is already stopped.</p>
+                        {{else if and (not .Revision) (not .Impact)}}<p>This operation requires a supported managed package and service state.</p>
+                        {{else if and (not .Revision) .Impact (eq .Boot "unknown") (eq $.Action "disable")}}<p>Check the cluster’s startup configuration on the host.</p>{{end}}
+                    {{else if $.Component}}
+                        {{if eq $.Action "restart"}}<p>Restarting can briefly interrupt authoritative DNS responses for these zones.</p>{{end}}
+                        {{if eq $.Action "stop"}}<p>Stopping is available when Knot has no published zones.</p>{{end}}
+                        {{if eq $.Action "enable"}}<p>Knot will start at boot. Its current running state stays the same.</p>{{end}}
+                        {{if eq $.Action "disable"}}<p>Disabling automatic startup requires an empty published zone set. Knot’s current running state stays the same.</p>{{end}}
+                        {{if .Pending}}<p class="error">An earlier operation needs reconciliation on the host.</p>
+                        {{else if eq .Validation "invalid"}}<p class="error">Fix the Knot configuration and review again.</p>
+                        {{else if not .Revision}}<p>This operation is unavailable for the current service or publication state.</p>{{end}}
+                    {{else}}
+                        <p>A reload applies to the entire Nginx instance, including other listeners and virtual hosts.</p>
+                        {{if eq .Validation "invalid"}}<p class="error">Fix the configuration and review it again before reloading.</p>{{end}}
+                        {{if ne .Health "active"}}<p class="error">Reload requires an active Nginx service.</p>{{end}}
+                    {{end}}
                     {{if $.RequestID}}
-                        <form method="post" action="/services/nginx/reload">
+                        <form method="post" action="{{$.PostURL}}">
                             {{template "csrf" $}}
                             <input type="hidden" name="generation" value="{{.Generation}}">
                             <input type="hidden" name="revision" value="{{.Revision}}">
                             <input type="hidden" name="request_id" value="{{$.RequestID}}">
                             <label for="totp">New authenticator code</label>
                             <input id="totp" name="totp" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
-                            <button type="submit">Reload Nginx</button>
+                            <button type="submit">{{$button}}</button>
                         </form>
                     {{end}}
                 </section>
             {{end}}
             {{if .Reauth}}
                 <section class="card" aria-labelledby="reauth-title">
-                    <h2 id="reauth-title">Sign in again to reload</h2>
-                    <p>Submit the reload within ten minutes of signing in, using a new authenticator code.</p>
+                    <h2 id="reauth-title">{{if .PHP}}Sign in again to manage PHP-FPM{{else if .Component}}Sign in again to manage {{.Title}}{{else}}Sign in again to reload{{end}}</h2>
+                    <p>Submit the request within ten minutes of signing in, using a new authenticator code.</p>
                     {{template "logout" .}}
                 </section>
             {{end}}
             {{with .Result}}
-                <section class="card" id="nginx-result" data-state="{{.State}}" data-health="{{.Health}}" aria-labelledby="result-title">
-                    {{if eq .State "reloaded"}}
-                        <h2 id="result-title">Nginx reloaded</h2>
+                <section class="card" id="{{if $.PHP}}php-fpm{{else if $.Component}}{{$.Component}}{{else}}nginx{{end}}-result" data-state="{{.State}}" data-health="{{.Health}}" aria-labelledby="result-title"{{if $.PackageOperation}} data-receipt="{{$.PostURL}}/jobs/{{.RequestID}}"{{end}}>
+                    {{if $.PackageOperation}}
+                        {{if eq .State "succeeded"}}<h2 id="result-title">{{$.Title}} package operation completed</h2>
+                        {{else if eq .State "queued"}}<h2 id="result-title">Package job queued</h2>
+                        {{else if eq .State "running"}}<h2 id="result-title">Package job running</h2>
+                        {{else if eq .State "rejected"}}<h2 id="result-title">Package job rejected</h2><p>Open a fresh review before trying again.</p>
+                        {{else if eq .State "interrupted"}}<h2 id="result-title">Package worker interrupted</h2><p>The worker exited without reporting a result. Check the host and acknowledge any pending request before retrying.</p>
+                        {{else}}<h2 id="result-title">Package job needs reconciliation</h2><p>Check the package state on the host, then acknowledge this request ID.</p>{{end}}
+                        {{if .ElapsedSeconds}}<p>Elapsed time {{.ElapsedSeconds}}s</p>{{end}}
+                        {{if or (eq .State "queued") (eq .State "running")}}<p><a href="{{$.PostURL}}/jobs/{{.RequestID}}">Refresh job status</a></p>{{end}}
+                    {{else if eq .State "started"}}
+                        <h2 id="result-title">{{$title}} started</h2>
+                    {{else if eq .State "restarted"}}
+                        <h2 id="result-title">{{$title}} restarted</h2>
+                    {{else if eq .State "enabled"}}
+                        <h2 id="result-title">{{$title}} enabled at boot</h2>
+                    {{else if eq .State "disabled"}}
+                        <h2 id="result-title">{{$title}} disabled at boot</h2>
+                    {{else if and $.Site (eq .State "reverted")}}
+                        <h2 id="result-title">Previous site configuration restored</h2>
+                        <p>Check the site virtual host and Nginx configuration on the host before reviewing again.</p>
+                    {{else if and $.Site (ne .State "reloaded")}}
+                        <h2 id="result-title">Site enrollment needs reconciliation</h2>
+                        <p>Verify the site virtual host and Nginx workers on the host before acknowledging this request.</p>
+                    {{else if eq .State "reloaded"}}
+                        {{if $.TargetWAFMode}}<h2 id="result-title">{{if eq $.TargetWAFMode "On"}}ModSecurity enforcement enabled{{else}}ModSecurity detection only enabled{{end}}</h2>
+                        {{else if $.Site}}<h2 id="result-title">Site ModSecurity enrollment updated</h2>
+                        {{else}}<h2 id="result-title">{{if $.Component}}{{$title}}{{else}}Nginx{{end}} reloaded</h2>{{end}}
+                    {{else if eq .State "reverted"}}
+                        <h2 id="result-title">Previous ModSecurity policy restored</h2>
+                        <p>Check the Nginx configuration on the host before reviewing again.</p>
+                    {{else if eq .State "stopped"}}
+                        <h2 id="result-title">{{$title}} stopped</h2>
+                    {{else if $.TargetWAFMode}}
+                        <h2 id="result-title">ModSecurity reload unconfirmed</h2>
+                        <p>Verify Nginx and the ModSecurity policy on the host before acknowledging this request.</p>
+                    {{else if $.Component}}
+                        <h2 id="result-title">Operation unconfirmed</h2>
+                        <p>Check the service on the host before acknowledging this request.</p>
+                    {{else if $.PHP}}
+                        <h2 id="result-title">Operation unconfirmed</h2>
+                        <p>Check PHP-FPM on the host before acknowledging this request.</p>
                     {{else}}
                         <h2 id="result-title">Reload unconfirmed</h2>
                         <p>Check Nginx health before submitting another request.</p>
                     {{end}}
                     <dl class="facts">
-                        <dt>Health after the request</dt><dd>{{template "stack-component-state" .Health}}</dd>
+                        {{if $.PackageOperation}}<dt>Action</dt><dd>{{.Action}}</dd>
+                        {{else}}<dt>Health after the request</dt><dd>{{template "stack-component-state" .Health}}</dd>{{end}}
+                        {{if .Boot}}<dt>Boot activation after the request</dt><dd>{{.Boot}}</dd>{{end}}
                         <dt>Request ID</dt><dd><code>{{.RequestID}}</code></dd>
                     </dl>
                 </section>
             {{end}}
+            {{if or .RequestID (and .PackageOperation .Result)}}{{template "activity"}}{{end}}
         </main>
     </div>
 </body>
 </html>
+{{end}}
 {{end}}

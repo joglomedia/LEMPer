@@ -146,6 +146,31 @@ panel_deploy_post() {
     panel_apps_expect "$expected" "$tenant_host" "$browser" /apps/deploy --max-time 58 "${data[@]}"
 }
 
+panel_deploy_capacity() (
+    hosting=/etc/lemper/hosting
+    assignment="$hosting/assignments/$fixture_user.conf"
+    plan="$hosting/plans/app-capacity-uat.conf"
+    for path in "$assignment" "$plan"; do [[ ! -e "$path" && ! -L "$path" ]]; done
+    trap 'rm -f -- "$assignment" "$plan"' EXIT
+    uid=$(id -u "$fixture_user")
+    install -d -m 0700 "$hosting/plans" "$hosting/assignments"
+    lemperctl hosting plan put app-capacity-uat --disk-soft=0 --disk-hard=10M \
+        --files-soft=0 --files-hard=1000 --max-apps=1
+    # Seed the plan binding before the quota filesystem fixture is available.
+    # The guarded site's existing mount uses its parent owner's one slot.
+    printf '1 app-capacity-uat %s /home 11111111-1111-1111-1111-111111111111 0 0 0 0 0 0 0 0 0 10240 0 1000 active\n' \
+        "$uid" > "$assignment"
+    chmod 0600 "$assignment"
+    [[ $(lemperctl hosting app-usage "$fixture_user" | tail -n 1) == '1 0' ]]
+    [[ $(lemperctl hosting app-usage "$second_fixture_user" | tail -n 1) == '0 0' ]]
+    panel_deploy_review capacity
+    panel_deploy_post 422 tenant-session capacity
+    grep -Fq 'managed app limit is reached' "$apps_work/page.html"
+    request_id=$(<"$deploy_work/capacity/request_id")
+    [[ ! -e "/var/lib/lemper-panel-apps/$request_id" && ! -e "/var/lib/lemper-panel-apps/$deploy_site.deploy.pending" ]]
+    [[ -z $(find "$deploy_root" -mindepth 1 -print -quit) ]]
+)
+
 panel_deploy_alias_denial() (
     local peer_mount options pid
     panel_deploy_review alias
@@ -239,6 +264,7 @@ panel_deploy_publish() {
     panel_deploy_post 200 tenant-session submit
     [[ $(panel_apps_xpath "string(//*[@id='app-result']/@data-state)") == deployed &&
         $(panel_apps_xpath "string(//*[@id='app-result']//strong)") == "$deploy_version" ]]
+    [[ $(lemperctl hosting app-usage "$fixture_user" | tail -n 1) == '2 0' ]]
     receipt=$(<"$deploy_root/.lemper-release")
     [[ "$receipt" == "snappymail|$deploy_version|$deploy_sha256" && $(<"$deploy_root/.lemper-integrity") == published-sha256 ]]
     [[ $(stat -c '%U:%a' "$deploy_root/data" "$deploy_root/.lemper-release") == "$fixture_user:700"$'\n'"$fixture_user:600" ]]

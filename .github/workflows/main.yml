@@ -34,6 +34,14 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.2
+      - name: Build and test panel islands
+        working-directory: panel/web
+        run: |
+          bun install --frozen-lockfile --ignore-scripts
+          bun test src/api.test.js
+          bun --bun run build
+          git diff --exit-code -- ../internal/server/assets/web
+          test -z "$(git ls-files --others --exclude-standard ../internal/server/assets/web)"
       - name: Test file upload progress
         working-directory: panel
         run: bun test internal/server/upload_progress.test.js

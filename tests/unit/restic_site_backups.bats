@@ -62,12 +62,18 @@ restic() {
             printf '{"message_type":"summary","snapshot_id":"%s"}\n' "${fixture_id:0:8}"
             [[ "$scenario" != backup-error ]] ;;
         ls)
-            [[ "$4" == "${fixture_id:0:8}" ]] || return 1
+            [[ "$4" == "${fixture_id:0:8}" || "$4" == "$fixture_id" ]] || return 1
             if [[ "$scenario" == wrong-snapshot ]]; then listed_id="f${fixture_id:1}"; fi
             jq -cn --arg id "$listed_id" --arg a "$alpha" --arg b "$beta" \
                 '{struct_type:"snapshot",$id,time:"2025-01-01T12:00:00Z",tags:["lemper-data"],paths:[$a,$b]}'
             if [[ "$scenario" == missing ]]; then listed="/absent/public"; fi
             jq -cn --arg a "$alpha" --arg b "$listed" '[$a,$b][] | {struct_type:"node",type:"dir",path:.}'
+            local file
+            for file in data empty; do
+                [[ -f "$alpha/$file" ]] || continue
+                jq -cn --arg path "$alpha/$file" --argjson size "$(stat -c %s -- "$alpha/$file")" \
+                    '{struct_type:"node",type:"file",path:$path,size:$size}'
+            done
             [[ "$scenario" != ls-error ]] ;;
         dump)
             [[ "$2" == --archive && "$3" == tar && "$4" == --no-cache && "$5" == "$fixture_id" ]] || return 1
@@ -79,6 +85,20 @@ restic() {
             tar -cf - --files-from /dev/null ;;
         *) return 1 ;;
     esac
+}
+
+@test "archive-facts counts regular files below the exact verified snapshot root" {
+    printf 'alpha data\n' > "$alpha/data"
+    : > "$alpha/empty"
+    run lemper_restic_site_archive_facts "$fixture_id" "$alpha"
+    [ "$status" -eq 0 ]
+    [[ "$output" == $'2\t3\t11' ]]
+    run lemper_restic_site_archive_facts "$fixture_id" "$fixture/sites/absent"
+    [ "$status" -ne 0 ]
+    run lemper_restic_site_archive_facts "${fixture_id:0:8}" "$alpha"
+    [ "$status" -ne 0 ]
+    scenario=wrong-snapshot run lemper_restic_site_archive_facts "$fixture_id" "$alpha"
+    [ "$status" -ne 0 ]
 }
 
 @test "backup-sites rejects invalid or ambiguous batches and unsafe sources before repository access" {
@@ -172,10 +192,12 @@ restic() {
     for site in site-a site-b; do
         if [[ "$site" == site-a ]]; then path="$alpha"; login=daemon; else path="$beta"; login=bin; fi
         [ "$(stat -c '%u:%g:%a:%h' -- "$receipts/$site.json")" = 0:0:600:1 ]
-        jq -e --arg site "$site" --arg root "$path" --arg login "$login" --arg installation "$fixture_id" \
+        jq -e --arg site "$site" --arg root "$path" --arg login "$login" --arg installation "$fixture_id" --arg snapshot "$snapshot" \
             --argjson uid "$(id -u "$login")" --arg dev "$(stat -c %d -- "$path")" --arg ino "$(stat -c %i -- "$path")" '
-            keys == ["backed_up_at","binding","verified_at","version"] and .version == 1
+            keys == ["backed_up_at","binding","recovery_points","snapshot","verified_at","version"] and .version == 3
+            and .snapshot == $snapshot
             and .binding == {$site,domain:($site + ".example"),subject:$login,$login,$uid,generation:5,$root,$dev,$ino,$installation}
+            and .recovery_points == [{snapshot:$snapshot,backed_up_at:.backed_up_at,verified_at:.verified_at}]
             and (.backed_up_at | floor == . and . > 0) and .verified_at >= .backed_up_at and .verified_at <= now' \
             "$receipts/$site.json"
     done
@@ -191,4 +213,32 @@ restic() {
     run backup_sites site-a site-b
     [ "$status" -ne 0 ]
     sha256sum --check --status "$fixture/prior-proofs"
+}
+
+@test "backup-sites keeps a bounded deduplicated recovery history and upgrades a version 2 receipt" {
+    mkdir -m0700 -- "$receipts"
+    fixture_id=$(printf '%064d' 1)
+    run backup_sites site-a site-b
+    [ "$status" -eq 0 ]
+    local old_snapshot="$fixture_id" old_binding i
+    old_binding=$(lemper_with_lock lemper_panel_site_backup_binding "$fixture" site-a) || return 1
+    (umask 077; jq -n --argjson binding "$old_binding" --arg snapshot "$old_snapshot" \
+        '{version:2,$binding,$snapshot,backed_up_at:1600000000,verified_at:1600000010}' > "$receipts/site-a.json")
+    for i in 2 3 4 5 6 7 8 9; do
+        fixture_id=$(printf '%064d' "$i")
+        run backup_sites site-a site-b
+        [ "$status" -eq 0 ]
+    done
+    jq -e --arg old "$old_snapshot" '
+        .version == 3 and (.recovery_points | length == 8)
+        and .recovery_points[0].snapshot == ("0" * 63 + "9")
+        and .recovery_points[-1].snapshot == ("0" * 63 + "2")
+        and any(.recovery_points[]; .snapshot == $old) == false
+        and (.recovery_points | map(.snapshot) | length == (unique | length))
+    ' "$receipts/site-a.json"
+
+    fixture_id=$(printf '%064d' 9)
+    run backup_sites site-a site-b
+    [ "$status" -eq 0 ]
+    jq -e '.recovery_points | length == 8 and (map(.snapshot) | length == (unique | length))' "$receipts/site-a.json"
 }

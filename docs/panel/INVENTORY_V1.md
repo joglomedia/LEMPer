@@ -163,7 +163,7 @@ rechecks the enrollment, bindings, host, and hosting snapshot on use.
 ### Administrator observations
 
 For a granted operator, `current/admin/<subject>.dashboard.json` contains companion version 1,
-the subject, the local stack ID, the grant generation, `observed_at` in UTC, and three lists.
+the subject, the local stack ID, the grant generation, `observed_at` in UTC, and evidence lists.
 The service reads it with the role directory and file protections described above, validates its
 fields and joins it to this publication's explicit local `health.read` grant. The service
 limits each input document to 2 MiB. An oversized or incomplete companion makes the overview
@@ -172,21 +172,65 @@ discards the result.
 
 | List | Published evidence |
 |---|---|
+| `catalog` | Every canonical Stack component ID, its installation evidence, LEMPer marker evidence, and references into `components`. Older publications can omit this list. |
 | `components` | Unit or component name and observed state. A loaded inactive unit is `stopped`. Systemd can also report `active` or `failed`. A missing unit is `absent`. An inconclusive probe is `unknown`. A detected component without a service can be `installed`. |
 | `accounts` | Managed logins from the names of core account records. The publisher checks their file metadata and live Unix identities. It never needs the passwords in those files. |
 | `sites` | Domains from site records, Nginx registration or lifecycle claims, plus an ownership state and the verified Unix owner when available. |
+| `security` | Optional firewall and listener evidence, published only with a separate `security.read` grant. It records the detected backend, LEMPer policy state, pending rollback state and deadline, listener inventory state, and at most 128 non-loopback TCP/UDP listeners. |
 
-The overview always includes Nginx, MariaDB, PHP-FPM discovery, Knot, Postfix and Dovecot.
-It also lists detected components from the core registry, including configured Memcached
-instances and the two panel sockets. A host with no local DNS or mail still gets explicit
-`absent` rows for the corresponding units.
+The optional `security` object is absent unless the same local stack grant includes both
+`health.read` and `security.read`. Firewall state is evidence from `/etc/lemper/firewall` and
+the live managed table; the panel does not edit unrelated tables. `listener_state` is `complete`
+or `unavailable`, and an unavailable probe publishes no listener rows. Listener addresses and
+ports describe observed sockets, not service health or provider-firewall reachability.
+The separate `firewall.review` action permits a read-only SSH management-path review for the
+same localhost stack. It requires `health.read`, `security.read` and `firewall.review`; the
+review accepts at most 20 proposed TCP ports and reports current sshd ports, observed
+non-loopback listeners, warnings, validation state, generation and a revision bound to the
+publication. It does not edit nftables, UFW, systemd or configuration. The browser view keeps
+apply hidden; confirmation and rollback remain host CLI operations.
+The same action also permits a typed policy preview of up to 32 TCP/UDP rules with one port
+and 1–8 IPv4/IPv6 CIDR sources each; the consumer normalizes each source to its canonical
+network. It reports the candidate `table inet lemper`
+ruleset, IPv4/IPv6 reachability, affected listeners and services, current sshd coverage and
+warnings when the proposed policy drops a management port. A candidate rejected by `nft -c`
+is refused; unavailable probes make the evidence incomplete. No firewall or unrelated table
+is modified.
+
+A separate `firewall.apply` action permits the local root-owned services gateway to apply one
+exact reviewed typed policy. The request must match the published grant generation and the
+review's `candidate_revision`, and the host rechecks current sshd coverage and `nft -c` before
+changing only `table inet lemper`. Apply arms the two-minute rollback timer before mutation and
+records a pending receipt. Confirmation remains a fresh host operation. The browser-facing
+panel apply route stays disabled until the disposable-host recovery matrix passes.
+
+The **Stack overview** is an inventory and health view. Installation and ownership come
+from the published inventory; live health and boot state are probed separately by the
+unprivileged web service and shown with their own check time. The overview always
+includes Nginx, MariaDB, PHP-FPM discovery, Knot, Postfix and Dovecot. The catalog uses
+the core registry to include optional components as well. Its installation state is
+`installed`, `absent` or `unknown`. Ownership records `managed` when a LEMPer marker is
+observed and `unmarked` otherwise. For PHP, a managed component means a marker was
+observed for at least one instance. Each component row links to its console at
+`/services/{component}/`; the console derives state-filtered actions from these
+observations and the current grants. Each action independently verifies its own target.
+The component observations include configured Memcached instances, the unit for
+a single PostgreSQL `main` cluster, the installed OpenDKIM and submission author
+filter units, and the two panel sockets.
+A host with no local DNS or mail still gets explicit `absent` rows for those units.
+
+`GET /api/v1/stack` returns only the authorized component rows, their observations,
+inventory and live-check timestamps, status and **Manage** links. It does not include
+accounts, sites, raw grants, operator identity or security observations. The HTML
+overview also includes the accounts and sites sections; the refresh API does not.
 
 A verified enrollment agrees with current identity and ownership evidence. **No panel enrollment**
 means the core resource is observable without a current panel grant. **Unverified** flags
 missing or conflicting evidence for review. The publisher withholds the owner of an unverified
 site. These rows let an administrator find gaps without granting tenants access to those sites.
-The timestamp describes the last publication. Unit state describes systemd's view of the unit
-at that time. DNS resolution, mail delivery and application readiness require their own probes.
+The timestamp describes the last publication. Unit state in the published companion describes
+systemd's view at publication time; the overview and component console query live health and boot
+state separately. DNS resolution, mail delivery and application readiness require their own probes.
 [Operator setup](PACKAGING.md#give-an-administrator-read-only-stack-access)
 
 ## Wire format and decisions
@@ -200,8 +244,8 @@ are labels. The consumer resolves by ID.
 
 | Kind | v1 actions |
 |---|---|
-| stack (operator only) | `health.read`, `service.nginx.reload` (requires `health.read` and a locally managed Nginx instance for execution) |
-| site | `site.read`, `site.database.read`, `site.backup.read`, `files.list`, `files.download`, `files.write` |
+| stack (operator only) | `health.read`, `security.read`, `firewall.review`, `firewall.apply`, `service.nginx.reload`, `service.dns.start`, `service.dns.stop`, `service.dns.restart`, `service.dns.reload`, `service.dns.enable`, `service.dns.disable`, `service.redis.start`, `service.redis.restart`, `service.valkey.start`, `service.valkey.restart`, `service.memcached-memcache.start`, `service.memcached-memcache.restart`, `service.memcached-www-data.start`, `service.memcached-www-data.restart`, `service.mariadb.start`, `service.mariadb.restart`, `service.postgres.start`, `service.postgres.restart`, `service.mongodb.start`, `service.mongodb.restart`, `service.pureftpd.start`, `service.pureftpd.restart`, `service.vsftpd.start`, `service.vsftpd.restart`, `service.postfix.start`, `service.postfix.restart`, `service.dovecot.start`, `service.dovecot.restart`, `service.opendkim.start`, `service.opendkim.restart`, `service.lemper-mail-author.start`, `service.lemper-mail-author.restart`, `service.fail2ban.start`, `service.fail2ban.reload`, `service.fail2ban.install`, `service.fail2ban.update`, `service.crowdsec.install`, `service.crowdsec.update`, `service.crowdsec.remove`, `service.crowdsec.start`, `service.crowdsec.restart`, `service.crowdsec.reload`, `service.crowdsec.enable`, `service.crowdsec.disable`, `service.monit.start`, `service.monit.restart`, `service.monit.install`, `service.monit.update`, `service.redis.stop`, `service.valkey.stop`, `service.mariadb.stop`, `service.mongodb.stop`, `service.memcached-memcache.stop`, `service.memcached-www-data.stop`, `service.pureftpd.stop`, `service.vsftpd.stop`, `service.postfix.stop`, `service.dovecot.stop`, `service.opendkim.stop`, `service.lemper-mail-author.stop`, `service.crowdsec.stop`, `service.monit.stop`, `service.fail2ban.stop`, and `service.php82.*` through `service.php85.*` with an explicit `start`, `stop`, `restart`, `enable` or `disable` suffix. Service and security actions require `health.read` and a localhost stack. `firewall.review` also requires `security.read`; `firewall.apply` additionally requires `firewall.review`, and service actions require a supported locally managed instance where applicable. |
+| site | `site.read`, `site.database.read`, `site.database.create`, `site.database.rotate`, `site.database.delete`, `site.database.login.delete`, `site.database.export`, `site.database.download`, `site.database.restore`, `site.backup.read`, `site.backup.restore`, `files.list`, `files.download`, `files.write` |
 | app | `app.read`, `app.runtime.switch`, `files.list`, `files.download` |
 | directory | `files.list`, `files.download` |
 | mailbox | `mailbox.read`, `mailbox.password.rotate` (requires read and a bound 32-hex-digit incarnation) |
@@ -218,6 +262,79 @@ The tenant dashboard companion can include a `database` name and a `backup`
 object with `backed_up_at` and `verified_at` in Unix seconds. An authorized field
 with unavailable evidence is null. The publisher omits each field for sites
 without its grant. [Grant status access](PACKAGING.md#show-database-and-backup-status-for-a-site)
+
+The backup object can also include `restorable: true` and a `recovery_points`
+array when the private receipt records verified Restic snapshots. Each recovery
+point contains `snapshot`, `backed_up_at` and `verified_at`; the list is bounded
+to eight unique snapshots, newest first, and its first entry matches the
+site-level times. Version 3 receipts carry the list, version 2 receipts expose
+their single snapshot as one recovery point, and version 1 receipts remain
+timestamp-only and are never offered for restore.
+`site.backup.restore` requires `site.read` and `site.backup.read` on the same
+site. The tenant application gateway rechecks the current subject snapshot,
+site binding, generation, action and selected snapshot before copying that site
+root into root-protected staging. It checks the account's live hard quota before
+extraction, verifies the staged tree against the snapshot manifest, and records a
+private replay receipt. A restore never changes live files and is not an
+implicit promotion.
+
+`site.database.create` also requires `site.read`. It admits database catalog and
+creation requests through the tenant application gateway, not a direct MariaDB
+connection. The gateway rechecks the current subject snapshot, site binding,
+generation and action before each request. Creation remains subject to the
+account's plan capacity. The tenant catalog contains only granted sites and the
+account's recorded database or login claims; it never contains passwords. A
+private root receipt holds the one-time password for an idempotent retry.
+`site.database.rotate` also requires `site.read` and an active account-owned
+login claim. It replaces that login's password without changing capacity,
+grants or database names. Catalog and usage responses expose neither the old
+nor the new password.
+`site.database.delete` also requires `site.read`. It deletes one active schema
+only when a panel-managed claim names the same account, UID and schema. The
+catalog marks only those claims as managed. A schema also referenced by a
+registered site `DATABASE` record is refused. Deletion does not remove logins,
+grants, backups or site ownership metadata; stale schema grants continue to
+block reuse of the name. A private receipt makes an interrupted drop retryable.
+[Tenant database creation](PACKAGING.md#create-a-database-within-a-site-grant)
+[Tenant database deletion](PACKAGING.md#delete-a-panel-managed-database)
+`site.database.login.delete` also requires `site.read`. It removes one active
+panel-managed login only when none of its schema, table, column or routine
+grants targets a live schema and it holds no global privilege beyond `USAGE`.
+A site-bound legacy login is refused. The live catalog and active claim are
+rechecked before `DROP USER`, and a private receipt makes an interrupted drop
+retryable.
+[Tenant database login deletion](PACKAGING.md#delete-a-panel-managed-database-login)
+`site.database.export` also requires `site.read`. It stages one active
+panel-managed schema as a gzip SQL archive under root-private
+`/var/lib/lemper-panel-exports/<installation>/<request-id>/`. The adapter
+rechecks the current site binding, account claim and live schema before the
+single-transaction dump, publishes atomically with mode `0600` under `0700`
+directories and returns only the relative path, SHA-256 digest and byte count.
+It consumes no plan capacity and changes no schema, login, grant, backup or
+site ownership record. A private receipt makes an interrupted export retryable;
+an applied receipt is replayed only while the staged file still matches its
+recorded digest and size. Download and isolated restore have their own grants
+below; promotion requires a separate reviewed operator action.
+[Tenant database export](PACKAGING.md#export-a-panel-managed-database)
+`site.database.download` also requires `site.read`. It streams one applied
+export receipt after rechecking the current site binding and generation and
+verifying the archive's root ownership, `0600` mode, size and SHA-256 digest.
+The request carries no path. Download consumes no capacity, changes no schema,
+login, grant, backup or site ownership record and remains available after the
+managed schema is deleted while the site grant stays current. A pending
+receipt, changed generation, missing archive or digest mismatch is denied.
+[Tenant database download](PACKAGING.md#download-a-staged-database-export)
+`site.database.restore` also requires `site.read`. It rebuilds one applied
+export into `lemper_restore_<request-id>`, a new panel-managed schema with no
+login or site binding. The adapter rechecks the current site binding and
+generation, requires an applied receipt and re-verifies the archive's root
+ownership, `0600` mode, size and SHA-256 digest. It rewrites the dump's
+`CREATE DATABASE` and `USE` statements, imports with local infile disabled and
+records a private replay receipt with the table count. The source schema may
+already be deleted. The copy consumes one database slot, changes no source
+schema or live data and can be removed with `site.database.delete`. A failed
+import remains retryable under the same request ID.
+[Tenant database restore](PACKAGING.md#restore-a-database-export-to-an-isolated-schema)
 
 On reassignment, revoke first, retire outstanding work, verify the new owner and root, then publish
 a fresh grant. Consumers must verify the current snapshot on every request and before committing

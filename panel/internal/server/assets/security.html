@@ -1,0 +1,185 @@
+{{define "security"}}
+{{$nav := .Navigation}}{{with .Content}}{{$ := .}}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    {{template "head" "Security"}}
+</head>
+<body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <div class="panel-layout{{if not $nav.Visible}} panel-layout-public{{end}}">
+        {{template "panel-navigation" $nav}}
+        <main id="main" class="stack" tabindex="-1">
+            <h1>Security</h1>
+            {{if .Error}}
+                <p class="error" role="alert">{{.Error}}</p>
+            {{else}}
+                <p class="page-intro">Local host · Last observed <time datetime="{{.Dashboard.ObservedAt}}">{{.Observed}}</time></p>
+                <p class="page-intro">This read-only view reflects the last inventory publication. Firewall changes and patch actions remain on the host CLI.</p>
+                {{if .ReviewError}}<p class="error" role="alert">{{.ReviewError}}</p>{{end}}
+                {{with .Security}}
+                {{if eq .FirewallPending "armed"}}
+                    <p class="error" role="alert">A firewall change is pending confirmation{{with $.Deadline}} until {{.}}{{end}}. Verify access from a fresh SSH connection or the provider console before confirming; otherwise the timer restores the previous policy.</p>
+                {{end}}
+                <div class="stack-overview">
+                    <section class="card" aria-labelledby="firewall">
+                        <h2 id="firewall">Firewall</h2>
+                        <dl class="facts well">
+                            <dt>Backend</dt><dd><bdi>{{if eq .FirewallBackend "nftables"}}Native nftables{{else if eq .FirewallBackend "ufw"}}UFW{{else if eq .FirewallBackend "csf"}}CSF{{else if eq .FirewallBackend "apf"}}APF{{else if eq .FirewallBackend "none"}}None detected{{else}}Unknown{{end}}</bdi></dd>
+                            <dt>LEMPer policy</dt><dd><span class="status-badge" data-state="{{.FirewallManaged}}">{{template "security-state" .FirewallManaged}}</span></dd>
+                            <dt>Pending rollback</dt><dd><span class="status-badge" data-state="{{.FirewallPending}}">{{if eq .FirewallPending "armed"}}Armed{{else if eq .FirewallPending "none"}}None{{else}}Unknown{{end}}</span>{{with $.Deadline}}<br><time datetime="{{$.Security.FirewallDeadline}}">{{.}}</time>{{end}}</dd>
+                        </dl>
+                        <p>The panel owns only the marked <code>table inet lemper</code>. Unrelated firewall and NAT tables are outside this view and are preserved by the CLI transaction.</p>
+                    </section>
+                    <section class="card" aria-labelledby="listeners">
+                        <h2 id="listeners">Public listeners</h2>
+                        {{if eq .ListenerState "unavailable"}}
+                            <p>Listener inventory is unavailable on this host.</p>
+                        {{else if .Listeners}}
+                            <table class="stack-table" aria-labelledby="listeners">
+                                <thead><tr><th scope="col">Protocol</th><th scope="col">Bind address</th><th scope="col">Port</th></tr></thead>
+                                <tbody>
+                                    {{range .Listeners}}
+                                        <tr><td>{{.Protocol}}</td><td><bdi>{{.Address}}</bdi></td><td>{{.Port}}</td></tr>
+                                    {{end}}
+                                </tbody>
+                            </table>
+                        {{else}}
+                            <p>No non-loopback listeners were reported.</p>
+                        {{end}}
+                        <p>Addresses and ports show the last observed listening sockets. The list does not prove that a service is healthy or reachable through an upstream provider firewall.</p>
+                    </section>
+                </div>
+                {{end}}
+                {{if .FirewallReview}}
+                <section class="card" aria-labelledby="management-path">
+                    <h2 id="management-path">Management path review</h2>
+                    <p>Review proposed SSH TCP ports against the current sshd configuration and observed non-loopback listeners. This is read-only evidence: apply, confirmation and rollback remain on the host CLI.</p>
+                    <form method="post" action="/security/firewall">
+                        {{template "csrf" .}}
+                        <label for="ports">Proposed SSH TCP ports</label>
+                        <input id="ports" name="ports" value="{{.Ports}}" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="22, 2222" aria-describedby="ports-help" required>
+                        <small id="ports-help">Enter 1–20 distinct TCP ports separated by commas or spaces. This form reviews the proposed management path and does not change policy.</small>
+                        <button type="submit">Review management path</button>
+                    </form>
+                    {{with .Review}}
+                        <dl class="facts well">
+                            <dt>Generation</dt><dd>{{.Generation}}</dd>
+                            <dt>Validation</dt><dd>{{if eq .Validation "valid"}}Validated{{else}}Unchecked{{end}}</dd>
+                            <dt>Observed</dt><dd><time datetime="{{.ObservedAt}}">{{.ObservedAt}}</time></dd>
+                            <dt>Revision</dt><dd><code>{{.Revision}}</code></dd>
+                        </dl>
+                        <p>{{if eq .Validation "valid"}}Current sshd ports and listeners were observed for this review.{{else}}One or more probes were unavailable. Treat this evidence as incomplete.{{end}}</p>
+                        <h3>Proposed ports</h3>
+                        <ul class="aliases">{{range .ProposedPorts}}<li>{{.}}</li>{{end}}</ul>
+                        <h3>Current sshd ports</h3>
+                        {{if eq .CurrentPortsState "unavailable"}}
+                            <p>Unavailable. The current sshd configuration could not be verified.</p>
+                        {{else}}
+                            <ul class="aliases">{{range .CurrentPorts}}<li>{{.}}</li>{{end}}</ul>
+                        {{end}}
+                        <h3>Observed non-loopback TCP listeners</h3>
+                        {{if eq .ListenerState "unavailable"}}
+                            <p>Unavailable. Listening sockets could not be verified.</p>
+                        {{else if .Listeners}}
+                            <table class="stack-table" aria-labelledby="management-path">
+                                <thead><tr><th scope="col">Bind address</th><th scope="col">Port</th></tr></thead>
+                                <tbody>{{range .Listeners}}<tr><td><bdi>{{.Address}}</bdi></td><td>{{.Port}}</td></tr>{{end}}</tbody>
+                            </table>
+                        {{else}}
+                            <p>No non-loopback TCP listener was observed on the proposed ports.</p>
+                        {{end}}
+                        <h3>Warnings</h3>
+                        <ul>{{range .Warnings}}<li>{{.}}</li>{{end}}</ul>
+                        <p>This review does not change nftables, UFW, systemd or firewall configuration. Apply and confirm the policy from the host CLI, then verify access from a fresh SSH connection or the provider console.</p>
+                    {{end}}
+                </section>
+                {{end}}
+                {{if .PolicyError}}<p class="error" role="alert">{{.PolicyError}}</p>{{end}}
+                {{if .FirewallReview}}
+                <section class="card" aria-labelledby="policy-review">
+                    <h2 id="policy-review">Typed policy review</h2>
+                    <p>Preview typed TCP and UDP rules against observed listeners. The candidate covers only <code>table inet lemper</code>; loopback, established/related connections, ICMP and every unrelated table remain outside the preview. Apply, confirmation and rollback remain on the host CLI.</p>
+                    <form method="post" action="/security/firewall/policy">
+                        {{template "csrf" .}}
+                        <label for="policy">Proposed rules</label>
+                        <textarea id="policy" name="policy" rows="6" autocomplete="off" spellcheck="false" aria-describedby="policy-help" required>{{.Policy}}</textarea>
+                        <small id="policy-help">One rule per line: <code>tcp 22 0.0.0.0/0,::/0</code>. Use <code>tcp</code> or <code>udp</code>, one port and 1–8 comma-separated CIDRs. Up to 32 rules. This review does not change policy.</small>
+                        <button type="submit">Review typed policy</button>
+                    </form>
+                    {{with .PolicyReview}}
+                        <dl class="facts well">
+                            <dt>Generation</dt><dd>{{.Generation}}</dd>
+                            <dt>Validation</dt><dd>{{if eq .Validation "valid"}}Validated{{else}}Unchecked{{end}}</dd>
+                            <dt>Ruleset check</dt><dd>{{if eq .RulesetState "valid"}}Validated by nft{{else}}Unavailable{{end}}</dd>
+                            <dt>Management path</dt><dd>{{if .ManagementCovered}}Current sshd ports are covered{{else}}Current sshd ports are not fully covered{{end}}</dd>
+                            <dt>Observed</dt><dd><time datetime="{{.ObservedAt}}">{{.ObservedAt}}</time></dd>
+                            <dt>Revision</dt><dd><code>{{.Revision}}</code></dd>
+                        </dl>
+                        <p>Established and related connections, loopback traffic and IPv4/IPv6 ICMP remain accepted by the candidate. UFW, CSF, APF and provider rules are not evaluated.</p>
+                        <h3>Current sshd ports</h3>
+                        {{if eq .CurrentPortsState "unavailable"}}
+                            <p>Unavailable. The management path could not be verified.</p>
+                        {{else}}
+                            <ul class="aliases">{{range .CurrentPorts}}<li>{{.}}</li>{{end}}</ul>
+                        {{end}}
+                        <h3>Proposed rules</h3>
+                        <table class="stack-table" aria-labelledby="policy-review">
+                            <thead><tr><th scope="col">Protocol</th><th scope="col">Port</th><th scope="col">Sources</th><th scope="col">IPv4</th><th scope="col">IPv6</th><th scope="col">Affected services</th></tr></thead>
+                            <tbody>
+                                {{range .Rules}}
+                                    <tr>
+                                        <td>{{.Protocol}}</td><td>{{.Port}}</td>
+                                        <td><bdi>{{range $index, $source := .Sources}}{{if $index}}, {{end}}{{$source}}{{end}}</bdi></td>
+                                        <td>{{.Reachability.IPv4}}</td><td>{{.Reachability.IPv6}}</td>
+                                        <td>{{if .Listeners}}{{range .Listeners}}<div><bdi>{{if .Service}}{{.Service}}{{else}}unidentified{{end}}</bdi> <bdi>{{.Address}}:{{.Port}}</bdi></div>{{end}}{{else}}None observed{{end}}</td>
+                                    </tr>
+                                {{end}}
+                            </tbody>
+                        </table>
+                        <h3>Warnings</h3>
+                        <ul>{{range .Warnings}}<li>{{.}}</li>{{end}}</ul>
+                        <h3>Candidate inet lemper ruleset</h3>
+                        <pre class="well"><code>{{.Ruleset}}</code></pre>
+                        <p>This preview does not edit nftables, UFW, systemd or firewall configuration. Apply the reviewed policy from the host CLI and verify IPv4, IPv6 and a fresh SSH connection before confirming.</p>
+                    {{end}}
+                </section>
+                {{end}}
+                <section class="card" aria-labelledby="protections">
+                    <h2 id="protections">Protection services</h2>
+                    {{if .Protections}}
+                        <table class="stack-table" aria-labelledby="protections">
+                            <thead><tr><th scope="col">Component</th><th scope="col">Installation</th><th scope="col">Observed instances</th></tr></thead>
+                            <tbody>
+                                {{range .Protections}}
+                                    <tr>
+                                        <th scope="row"><bdi>{{.Name}}</bdi></th>
+                                        <td><span class="status-badge" data-state="{{.Installation}}">{{template "stack-component-state" .Installation}}</span>{{if eq .Ownership "managed"}}<br>LEMPer marker present{{end}}</td>
+                                        <td>{{with .Instances}}{{range .}}<div><bdi>{{.Name}}</bdi> <span class="status-badge" data-state="{{.State}}">{{template "stack-component-state" .State}}</span></div>{{end}}{{else}}—{{end}}</td>
+                                    </tr>
+                                {{end}}
+                            </tbody>
+                        </table>
+                    {{else}}
+                        <p>No protection components were reported.</p>
+                    {{end}}
+                    <p>Rule editing, firewall apply, confirmation and rollback are not available in this read-only view.</p>
+                </section>
+            {{end}}
+        </main>
+    </div>
+</body>
+</html>
+{{end}}
+{{end}}
+{{define "security-state" -}}
+    {{if eq . "active"}}Active
+    {{- else if eq . "inactive"}}Inactive
+    {{- else if eq . "absent"}}Absent
+    {{- else if eq . "unmanaged"}}Unmanaged
+    {{- else if eq . "not-managed"}}Not managed by LEMPer
+    {{- else if eq . "armed"}}Armed
+    {{- else if eq . "none"}}None
+    {{- else}}Unknown
+    {{- end -}}
+{{end}}

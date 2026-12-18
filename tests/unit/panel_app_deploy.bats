@@ -5,6 +5,7 @@ setup() {
         skip 'requires root and Bash 5 in disposable Linux'
     base="$BATS_TEST_DIRNAME/../.."
     . "$base/lib/core/security.sh"
+    . "$base/lib/core/validation.sh"
     . "$base/lib/core/execution.sh"
     . "$base/lib/core/registry.sh"
     . "$base/lib/services/panel/publication.sh"
@@ -116,6 +117,38 @@ deploy() { lemper_panel_app_job "$tree" "$lock" deploy <<< "${1:-$request}"; }
 deployed() {
     [[ "$status" == 0 ]]
     jq -e --arg version "$version" '. == {site:"webmail",application:"snappymail",$version,state:"deployed"}' <<< "$output"
+}
+
+@test "panel deployment shares the CLI app ceiling and staging leaves capacity untouched" {
+    local hosting="$tree/etc/lemper/hosting" nginx="$tree/etc/nginx" sites="$tree/etc/lemper/sites"
+    mkdir -p "$hosting/plans" "$hosting/assignments" "$nginx/sites-available" "$sites" "$tree/etc/lemper/vhost.d"
+    (
+        umask 077
+        printf '0 256 0 100 apps=1\n' > "$hosting/plans/starter.conf"
+        printf '1 starter %s /home 11111111-1111-1111-1111-111111111111 0 0 0 0 0 0 0 0 0 256 0 100 active\n' \
+            "$app_uid" > "$hosting/assignments/$login.conf"
+        printf 'OWNER_MARKER=lemper-site-v1\nDOMAIN=existing.example\nOWNER=%s\n' "$login" > "$sites/existing.example.conf"
+        printf 'OWNER_MARKER=lemper-site-v1\nDOMAIN=mail.example\nOWNER=%s\n' "$login" > "$sites/mail.example.conf"
+        touch "$tree/etc/lemper/vhost.d/existing.example.conf"
+    )
+    touch "$nginx/sites-available/existing.example.conf" "$nginx/sites-available/mail.example.conf"
+    review
+    run deploy
+    [[ "$status" == 6 && -z "$(ls -A "$public")" && ! -e "$state/$site.deploy.pending" && ! -e "$state/$id" ]]
+    rm -- "$nginx/sites-available/existing.example.conf"
+    run deploy
+    deployed
+    run deploy
+    deployed
+    lemper_load_module services/hosting/plans && lemper_load_module services/hosting/sites &&
+        lemper_load_module services/hosting/apps
+    export LEMPER_HOSTING_ROOT="$hosting" LEMPER_NGINX_DIR="$nginx" LEMPER_SITE_STATE_DIR="$sites" LEMPER_HOSTING_TREE="$tree"
+    [[ "$(lemper_hosting_app_usage "$login" "$app_uid")" == "1 0" ]]
+    run lemper_hosting_app_admit "$login" mail.example /demo cli
+    [[ "$status" == 6 ]]
+    mv -- "$public" "$tree/old-project"
+    mkdir -- "$public"
+    [[ "$(lemper_hosting_app_usage "$login" "$app_uid")" == "0 0" ]]
 }
 
 @test "verified prep leaves public empty, seals tenant-owned files, and deploys the reviewed inode once" {

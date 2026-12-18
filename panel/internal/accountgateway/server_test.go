@@ -96,6 +96,42 @@ func TestAccountGatewaySerializesAuthorizedCalls(t *testing.T) {
 	<-done
 }
 
+type contactAdapterFixture struct {
+	stubAdapter
+	contact func(accountjobs.ContactRequest) (accountjobs.Contact, error)
+}
+
+func (a contactAdapterFixture) Contact(_ context.Context, input accountjobs.ContactRequest) (accountjobs.Contact, error) {
+	return a.contact(input)
+}
+
+func TestContactGatewayRequiresExplicitFieldsAndMatchingResponse(t *testing.T) {
+	const request = `{"actor":"operator-01","action":"save","subject":"customer-01","revision":"0123456789abcdef0123456789abcdef","display_name":"","email":""}`
+	calls := 0
+	h := newHandler(contactAdapterFixture{contact: func(input accountjobs.ContactRequest) (accountjobs.Contact, error) {
+		calls++
+		if input.Actor != "operator-01" || input.Subject != "customer-01" || input.Action != "save" ||
+			input.DisplayName != "" || input.Email != "" {
+			t.Fatal("request was not passed through intact")
+		}
+		return accountjobs.Contact{Subject: input.Subject, Revision: input.Revision, Email: "unexpected@customer.test"}, nil
+	}})
+	for _, raw := range []string{
+		strings.Replace(request, `"email":""`, `"email":null`, 1),
+		strings.Replace(request, `,"email":""`, "", 1),
+		strings.Replace(request, `"email":""`, `"email":"invalid"`, 1),
+		strings.Replace(request, `"email":""`, `"email":"","email":""`, 1),
+	} {
+		if w := executeRequest(h, accountjobs.ContactPath, raw); w.Code != http.StatusBadRequest {
+			t.Errorf("invalid request got status %d", w.Code)
+		}
+	}
+	w := executeRequest(h, accountjobs.ContactPath, request)
+	if calls != 1 || w.Code != http.StatusServiceUnavailable || strings.Contains(w.Body.String(), "unexpected@customer.test") {
+		t.Fatal("invalid contact result was not suppressed")
+	}
+}
+
 func TestAccountGatewayChecksKernelPeer(t *testing.T) {
 	for _, uid := range []uint32{uint32(os.Geteuid()), uint32(os.Geteuid()) + 1} {
 		listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: filepath.Join(t.TempDir(), "test.sock"), Net: "unix"})

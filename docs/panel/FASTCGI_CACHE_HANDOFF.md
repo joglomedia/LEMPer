@@ -1,10 +1,10 @@
 # Implementation handoff — per-site FastCGI cache for LEMPer
 
-The implemented pilot provisions isolated FastCGI and proxy zones through the core CLI. The worker journals operator jobs and accepts WordPress jobs over a separate socket for enrolled PHP accounts. The single-site MU plugin bridges upstream purge events and optionally retains retired assets. Automated package lifecycle, panel actions and live migration remain open. [Core CLI commands](../FEATURES.md#dedicated-fastcgi-and-reverse-proxy-caches) · [WordPress setup](#wordpress-mu-plugin)
+The implemented pilot provisions isolated FastCGI and proxy zones through the core CLI. The worker journals operator, hosting panel and WordPress jobs through separate caller sockets. The single-site MU plugin bridges upstream purge events and optionally retains retired assets. Automated worker package lifecycle and provider migration remain open. [Core CLI commands](../FEATURES.md#dedicated-fastcgi-and-reverse-proxy-caches) · [Hosting panel controls](#hosting-panel-cache-controls) · [WordPress setup](#wordpress-mu-plugin)
 
 ## Assignment
 
-WordPress edits invalidate the affected URLs and a propagated Autoptimize clear invalidates the site's HTML. A neighboring site keeps its warm entries. This workflow uses upstream Autoptimize and Nginx Helper and operates independently of the panel UI. The remaining browser workflow will use its own authorized entry point for the same worker. [Panel tasks](TASKS.md) · [Panel architecture](ARCHITECTURE.md)
+WordPress edits invalidate the affected URLs and a propagated Autoptimize clear invalidates the site's HTML. A neighboring site keeps its warm entries. This workflow uses upstream Autoptimize and Nginx Helper and operates independently of the panel UI. Hosting customers use a separate authorized entry point for the same worker. [Panel tasks](TASKS.md) · [Panel architecture](ARCHITECTURE.md)
 
 ## Source map
 
@@ -38,7 +38,7 @@ Use `{"request_id":"3d76d02b-4c41-4cf3-8599-39d58b5ce7c7","operation":"purge_sit
 | **2. Per-vhost Nginx and CLI** | Implemented | Dedicated FastCGI and proxy zones, bounded allocation, URL and site invalidation, and validated reload with rollback. [Operator commands](../FEATURES.md#dedicated-fastcgi-and-reverse-proxy-caches) |
 | **3. Go worker and host lifecycle** | Implemented with manual enrollment | Signed build, independent units, per-site journal, restart recovery and submit/status CLI. [Installed worker fixture](../../tests/uat/nginx_cache_operator.sh) |
 | **4. WordPress and asset lifecycle** | Implemented for an opted-in single site | WordPress recovery after a worker outage, real dashboard and WP-CLI actions, Autoptimize coalescing and retained stylesheet delivery. [WordPress fixture](../../tests/uat/wordpress_cache_bridge.bash) |
-| **5. Hosting panel controls** | Open | Add site-authorized purge URL, site purge and job status. Verify session, CSRF, grant generation, unavailable-worker behavior and cross-tenant denial. |
+| **5. Hosting panel controls** | Implemented for enrolled sites | The tenant origin exposes cache availability, individually granted URL and site purge, and durable job status. Eligible managed FastCGI sites also support self-service enable and disable. [Enrollment](#hosting-panel-cache-controls) |
 | **6. Packaging, staging and pilot** | Open | Automate install, update, rollback and removal for cache-only and combined installations. Rehearse migration and rollback with two WordPress sites before provider rollout. |
 
 ### Decisions for the implementer
@@ -138,6 +138,95 @@ with a fixture-signed arm64 binary on Debian 12 (Nginx 1.22.1, PHP-FPM 8.2.36)
 and Ubuntu 24.04 (Nginx 1.24.0, PHP-FPM 8.3.6). The builder also produced and
 checked the amd64 artifact. Both installed CI variants run the operator fixture.
 [Installed fixture](../../tests/uat/nginx_cache_operator.sh)
+
+## Hosting panel cache controls
+
+Use the tenant origin and open **Site cache**. Select a site to see its cache
+status and available actions. For an eligible managed FastCGI site, select
+**Enable cache** and enter a stable public PHP page such as / or /news/. LEMPer uses
+that path to verify the cache and to check later site-wide purges. Once enabled,
+select **Disable cache** to stop serving cached responses. Use **Purge URL** for
+one escaped local path such as `/news/`, or **Purge site cache** to refresh the
+site's cache. A verified whole-site purge checks the worker's configured warm
+paths. A response that varies per request or cannot be cached can leave the cache
+enabled with an unverified receipt. Pick a cacheable verification path if you
+enable it again. After an interrupted change, open the site and select **Resume
+change** to continue with the same request. The panel retains the most recent
+enable/disable receipt for that site. Purge jobs retain their existing receipts.
+
+### Provider setup for self-service
+
+Install the signed hosting panel and the matching [cache worker](#operator-cache-worker)
+binary and templates once per host. Create the worker configuration and state parents
+described there. Self-service creates each site's binding, purge grants, journal
+directory and systemd instances when a customer enables caching.
+
+Create root-owned /etc/lemper/panel/cache-self-service.json with group root and
+mode 0600. List the entitled hosting subject IDs and a per-account ceiling. The
+existing host-wide zone limit still applies. Put policy updates in place atomically
+under /run/lemper/operation.lock. An omitted subject loses self-service controls
+and the purge authorization provisioned by self-service. Existing cache traffic
+continues until an operator disables it.
+
+```json
+{"version":1,"subjects":["customer"],"max_sites_per_account":2}
+```
+
+Delegated toggles require a managed, enabled FastCGI vhost with the stock cache hooks,
+no separate application mounts and a supported local HTTP or HTTPS listener. HTTPS verification requires a locally
+trusted certificate for the registered hostname. Provider-managed caches can retain
+their independent purge grants. Providers still configure reverse-proxy zones,
+legacy caches and custom layouts. On transfer or unenrollment, review the site for
+any retained configuration and pending receipt before delegating it again. Disable
+retains the cache files and the worker journal for separate operator cleanup.
+The latest lifecycle receipt is in the root-only
+`/var/lib/lemper-panel-cache-control/SITE.json`. Keep the site's ownership record
+in the same directory when archiving receipts or transferring the site.
+
+### Provider-managed purge access
+
+For manually managed zones, use the same resource ID for the panel's published
+site and the worker instance. The root-only worker and WordPress socket remain
+independent. The following enrollment works for FastCGI and reverse proxy.
+Create `/etc/lemper/cache-operator/SITE.panel.json` as root, group root, mode `0600`.
+The following example prepares a grant for the published subject `customer`, site ID
+`shop` and site grant generation `1`. Replace these values and the verified webroot
+with the site's current enrollment facts. Run as root on the enrolled host.
+
+```bash
+site=shop
+subject=customer
+generation=1
+webroot=/var/www/shop/public
+dir=/etc/lemper/cache-operator
+policy=$(mktemp "$dir/.$site.panel.XXXXXXXX")
+if jq -n --arg subject "$subject" --argjson generation "$generation" \
+    --arg installation "$(< /var/lib/lemper-panel-installation)" \
+    --arg binding "$(sha256sum < "$dir/$site.json" | cut -d ' ' -f 1)" \
+    --arg root_identity "$(stat -c '%d:%i' -- "$webroot")" \
+    '{version:1,$subject,$generation,$installation,$binding,$root_identity,
+      actions:["read","purge_url","purge_site"]}' > "$policy"; then
+    install -o root -g root -m 0600 -- "$policy" "$policy.ready" &&
+        flock /run/lemper/operation.lock mv -fT -- "$policy.ready" "$dir/$site.panel.json"
+fi
+rm -f -- "$policy" "$policy.ready"
+systemctl daemon-reload
+systemctl restart "lemper-cache-operator@$site.service"
+```
+
+Keep `read` and add each purge permission independently. The tenant-only socket checks
+its Unix peer. At admission and before applying jobs, the worker checks the active panel
+installation, site ID, subject, grant generation, root identity and current ownership.
+It uses the shared core operation lock for apply. Release the grant by removing its
+sidecar under that lock. Advance the published site grant generation and install a fresh
+sidecar on ownership transfer or reenrollment. Queued work with superseded authority
+is revoked. Preserve the root-only journal across worker updates. The provider can
+inspect a browser receipt by ID using `lemperctl site cache job status SITE JOB_ID`.
+
+Browser and WordPress submissions share a host-wide apply cooldown for Nginx reloads.
+Each site's browser queue admits up to four unfinished jobs within the existing global
+site queue. Browser and WordPress histories have separate receipt budgets. Use the
+operator procedure above to archive a full journal. [Cache worker operations](#operator-cache-worker)
 
 ## WordPress MU plugin
 

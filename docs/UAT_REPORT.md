@@ -1,5 +1,73 @@
 # Podman UAT report
 
+## Standalone OWASP CRS updates on 2026-12-11
+
+Tested tree `85c6e91f8457ed11fc64764e2e039a12dcf3575d` used a signed Panel
+0.16.0 bundle and distribution-packaged Nginx. The Debian 12 and Ubuntu 24.04
+ARM64 fixtures offered version-suffixed copies of the distribution packages
+through a disposable signed APT repository.
+
+| Case | Observed result on both distributions |
+|---|---|
+| Authorization and local rules | The dedicated grant allowed the CRS review. Locally edited packaged rules blocked the review. |
+| Independent APT offers | With newer connector and engine packages available, the review and receipt contained only `modsecurity-crs`. Replacing the candidate after review caused the old confirmation to be rejected before queueing. |
+| Rules activation | The original Nginx master started new workers. The connector and engine versions, local policy, and audit file were retained. The test site and both HTTPS panel origins responded. |
+| Invalid rules and recovery | Native validation failed, the existing workers continued serving, and the job recorded an unconfirmed receipt. Host recovery restored the previous signed rules, validated and reloaded Nginx, and cleared the pending job. |
+
+The signed bundle contained AMD64 and ARM64 binaries. Runtime verification
+used ARM64. [ModSecurity package actions and recovery](panel/SERVICE_CONTROLS.md)
+
+## Reviewed ModSecurity connector removal on 2026-12-11
+
+Tested tree `4b6230e3db4acc7cfa7d959b2176b7afea94476b` used a signed Panel
+0.16.0 bundle with distribution-packaged Nginx. Debian 12 ARM64 exercised
+connector version `1.0.3-1+b2` and Ubuntu 24.04 ARM64 exercised `1.0.3-1build3`.
+
+| Case | Observed result on both distributions |
+|---|---|
+| Access and configuration checks | The removal grant was required. Active policy, nested saved-site references, explicit loader references, and an unverifiable include blocked the review. |
+| APT dependencies and stale confirmation | An installed reverse dependency blocked removal. Editing a saved include after review caused the gateway to reject the old confirmation. |
+| Connector removal | The package receipt matched the one-package review. The existing Nginx master started new workers. The test site and both HTTPS panel origins responded, and the engine, CRS, policy files, audit log and saved configurations matched the originals. The recovery snapshot included the original Unicode map. |
+| Validation failure and recovery | A fixture hook moved the test site's log directory during package removal. Native validation failed before dpkg processed the reload trigger. The original workers kept serving the site, and the receipt was unconfirmed. Restoring the directory allowed host validation, trigger processing, a graceful reload and acknowledgement. |
+
+The signed bundle contained AMD64 and ARM64 binaries. Runtime verification
+used ARM64. [ModSecurity package actions and recovery](panel/SERVICE_CONTROLS.md)
+
+## Reviewed ModSecurity updates on 2026-12-11
+
+Tested tree `b943350e8ca6cf05ac87d15b2933a1186de7c77c` used a signed Panel 0.16.0
+bundle. The Debian 12 and Ubuntu 24.04 ARM64 fixtures used a disposable signed
+APT repository with version-suffixed copies of the distribution packages.
+Ubuntu exercised `libmodsecurity3t64` and Debian exercised `libmodsecurity3`.
+
+| Case | Observed result on both distributions |
+|---|---|
+| CRS-only upgrade | New Nginx workers served the test site under the original master. The package receipt matched the review. |
+| Connector and engine upgrade | A new Nginx master served the site. Both HTTPS panel origins responded, and the Nginx binary and backed-up policy files matched the originals. |
+| Invalid CRS candidate | Native validation stopped activation, the package reload trigger stayed pending, and the existing workers kept serving the site. The host restored the previous signed fixture packages, validated Nginx, and acknowledged the unconfirmed request. |
+
+The signed build produced AMD64 and ARM64 binaries. Runtime checks used ARM64.
+[ModSecurity package actions and recovery](panel/SERVICE_CONTROLS.md)
+
+## Reviewed ModSecurity installation on 2026-12-11
+
+The signed Panel 0.16.0 fixture installed the reviewed connector and OWASP CRS
+on distribution-packaged Nginx in Ubuntu 24.04 and Debian 12 ARM64 containers.
+The job receipt matched the package review. The fixture verified the site
+response, the existing Nginx binary and master PID, the detection-only starter
+policy, and both panel origins after the job. After a test site enrolled the
+policy, the enforcement review returned a valid revision.
+
+| Runtime fixture | Connector | CRS | Engine |
+|---|---|---|---|
+| Ubuntu 24.04 ARM64 | `1.0.3-1build3` | `3.3.5-2` | `libmodsecurity3t64` |
+| Debian 12 ARM64 | `1.0.3-1+b2` | `3.3.4-1+deb12u3` | `libmodsecurity3` |
+
+The signed build produced Linux AMD64 and ARM64 binaries. The shared live UAT
+runs source-built Nginx 1.30.8 and reports the connector as absent. The two
+distribution fixtures provide the runtime evidence for the package action.
+[ModSecurity service controls](panel/SERVICE_CONTROLS.md#modsecurity-policy)
+
 ## Hosting panel and stack on 2026-12-01
 
 The local full-profile UAT used `5ece52e` on Ubuntu 24.04 arm64 with systemd.

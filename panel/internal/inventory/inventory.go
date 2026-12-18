@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+
+	"github.com/joglomedia/LEMPer/panel/internal/servicejobs"
 )
 
 var (
@@ -97,9 +99,34 @@ func object(data []byte, fields map[string]any) error {
 	return err
 }
 
+var phpServiceGrant = regexp.MustCompile(`^service\.php8[2-5]\.(start|restart|stop|enable|disable)$`)
+
 var allowed = map[string][]string{
-	"stack":     {"health.read", "service.nginx.reload"},
-	"site":      {"site.read", "site.database.read", "site.backup.read", "site.app.deploy", "files.list", "files.download", "files.write"},
+	"stack": {"health.read", "security.read", "firewall.review", "firewall.apply", "service.nginx.reload", "service.dns.reload", "service.dns.start", "service.dns.restart", "service.dns.stop", "service.dns.enable", "service.dns.disable",
+		"service.redis.start", "service.redis.restart", "service.valkey.start", "service.valkey.restart",
+		"service.memcached-memcache.start", "service.memcached-memcache.restart",
+		"service.memcached-www-data.start", "service.memcached-www-data.restart",
+		"service.mariadb.start", "service.mariadb.restart", "service.postgres.start", "service.postgres.restart",
+		"service.mongodb.start", "service.mongodb.restart", "service.pureftpd.start", "service.pureftpd.restart",
+		"service.vsftpd.start", "service.vsftpd.restart", "service.postfix.start", "service.postfix.restart",
+		"service.dovecot.start", "service.dovecot.restart", "service.opendkim.start", "service.opendkim.restart",
+		"service.lemper-mail-author.start", "service.lemper-mail-author.restart",
+		"service.fail2ban.start", "service.fail2ban.reload", "service.fail2ban.install", "service.fail2ban.update",
+		"service.monit.install", "service.monit.update",
+		"service.redis.stop", "service.valkey.stop", "service.mariadb.stop", "service.mongodb.stop",
+		"service.memcached-memcache.stop", "service.memcached-www-data.stop", "service.pureftpd.stop", "service.vsftpd.stop",
+		"service.postfix.stop", "service.dovecot.stop", "service.opendkim.stop", "service.lemper-mail-author.stop",
+		"service.crowdsec.stop", "service.monit.stop", "service.fail2ban.stop",
+		"service.crowdsec.start", "service.crowdsec.restart",
+		"service.crowdsec.reload", "service.crowdsec.enable", "service.crowdsec.disable",
+		"service.crowdsec.install", "service.crowdsec.update", "service.crowdsec.remove",
+		"service.monit.start", "service.monit.restart", "service.restic.install", "service.restic.update", "service.restic.remove",
+		"service.quota.install", "service.quota.update", "service.quota.remove",
+		"service.imagemagick.install", "service.imagemagick.update", "service.imagemagick.remove",
+		"service.bun.install", "service.bun.update", "service.bun.remove",
+		"service.modsec.detect", "service.modsec.enforce", "service.modsec.install", "service.modsec.update", "service.modsec.update-crs",
+		"service.modsec.remove", "service.modsec.enroll", "service.modsec.unenroll"},
+	"site":      {"site.read", "site.database.read", "site.database.create", "site.database.rotate", "site.database.delete", "site.database.login.delete", "site.database.export", "site.database.download", "site.database.restore", "site.backup.read", "site.backup.restore", "site.app.deploy", "files.list", "files.download", "files.write"},
 	"app":       {"app.read", "app.runtime.switch", "files.list", "files.download"},
 	"directory": {"files.list", "files.download"},
 	"mailbox":   {"mailbox.read", "mailbox.password.rotate"},
@@ -130,19 +157,42 @@ func (g *Grant) decode(data json.RawMessage) error {
 		return errors.New("invalid resource grant")
 	}
 	for _, action := range g.Actions {
-		if !slices.Contains(allowed[g.Kind], action) {
+		if !slices.Contains(allowed[g.Kind], action) &&
+			!(g.Kind == "stack" && (phpServiceGrant.MatchString(action) || servicejobs.ComponentGrantOperation(action).PostgresCluster() != "")) {
 			return errors.New("unsupported resource action")
 		}
 	}
-	if slices.Contains(g.Actions, "service.nginx.reload") && (g.Name != "localhost" || !slices.Contains(g.Actions, "health.read")) {
-		return errors.New("incomplete local Nginx reload grant")
+	if g.Kind == "stack" && (g.Name != "localhost" || !slices.Contains(g.Actions, "health.read")) {
+		for _, action := range g.Actions {
+			if strings.HasPrefix(action, "service.") {
+				return errors.New("incomplete local service action grant")
+			}
+		}
+	}
+	if slices.Contains(g.Actions, "security.read") &&
+		(g.Kind != "stack" || g.Name != "localhost" || !slices.Contains(g.Actions, "health.read")) {
+		return errors.New("incomplete local security grant")
+	}
+	if slices.Contains(g.Actions, "firewall.review") &&
+		(g.Kind != "stack" || g.Name != "localhost" || !slices.Contains(g.Actions, "health.read") ||
+			!slices.Contains(g.Actions, "security.read")) {
+		return errors.New("incomplete firewall review grant")
+	}
+	if slices.Contains(g.Actions, "firewall.apply") &&
+		(g.Kind != "stack" || g.Name != "localhost" || !slices.Contains(g.Actions, "health.read") ||
+			!slices.Contains(g.Actions, "security.read") || !slices.Contains(g.Actions, "firewall.review")) {
+		return errors.New("incomplete firewall apply grant")
 	}
 	if slices.Contains(g.Actions, "app.runtime.switch") && !slices.Contains(g.Actions, "app.read") {
 		return errors.New("incomplete runtime switch grant")
 	}
-	if (slices.Contains(g.Actions, "site.database.read") || slices.Contains(g.Actions, "site.backup.read") || slices.Contains(g.Actions, "site.app.deploy")) &&
+	if (slices.Contains(g.Actions, "site.database.read") || slices.Contains(g.Actions, "site.database.create") || slices.Contains(g.Actions, "site.database.rotate") || slices.Contains(g.Actions, "site.database.delete") || slices.Contains(g.Actions, "site.database.login.delete") || slices.Contains(g.Actions, "site.database.export") || slices.Contains(g.Actions, "site.database.download") || slices.Contains(g.Actions, "site.database.restore") ||
+		slices.Contains(g.Actions, "site.backup.read") || slices.Contains(g.Actions, "site.backup.restore") || slices.Contains(g.Actions, "site.app.deploy")) &&
 		!slices.Contains(g.Actions, "site.read") {
 		return errors.New("incomplete site grant")
+	}
+	if slices.Contains(g.Actions, "site.backup.restore") && !slices.Contains(g.Actions, "site.backup.read") {
+		return errors.New("incomplete backup restore grant")
 	}
 	if slices.Contains(g.Actions, "files.write") && (!slices.Contains(g.Actions, "site.read") ||
 		!slices.Contains(g.Actions, "files.list") || !slices.Contains(g.Actions, "files.download")) {

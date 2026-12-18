@@ -73,8 +73,19 @@ function lemper_cache_install_gate() {
 
 # Publish the complete protected config atomically, with one managed settings block.
 function lemper_cache_configure() {
-    local backend="$1" config="$2" memory="$3" password="${4:-}" staged
-    [[ -f "$config" && ! -L "$config" ]] && lemper_directory_trusted "${config%/*}" || return 1
+    local backend="$1" config="$2" memory="$3" password="${4:-}" staged directory metadata
+    directory="${config%/*}"
+    if ! lemper_directory_trusted "$directory"; then
+        # Distro packages grant the daemon ownership of their config directory.
+        # A LEMPer-managed configuration needs a root-controlled parent.
+        [[ "$backend" =~ ^(redis|valkey)$ && "$config" == "/etc/$backend/$backend.conf" &&
+            -d "$directory" && ! -L "$directory" ]] && lemper_directory_trusted /etc || return 1
+        metadata=$(stat -c '%U:%G:%a' -- "$directory") || return 1
+        [[ "$metadata" == "$backend:$backend:2770" || "$metadata" == "root:$backend:2770" ]] || return 1
+        lemper_exec chown --no-dereference "root:$backend" "$directory" &&
+            lemper_exec chmod 0750 "$directory" && lemper_directory_trusted "$directory" || return 1
+    fi
+    [[ -f "$config" && ! -L "$config" && "$(stat -c %h -- "$config")" == 1 ]] || return 1
     staged=$(mktemp "$config.XXXXXXXX") || return 1
     if ! awk -v replace_auth="${password:+true}" '
         /^# BEGIN LEMPer cache configuration$/ {managed=1; next}

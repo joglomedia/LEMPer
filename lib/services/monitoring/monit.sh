@@ -17,27 +17,18 @@
 
 
 
-function lemper_monit_configure() {
-    local root=/etc/lemper/monitoring config=/etc/lemper/monitoring/monitrc
-    local port="${MONITOR_HTTP_PORT:-2813}" email="${MONITOR_ALERT_EMAIL:-}" smtp="${MONITOR_SMTP_HOST:-localhost}"
+function lemper_monit_validate_settings() {
+    local port="$1" email="$2" smtp="$3"
     [[ "$port" =~ ^[0-9]{1,5}$ ]] && ((10#$port > 1024 && 10#$port <= 65535)) || return 1
     [[ "$smtp" =~ ^[A-Za-z0-9.-]+$ ]] || return 1
     if [[ -n "$email" ]]; then
         [[ "$email" =~ ^[A-Za-z0-9_.+-]+@([A-Za-z0-9-]+\.)+[A-Za-z]{2,63}$ ]] || { error "Invalid monitoring alert address."; return 1; }
     fi
-    if [[ "${DRYRUN:-false}" == true ]]; then info "Would configure loopback-only authenticated Monit monitoring."; return 0; fi
-    [[ ! -L "$root" && ! -L "$config" ]] || return 1
-    install -d -m 0700 "$root" /var/lib/lemper-monit || return 1
-    if [[ -e "$config" && ! -f "$root/managed" ]]; then error "Refusing to replace unmanaged monitoring configuration."; return 1; fi
-    local password temporary previous="" was_active=false
-    systemctl is-active --quiet lemper-monit.service && was_active=true
-    if [[ -f "$root/password" ]]; then IFS= read -r password < "$root/password"; else
-        password=$(openssl rand -hex 24) || return 1
-        (umask 077; printf '%s\n' "$password" > "$root/password") || return 1
-    fi
-    [[ "$password" =~ ^[a-f0-9]{48}$ ]] || return 1
-    temporary=$(mktemp "$root/.config.XXXXXXXX") || return 1
-    cat > "$temporary" <<EOF_CONFIG
+}
+
+function lemper_monit_render_config() {
+    local port="$1" password="$2" email="$3" smtp="$4" web="$5"
+    cat <<EOF_CONFIG || return 1
 set daemon 60
 set logfile syslog
 set pidfile /run/lemper-monit.pid
@@ -53,19 +44,16 @@ check filesystem lemper-root with path /
 EOF_CONFIG
     if [[ -n "$email" ]]; then printf 'set mailserver %s port 25
 set alert %s
-' "$smtp" "$email" >> "$temporary"; fi
-    # Only probe a web listener when the managed stack has one.
-    if systemctl is-active --quiet nginx; then
+' "$smtp" "$email" || return 1; fi
+    if [[ "$web" == true ]]; then
         printf 'check host lemper-web with address 127.0.0.1
     if failed port 80 protocol http for 3 cycles then alert
-' >> "$temporary"
+'
     fi
-    chmod 0600 "$temporary" || { rm -f "$temporary"; return 1; }
-    if ! monit -t -c "$temporary"; then rm -f "$temporary"; return 1; fi
-    [[ ! -f "$config" ]] || { previous="$config.previous"; cp -p "$config" "$previous" || return 1; }
-    touch "$root/managed" || return 1
-    mv -T "$temporary" "$config" || return 1
-    cat > /etc/systemd/system/lemper-monit.service <<'UNIT'
+}
+
+function lemper_monit_render_unit() {
+    cat <<'UNIT'
 [Unit]
 Description=LEMPer authenticated local monitoring
 After=network.target
@@ -77,6 +65,35 @@ Restart=on-failure
 [Install]
 WantedBy=multi-user.target
 UNIT
+}
+
+function lemper_monit_configure() {
+    local root=/etc/lemper/monitoring config=/etc/lemper/monitoring/monitrc
+    local port="${MONITOR_HTTP_PORT:-2813}" email="${MONITOR_ALERT_EMAIL:-}" smtp="${MONITOR_SMTP_HOST:-localhost}"
+    lemper_monit_validate_settings "$port" "$email" "$smtp" || return 1
+    if [[ "${DRYRUN:-false}" == true ]]; then info "Would configure loopback-only authenticated Monit monitoring."; return 0; fi
+    [[ ! -L "$root" && ! -L "$config" ]] || return 1
+    install -d -m 0700 "$root" /var/lib/lemper-monit || return 1
+    if [[ -e "$config" && ! -f "$root/managed" ]]; then error "Refusing to replace unmanaged monitoring configuration."; return 1; fi
+    local password temporary previous="" was_active=false web=false
+    systemctl is-active --quiet lemper-monit.service && was_active=true
+    if [[ -f "$root/password" ]]; then IFS= read -r password < "$root/password"; else
+        password=$(openssl rand -hex 24) || return 1
+        (umask 077; printf '%s\n' "$password" > "$root/password") || return 1
+    fi
+    [[ "$password" =~ ^[a-f0-9]{48}$ ]] || return 1
+    temporary=$(mktemp "$root/.config.XXXXXXXX") || return 1
+    # Only probe a web listener when the managed stack has one.
+    if systemctl is-active --quiet nginx; then web=true; fi
+    if ! lemper_monit_render_config "$port" "$password" "$email" "$smtp" "$web" > "$temporary" ||
+        ! chmod 0600 "$temporary" || ! monit -t -c "$temporary"; then
+        rm -f "$temporary"
+        return 1
+    fi
+    [[ ! -f "$config" ]] || { previous="$config.previous"; cp -p "$config" "$previous" || return 1; }
+    touch "$root/managed" || return 1
+    mv -T "$temporary" "$config" || return 1
+    lemper_monit_render_unit > /etc/systemd/system/lemper-monit.service || return 1
     systemd-analyze verify /etc/systemd/system/lemper-monit.service || return 1
     lemper_exec systemctl daemon-reload || return 1
     if ! lemper_exec systemctl enable --now lemper-monit.service || ! lemper_exec systemctl restart lemper-monit.service; then

@@ -3,9 +3,7 @@ package cacheworker
 
 import (
 	"context"
-	"crypto/rand"
 	"database/sql"
-	"encoding/hex"
 	"errors"
 	"strings"
 	"time"
@@ -21,23 +19,20 @@ type backend interface {
 	verify(context.Context, cachecontract.Submission) error
 }
 
+type panelBackend interface {
+	authorizePanel(context.Context, panelClaim) (PanelStatus, error)
+	preparePanel(context.Context, job) (string, error)
+}
+
 type worker struct {
 	journal   *journal
 	target    backend
+	panel     panelBackend
 	binding   string
 	wordpress string
 	site      string
 	gen       int32
 	wake      chan struct{}
-}
-
-func newJobID() string {
-	var b [16]byte
-	rand.Read(b[:])
-	b[6] = b[6]&0x0f | 0x40
-	b[8] = b[8]&0x3f | 0x80
-	s := hex.EncodeToString(b[:])
-	return s[:8] + "-" + s[8:12] + "-" + s[12:16] + "-" + s[16:20] + "-" + s[20:]
 }
 
 func (w *worker) notify() {
@@ -91,6 +86,19 @@ func (w *worker) step(ctx context.Context, now time.Time) (bool, error) {
 		return false, err
 	}
 	wordpressJob := strings.HasSuffix(r.binding, wordpressSuffix)
+	panel := claimFromJob(r)
+	authorizePanel := func() error {
+		if w.panel == nil {
+			return errRevoked
+		}
+		_, err := w.panel.authorizePanel(ctx, *panel)
+		return err
+	}
+	if panel != nil {
+		if err := authorizePanel(); err != nil {
+			return true, w.finish(ctx, r, now, "authorization_check_failed", err)
+		}
+	}
 	if wordpressJob {
 		if err := w.target.authorizeWordPress(ctx); err != nil {
 			return true, w.finish(ctx, r, now, "authorization_check_failed", err)
@@ -98,7 +106,11 @@ func (w *worker) step(ctx context.Context, now time.Time) (bool, error) {
 	}
 	if !r.applied {
 		if r.baseline == "" {
-			r.baseline, err = w.target.prepare(ctx)
+			if panel != nil {
+				r.baseline, err = w.panel.preparePanel(ctx, r)
+			} else {
+				r.baseline, err = w.target.prepare(ctx)
+			}
 			if err != nil {
 				return true, w.finish(ctx, r, now, "prepare_failed", err)
 			}
@@ -115,6 +127,11 @@ func (w *worker) step(ctx context.Context, now time.Time) (bool, error) {
 		}
 	}
 	err = w.target.verify(ctx, r.input)
+	if err == nil && panel != nil {
+		if err := authorizePanel(); err != nil {
+			return true, w.finish(ctx, r, now, "authorization_check_failed", err)
+		}
+	}
 	if err == nil && wordpressJob {
 		if err := w.target.authorizeWordPress(ctx); err != nil {
 			return true, w.finish(ctx, r, now, "authorization_check_failed", err)

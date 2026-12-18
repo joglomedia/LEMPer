@@ -205,6 +205,11 @@ function lemper_panel_account_site() {
     lemper_panel_account_verify_user "$login" "$uid" "$request" || return $?
     tree=$(lemper_panel_host_tree) || return 1
     state=$(lemper_panel_host_state_read "$tree") || return $?
+    # shellcheck disable=SC2034 # The shared hosting capacity driver reads these paths.
+    local LEMPER_HOSTING_ROOT="$tree/etc/lemper/hosting" LEMPER_SITE_STATE_DIR="$tree/etc/lemper/sites"
+    # shellcheck disable=SC2034 # The slot is shared with CLI site registration.
+    local LEMPER_NGINX_DIR="$tree/etc/nginx"
+    lemper_load_module services/hosting/sites || return 1
     journal="$state/site-$domain"
     loaded="$state/live-$domain"
     evidence="1 $request $uid $login"
@@ -218,22 +223,29 @@ function lemper_panel_account_site() {
     done
     [[ -d "${available%/*}" && -d "${enabled%/*}" ]] || return 1
     if ! lemper_panel_host_exists "$journal" && lemper_panel_host_exists "$marker"; then
-        lemper_panel_host_site_existing "$tree" "$login" "$uid" "$domain" "$available" "$enabled"
+        local existing
+        existing=$(lemper_panel_host_site_existing "$tree" "$login" "$uid" "$domain" "$available" "$enabled") &&
+            lemper_hosting_site_admit "$login" "$domain" provision &&
+            lemper_hosting_site_finish "$login" "$domain" committed &&
+            printf '%s\n' "$existing"
         return $?
     fi
     if ! lemper_panel_host_exists "$journal"; then
         if lemper_panel_host_exists "$workspace"; then return 4; fi
         lemper_panel_host_site_name_free "$domain" "${marker%/*}" "${available%/*}" "${enabled%/*}" || return $?
         lemper_panel_host_nginx_check "$tree" "$domain" '' '' false || return $?
+        lemper_hosting_site_admit "$login" "$domain" provision || return "$?"
         lemper_panel_host_install "$journal" 600 "$evidence" || return $?
     fi
     lemper_panel_host_file "$journal" 600 && cmp -s -- "$journal" <(printf '%s\n' "$evidence") || return 4
+    lemper_hosting_site_admit "$login" "$domain" provision || return "$?"
     config=$(lemper_panel_host_site_vhost "$domain" "$root") || return 1
     record=$(printf 'OWNER_MARKER=lemper-site-v1\nDOMAIN=%s\nOWNER=%s\nWEBROOT=%s\nRUNTIME=static\nDATABASE=' \
         "$domain" "$login" "$root") || return 1
     if lemper_panel_host_exists "$loaded"; then
         lemper_panel_host_file "$loaded" 600 && cmp -s -- "$loaded" <(printf '%s\n' "$evidence") || return 4
-        lemper_panel_host_site_existing "$tree" "$login" "$uid" "$domain" "$available" "$enabled"
+        lemper_hosting_site_finish "$login" "$domain" committed &&
+            lemper_panel_host_site_existing "$tree" "$login" "$uid" "$domain" "$available" "$enabled"
         return $?
     fi
     # Before writing, distinguish our partial artifacts from a conflicting site.
@@ -273,5 +285,6 @@ function lemper_panel_account_site() {
     fi
     lemper_panel_host_site_reload || return 1
     lemper_panel_host_install "$loaded" 600 "$evidence" || return $?
-    lemper_panel_host_site_existing "$tree" "$login" "$uid" "$domain" "$available" "$enabled"
+    lemper_hosting_site_finish "$login" "$domain" committed &&
+        lemper_panel_host_site_existing "$tree" "$login" "$uid" "$domain" "$available" "$enabled"
 }

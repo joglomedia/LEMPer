@@ -130,7 +130,7 @@ function lemper_panel_service_candidate() (
     set -o pipefail
     local tree="$1" scratch="$2" rc digest tail graph
     local -a statuses
-    graph=$(lemper_panel_service_config_graph "$tree" "$scratch") || return "$?"
+    graph=$(lemper_panel_service_config_graph "$@") || return "$?"
     lemper_panel_service_dump 2>/dev/null | (
         head -c 8388608 | sha256sum > "$scratch/digest" || exit 1
         tail=$(head -c 1 | od -An -tu1) && [[ -z "$tail" ]]

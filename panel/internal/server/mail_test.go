@@ -92,7 +92,7 @@ func TestMailCatalogRolesAndLiveAliases(t *testing.T) {
 	page := getAccess(h, "/mail", session)
 	requireResponse(t, page, 200, "first@shared.test", "second@shared.test", "sales@foreign.test")
 	if strings.Count(page.Body.String(), "<form") != 1 || strings.Contains(page.Body.String(), "box-two") ||
-		page.Header().Get("Cache-Control") != "no-store" || page.Header().Get("Referrer-Policy") != "no-referrer" {
+		page.Header().Get("Cache-Control") != "no-store" || page.Header().Get("Referrer-Policy") != "same-origin" {
 		t.Fatal("unexpected mailbox controls or privacy headers")
 	}
 	catalog.Mailboxes[0].Aliases = []string{}

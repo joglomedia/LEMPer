@@ -19,7 +19,7 @@
 # Only routing metadata, enabled addresses and non-secret IDs leave this reader.
 function lemper_panel_mail_observation() (
     set -o pipefail
-    local root="$1/etc/lemper-mail" bound generation file meta revision
+    local root="$1/etc/lemper-mail" bound generation file meta revision owners
     bound=$(cat -- "$2") || return 1
     if [[ ! -e "$root/managed" ]] || ! jq -e 'any(.resources[]; .kind == "mailbox")' <<< "$bound" >/dev/null; then
         printf '%s\n' '{"resources":[],"aliases":[],"revision":""}'
@@ -39,7 +39,8 @@ function lemper_panel_mail_observation() (
             [[ "$(stat -c %s -- "$generation/$file")" -le 16777216 ]] || return 1
     done
     lemper_panel_publication_private_file "$generation/accounts" && lemper_load_module services/mail/store &&
-        lemper_mail_ids_valid "$generation/mailbox-ids" "$generation/accounts" || return 1
+        lemper_mail_ids_valid "$generation/mailbox-ids" "$generation/accounts" &&
+        owners=$(lemper_mail_owner_rows "$generation") || return 1
     meta=$(awk -F '\t' '
         FILENAME == ARGV[1] {ids[$1] = $2; next}
         NF != 3 || ($3 != "disabled" && $3 != "enabled") {exit 1}
@@ -47,14 +48,19 @@ function lemper_panel_mail_observation() (
     ' "$generation/mailbox-ids" "$generation/accounts") || return 1
     revision=$(printf '%s' "$generation" | sha256sum) || return 1
     jq -ne --arg revision "${revision%% *}" --slurpfile bound <(printf '%s' "$bound") --rawfile active <(printf '%s' "$meta") \
-        --rawfile aliases "$generation/aliases" '
+        --rawfile aliases "$generation/aliases" --rawfile owners <(printf '%s' "$owners") '
         def rows: split("\n") | map(select(length > 0) | split("\t"));
         def addr: type == "string" and length <= 254 and test("\\A[a-z0-9][a-z0-9._+-]*@[a-z0-9.-]+\\z");
         ($active | rows | INDEX(.[]; .[0])) as $accounts
+        | ($owners | rows | INDEX(.[]; .[0])) as $assigned
+        | ($bound[0].identities | INDEX(.[]; .subject)) as $identities
         | ($aliases | rows) as $routes
         | if ($routes | all(.[]; length == 2 and (.[0] | addr) and (.[1] | addr))
                        and length == (unique_by(.[0]) | length)) then . else error("invalid mail routing") end
-        | [$bound[0].resources[] | select(.kind == "mailbox" and $accounts[.key][1] == .incarnation)] as $resources
+        | [$bound[0].resources[] | select(.kind == "mailbox" and $accounts[.key][1] == .incarnation)
+            | $assigned[.key] as $assignment | $identities[.owner] as $identity
+            | select($assignment == null or
+                ($assignment[1] == $identity.login and $assignment[2] == ($identity.uid | tostring)))] as $resources
         | ($resources | INDEX(.[]; .key)) as $known
         | {resources:$resources, aliases:[$routes[] | select($known[.[1]]) | {address:.[0],target:.[1]}], revision:$revision}'
 )

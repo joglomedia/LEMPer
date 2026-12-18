@@ -101,6 +101,22 @@ function lemper_component_spec() {
 # Named driver contracts; scripts remain compatibility entrypoints.
 function lemper_component_driver() {
     case "${1:-}:${2:-}" in
+        package:restic) printf '%s\n' 'services/restic/package lemper_restic_package_apply' ;;
+        package-review:restic) printf '%s\n' 'services/restic/package lemper_restic_package_plan' ;;
+        package:quota) printf '%s\n' 'services/hosting/quota-package lemper_quota_package_apply' ;;
+        package-review:quota) printf '%s\n' 'services/hosting/quota-package lemper_quota_package_plan' ;;
+        package:imagemagick) printf '%s\n' 'services/imagemagick/package lemper_imagemagick_package_apply' ;;
+        package-review:imagemagick) printf '%s\n' 'services/imagemagick/package lemper_imagemagick_package_plan' ;;
+        package:bun) printf '%s\n' 'services/bun/package lemper_bun_package_apply' ;;
+        package-review:bun) printf '%s\n' 'services/bun/package lemper_bun_package_plan' ;;
+        package:modsec) printf '%s\n' 'services/security/modsec_package lemper_modsec_package_apply' ;;
+        package-review:modsec) printf '%s\n' 'services/security/modsec_package lemper_modsec_package_plan' ;;
+        package:fail2ban) printf '%s\n' 'services/security/fail2ban_package lemper_fail2ban_package_apply' ;;
+        package-review:fail2ban) printf '%s\n' 'services/security/fail2ban_package lemper_fail2ban_package_plan' ;;
+        package:crowdsec) printf '%s\n' 'services/security/crowdsec_package lemper_crowdsec_package_apply' ;;
+        package-review:crowdsec) printf '%s\n' 'services/security/crowdsec_package lemper_crowdsec_package_plan' ;;
+        package:monit) printf '%s\n' 'services/monitoring/monit_package lemper_monit_package_apply' ;;
+        package-review:monit) printf '%s\n' 'services/monitoring/monit_package lemper_monit_package_plan' ;;
         *:valkey) lemper_component_driver "$1" redis ;;
         *:mysql) lemper_component_driver "$1" mariadb ;;
         *:postgresql) lemper_component_driver "$1" postgres ;;

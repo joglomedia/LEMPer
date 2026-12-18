@@ -114,6 +114,27 @@ function lemper_restic_restore() {
     lemper_restic_run restore "$snapshot" --tag lemper-data --target "$target"
 }
 
+# Restore only one verified site root from an exact snapshot into a new
+# root-owned staging directory. The caller verifies the restored tree against
+# the snapshot manifest before considering the copy usable.
+function lemper_restic_restore_site() {
+    local snapshot="$1" root="$2" target="$3" restored
+    [[ "$snapshot" =~ ^[a-f0-9]{64}$ ]] || { error "Restore requires a full snapshot ID."; return 1; }
+    [[ "$root" == /* && "$root" != *[[:cntrl:]]* && -d "$root" ]] || { error "Invalid verified site root."; return 1; }
+    lemper_load_module services/mariadb/database || return 1
+    lemper_db_directory_safe "$target" || { error "Restore target must be a root-owned protected path."; return 1; }
+    case "$target" in /|/etc|/etc/*|/usr|/usr/*|/var|/home|/srv|/opt|/root) error "Use a separate staging directory for restoration."; return 1 ;; esac
+    [[ ! -e "$target" && ! -L "$target" ]] || { error "Restore staging target must not exist."; return 1; }
+    lemper_exec install -d -m 0700 -o 0 -g 0 -- "$target" || return 1
+    if ! lemper_restic_run restore "$snapshot" --tag lemper-data --include "$root" --target "$target"; then
+        error "Restic could not restore the verified site snapshot."
+        return 1
+    fi
+    restored="$target$root"
+    [[ -d "$restored" && ! -L "$restored" ]] || { error "Restic restore is missing the verified site root."; return 1; }
+    printf '%s\n' "$restored"
+}
+
 function lemper_restic_prune() {
     local keep="$1"
     [[ "$keep" =~ ^[0-9]{1,4}$ ]] || { error "Invalid retention count."; return 1; }

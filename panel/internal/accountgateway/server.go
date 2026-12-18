@@ -98,6 +98,91 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	var execute func() (any, error)
 	switch r.URL.EscapedPath() {
+	case accountjobs.SitePath, accountjobs.LifecyclePath, accountjobs.RetentionPath:
+		path := r.URL.EscapedPath()
+		var operation func(context.Context, accountjobs.SiteRequest) (accountjobs.SiteStatus, error)
+		switch path {
+		case accountjobs.RetentionPath:
+			if b, ok := h.backend.(accountjobs.RetentionBackend); ok {
+				operation = b.Retention
+			}
+		case accountjobs.LifecyclePath:
+			if b, ok := h.backend.(accountjobs.LifecycleBackend); ok {
+				operation = b.Lifecycle
+			}
+		default:
+			if b, ok := h.backend.(accountjobs.SiteBackend); ok {
+				operation = b.Site
+			}
+		}
+		if operation == nil {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		fields, ok := decodeStringFields(w, r, "actor", "operation", "subject", "revision", "request_id")
+		if !ok {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		input := accountjobs.SiteRequest{
+			Actor: *fields["actor"], Operation: *fields["operation"], Subject: *fields["subject"],
+			Revision: *fields["revision"], RequestID: *fields["request_id"],
+		}
+		if !input.ValidForPath(path) {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		execute = func() (any, error) {
+			result, err := operation(ctx, input)
+			if err == nil && !result.ValidFor(input) {
+				err = accountjobs.ErrUnavailable
+			}
+			return result, err
+		}
+	case accountjobs.ContactPath:
+		contacts, ok := h.backend.(accountjobs.ContactsBackend)
+		if !ok {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		fields, ok := decodeStringFields(w, r, "actor", "action", "subject", "revision", "display_name", "email")
+		if !ok {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		input := accountjobs.ContactRequest{
+			Actor: *fields["actor"], Action: *fields["action"], Subject: *fields["subject"],
+			Revision: *fields["revision"], DisplayName: *fields["display_name"], Email: *fields["email"],
+		}
+		if !input.Valid() {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		execute = func() (any, error) {
+			result, err := contacts.Contact(ctx, input)
+			if err == nil && !result.ValidFor(input) {
+				err = accountjobs.ErrUnavailable
+			}
+			return result, err
+		}
+	case accountjobs.PlansPath:
+		plans, ok := h.backend.(accountjobs.PlansBackend)
+		if !ok {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		var input accountjobs.PlanRequest
+		if !decodeRequest(w, r, &input) || !input.Valid() {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		execute = func() (any, error) {
+			result, err := plans.Plan(ctx, input)
+			if err == nil && !result.ValidFor(input) {
+				err = accountjobs.ErrUnavailable
+			}
+			return result, err
+		}
 	case "/v1/catalog":
 		var input accountjobs.CatalogRequest
 		if !decodeRequest(w, r, &input) || !input.Valid() {
@@ -170,20 +255,28 @@ func decodeRequest(w http.ResponseWriter, r *http.Request, output any) bool {
 }
 
 func decodeSubmission(w http.ResponseWriter, r *http.Request) (accountjobs.Submission, bool) {
-	// Empty strings are meaningful for some operations. Require every field
-	// to be explicitly present and a non-null JSON string.
-	var fields map[string]*string
-	if !decodeRequest(w, r, &fields) || len(fields) != 8 {
+	fields, ok := decodeStringFields(w, r, "actor", "request_id", "operation", "subject", "login", "domain", "plan", "revision")
+	if !ok {
 		return accountjobs.Submission{}, false
-	}
-	for _, field := range []string{"actor", "request_id", "operation", "subject", "login", "domain", "plan", "revision"} {
-		if fields[field] == nil {
-			return accountjobs.Submission{}, false
-		}
 	}
 	return accountjobs.Submission{
 		Actor: *fields["actor"], RequestID: *fields["request_id"], Operation: *fields["operation"],
 		Subject: *fields["subject"], Login: *fields["login"], Domain: *fields["domain"],
 		Plan: *fields["plan"], Revision: *fields["revision"],
 	}, true
+}
+
+func decodeStringFields(w http.ResponseWriter, r *http.Request, names ...string) (map[string]*string, bool) {
+	// Empty strings are meaningful for some operations. Require every field
+	// to be explicitly present and a non-null JSON string.
+	var fields map[string]*string
+	if !decodeRequest(w, r, &fields) || len(fields) != len(names) {
+		return nil, false
+	}
+	for _, field := range names {
+		if fields[field] == nil {
+			return nil, false
+		}
+	}
+	return fields, true
 }

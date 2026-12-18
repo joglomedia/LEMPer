@@ -1,5 +1,6 @@
 {{define "backup-time"}}<time datetime="{{.Format "2006-01-02T15:04:05Z07:00"}}">{{.Format "2006-01-02 15:04:05 MST"}}</time>{{end}}
 {{define "hosting"}}
+{{$nav := .Navigation}}{{with .Content}}{{$ := .}}
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -8,15 +9,11 @@
 </head>
 <body>
     <a class="skip-link" href="#main">Skip to content</a>
-    <div class="container">
-        {{template "brand"}}
+    <div class="panel-layout{{if not $nav.Visible}} panel-layout-public{{end}}">
+        {{template "panel-navigation" $nav}}
         <main id="main" class="hosting" tabindex="-1">
-            <nav class="hosting-nav" aria-label="Hosting">
-                <a href="/">Account</a>
-                <a href="/sites"{{if eq .Route "/sites"}} aria-current="page"{{end}}>Sites and directories</a>
-                {{if and .AppCatalog (or (not .Site) (not .Site.Directory))}}<a href="/apps">Web apps</a>{{end}}
-            </nav>
             <h1>{{.Title}}</h1>
+            {{if eq .Route "/sites"}}<p class="page-intro">Select a site or directory to see its details and open its files.</p>{{end}}
             {{if .Sites}}
                 <nav aria-label="Your sites and directories">
                     <ul class="site-picker">
@@ -28,6 +25,35 @@
             {{end}}
             {{if .Error}}
                 <p class="error" role="alert">{{.Error}}</p>
+            {{end}}
+            {{if .Restored}}
+                <section class="card" id="backup-restored" aria-labelledby="backup-restored-title">
+                    <div role="status">
+                        <h2 id="backup-restored-title">Backup staged for review</h2>
+                        <dl class="facts">
+                            <dt>Site</dt><dd><bdi>{{.Restored.Domain}}</bdi></dd>
+                            <dt>Backed up</dt><dd>{{template "backup-time" .Restored.BackedUpAt}}</dd>
+                            <dt>Verified</dt><dd>{{template "backup-time" .Restored.VerifiedAt}}</dd>
+                            <dt>Files / bytes</dt><dd>{{.Restored.Files}} / {{.Restored.Bytes}}</dd>
+                        </dl>
+                        <p>The verified copy is in root-protected staging. Live files were not changed. An operator must review and promote it.</p>
+                    </div>
+                    <p>Request ID <code>{{.Restored.RequestID}}</code></p>
+                </section>
+            {{end}}
+            {{with .RestoreRetry}}
+                <section class="card" aria-labelledby="backup-retry-title">
+                    <h2 id="backup-retry-title">Retry this restore</h2>
+                    <p>Retry until the panel confirms the staged copy.</p>
+                    <form action="/backup/restore" method="post">
+                        {{template "csrf" .}}
+                        <input type="hidden" name="site" value="{{.Site}}">
+                        <input type="hidden" name="generation" value="{{.Generation}}">
+                        <input type="hidden" name="request_id" value="{{.RequestID}}">
+                        <input type="hidden" name="snapshot" value="{{.Snapshot}}">
+                        <button type="submit">Retry backup restore</button>
+                    </form>
+                </section>
             {{end}}
             {{if eq .Route "/sites"}}
                 {{if .Site}}
@@ -49,20 +75,49 @@
                                 {{end}}
                             </dl>
                             {{end}}
-                            {{if .BrowseURL}}
-                                <a class="browse-link" href="{{.BrowseURL}}">Browse files</a>
-                            {{else}}
-                                <p>File browsing is unavailable.</p>
-                            {{end}}
+                            <div class="card-actions">
+                                {{if .BrowseURL}}
+                                    <a class="browse-link" href="{{.BrowseURL}}">Browse files</a>
+                                {{else}}
+                                    <p>File browsing is unavailable.</p>
+                                {{end}}
+                                {{if and .AppCatalog (not .Site.Directory)}}<a class="button secondary" href="/apps">Web apps</a>{{end}}
+                            </div>
                         </section>
+                        {{if .RestorePoints}}
+                            <section class="card" aria-labelledby="restore-backup-title">
+                                <h2 id="restore-backup-title">Restore a verified backup</h2>
+                                <p>Choose one verified site-files recovery point for <bdi>{{.Site.Name}}</bdi>. The copy goes into root-protected staging; live files are not changed and an operator reviews and promotes it.</p>
+                                {{range .RestorePoints}}
+                                    <div class="recovery-point">
+                                        <p>Backed up {{template "backup-time" .BackedUpAt}}<br>
+                                            Verified {{template "backup-time" .VerifiedAt}}</p>
+                                        <form action="/backup/restore" method="post">
+                                            {{template "csrf" .}}
+                                            <input type="hidden" name="site" value="{{.Site}}">
+                                            <input type="hidden" name="generation" value="{{.Generation}}">
+                                            <input type="hidden" name="request_id" value="{{.RequestID}}">
+                                            <input type="hidden" name="snapshot" value="{{.Snapshot}}">
+                                            <button type="submit">Restore to staging</button>
+                                        </form>
+                                    </div>
+                                {{end}}
+                            </section>
+                        {{end}}
                         {{if not .Site.Directory}}<section class="card" aria-labelledby="quota">
                             <h2 id="quota">Account quota</h2>
                             {{if .Quota}}
-                                <dl class="facts">
+                                <dl class="facts well">
                                     <dt>Disk used / hard limit</dt>
                                     <dd>{{.Quota.DiskUsedKiB}} KiB / {{.Quota.DiskLimitKiB}} KiB</dd>
+                                    {{if .Quota.DiskLimitKiB}}
+                                        <dd><meter min="0" max="{{.Quota.DiskLimitKiB}}" value="{{.Quota.DiskUsedKiB}}" aria-label="Disk quota used"></meter></dd>
+                                    {{end}}
                                     <dt>Inodes used / hard limit</dt>
                                     <dd>{{.Quota.InodesUsed}} / {{.Quota.InodesLimit}}</dd>
+                                    {{if .Quota.InodesLimit}}
+                                        <dd><meter min="0" max="{{.Quota.InodesLimit}}" value="{{.Quota.InodesUsed}}" aria-label="Inode quota used"></meter></dd>
+                                    {{end}}
                                 </dl>
                             {{else}}
                                 <p>Unavailable</p>
@@ -70,12 +125,12 @@
                         </section>{{end}}
                     </div>
                 {{else if not .Error}}
-                    <p>No sites are enrolled and no directories are available for your account.</p>
+                    <p class="card">No sites are enrolled and no directories are available for your account.</p>
                 {{end}}
             {{else if .Site}}
                 <section class="card" aria-labelledby="site-name">
                     <h2 id="site-name"><a href="{{.SiteURL}}"><bdi>{{.Site.Name}}</bdi></a></h2>
-                    <nav aria-label="Folder path">
+                    <nav class="file-toolbar" aria-label="Folder path">
                         <ol class="breadcrumbs">
                             {{if .Folder}}
                                 <li><a href="{{.BrowseURL}}">{{if .Site.Directory}}Directory root{{else}}Site root{{end}}</a></li>
@@ -92,7 +147,6 @@
                         <p id="move-complete" class="file-notice" role="status">Item moved.</p>
                         <p id="save-complete" class="file-notice" role="status">File saved.</p>
                         <p id="trash-complete" class="file-notice" role="status">Item moved to Trash.</p>
-                        <a href="{{.TrashURL}}">View Trash</a>
                         <div class="folder-tools">
                             <form action="{{.UploadURL}}" method="post" enctype="multipart/form-data" data-upload-form>
                                 <input type="hidden" name="csrf" value="{{.CSRF}}">
@@ -110,6 +164,10 @@
                                 <button type="submit">Create folder</button>
                             </form>
                         </div>
+                        <div class="file-toolbar">
+                            <h3>Folder contents</h3>
+                            <a class="button secondary" href="{{.TrashURL}}">View Trash</a>
+                        </div>
                     {{end}}
                     {{if .Truncated}}<p>Only part of this folder is shown.</p>{{end}}
                     {{if .Entries}}
@@ -121,7 +179,10 @@
                                 {{range .Entries}}
                                     <tr>
                                         <th scope="row">
-                                            {{if .Dir}}<a href="{{.URL}}"><bdi>{{.Name}}</bdi></a>{{else}}<bdi>{{.Name}}</bdi>{{end}}
+                                            <span class="file-name">
+                                                {{if .Dir}}{{template "panel-icon" "files"}}<a href="{{.URL}}"><bdi>{{.Name}}</bdi></a>
+                                                {{else}}{{template "panel-icon" "file"}}<bdi>{{.Name}}</bdi>{{end}}
+                                            </span>
                                         </th>
                                         <td>{{if not .Dir}}{{.Size}} B{{end}}</td>
                                         <td>
@@ -160,4 +221,5 @@
     </div>
 </body>
 </html>
+{{end}}
 {{end}}

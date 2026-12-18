@@ -194,6 +194,76 @@ func TestLocalNginxReloadGrant(t *testing.T) {
 	}
 }
 
+func TestSecurityReadGrantIsStackScoped(t *testing.T) {
+	const health = `["health.read"]`
+	const both = `["health.read","security.read"]`
+	wire := string(golden(t)["person-01"])
+	current := strings.NewReplacer(health, both, `"generation":1`, `"generation":2`).Replace(wire)
+	s, err := Parse([]byte(current))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := s.Resolve("person-01", "operator", "res-01", "security.read", 2); !ok {
+		t.Fatal("security read grant was not accepted")
+	}
+	for _, query := range []struct {
+		subject, role, action string
+		generation            int32
+	}{
+		{"person-01", "hosting", "security.read", 2},
+		{"person-02", "operator", "security.read", 2},
+		{"person-01", "operator", "security.write", 2},
+		{"person-01", "operator", "security.read", 1},
+	} {
+		if _, ok := s.Resolve(query.subject, query.role, "res-01", query.action, query.generation); ok {
+			t.Errorf("accepted out-of-scope grant %+v", query)
+		}
+	}
+}
+
+func TestSecurityReadRequiresACompleteLocalhostHealthGrant(t *testing.T) {
+	const health = `["health.read"]`
+	const security = `["security.read"]`
+	const both = `["health.read","security.read"]`
+	for _, tc := range []struct {
+		name, wire string
+		accepted   bool
+	}{
+		{"both actions", strings.NewReplacer(health, both, `"generation":1`, `"generation":2`).Replace(string(golden(t)["person-01"])), true},
+		{"security only", strings.NewReplacer(health, security, `"generation":1`, `"generation":2`).Replace(string(golden(t)["person-01"])), false},
+		{"remote stack", strings.NewReplacer(health, both, `"name":"localhost"`, `"name":"remote"`).Replace(string(golden(t)["person-01"])), false},
+	} {
+		if _, err := Parse([]byte(tc.wire)); (err == nil) != tc.accepted {
+			t.Errorf("%s: accepted = %v, want %v", tc.name, err == nil, tc.accepted)
+		}
+	}
+}
+
+func TestFirewallApplyRequiresReviewAndLocalhost(t *testing.T) {
+	const health = `["health.read"]`
+	const complete = `["health.read","security.read","firewall.review","firewall.apply"]`
+	wire := strings.NewReplacer(health, complete, `"generation":1`, `"generation":2`).Replace(string(golden(t)["person-01"]))
+	s, err := Parse([]byte(wire))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := s.Resolve("person-01", "operator", "res-01", "firewall.apply", 2); !ok {
+		t.Fatal("complete firewall apply grant unavailable")
+	}
+	for _, actions := range []string{
+		`["health.read","security.read","firewall.apply"]`,
+		`["health.read","firewall.review","firewall.apply"]`,
+		`["security.read","firewall.review","firewall.apply"]`,
+	} {
+		if _, err := Parse([]byte(strings.Replace(wire, complete, actions, 1))); err == nil {
+			t.Errorf("accepted incomplete firewall apply grant %s", actions)
+		}
+	}
+	if _, err := Parse([]byte(strings.Replace(wire, `"name":"localhost"`, `"name":"remote"`, 1))); err == nil {
+		t.Fatal("accepted a remote firewall apply grant")
+	}
+}
+
 func TestWriteGrantRequiresCompleteSiteAccess(t *testing.T) {
 	wire := string(golden(t)["person-02"])
 	const read = `["site.read","files.list","files.download"]`
@@ -234,7 +304,7 @@ func TestRuntimeSwitchGrantRequiresAppRead(t *testing.T) {
 }
 
 func TestSiteActionsRequireSiteRead(t *testing.T) {
-	for _, action := range []string{"site.database.read", "site.backup.read", "site.app.deploy"} {
+	for _, action := range []string{"site.database.read", "site.database.create", "site.database.rotate", "site.database.delete", "site.database.login.delete", "site.database.export", "site.database.download", "site.database.restore", "site.backup.read", "site.app.deploy"} {
 		for _, tc := range []struct {
 			kind, actions string
 			valid         bool
@@ -257,6 +327,33 @@ func TestSiteActionsRequireSiteRead(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestBackupRestoreRequiresReadAndBackupRead(t *testing.T) {
+	for _, tc := range []struct {
+		actions string
+		valid   bool
+	}{
+		{`"site.read","site.backup.read","site.backup.restore"`, true},
+		{`"site.read","site.backup.restore"`, false},
+		{`"site.backup.read","site.backup.restore"`, false},
+		{`"site.read","site.backup.read","site.backup.restore","files.list","files.download"`, true},
+	} {
+		wire := `{"version":1,"subject":"tenant","role":"hosting","quota":"unavailable","grants":[{"id":"resource","name":"tenant.test","generation":1,"kind":"site","actions":[` + tc.actions + `]}]}`
+		snapshot, err := Parse([]byte(wire))
+		if (err == nil) != tc.valid {
+			t.Fatalf("actions %s: %v", tc.actions, err)
+		}
+		if tc.valid {
+			if _, ok := snapshot.Resolve("tenant", "hosting", "resource", "site.backup.restore", 1); !ok {
+				t.Fatal("lost granted backup restore")
+			}
+		}
+	}
+	wire := `{"version":1,"subject":"tenant","role":"hosting","quota":"unavailable","grants":[{"id":"resource","name":"tenant.test","generation":1,"kind":"app","actions":["app.read","site.backup.read","site.backup.restore"]}]}`
+	if _, err := Parse([]byte(wire)); err == nil {
+		t.Fatal("accepted backup restore on an app grant")
 	}
 }
 

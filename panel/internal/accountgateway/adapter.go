@@ -34,6 +34,36 @@ func (a commandAdapter) Apply(ctx context.Context, input accountjobs.Submission)
 	return result, err
 }
 
+func (a commandAdapter) Plan(ctx context.Context, input accountjobs.PlanRequest) (accountjobs.PlanResponse, error) {
+	var result accountjobs.PlanResponse
+	err := a.run(ctx, applyTimeout, "plans", input, &result)
+	return result, err
+}
+
+func (a commandAdapter) Contact(ctx context.Context, input accountjobs.ContactRequest) (accountjobs.Contact, error) {
+	var result accountjobs.Contact
+	err := a.run(ctx, catalogTimeout, "contact", input, &result)
+	return result, err
+}
+
+func (a commandAdapter) Site(ctx context.Context, input accountjobs.SiteRequest) (accountjobs.SiteStatus, error) {
+	var result accountjobs.SiteStatus
+	err := a.run(ctx, applyTimeout, "site", input, &result)
+	return result, err
+}
+
+func (a commandAdapter) Lifecycle(ctx context.Context, input accountjobs.SiteRequest) (accountjobs.SiteStatus, error) {
+	var result accountjobs.SiteStatus
+	err := a.run(ctx, applyTimeout, "lifecycle", input, &result)
+	return result, err
+}
+
+func (a commandAdapter) Retention(ctx context.Context, input accountjobs.SiteRequest) (accountjobs.SiteStatus, error) {
+	var result accountjobs.SiteStatus
+	err := a.run(ctx, applyTimeout, "retention", input, &result)
+	return result, err
+}
+
 func (a commandAdapter) run(ctx context.Context, timeout time.Duration, action string, input, result any) error {
 	if a.installation == "" || gateway.ReadInstallation(gateway.InstallationPath) != a.installation {
 		return accountjobs.ErrDenied

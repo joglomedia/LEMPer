@@ -39,7 +39,16 @@ adapter_root=$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P) || exi
     . "$adapter_root/lib/services/panel/app-deploy.sh" || exit 1
     # shellcheck source=lib/services/panel/app-jobs.sh
     . "$adapter_root/lib/services/panel/app-jobs.sh" || exit 1
+    # shellcheck source=lib/services/panel/db-jobs.sh
+    . "$adapter_root/lib/services/panel/db-jobs.sh" || exit 1
+    # shellcheck source=lib/services/panel/backup-jobs.sh
+    . "$adapter_root/lib/services/panel/backup-jobs.sh" || exit 1
+    # shellcheck source=lib/services/panel/account-host.sh
+    . "$adapter_root/lib/services/panel/account-host.sh" || exit 1
     lemper_load_module services/panel/lifecycle && lemper_load_module services/panel/inventory &&
-        lemper_load_module runtime/site/state && lemper_load_module services/nginx/apps || exit 1
+        lemper_load_module runtime/site/state && lemper_load_module services/nginx/apps &&
+        lemper_load_module services/hosting/plans && lemper_load_module services/hosting/database &&
+        lemper_load_module services/hosting/quota && lemper_load_module services/panel/site-status &&
+        lemper_load_module services/restic/backup && lemper_load_module services/restic/site-backups || exit 1
     lemper_panel_app_job '' /run/lemper/operation.lock "$1"
 } 2>/dev/null

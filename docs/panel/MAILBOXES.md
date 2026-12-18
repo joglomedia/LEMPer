@@ -13,6 +13,10 @@ The hosting account's panel login has its own password and recovery procedure.
    Verify the customer assignment using the provider's account records. The
    mailbox service UID is shared across customers. A site's Unix owner or a
    matching domain name cannot establish the mailbox assignment.
+   Record ownership for plan accounting with
+   `lemperctl mail account assign ADDRESS --hosting-user=LOGIN`, or supply
+   `--hosting-user=LOGIN` when creating the mailbox. Once it has an owner,
+   the panel binding must identify that login and UID. [Mail plan limits](../HOSTING.md#limit-managed-mailboxes-and-aliases)
 2. Read the mailbox's current incarnation from the root-only ID table. The command
    prints the non-secret ID for just this address.
 
@@ -59,6 +63,8 @@ An operator who has verified authority for the alias source and its destination
 changes the route with `lemperctl mail alias edit`. Both customers see the new
 assignment the next time they open **Manage mailboxes**, even in existing
 sessions. Mailbox provisioning, alias routing and domain management use the core CLI.
+Moving the alias to another owner's mailbox requires an available alias slot on
+the destination plan.
 [Mail routing examples](../MAIL.md#domains-accounts-and-addresses)
 
 ## Password rotation and recovery

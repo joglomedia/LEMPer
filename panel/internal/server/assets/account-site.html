@@ -1,0 +1,122 @@
+{{define "account-site"}}
+{{$nav := .Navigation}}{{with .Content}}{{$ := .}}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    {{if .Retention}}{{template "head" "Account retention and recovery"}}{{else if .Lifecycle}}{{template "head" "Account suspension and reinstatement"}}{{else}}{{template "head" "Site availability"}}{{end}}
+</head>
+<body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <div class="panel-layout{{if not $nav.Visible}} panel-layout-public{{end}}">
+        {{template "panel-navigation" $nav}}
+        <main id="main" class="accounts" tabindex="-1">
+            <nav aria-label="Breadcrumb"><a href="/accounts">Hosting accounts</a></nav>
+            <h1>{{if .Retention}}Account retention and recovery{{else if .Lifecycle}}Account suspension and reinstatement{{else}}Site availability{{end}}</h1>
+            <p>Account <strong><bdi>{{.Subject}}</bdi></strong></p>
+            {{if .Reauth}}
+                <section class="card" aria-labelledby="site-reauth">
+                    <h2 id="site-reauth">Fresh authenticator code required</h2>
+                    <p>Sign out and sign in with a fresh authenticator code to continue.</p>
+                    {{template "logout" .}}
+                </section>
+            {{end}}
+            {{if .Error}}
+                <p class="error" role="alert">{{.Error}}</p>
+                <p><a href="{{.Path}}">{{if or .Lifecycle .Retention}}Reload account status{{else}}Reload site status{{end}}</a></p>
+            {{end}}
+            {{with .Site}}
+                <section class="card" aria-labelledby="site-availability" data-site-state="{{.State}}">
+                    <h2 id="site-availability"><bdi>{{.Domain}}</bdi></h2>
+                    {{if $.Retention}}
+                        {{template "account-retention-status" $}}
+                    {{else if $.Lifecycle}}
+                        {{template "account-lifecycle-status" $}}
+                    {{else if eq .State "pending"}}
+                        <p role="status">Nginx has not confirmed the change. {{if $.Request}}Retry this request to finish it.{{else}}Ask the administrator who started it to retry.{{end}}</p>
+                    {{else}}
+                        <p role="status">{{if eq .State "paused"}}The site is paused.{{else}}The site is configured to serve HTTP traffic.{{end}}</p>
+                        {{if $.Saved}}<p>Nginx loaded the change.</p>{{end}}
+                    {{end}}
+                    {{with $.Request}}
+                        {{if $.Retention}}
+                            {{if eq .Operation "terminate"}}
+                                <p>Archive the listed panel registrations and retain the account for at least 30 days.</p>
+                            {{else}}
+                                <p>Restore the listed registrations to the suspended account. Reinstatement is a separate review.</p>
+                            {{end}}
+                        {{else if $.Lifecycle}}
+                            {{template "account-lifecycle-impact" $}}
+                        {{else if eq .Operation "pause"}}
+                            <p>Pausing sends HTTP 503 to visitors. Files, databases, mail, DNS, and hosting panel access are retained.</p>
+                        {{else}}
+                            <p>Resuming restores HTTP service from the existing site configuration.</p>
+                        {{end}}
+                        <form method="post" action="{{$.Path}}">
+                            {{template "csrf" $}}
+                            <input type="hidden" name="operation" value="{{.Operation}}">
+                            <input type="hidden" name="revision" value="{{.Revision}}">
+                            <input type="hidden" name="request_id" value="{{.RequestID}}">
+                            <button type="submit">{{if eq $.Site.State "pending"}}{{if or $.Lifecycle $.Retention}}Retry account change{{else}}Retry site change{{end}}{{else if eq .Operation "terminate"}}Confirm retained-data termination{{else if eq .Operation "recover"}}Restore suspended account{{else if eq .Operation "suspend"}}Confirm suspension{{else if eq .Operation "reinstate"}}Confirm reinstatement{{else if eq .Operation "pause"}}Confirm pause{{else}}Confirm resume{{end}}</button>
+                        </form>
+                    {{end}}
+                </section>
+            {{end}}
+        </main>
+    </div>
+</body>
+</html>
+{{end}}
+{{end}}
+
+{{define "account-retention-status"}}
+    {{if eq .Site.State "pending"}}
+        <p role="status">Retention change pending. {{if .Request}}Retry to continue from the recorded step.{{else}}Ask the administrator who started the change to retry.{{end}}</p>
+    {{else if eq .Site.State "retained"}}
+        <p role="status">The account is terminated and its data is retained.</p>
+    {{else if .Saved}}
+        <p role="status">Registrations restored. The account is suspended.</p>
+    {{end}}
+    {{if and .RetainUntil (or (eq .Site.State "retained") (eq .Site.State "pending"))}}
+        <p>Retention deadline <strong>{{.RetainUntil}}</strong>. Cleanup requires a separate provider action.</p>
+    {{end}}
+    <p>Tenant access stays revoked. The primary HTTP site remains {{.Site.Retention.Site}}. The Linux account, quota, files, databases, DNS and mail are retained.</p>
+    <h3>Panel registrations</h3>
+    <table class="data-table">
+        <thead><tr><th scope="col">Type</th><th scope="col">Resource</th><th scope="col">ID</th></tr></thead>
+        <tbody>{{range .Site.Retention.Resources}}<tr><td><bdi>{{.Kind}}</bdi></td><td><bdi>{{.Name}}</bdi></td><td><bdi>{{.ID}}</bdi></td></tr>{{end}}</tbody>
+    </table>
+    {{with .Site.Retention.TLSApprovals}}
+        <h3>TLS renewal approvals</h3>
+        <ul>{{range .}}<li><bdi>{{.Actor}}</bdi> · <bdi>{{.Site}}</bdi></li>{{end}}</ul>
+    {{end}}
+    {{if .Saved}}<p><a href="/accounts">Return to hosting accounts</a></p>{{end}}
+{{end}}
+
+{{define "account-lifecycle-status"}}
+    {{if eq .Site.State "pending"}}
+        <p role="status">Account change pending. {{if .Request}}Retry to continue from the recorded step.{{else}}Ask the administrator who started the change to retry.{{end}}</p>
+    {{else if eq .Site.State "suspended"}}
+        <p role="status">The account is suspended.</p>
+    {{else if .Saved}}
+        <p role="status">The account is reinstated. Issue fresh tenant credentials through the provider's private handoff.</p>
+    {{else}}
+        <p role="status">The account is active.</p>
+    {{end}}
+    {{if .Saved}}<p><a href="{{.Path}}">Review current account status</a></p>{{end}}
+{{end}}
+
+{{define "account-lifecycle-impact"}}
+    {{if eq .Request.Operation "suspend"}}
+        <p>Suspension signs the tenant out, invalidates invitations and credentials, and removes tenant panel access to managed resources.</p>
+    {{else}}
+        <p>Reinstatement republishes current tenant grants. Issue fresh tenant credentials after it completes.</p>
+    {{end}}
+    {{if eq .Site.Impact "pause"}}
+        <p>The managed HTTP site will serve HTTP 503.</p>
+    {{else if eq .Site.Impact "restore"}}
+        <p>The managed HTTP site will return to its original configuration.</p>
+    {{else}}
+        <p>The primary site's current delivery settings will be retained.</p>
+    {{end}}
+    <p>Files, quotas, databases, backups, DNS and mail delivery are retained. Other sites, SSH, FTP and mailbox access are managed independently.</p>
+{{end}}

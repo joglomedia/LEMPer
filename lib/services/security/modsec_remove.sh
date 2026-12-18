@@ -64,11 +64,10 @@ function init_modsec_remove() {
         [[ -f /etc/modsecurity/lemper-tuning.conf ]] && run rm -f /etc/modsecurity/lemper-tuning.conf
         [[ -f /etc/modsecurity/modsecurity.conf ]] && run rm -f /etc/modsecurity/modsecurity.conf
 
-        # Remove ModSecurity packages. The CRS and engine files are owned by
-        # these packages, so purge them instead of deleting directories.
+        # Let APT resolve unused engine dependencies for the installed distro.
         if command -v apt-get >/dev/null 2>&1; then
             echo "Removing ModSecurity packages..."
-            run apt-get purge -q -y libnginx-mod-http-modsecurity libmodsecurity3 modsecurity-crs
+            run apt-get purge -q -y libnginx-mod-http-modsecurity modsecurity-crs
             run apt-get autoremove -q -y
         fi
 

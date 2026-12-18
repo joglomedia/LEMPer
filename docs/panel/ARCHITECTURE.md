@@ -19,6 +19,32 @@ The gateway accepts a site ID and a reviewed revision. It rechecks authority and
 the prepared project to that site's empty document root. [Deployment contract](WEB_APPS.md#deploy-snappymail)
 [Web app authorization and recovery](WEB_APPS.md)
 
+The same tenant application gateway exposes database catalog, creation, rotation, schema deletion and
+login deletion routes and
+the verified site backup restore route. The fixed adapter rechecks the current site grant,
+generation and binding. Creation validates both names and reserves one schema and one login slot
+through the shared hosting capacity driver before mutating MariaDB. Rotation accepts only an
+active account-owned login and rechecks the live catalog before changing its password. Deletion
+accepts only an active panel-managed schema, refuses a registered site's database binding and
+releases the claim after confirming the schema is absent. Login deletion accepts only an active
+panel-managed login with no privilege on a live schema and releases the claim after confirming
+the account is absent. Restore
+accepts only a snapshot listed by the current version 2 or 3 site receipt, applies the live hard
+quota before extraction and verifies the isolated staging copy. A root-private receipt records the one-time
+password or request state so a retry is idempotent. The browser response contains a
+generated password once; the catalog and inventory snapshots contain only resource names.
+Existing or partially created SQL objects fail closed for operator reconciliation.
+Database restore rebuilds one applied export into a new panel-managed schema
+with no login or site binding. The adapter rechecks the binding, receipt and
+archive digest before importing with local infile disabled; the source schema
+may already be deleted. A failed import stays retryable under the same request
+ID. Database promotion over the live schema is a separate reviewed root action
+that rechecks the claim, archived digest and receipt before dumping and
+replacing the live schema.
+[Database workflow and recovery](../DATABASE.md#let-a-hosting-user-create-a-database-in-the-panel)
+[Managed database deletion](../DATABASE.md#delete-a-panel-managed-database)
+[Managed database login deletion](../DATABASE.md#delete-a-panel-managed-database-login)
+
 For mail, the tenant service connects to `/run/lemper-panel-mail/tenant.sock`.
 Both peers check Unix credentials. The fixed root adapter serializes against the core
 mail CLI and the inventory publisher. It rechecks the subject, mailbox incarnation
@@ -53,19 +79,38 @@ host records determine resource ownership and authority. [Panel build](../../scr
 
 ### Browser assets and Bun
 
-Go templates render HTML and standard forms. The binary embeds local styles, brand assets and
-the upload-progress enhancement. The normal form remains available without JavaScript.
-[Embedded assets](../../panel/internal/server/assets) · [Panel visual requirements](PRD.md#visual-and-interaction-requirements)
+Go serves the authenticated HTML shell, standard forms and same-origin APIs. Bun builds
+[Astro pages and Svelte 5 islands](../../panel/web/src) for the administrator's component
+catalog and service activity. The Go binary embeds the generated fragments, local CSS and
+JavaScript. The build externalizes Astro's bootstrap so these pages can keep a same-origin
+script policy with no inline script exception. The server needs no JavaScript runtime.
+[Build instructions](PACKAGING.md#prepare-a-signed-bundle)
 
-**Bun is the only JavaScript toolchain for the panel.** When dependency installation, asset bundling
-or JavaScript tests are needed, pin Bun in development and CI, commit `bun.lock` alongside the panel
-package manifest, use `bun install --frozen-lockfile` and run scripts with Bun. Verify the build
-with Node.js, npm and npx absent. Go can embed a browser-ready vendored asset directly. Each binary
-ships its CSS, JavaScript and copies of the canonical brand assets built from this checkout. The
-panel can run on hosts without the optional Bun component. The embedded upload progress
-script enhances the native form. From `panel/`, run its dependency-free tests with
-`bun test internal/server/upload_progress.test.js` using Bun 1.4.2, as in CI.
-[Existing LEMPer Bun support](../FEATURES.md#optional-services)
+Other administrator and tenant screens still use Go templates. File uploads retain their
+separate progress script. From `panel/`, run `bun test internal/server/upload_progress.test.js`
+to check that enhancement. Service reviews and confirmations also work without JavaScript.
+
+### Service workflow audit
+
+| Previous behavior | Current delivery | Limits |
+|---|---|---|
+| Refresh downloaded the whole stack HTML and replaced the catalog DOM. | The Stack island reads `GET /api/v1/stack` and updates keyed rows, preserving filters. Go returns only the authorized components, observations, timestamps, status and **Manage** links; lifecycle action lists live on each component console. | Systemd is sampled on demand. Installation and ownership depend on published inventory. |
+| A confirmed service POST waited for the adapter's final response. | The Activity island requests `application/x-ndjson` on the existing reviewed POST. Go sends confirmation, available Bash phases and a final result or error. | A broken connection can leave the outcome unknown. The browser never resubmits automatically. |
+| A queued package receipt needed manual refresh. | The island follows `GET /api/v1/services/{component}/{action}/jobs/{id}` until terminal state. The receipt page resumes tracking on reload. | This reads the current record. Short phases can pass between reads. |
+
+CSRF, fresh authentication, review, grant and generation checks stay in the existing handlers.
+The privileged service gateway still runs the registered adapter over a private Unix socket.
+For opted-in submissions, the adapter emits fixed phase names on a dedicated descriptor.
+The gateway accepts at most eight recognized markers and forwards them as private HTTP 102
+responses. Go flushes browser events with Nginx buffering disabled for that response.
+The final receipt remains authoritative. Command lines, shell diagnostics and raw stdout
+stay out of the event stream. Package workers persist a bounded phase in the running record
+and clear it on completion.
+
+For subsequent migrations, keep each resource's authorization and receipt checks in Go.
+Prioritize other durable jobs such as cache operations. If many open dashboards make
+per-tab probes expensive, measure latency and probe counts before introducing a shared
+systemd watcher with per-session event delivery and a snapshot on reconnect.
 
 ## Request and ownership boundaries
 
@@ -164,7 +209,18 @@ bound to the site's Unix UID. A root-owned manifest identifies the target. The w
 the job, and the fixed Bash adapter verifies the current site owner before applying a WordPress
 purge under the core lock. The worker verifies the new cache key at the site's loopback origin.
 The WordPress outbox, operator worker and retained-asset route operate independently of the
-panel web services. Browser purge actions remain on the roadmap. [Cache enrollment](FASTCGI_CACHE_HANDOFF.md)
+panel web services. An opt-in tenant socket accepts cache availability, purge and receipt
+requests for the worker's site. A protected sidecar grants each browser action independently.
+Jobs bind to the site, installation, subject and grant revision. The adapter rechecks current
+ownership under the core lock before each apply. [Cache enrollment](FASTCGI_CACHE_HANDOFF.md#hosting-panel-cache-controls)
+
+A separate tenant gateway applies cache enable and disable for eligible managed
+FastCGI sites. It checks provider policy, account and site bindings, vhost layout
+and capacity under the core lock. It records the request before changing Nginx
+or provisioning a worker. The gateway checks for a cache hit at the registered
+loopback origin after releasing the apply lock. It rechecks the applied configuration
+and authority before recording verification. An interrupted request can be resumed
+with the same ID. [Provider policy](FASTCGI_CACHE_HANDOFF.md#provider-setup-for-self-service)
 
 ### Admin and hosting-user service actions
 
@@ -178,10 +234,14 @@ status cross the socket. A reload is confirmed by a new worker generation on
 the active instance. [Nginx operation and recovery](SERVICE_CONTROLS.md)
 
 The named administrator signs in with MFA at the separate admin origin. On `GET` or `HEAD /stack`
-the unprivileged service resolves the operator's current local stack grant and reads its protected
-companion. The root publisher inspects systemd, managed account filenames, site records and Nginx
-registration under the core lock. The web service needs only the published observations. It displays the UTC observation time
-alongside the component states and ownership gaps.
+and `/services/{component}/`, the unprivileged service resolves the operator's current local stack
+grant and reads its protected companion. The root publisher inspects systemd, managed account
+filenames, site records and Nginx registration under the core lock. The web service needs only the
+published observations. The overview displays the UTC observation time alongside component states
+and ownership gaps. A component console combines those inventory facts with live health and boot
+probes and derives capability-filtered actions from the current grants. The existing
+`/services/{component}/{action}` review routes remain authoritative for CSRF, fresh MFA, grant,
+generation, receipt and recovery checks.
 [Administrator observations](INVENTORY_V1.md#administrator-observations)
 
 Single-site certificate renewal is the first privileged action. An administrator reviews a
@@ -235,6 +295,75 @@ site, account, grant generation and root directory identity. It publishes only t
 timestamps for a matching receipt. The web process reads the dashboard alongside the
 same tenant's current grant snapshot. Restic and its repository credentials stay on
 the operator's CLI path. [Site status enrollment](PACKAGING.md#show-database-and-backup-status-for-a-site)
+
+A separate tenant route, `/backup/restore`, submits a restore request through
+`/run/lemper-panel-apps/tenant.sock`. The request needs `site.read` and
+`site.backup.read` plus `site.backup.restore`. The root adapter loads only the
+current enrollment and published inventory, rechecks the exact site binding and
+generation, and requires the selected snapshot to belong to the current verified
+receipt history. It reads that snapshot's manifest, refuses the copy if the
+site's regular files and inodes cannot fit the account's live hard quota, then
+restores only that site root under
+`/var/lib/lemper-panel-restores/<installation>/<request-id>/tree<site-root>`.
+The staged copy is root-owned and mode `0700`; every archived node is compared
+with the restored tree, and a private receipt binds the result to the request ID.
+A failed or interrupted attempt stays pending for the same request. The route
+never promotes staged files over live content; site promotion is the separate
+operator review described below.
+
+The operator review is implemented as `lemperctl panel promote-site SITE
+REQUEST_ID [--confirm]`. It resolves the applied restore receipt and the current
+operator-owned claim without trusting tenant input, rechecks the selected snapshot
+against the verified receipt history, and verifies the staged tree against the
+snapshot manifest and recorded counts. Staged, live and parent directories must
+share a filesystem. Confirmation swaps them with atomic renames under the shared
+operation lock and retains the old live tree at
+`<site-root>.lemper-rollback-<request-id>`. A root-private promotion receipt binds
+the request, binding, snapshot, paths, inode identities, counts and state, so an
+interrupted swap is replayable under the same request ID and an applied replay
+does not need the staging tree. The tenant route never calls this path.
+
+A separate tenant route, `/database/export`, submits a database export through
+the same tenant socket. The request needs `site.read` and `site.database.export`
+on the same site. The root adapter rechecks the current enrollment, published
+inventory, site binding, generation, active panel-managed claim and live
+MariaDB schema. It then runs a consistent single-transaction dump of that exact
+schema, gzip-compresses it and publishes the archive atomically under
+`/var/lib/lemper-panel-exports/<installation>/<request-id>/database.sql.gz`.
+Directories are root-owned at mode `0700`; the archive is mode `0600`. A private
+receipt binds the request ID to the relative staging path, digest and size.
+An interrupted attempt stays pending for the same request ID, and an applied
+receipt is replayed only while the staged file still matches its recorded
+digest and size. The tenant origin receives no absolute host path, archive
+content or download link, and the export changes no schema, login, grant,
+backup or site ownership record. Protected handoff and promotion remain
+operator review; download and isolated restore are described below.
+
+A separate tenant route, `/database/export/download`, retrieves one applied
+export. The form needs `site.read` and `site.database.download` and carries only
+the site, generation, request ID and database; it never accepts a filename or
+path. The root gateway rechecks the current site binding and generation,
+requires an applied private receipt, opens the fixed staging path without
+following symlinks and verifies root ownership, `0600` mode, size and SHA-256
+digest. It streams the archive as an `application/gzip` attachment with
+`no-store` and `nosniff`. Download consumes no capacity and changes no data; it
+remains available after the managed schema is deleted while the site grant
+stays current. Promotion over the live schema remains a separate reviewed root
+action outside these tenant grants.
+
+A further tenant route, `/database/restore`, rebuilds one applied export
+through the same socket. The request needs `site.read` and
+`site.database.restore` and carries only the site, generation, restore request
+ID, source export request ID and database. The adapter rechecks the current
+binding and generation, requires an applied export receipt and re-verifies the
+archive's root ownership, `0600` mode, size and SHA-256 digest. It recreates
+`lemper_restore_<request-id>`, a new panel-managed schema with no login or site
+binding, rewrites the dump's `CREATE DATABASE` and `USE` statements, imports
+with local infile disabled and records the table count in a private replay
+receipt. The source schema may already be deleted. The copy consumes one
+database slot, changes no source schema or live data and remains retryable
+under the same request ID after a failed import. Promotion over live data
+remains operator review.
 
 ## Release, upgrade and recovery
 

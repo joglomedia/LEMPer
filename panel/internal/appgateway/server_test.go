@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/joglomedia/LEMPer/panel/internal/appjobs"
+	"github.com/joglomedia/LEMPer/panel/internal/backupjobs"
+	"github.com/joglomedia/LEMPer/panel/internal/databasejobs"
 )
 
 const validCatalog = `{"subject":"tenant-one"}`
@@ -26,6 +28,55 @@ type stubAdapter struct {
 	catalog   func(context.Context, string) (appjobs.Catalog, error)
 	switchApp func(context.Context, appjobs.Submission) (appjobs.Result, error)
 	deploy    func(context.Context, appjobs.DeployRequest) (appjobs.DeployResult, error)
+}
+
+type databaseStub struct {
+	stubAdapter
+	databaseCatalog     func(context.Context, string) (databasejobs.Catalog, error)
+	databaseCreate      func(context.Context, databasejobs.CreateRequest) (databasejobs.Result, error)
+	databaseRotate      func(context.Context, databasejobs.RotateRequest) (databasejobs.RotateResult, error)
+	databaseDelete      func(context.Context, databasejobs.DeleteRequest) (databasejobs.DeleteResult, error)
+	databaseLoginDelete func(context.Context, databasejobs.LoginDeleteRequest) (databasejobs.LoginDeleteResult, error)
+	databaseExport      func(context.Context, databasejobs.ExportRequest) (databasejobs.ExportResult, error)
+	databaseDownload    func(context.Context, databasejobs.DownloadRequest) (databasejobs.ExportResult, error)
+	databaseRestore     func(context.Context, databasejobs.RestoreRequest) (databasejobs.RestoreResult, error)
+	backupRestore       func(context.Context, backupjobs.RestoreRequest) (backupjobs.RestoreResult, error)
+}
+
+func (a databaseStub) DatabaseCatalog(ctx context.Context, subject string) (databasejobs.Catalog, error) {
+	return a.databaseCatalog(ctx, subject)
+}
+
+func (a databaseStub) DatabaseCreate(ctx context.Context, input databasejobs.CreateRequest) (databasejobs.Result, error) {
+	return a.databaseCreate(ctx, input)
+}
+
+func (a databaseStub) DatabaseRotate(ctx context.Context, input databasejobs.RotateRequest) (databasejobs.RotateResult, error) {
+	return a.databaseRotate(ctx, input)
+}
+
+func (a databaseStub) DatabaseDelete(ctx context.Context, input databasejobs.DeleteRequest) (databasejobs.DeleteResult, error) {
+	return a.databaseDelete(ctx, input)
+}
+
+func (a databaseStub) DatabaseLoginDelete(ctx context.Context, input databasejobs.LoginDeleteRequest) (databasejobs.LoginDeleteResult, error) {
+	return a.databaseLoginDelete(ctx, input)
+}
+
+func (a databaseStub) DatabaseExport(ctx context.Context, input databasejobs.ExportRequest) (databasejobs.ExportResult, error) {
+	return a.databaseExport(ctx, input)
+}
+
+func (a databaseStub) DatabaseDownload(ctx context.Context, input databasejobs.DownloadRequest) (databasejobs.ExportResult, error) {
+	return a.databaseDownload(ctx, input)
+}
+
+func (a databaseStub) DatabaseRestore(ctx context.Context, input databasejobs.RestoreRequest) (databasejobs.RestoreResult, error) {
+	return a.databaseRestore(ctx, input)
+}
+
+func (a databaseStub) BackupRestore(ctx context.Context, input backupjobs.RestoreRequest) (backupjobs.RestoreResult, error) {
+	return a.backupRestore(ctx, input)
 }
 
 func (a stubAdapter) Catalog(ctx context.Context, subject string) (appjobs.Catalog, error) {
@@ -77,6 +128,14 @@ func TestAppsGatewayStrictProtocol(t *testing.T) {
 		{appjobs.CatalogPath, `{"subject":null}`, 400},
 		{appjobs.CatalogPath, validCatalog + `{}`, 400},
 		{appjobs.CatalogPath, validCatalog + strings.Repeat(" ", appjobs.MaxRequest), 400},
+		{databasejobs.CatalogPath, validCatalog, 404},
+		{databasejobs.CreatePath, validCatalog, 404},
+		{databasejobs.RotatePath, validCatalog, 404},
+		{databasejobs.DeletePath, validCatalog, 404},
+		{databasejobs.LoginDeletePath, validCatalog, 404},
+		{databasejobs.ExportPath, validCatalog, 404},
+		{databasejobs.DownloadPath, validCatalog, 404},
+		{backupjobs.RestorePath, validCatalog, 404},
 		{appjobs.SwitchPath, strings.Replace(validSwitch, `"generation":2`, `"generation":"2"`, 1), 400},
 		{appjobs.SwitchPath, strings.Replace(validSwitch, `"generation":2`, `"generation":2.0`, 1), 400},
 		{appjobs.SwitchPath, strings.Replace(validSwitch, `"generation":2`, `"generation":2e0`, 1), 400},
@@ -94,6 +153,355 @@ func TestAppsGatewayStrictProtocol(t *testing.T) {
 	}
 	if calls != 2 {
 		t.Fatalf("adapter called %d times, want 2", calls)
+	}
+}
+
+func TestBackupGatewayContract(t *testing.T) {
+	request := backupjobs.RestoreRequest{Subject: "tenant-one", Site: "site-one", Generation: 2,
+		RequestID: strings.Repeat("a", 32), Snapshot: strings.Repeat("b", 64)}
+	validRestore, err := json.Marshal(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipt := backupjobs.RestoreResult{Site: request.Site, Domain: "shared.test", RequestID: request.RequestID,
+		State: "applied", Snapshot: request.Snapshot, BackedUpAt: 1700000000, VerifiedAt: 1700000010,
+		Files: 4, Bytes: 8192, Staging: strings.Repeat("c", 64) + "/" + request.RequestID}
+	lifetime, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	calls := 0
+	var failure error
+	h := &handler{lifetime: lifetime, active: make(chan struct{}, 1), backend: databaseStub{
+		backupRestore: func(ctx context.Context, input backupjobs.RestoreRequest) (backupjobs.RestoreResult, error) {
+			calls++
+			if ctx != lifetime || input != request {
+				t.Fatal("restore lost the reviewed request or gateway lifetime")
+			}
+			return receipt, failure
+		},
+	}}
+	if w := gatewayRequest(h, t.Context(), backupjobs.RestorePath, string(validRestore)); w.Code != 200 ||
+		!strings.Contains(w.Body.String(), `"staging":"`+receipt.Staging+`"`) {
+		t.Fatalf("restore response %d: %s", w.Code, w.Body.String())
+	}
+	for _, invalid := range []string{
+		strings.Replace(string(validRestore), `"subject":"tenant-one"`, `"Subject":"tenant-one"`, 1),
+		strings.Replace(string(validRestore), `"site":"site-one"`, `"site":"../site"`, 1),
+		strings.Replace(string(validRestore), `"generation":2`, `"generation":0`, 1),
+		strings.Replace(string(validRestore), `,"snapshot":"`+request.Snapshot+`"`, ``, 1),
+		strings.Replace(string(validRestore), `"snapshot":"`+request.Snapshot+`"`, `"snapshot":"short"`, 1),
+		strings.Replace(string(validRestore), `"snapshot":"`+request.Snapshot+`"`, `"snapshot":"`+strings.Repeat("B", 64)+`"`, 1),
+		strings.Replace(string(validRestore), `"request_id":`, `"root":"/private","request_id":`, 1),
+		string(validRestore) + strings.Repeat(" ", backupjobs.MaxRequest),
+	} {
+		if w := gatewayRequest(h, t.Context(), backupjobs.RestorePath, invalid); w.Code != http.StatusBadRequest {
+			t.Fatalf("invalid restore request returned %d", w.Code)
+		}
+	}
+	if calls != 1 {
+		t.Fatalf("adapter called %d times, want 1", calls)
+	}
+	for _, tc := range []struct {
+		failure error
+		status  int
+	}{
+		{backupjobs.ErrDenied, 403}, {backupjobs.ErrConflict, 409},
+		{backupjobs.ErrCapacity, 422}, {backupjobs.ErrBusy, 429},
+		{backupjobs.ErrUnavailable, 503},
+	} {
+		failure = tc.failure
+		if w := gatewayRequest(h, t.Context(), backupjobs.RestorePath, string(validRestore)); w.Code != tc.status {
+			t.Errorf("restore %v status %d, want %d", tc.failure, w.Code, tc.status)
+		}
+	}
+}
+
+func TestDatabaseGatewayContract(t *testing.T) {
+	request := databasejobs.CreateRequest{Subject: "tenant-one", Site: "site-one", Generation: 2,
+		RequestID: strings.Repeat("a", 32), Database: "app_db", Login: "app.user"}
+	validCreate, err := json.Marshal(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rotate := databasejobs.RotateRequest{Subject: "tenant-one", Site: "site-one", Generation: 2,
+		RequestID: strings.Repeat("c", 32), Login: "app.user"}
+	validRotate, err := json.Marshal(rotate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deletion := databasejobs.DeleteRequest{Subject: "tenant-one", Site: "site-one", Generation: 2,
+		RequestID: strings.Repeat("d", 32), Database: "app_db"}
+	validDelete, err := json.Marshal(deletion)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loginDeletion := databasejobs.LoginDeleteRequest{Subject: "tenant-one", Site: "site-one", Generation: 2,
+		RequestID: strings.Repeat("e", 32), Login: "app.user"}
+	validLoginDelete, err := json.Marshal(loginDeletion)
+	if err != nil {
+		t.Fatal(err)
+	}
+	export := databasejobs.ExportRequest{Subject: "tenant-one", Site: "site-one", Generation: 2,
+		RequestID: strings.Repeat("f", 32), Database: "app_db"}
+	validExport, err := json.Marshal(export)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restore := databasejobs.RestoreRequest{Subject: "tenant-one", Site: "site-one", Generation: 2,
+		RequestID: strings.Repeat("1", 32), SourceRequestID: export.RequestID, Database: "app_db"}
+	validRestore, err := json.Marshal(restore)
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog := databasejobs.Catalog{Sites: []databasejobs.Site{{ID: "site-one", Name: "shared.test", Generation: 2}},
+		RotateSites:      []databasejobs.Site{{ID: "site-one", Name: "shared.test", Generation: 2}},
+		DeleteSites:      []databasejobs.Site{{ID: "site-one", Name: "shared.test", Generation: 2}},
+		LoginDeleteSites: []databasejobs.Site{{ID: "site-one", Name: "shared.test", Generation: 2}},
+		ExportSites:      []databasejobs.Site{{ID: "site-one", Name: "shared.test", Generation: 2}},
+		RestoreSites:     []databasejobs.Site{{ID: "site-one", Name: "shared.test", Generation: 2}},
+		RecoveryPoints:   []databasejobs.RecoveryPoint{},
+		Resources:        []databasejobs.Resource{{Kind: "database", Name: "app_db", State: "active"}}}
+	receipt := databasejobs.Result{Database: request.Database, Login: request.Login, RequestID: request.RequestID,
+		State: "applied", Password: strings.Repeat("x", 32)}
+	rotated := databasejobs.RotateResult{Login: rotate.Login, RequestID: rotate.RequestID,
+		State: "applied", Password: strings.Repeat("y", 32)}
+	deleted := databasejobs.DeleteResult{Database: deletion.Database, RequestID: deletion.RequestID, State: "applied"}
+	loginDeleted := databasejobs.LoginDeleteResult{Login: loginDeletion.Login, RequestID: loginDeletion.RequestID,
+		State: "applied"}
+	exported := databasejobs.ExportResult{Database: export.Database, RequestID: export.RequestID,
+		State: "applied", Staging: strings.Repeat("a", 64) + "/" + export.RequestID + "/database.sql.gz",
+		SHA256: strings.Repeat("b", 64), Bytes: 2048}
+	restored := databasejobs.RestoreResult{Database: restore.Database, RequestID: restore.RequestID,
+		SourceRequestID: restore.SourceRequestID, Target: "lemper_restore_" + restore.RequestID,
+		State: "applied", Tables: 3, Bytes: 2048}
+	lifetime, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	calls := 0
+	var catalogFailure, createFailure, rotateFailure, deleteFailure, loginDeleteFailure, exportFailure, restoreFailure error
+	h := &handler{lifetime: lifetime, active: make(chan struct{}, 1), backend: databaseStub{
+		databaseCatalog: func(ctx context.Context, subject string) (databasejobs.Catalog, error) {
+			calls++
+			if ctx.Err() != nil || subject != "tenant-one" {
+				t.Error("catalog lost its request context or subject")
+			}
+			return catalog, catalogFailure
+		},
+		databaseCreate: func(ctx context.Context, input databasejobs.CreateRequest) (databasejobs.Result, error) {
+			calls++
+			if ctx != lifetime || input != request {
+				t.Fatal("create lost the reviewed request or gateway lifetime")
+			}
+			return receipt, createFailure
+		},
+		databaseRotate: func(ctx context.Context, input databasejobs.RotateRequest) (databasejobs.RotateResult, error) {
+			calls++
+			if ctx != lifetime || input != rotate {
+				t.Fatal("rotate lost the reviewed request or gateway lifetime")
+			}
+			return rotated, rotateFailure
+		},
+		databaseDelete: func(ctx context.Context, input databasejobs.DeleteRequest) (databasejobs.DeleteResult, error) {
+			calls++
+			if ctx != lifetime || input != deletion {
+				t.Fatal("delete lost the reviewed request or gateway lifetime")
+			}
+			return deleted, deleteFailure
+		},
+		databaseLoginDelete: func(ctx context.Context, input databasejobs.LoginDeleteRequest) (databasejobs.LoginDeleteResult, error) {
+			calls++
+			if ctx != lifetime || input != loginDeletion {
+				t.Fatal("login delete lost the reviewed request or gateway lifetime")
+			}
+			return loginDeleted, loginDeleteFailure
+		},
+		databaseExport: func(ctx context.Context, input databasejobs.ExportRequest) (databasejobs.ExportResult, error) {
+			calls++
+			if ctx != lifetime || input != export {
+				t.Fatal("export lost the reviewed request or gateway lifetime")
+			}
+			return exported, exportFailure
+		},
+		databaseRestore: func(ctx context.Context, input databasejobs.RestoreRequest) (databasejobs.RestoreResult, error) {
+			calls++
+			if ctx != lifetime || input != restore {
+				t.Fatal("restore lost the reviewed request or gateway lifetime")
+			}
+			return restored, restoreFailure
+		},
+	}}
+	if w := gatewayRequest(h, t.Context(), databasejobs.CatalogPath, `{"subject":"tenant-one"}`); w.Code != 200 ||
+		!strings.Contains(w.Body.String(), `"shared.test"`) {
+		t.Fatalf("catalog response %d: %s", w.Code, w.Body.String())
+	}
+	if w := gatewayRequest(h, t.Context(), databasejobs.CreatePath, string(validCreate)); w.Code != 200 ||
+		!strings.Contains(w.Body.String(), `"password":"`+receipt.Password+`"`) {
+		t.Fatalf("create response %d: %s", w.Code, w.Body.String())
+	}
+	if w := gatewayRequest(h, t.Context(), databasejobs.RotatePath, string(validRotate)); w.Code != 200 ||
+		!strings.Contains(w.Body.String(), `"password":"`+rotated.Password+`"`) {
+		t.Fatalf("rotate response %d: %s", w.Code, w.Body.String())
+	}
+	if w := gatewayRequest(h, t.Context(), databasejobs.DeletePath, string(validDelete)); w.Code != 200 ||
+		!strings.Contains(w.Body.String(), `"state":"applied"`) {
+		t.Fatalf("delete response %d: %s", w.Code, w.Body.String())
+	}
+	if w := gatewayRequest(h, t.Context(), databasejobs.LoginDeletePath, string(validLoginDelete)); w.Code != 200 ||
+		!strings.Contains(w.Body.String(), `"state":"applied"`) {
+		t.Fatalf("login delete response %d: %s", w.Code, w.Body.String())
+	}
+	if w := gatewayRequest(h, t.Context(), databasejobs.ExportPath, string(validExport)); w.Code != 200 ||
+		!strings.Contains(w.Body.String(), `"sha256":"`+exported.SHA256+`"`) {
+		t.Fatalf("export response %d: %s", w.Code, w.Body.String())
+	}
+	if w := gatewayRequest(h, t.Context(), databasejobs.RestorePath, string(validRestore)); w.Code != 200 ||
+		!strings.Contains(w.Body.String(), `"target":"`+restored.Target+`"`) {
+		t.Fatalf("restore response %d: %s", w.Code, w.Body.String())
+	}
+	for _, invalid := range []string{
+		strings.Replace(string(validCreate), `"subject":"tenant-one"`, `"Subject":"tenant-one"`, 1),
+		strings.Replace(string(validCreate), `"site":"site-one"`, `"site":"../site"`, 1),
+		strings.Replace(string(validCreate), `"generation":2`, `"generation":2.0`, 1),
+		strings.Replace(string(validCreate), `"generation":2`, `"generation":0`, 1),
+		strings.Replace(string(validCreate), `"database":"app_db"`, `"database":"App_db"`, 1),
+		strings.Replace(string(validCreate), `"login":"app.user"`, `"login":"root"`, 1),
+		strings.Replace(string(validCreate), `"request_id":`, `"password":"from-browser",`, 1),
+		string(validCreate) + strings.Repeat(" ", databasejobs.MaxRequest),
+	} {
+		if w := gatewayRequest(h, t.Context(), databasejobs.CreatePath, invalid); w.Code != http.StatusBadRequest {
+			t.Fatalf("invalid request returned %d", w.Code)
+		}
+	}
+	for _, invalid := range []string{
+		strings.Replace(string(validRotate), `"login":"app.user"`, `"login":"root"`, 1),
+		strings.Replace(string(validRotate), `"generation":2`, `"generation":0`, 1),
+		strings.Replace(string(validRotate), `"subject":"tenant-one"`, `"subject":"Tenant"`, 1),
+		strings.Replace(string(validRotate), `"request_id":`, `"password":"from-browser",`, 1),
+		string(validRotate) + strings.Repeat(" ", databasejobs.MaxRequest),
+	} {
+		if w := gatewayRequest(h, t.Context(), databasejobs.RotatePath, invalid); w.Code != http.StatusBadRequest {
+			t.Fatalf("invalid rotate request returned %d", w.Code)
+		}
+	}
+	for _, invalid := range []string{
+		strings.Replace(string(validDelete), `"database":"app_db"`, `"database":"App_db"`, 1),
+		strings.Replace(string(validDelete), `"generation":2`, `"generation":0`, 1),
+		strings.Replace(string(validDelete), `"request_id":`, `"password":"from-browser",`, 1),
+		string(validDelete) + strings.Repeat(" ", databasejobs.MaxRequest),
+	} {
+		if w := gatewayRequest(h, t.Context(), databasejobs.DeletePath, invalid); w.Code != http.StatusBadRequest {
+			t.Fatalf("invalid delete request returned %d", w.Code)
+		}
+	}
+	for _, invalid := range []string{
+		strings.Replace(string(validLoginDelete), `"login":"app.user"`, `"login":"root"`, 1),
+		strings.Replace(string(validLoginDelete), `"generation":2`, `"generation":0`, 1),
+		strings.Replace(string(validLoginDelete), `"request_id":`, `"password":"from-browser",`, 1),
+		string(validLoginDelete) + strings.Repeat(" ", databasejobs.MaxRequest),
+	} {
+		if w := gatewayRequest(h, t.Context(), databasejobs.LoginDeletePath, invalid); w.Code != http.StatusBadRequest {
+			t.Fatalf("invalid login delete request returned %d", w.Code)
+		}
+	}
+	for _, invalid := range []string{
+		strings.Replace(string(validExport), `"database":"app_db"`, `"database":"App_db"`, 1),
+		strings.Replace(string(validExport), `"generation":2`, `"generation":0`, 1),
+		strings.Replace(string(validExport), `"request_id":`, `"path":"/private",`, 1),
+		string(validExport) + strings.Repeat(" ", databasejobs.MaxRequest),
+	} {
+		if w := gatewayRequest(h, t.Context(), databasejobs.ExportPath, invalid); w.Code != http.StatusBadRequest {
+			t.Fatalf("invalid export request returned %d", w.Code)
+		}
+	}
+	for _, invalid := range []string{
+		strings.Replace(string(validRestore), `"database":"app_db"`, `"database":"App_db"`, 1),
+		strings.Replace(string(validRestore), `"source_request_id":"`+export.RequestID+`"`, `"source_request_id":"abc"`, 1),
+		strings.Replace(string(validRestore), `"request_id":`, `"path":"/private",`, 1),
+		string(validRestore) + strings.Repeat(" ", databasejobs.MaxRequest),
+	} {
+		if w := gatewayRequest(h, t.Context(), databasejobs.RestorePath, invalid); w.Code != http.StatusBadRequest {
+			t.Fatalf("invalid restore request returned %d", w.Code)
+		}
+	}
+	if calls != 7 {
+		t.Fatalf("adapter called %d times, want 7", calls)
+	}
+	for _, tc := range []struct {
+		failure error
+		status  int
+	}{
+		{databasejobs.ErrDenied, 403}, {databasejobs.ErrConflict, 409},
+		{databasejobs.ErrCapacity, 422}, {databasejobs.ErrBusy, 429},
+		{databasejobs.ErrUnavailable, 503},
+	} {
+		catalogFailure, createFailure, rotateFailure, deleteFailure, loginDeleteFailure = tc.failure, tc.failure,
+			tc.failure, tc.failure, tc.failure
+		exportFailure, restoreFailure = tc.failure, tc.failure
+		if w := gatewayRequest(h, t.Context(), databasejobs.CatalogPath, `{"subject":"tenant-one"}`); w.Code != tc.status {
+			t.Errorf("catalog %v status %d, want %d", tc.failure, w.Code, tc.status)
+		}
+		if w := gatewayRequest(h, t.Context(), databasejobs.CreatePath, string(validCreate)); w.Code != tc.status {
+			t.Errorf("create %v status %d, want %d", tc.failure, w.Code, tc.status)
+		}
+		if w := gatewayRequest(h, t.Context(), databasejobs.RotatePath, string(validRotate)); w.Code != tc.status {
+			t.Errorf("rotate %v status %d, want %d", tc.failure, w.Code, tc.status)
+		}
+		if w := gatewayRequest(h, t.Context(), databasejobs.DeletePath, string(validDelete)); w.Code != tc.status {
+			t.Errorf("delete %v status %d, want %d", tc.failure, w.Code, tc.status)
+		}
+		if w := gatewayRequest(h, t.Context(), databasejobs.LoginDeletePath, string(validLoginDelete)); w.Code != tc.status {
+			t.Errorf("login delete %v status %d, want %d", tc.failure, w.Code, tc.status)
+		}
+		if w := gatewayRequest(h, t.Context(), databasejobs.ExportPath, string(validExport)); w.Code != tc.status {
+			t.Errorf("export %v status %d, want %d", tc.failure, w.Code, tc.status)
+		}
+		if w := gatewayRequest(h, t.Context(), databasejobs.RestorePath, string(validRestore)); w.Code != tc.status {
+			t.Errorf("restore %v status %d, want %d", tc.failure, w.Code, tc.status)
+		}
+	}
+}
+
+func TestDatabaseDownloadGatewayRejectsInvalidReceipt(t *testing.T) {
+	request := databasejobs.DownloadRequest{Subject: "tenant-one", Site: "site-one", Generation: 2,
+		RequestID: strings.Repeat("f", 32), Database: "app_db"}
+	encoded, err := json.Marshal(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var failure error
+	h := &handler{lifetime: t.Context(), active: make(chan struct{}, 1), backend: databaseStub{
+		databaseDownload: func(_ context.Context, input databasejobs.DownloadRequest) (databasejobs.ExportResult, error) {
+			if input != request {
+				t.Fatal("download changed the reviewed request")
+			}
+			return databasejobs.ExportResult{Database: request.Database, RequestID: request.RequestID,
+				State: "pending", Staging: strings.Repeat("a", 64) + "/" + request.RequestID + "/database.sql.gz",
+				SHA256: strings.Repeat("b", 64), Bytes: 64}, failure
+		},
+	}}
+	if w := gatewayRequest(h, t.Context(), databasejobs.DownloadPath, string(encoded)); w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("pending download returned %d", w.Code)
+	}
+	for _, invalid := range []string{
+		strings.Replace(string(encoded), `"subject":"tenant-one"`, `"Subject":"tenant-one"`, 1),
+		strings.Replace(string(encoded), `"site":"site-one"`, `"site":"../site"`, 1),
+		strings.Replace(string(encoded), `"generation":2`, `"generation":0`, 1),
+		strings.Replace(string(encoded), `"request_id":`, `"staging":"/private","request_id":`, 1),
+		string(encoded) + strings.Repeat(" ", databasejobs.MaxRequest),
+	} {
+		if w := gatewayRequest(h, t.Context(), databasejobs.DownloadPath, invalid); w.Code != http.StatusBadRequest {
+			t.Fatalf("invalid download request returned %d", w.Code)
+		}
+	}
+	for _, tc := range []struct {
+		failure error
+		status  int
+	}{
+		{databasejobs.ErrDenied, 403}, {databasejobs.ErrConflict, 409},
+		{databasejobs.ErrBusy, 429}, {databasejobs.ErrUnavailable, 503},
+	} {
+		failure = tc.failure
+		if w := gatewayRequest(h, t.Context(), databasejobs.DownloadPath, string(encoded)); w.Code != tc.status {
+			t.Errorf("download %v status %d, want %d", tc.failure, w.Code, tc.status)
+		}
 	}
 }
 

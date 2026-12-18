@@ -1,0 +1,171 @@
+{{define "plans"}}
+{{$nav := .Navigation}}{{with .Content}}{{$ := .}}
+<!DOCTYPE html>
+<html lang="en">
+<head>{{template "head" "Hosting plans"}}</head>
+<body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <div class="panel-layout">
+        {{template "panel-navigation" $nav}}
+        <main id="main" class="accounts" tabindex="-1">
+            <h1>Hosting plans</h1>
+            {{if .Message}}<p class="error" role="alert">{{.Message}}</p>{{end}}
+            {{with .Review}}
+                <section class="card">
+                    <h2>Review plan assignment</h2>
+                    <dl class="facts">
+                        <dt>Account</dt><dd><bdi>{{.Subject}}</bdi></dd>
+                        <dt>Current plan</dt><dd>{{.Current}}</dd>
+                        <dt>Proposed plan</dt><dd>{{.Destination.Name}}</dd>
+                        <dt>Disk used</dt><dd>{{.DiskUsed}} KiB</dd>
+                        <dt>Proposed disk limits</dt><dd>{{.Destination.Limits.DiskSoft}} soft, {{.Destination.Limits.DiskHard}} hard KiB</dd>
+                        <dt>Inodes used</dt><dd>{{.InodesUsed}}</dd>
+                        <dt>Proposed inode limits</dt><dd>{{.Destination.Limits.InodeSoft}} soft, {{.Destination.Limits.InodeHard}} hard</dd>
+                        {{if .Destination.Limits.MaxSites}}
+                            <dt>Managed sites</dt><dd>{{.SitesRegistered}} registered, {{.SitesReserved}} reserved, {{.Destination.Limits.MaxSites}} allowed</dd>
+                        {{end}}
+                        {{if .Destination.Limits.MaxApps}}
+                            <dt>Managed apps</dt><dd>{{.AppsRegistered}} registered, {{.AppsReserved}} reserved, {{.Destination.Limits.MaxApps}} allowed</dd>
+                        {{end}}
+                        {{if .Destination.Limits.MaxDatabases}}
+                            <dt>Managed databases</dt><dd>{{.DatabasesRegistered}} registered, {{.DatabasesReserved}} reserved, {{.Destination.Limits.MaxDatabases}} allowed</dd>
+                        {{end}}
+                        {{if .Destination.Limits.MaxDBUsers}}
+                            <dt>Managed database users</dt><dd>{{.DBUsersRegistered}} registered, {{.DBUsersReserved}} reserved, {{.Destination.Limits.MaxDBUsers}} allowed</dd>
+                        {{end}}
+                        {{if .Destination.Limits.MaxMailboxes}}
+                            <dt>Managed mailboxes</dt><dd>{{.Mailboxes}} used, {{.Destination.Limits.MaxMailboxes}} allowed</dd>
+                        {{end}}
+                        {{if .Destination.Limits.MaxAliases}}
+                            <dt>Managed mail aliases</dt><dd>{{.Aliases}} used, {{.Destination.Limits.MaxAliases}} allowed</dd>
+                        {{end}}
+                    </dl>
+                    {{if not $.Request}}<p class="error">Current usage exceeds the proposed hard limits. Choose a larger plan or reduce usage first.</p>{{end}}
+                    <p><a href="/accounts">Back to hosting accounts</a></p>
+                </section>
+            {{end}}
+            {{with .Result}}
+                <p id="account-result" class="notice" role="status" data-state="{{.State}}" data-stage="{{.Stage}}">{{if eq .State "complete"}}Plan assigned to {{.Subject}}.{{else}}Plan assignment is pending at {{.Stage}}.{{end}}</p>
+                <p><a href="/accounts">View hosting accounts</a></p>
+            {{end}}
+            {{with .Request}}
+                <form method="post" action="/plans/apply">
+                    {{template "csrf" $}}
+                    <input type="hidden" name="action" value="assign">
+                    <input type="hidden" name="name" value="{{.Name}}">
+                    <input type="hidden" name="subject" value="{{.Subject}}">
+                    <input type="hidden" name="revision" value="{{.Revision}}">
+                    <input type="hidden" name="request_id" value="{{.RequestID}}">
+                    {{template "plan-empty-limits"}}
+                    <button type="submit">{{if $.Review}}Assign plan{{else}}Resume assignment{{end}}</button>
+                </form>
+            {{end}}
+            {{if and .Fresh (not .Review) (not .Request) (not .Result) (not .Message)}}
+                <section class="card">
+                    <h2>Create a plan</h2>
+                    <p>Disk limits use KiB. A soft limit of zero disables its warning threshold. An assigned plan can be replaced by creating a new plan and reassigning accounts.</p>
+                    <form method="post" action="/plans/apply">
+                        {{template "csrf" .}}
+                        <input type="hidden" name="action" value="save">
+                        <input type="hidden" name="subject" value="">
+                        <input type="hidden" name="request_id" value="">
+                        <input type="hidden" name="revision" value="">
+                        <label>Plan name <input name="name" pattern="[a-z][a-z0-9_\-]{0,31}" maxlength="32" required></label>
+                        {{template "plan-limit-fields"}}
+                        <button type="submit">Create plan</button>
+                    </form>
+                </section>
+            {{end}}
+            {{range .Plans}}
+                <section class="card">
+                    <h2><bdi>{{.Name}}</bdi></h2>
+                    <dl class="facts">
+                        <dt>Status</dt><dd>{{if .Retired}}Retired{{else}}Available{{end}}</dd>
+                        <dt>Assignments</dt><dd>{{if .Referenced}}Referenced{{else}}None{{end}}</dd>
+                        <dt>Disk limits</dt><dd>{{.Limits.DiskSoft}} soft, {{.Limits.DiskHard}} hard KiB</dd>
+                        <dt>Inode limits</dt><dd>{{.Limits.InodeSoft}} soft, {{.Limits.InodeHard}} hard</dd>
+                        <dt>Managed sites</dt><dd>{{if .Limits.MaxSites}}{{.Limits.MaxSites}}{{else}}Unlimited{{end}}</dd>
+                        <dt>Managed apps</dt><dd>{{if .Limits.MaxApps}}{{.Limits.MaxApps}}{{else}}Unlimited{{end}}</dd>
+                        <dt>Managed databases</dt><dd>{{if .Limits.MaxDatabases}}{{.Limits.MaxDatabases}}{{else}}Unlimited{{end}}</dd>
+                        <dt>Managed database users</dt><dd>{{if .Limits.MaxDBUsers}}{{.Limits.MaxDBUsers}}{{else}}Unlimited{{end}}</dd>
+                        <dt>Managed mailboxes</dt><dd>{{if .Limits.MaxMailboxes}}{{.Limits.MaxMailboxes}}{{else}}Unlimited{{end}}</dd>
+                        <dt>Managed mail aliases</dt><dd>{{if .Limits.MaxAliases}}{{.Limits.MaxAliases}}{{else}}Unlimited{{end}}</dd>
+                    </dl>
+                    {{if and $.Fresh (not .Retired) (not .Referenced)}}
+                        <details>
+                            <summary>Edit plan</summary>
+                            <form method="post" action="/plans/apply">
+                                {{template "csrf" $}}
+                                {{template "plan-existing" .}}
+                                <input type="hidden" name="action" value="save">
+                                {{template "plan-limit-fields" .Limits}}
+                                <button type="submit">Save plan</button>
+                            </form>
+                        </details>
+                    {{end}}
+                    {{if and $.Fresh (not .Retired)}}
+                        <details>
+                            <summary>Retire plan</summary>
+                            <form method="post" action="/plans/apply">
+                                {{template "csrf" $}}
+                                {{template "plan-existing" .}}
+                                {{template "plan-empty-limits"}}
+                                <label><input name="action" type="checkbox" value="retire" required> Stop new assignments to this plan.</label>
+                                <button type="submit">Retire plan</button>
+                            </form>
+                        </details>
+                    {{end}}
+                    {{if and $.Fresh (not .Referenced)}}
+                        <details>
+                            <summary>Delete plan</summary>
+                            <form method="post" action="/plans/apply">
+                                {{template "csrf" $}}
+                                {{template "plan-existing" .}}
+                                {{template "plan-empty-limits"}}
+                                <label><input name="action" type="checkbox" value="delete" required> Permanently delete this unassigned plan.</label>
+                                <button type="submit">Delete plan</button>
+                            </form>
+                        </details>
+                    {{end}}
+                </section>
+            {{end}}
+        </main>
+    </div>
+</body>
+</html>
+{{end}}
+{{end}}
+
+{{define "plan-existing"}}
+    <input type="hidden" name="name" value="{{.Name}}">
+    <input type="hidden" name="revision" value="{{.Revision}}">
+    <input type="hidden" name="subject" value="">
+    <input type="hidden" name="request_id" value="">
+{{end}}
+
+{{define "plan-empty-limits"}}
+    <input type="hidden" name="disk_soft" value="0">
+    <input type="hidden" name="disk_hard" value="0">
+    <input type="hidden" name="inode_soft" value="0">
+    <input type="hidden" name="inode_hard" value="0">
+    <input type="hidden" name="max_sites" value="0">
+    <input type="hidden" name="max_apps" value="0">
+    <input type="hidden" name="max_databases" value="0">
+    <input type="hidden" name="max_db_users" value="0">
+    <input type="hidden" name="max_mailboxes" value="0">
+    <input type="hidden" name="max_aliases" value="0">
+{{end}}
+
+{{define "plan-limit-fields"}}
+    <label>Disk soft limit (KiB) <input name="disk_soft" type="number" value="{{if .}}{{.DiskSoft}}{{else}}0{{end}}" min="0" max="999999999999" required></label>
+    <label>Disk hard limit (KiB) <input name="disk_hard" type="number" value="{{with .}}{{.DiskHard}}{{end}}" min="1" max="999999999999" required></label>
+    <label>Inode soft limit <input name="inode_soft" type="number" value="{{if .}}{{.InodeSoft}}{{else}}0{{end}}" min="0" max="999999999999" required></label>
+    <label>Inode hard limit <input name="inode_hard" type="number" value="{{with .}}{{.InodeHard}}{{end}}" min="1" max="999999999999" required></label>
+    <label>Managed site limit <input name="max_sites" type="number" value="{{if .}}{{.MaxSites}}{{else}}0{{end}}" min="0" max="999999" required></label>
+    <label>Managed app limit <input name="max_apps" type="number" value="{{if .}}{{.MaxApps}}{{else}}0{{end}}" min="0" max="999999" required></label>
+    <label>Managed database limit <input name="max_databases" type="number" value="{{if .}}{{.MaxDatabases}}{{else}}0{{end}}" min="0" max="999999" required></label>
+    <label>Managed database user limit <input name="max_db_users" type="number" value="{{if .}}{{.MaxDBUsers}}{{else}}0{{end}}" min="0" max="999999" required></label>
+    <label>Managed mailbox limit <input name="max_mailboxes" type="number" value="{{if .}}{{.MaxMailboxes}}{{else}}0{{end}}" min="0" max="999999" required></label>
+    <label>Managed mail alias limit <input name="max_aliases" type="number" value="{{if .}}{{.MaxAliases}}{{else}}0{{end}}" min="0" max="999999" required></label>
+    <p>Use zero for an unlimited resource count.</p>
+{{end}}

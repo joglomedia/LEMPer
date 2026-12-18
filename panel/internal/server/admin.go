@@ -1,9 +1,11 @@
 package server
 
 import (
+	"context"
 	_ "embed"
 	"errors"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/joglomedia/LEMPer/panel/internal/accountjobs"
@@ -45,10 +47,37 @@ func NewAdminServicesHandler(store *auth.Store, enrolled func(string) bool, over
 }
 
 type stackPage struct {
+	Live      bool
+	Checked   string
 	Dashboard *inventory.AdminDashboard
 	Observed  string
 	Error     string
 	ShowNginx bool
+	Catalog   []stackComponent
+	Console   *serviceConsole
+}
+
+type stackComponent struct {
+	inventory.AdminCatalogEntry
+	Instances []inventory.AdminComponent
+	Manage    panelLink
+}
+
+func stackComponents(d *inventory.AdminDashboard) []stackComponent {
+	observed := make(map[string]inventory.AdminComponent, len(d.Components))
+	for _, unit := range d.Components {
+		observed[unit.Name] = unit
+	}
+	rows := make([]stackComponent, 0, len(d.Catalog))
+	for _, entry := range d.Catalog {
+		row := stackComponent{AdminCatalogEntry: entry}
+		for _, name := range entry.Units {
+			row.Instances = append(row.Instances, observed[name])
+		}
+		row.Manage = panelLink{"manage", "Manage", "/services/" + entry.Name + "/"}
+		rows = append(rows, row)
+	}
+	return rows
 }
 
 func (h *accessHandler) serveStack(w http.ResponseWriter, r *http.Request) {
@@ -57,7 +86,7 @@ func (h *accessHandler) serveStack(w http.ResponseWriter, r *http.Request) {
 		methodNotAllowed(w, "GET, HEAD")
 		return
 	}
-	if r.URL.RawQuery != "" || r.URL.ForceQuery {
+	if r.URL.RawQuery != "" || r.URL.ForceQuery || r.ContentLength != 0 || len(r.TransferEncoding) != 0 {
 		requestError(w, http.StatusBadRequest)
 		return
 	}
@@ -78,41 +107,87 @@ func (h *accessHandler) serveStack(w http.ResponseWriter, r *http.Request) {
 	}
 	attempt.succeeded()
 	if !h.enrolled(subject) {
-		stackError(w, http.StatusForbidden)
+		h.stackError(w, http.StatusForbidden)
 		return
 	}
 
 	dashboard, err := h.overview(subject)
 	if err != nil && !errors.Is(err, ErrAdminUnavailable) {
-		stackError(w, http.StatusForbidden)
+		h.stackError(w, http.StatusForbidden)
 		return
 	}
 	if err != nil || dashboard == nil {
-		stackError(w, http.StatusServiceUnavailable)
+		h.stackError(w, http.StatusServiceUnavailable)
 		return
 	}
 	observed, err := time.Parse(time.RFC3339, dashboard.ObservedAt)
 	if err != nil {
-		stackError(w, http.StatusServiceUnavailable)
+		h.stackError(w, http.StatusServiceUnavailable)
 		return
 	}
-	renderPage(w, http.StatusOK, "stack", stackPage{
+	var states map[string]servicejobs.UnitState
+	probe, live := h.services.(interface {
+		UnitStates(context.Context, []string) map[string]servicejobs.UnitState
+	})
+	checked := ""
+	if live {
+		copyDashboard := *dashboard
+		copyDashboard.Components = slices.Clone(dashboard.Components)
+		dashboard = &copyDashboard
+		var names []string
+		for _, unit := range dashboard.Components {
+			if unit.State != "installed" {
+				names = append(names, unit.Name)
+			}
+		}
+		states = probe.UnitStates(r.Context(), names)
+		for i, unit := range dashboard.Components {
+			if unit.State == "installed" {
+				continue
+			}
+			state := states[unit.Name].Health
+			if state == "" {
+				state = "unknown"
+			}
+			dashboard.Components[i].State = state
+		}
+		if len(states) > 0 {
+			checked = time.Now().UTC().Format("15:04:05 UTC")
+		}
+	}
+	showNginx := h.services != nil && dashboard.CanReloadNginx
+	catalog := stackComponents(dashboard)
+	if r.URL.Path == "/api/v1/stack" {
+		writeCatalog(w, catalog, checked, dashboard.ObservedAt)
+		return
+	}
+	var console *serviceConsole
+	if r.URL.Path != "/stack" {
+		console = h.console(r.URL.Path, dashboard, catalog, states)
+		if console == nil {
+			requestError(w, 404)
+			return
+		}
+	} else if live && len(catalog) > 0 {
+		enableIslands(w)
+	}
+	h.renderPage(w, http.StatusOK, "stack", stackPage{
+		Live: live, Checked: checked,
 		Dashboard: dashboard, Observed: observed.UTC().Format("2006-01-02 15:04:05 UTC"),
-		ShowNginx: h.services != nil && dashboard.CanReloadNginx,
+		ShowNginx: showNginx, Console: console, Catalog: catalog,
 	})
 }
 
-func stackError(w http.ResponseWriter, status int) {
+func (h *accessHandler) stackError(w http.ResponseWriter, status int) {
 	message := "Stack overview access is unavailable for this account."
 	if status == http.StatusServiceUnavailable {
 		message = "The published stack overview is unavailable."
 	}
-	renderPage(w, status, "stack", stackPage{Error: message})
+	h.renderPage(w, status, "stack", stackPage{Error: message})
 }
 
 func validAdminActionRequest(w http.ResponseWriter, r *http.Request, post bool) bool {
 	setHeaders(w, "'self'")
-	w.Header().Set("Referrer-Policy", "no-referrer")
 	if post && r.Method != http.MethodPost {
 		methodNotAllowed(w, "POST")
 		return false

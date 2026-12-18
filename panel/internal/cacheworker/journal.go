@@ -163,16 +163,25 @@ func (j *journal) submit(ctx context.Context, binding string, input cachecontrac
 	}
 	var total, active int
 	wordpress := strings.HasSuffix(binding, wordpressSuffix)
-	err = tx.QueryRowContext(ctx, `SELECT count(CASE WHEN (binding GLOB ?) = ? THEN 1 END),
-count(CASE WHEN state IN ('queued','running') THEN 1 END) FROM cache_jobs`, "*"+wordpressSuffix, wordpress).Scan(&total, &active)
+	panel := strings.Contains(binding, panelScope)
+	pattern := "*"
+	switch {
+	case panel:
+		pattern = "*" + panelScope + "*"
+	case wordpress:
+		pattern = "*" + wordpressSuffix
+	}
+	err = tx.QueryRowContext(ctx, `SELECT count(CASE WHEN binding GLOB ? AND (? OR binding NOT GLOB ?) THEN 1 END),
+count(CASE WHEN state IN ('queued','running') THEN 1 END) FROM cache_jobs`,
+		pattern, panel || wordpress, "*:*").Scan(&total, &active)
 	if err != nil {
 		return "", err
 	}
 	if total >= 4096 || active >= 16 {
 		return "", errFull
 	}
-	if wordpress {
-		err = tx.QueryRowContext(ctx, `SELECT count(*) FROM cache_jobs WHERE binding=? AND state IN ('queued','running')`, binding).Scan(&active)
+	if wordpress || panel {
+		err = tx.QueryRowContext(ctx, `SELECT count(*) FROM cache_jobs WHERE binding GLOB ? AND state IN ('queued','running')`, pattern).Scan(&active)
 		if err != nil {
 			return "", err
 		}
@@ -180,7 +189,7 @@ count(CASE WHEN state IN ('queued','running') THEN 1 END) FROM cache_jobs`, "*"+
 			return "", errFull
 		}
 	}
-	id := newJobID()
+	id := cachecontract.NewRequestID()
 	_, err = tx.ExecContext(ctx, `INSERT INTO cache_jobs(id,binding,request_id,operation,path,state) VALUES (?,?,?,?,?,'queued')`,
 		id, binding, input.RequestID, input.Operation, input.Path)
 	if err != nil {
@@ -191,6 +200,10 @@ count(CASE WHEN state IN ('queued','running') THEN 1 END) FROM cache_jobs`, "*"+
 
 func (j *journal) status(ctx context.Context, binding, id string) (job, error) {
 	return scanJob(j.db.QueryRowContext(ctx, jobFields+" WHERE binding = ? AND id = ?", binding, id))
+}
+
+func (j *journal) panelStatus(ctx context.Context, binding, id string) (job, error) {
+	return scanJob(j.db.QueryRowContext(ctx, jobFields+" WHERE binding GLOB ? AND id = ?", binding+panelScope+"*", id))
 }
 
 func (j *journal) next(ctx context.Context) (job, error) {
@@ -205,7 +218,7 @@ func (j *journal) update(ctx context.Context, r job) error {
 
 func (j *journal) revokeOthers(ctx context.Context, binding, wordpress string) error {
 	_, err := j.db.ExecContext(ctx, `UPDATE cache_jobs SET state='revoked', reason='binding_changed'
-WHERE binding NOT IN (?,?) AND state IN ('queued','running')`, binding, wordpress)
+WHERE binding NOT IN (?,?) AND binding NOT GLOB ? AND state IN ('queued','running')`, binding, wordpress, binding+panelScope+"*")
 	return err
 }
 

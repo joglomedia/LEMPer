@@ -21,6 +21,7 @@ Usage: ${CMD_PARENT:-lemperctl} mail <command> [options]
   domain add|delete DOMAIN             Add/remove a hosted domain (empty before removal).
   domain list                         List hosted domains.
   account add|edit|delete ADDRESS      Create, change password/status, or remove a mailbox.
+  account assign ADDRESS              Record the owner of an existing unassigned mailbox.
   account list [DOMAIN]               List addresses and enabled/disabled status.
   alias add|edit ADDRESS TARGET        Route an address to a managed mailbox (cross-domain allowed).
   alias delete ADDRESS                Delete an alias.
@@ -28,6 +29,7 @@ Usage: ${CMD_PARENT:-lemperctl} mail <command> [options]
   dns DOMAIN                          Show MX/SPF/DKIM/DMARC guidance.
   check|status                        Validate configuration or show service status.
 Options:
+  --hosting-user USER                 Bind a new or existing unassigned mailbox to a hosting login.
   --password-file FILE                One password line; root-owned file, mode 0600.
                                       Otherwise add/edit prompts securely (minimum 12 characters).
   --enable|--disable                  Edit mailbox login status; incoming mail is retained.
@@ -72,6 +74,7 @@ function lemper_mail_password_hash() {
 }
 function lemper_mail_change() {
     local kind="$1" action="$2" address="$3" target="$4" password_file="$5" login="$6" purge="$7" yes="$8"
+    local hosting_user="${9:-}" hosting_uid="" owner
     local root current stage hash="" enabled=enabled home
     root=$(lemper_mail_root); current="$root/current"
     lemper_mail_ready || return 1
@@ -108,6 +111,15 @@ function lemper_mail_change() {
                 error "Remove or edit aliases targeting this account first."; return 1
             fi ;;
     esac
+    if [[ -n "$hosting_user" ]]; then
+        hosting_uid=$(id -u -- "$hosting_user") && [[ "$hosting_uid" =~ ^[1-9][0-9]{0,9}$ ]] || {
+            error "An existing non-root hosting login is required."; return 1;
+        }
+    fi
+    if [[ -n "$hosting_user" || ( "$kind" == alias && "$action" != delete ) ]]; then
+        lemper_load_module services/hosting/plans && lemper_load_module services/hosting/mail &&
+            lemper_hosting_mail_admit "$root" "$kind" "$action" "$address" "$target" "$hosting_user" "$hosting_uid" || return "$?"
+    fi
     home="$(lemper_mail_home_root)/${address#*@}/${address%@*}"
     if [[ "$purge" == true ]]; then
         [[ "$yes" == true ]] || { error "Permanent mailbox purge requires --yes."; return 1; }
@@ -121,7 +133,7 @@ function lemper_mail_change() {
         read -rp "Delete mail $kind $address? [y/N]: " answer || return 1
         [[ "$answer" == y || "$answer" == Y ]] || return 1
     fi
-    if [[ "$kind" == account && "$action" != delete ]]; then
+    if [[ "$kind" == account && ( "$action" == add || "$action" == edit ) ]]; then
         if [[ "$action" == edit ]]; then
             IFS=$'\t' read -r _ hash enabled < <(awk -F '\t' -v key="$address" '$1 == key' "$current/accounts")
         fi
@@ -133,16 +145,31 @@ function lemper_mail_change() {
     stage=$(lemper_mail_stage) || return 1
     local file
     case "$kind" in domain) file=domains ;; account) file=accounts ;; alias) file=aliases ;; esac
-    lemper_mail_delete_row "$stage/$file" "$address" || { rm -rf "$stage"; return 1; }
-    if [[ "$action" != delete ]]; then
-        case "$kind" in
-            domain) printf '%s\tOK\n' "$address" >> "$stage/domains" ;;
-            account) printf '%s\t%s\t%s\n' "$address" "$hash" "$enabled" >> "$stage/accounts" ;;
-            alias) printf '%s\t%s\n' "$address" "$target" >> "$stage/aliases" ;;
-        esac || { rm -rf "$stage"; return 1; }
+    if [[ "$action" != assign ]]; then
+        lemper_mail_delete_row "$stage/$file" "$address" || { rm -rf "$stage"; return 1; }
+        if [[ "$action" != delete ]]; then
+            case "$kind" in
+                domain) printf '%s\tOK\n' "$address" >> "$stage/domains" ;;
+                account) printf '%s\t%s\t%s\n' "$address" "$hash" "$enabled" >> "$stage/accounts" ;;
+                alias) printf '%s\t%s\n' "$address" "$target" >> "$stage/aliases" ;;
+            esac || { rm -rf "$stage"; return 1; }
+        fi
+    fi
+    if [[ "$kind" == account && "$action" == delete ]]; then
+        lemper_mail_delete_row "$stage/mailbox-owners" "$address" || { rm -rf "$stage"; return 1; }
+    elif [[ -n "$hosting_user" ]]; then
+        owner=$(awk -F '\t' -v key="$address" '$1 == key {print $2, $3}' "$stage/mailbox-owners") ||
+            { rm -rf "$stage"; return 1; }
+        if [[ "$owner" == "$hosting_user $hosting_uid" ]]; then
+            rm -rf "$stage"
+            success "Mailbox $address is already assigned to $hosting_user."
+            return 0
+        fi
+        printf '%s\t%s\t%s\n' "$address" "$hosting_user" "$hosting_uid" >> "$stage/mailbox-owners" ||
+            { rm -rf "$stage"; return 1; }
     fi
     lemper_mail_publish "$stage" || return 1
-    if [[ "$kind" == account && "$action" != add ]]; then
+    if [[ "$kind" == account && ( "$action" == edit || "$action" == delete ) ]]; then
         doveadm auth cache flush "$address" >/dev/null || return 1
         # Disconnect existing sessions when login is disabled or an account deleted.
         local kick_rc=0
@@ -168,6 +195,7 @@ function lemper_mail_dns() {
 }
 function init_lemper_mail() {
     local kind="${1:-help}" action="" address="" target="" argument password_file="" login="" purge=false yes=false
+    local hosting_user=""
     local DRYRUN="${DRYRUN:-false}" positional=()
     case "$kind" in
         help|--help|-h) lemper_mail_help; return 0 ;;
@@ -179,7 +207,7 @@ function init_lemper_mail() {
         dns|check|status) action="$kind" ;;
         *) error "Unknown mail command."; return 1 ;;
     esac
-    lemper_parse_args 'hv' 'dry-run,yes,purge,enable,disable,password-file:,help,version' "$@" || return 1
+    lemper_parse_args 'hv' 'dry-run,yes,purge,enable,disable,password-file:,hosting-user:,help,version' "$@" || return 1
     set -- "${LEMPER_PARSED_ARGS[@]}"
     while [[ $# -gt 0 ]]; do
         argument="$1"; shift
@@ -196,11 +224,21 @@ function init_lemper_mail() {
             --password-file)
                 [[ $# -gt 0 && -z "$password_file" ]] || { error "Specify one password file."; return 1; }
                 password_file="$1"; shift ;;
+            --hosting-user)
+                [[ -z "$hosting_user" ]] && is_valid_username "$1" && [[ "$1" != root ]] || return 1
+                hosting_user="$1"; shift ;;
             --*) error "Unknown mail option."; return 1 ;;
             *) positional+=("$argument") ;;
         esac
     done
     address="${positional[0]:-}"; target="${positional[1]:-}"
+    if [[ -n "$hosting_user" ]]; then
+        [[ "$kind:$action" == account:add || "$kind:$action" == account:assign ]] || {
+            error "--hosting-user requires account add or assign."; return 1;
+        }
+    elif [[ "$kind:$action" == account:assign ]]; then
+        error "Mailbox assignment requires --hosting-user."; return 1
+    fi
     if [[ -n "$password_file" || -n "$login" ]]; then
         [[ "$kind" == account && ( "$action" == add || "$action" == edit ) ]] || { error "Login options require account add/edit."; return 1; }
     fi
@@ -209,7 +247,7 @@ function init_lemper_mail() {
     case "$kind:$action" in
         domain:list|account:list|alias:list|check:check|status:status) expected=0 ;;
         alias:add|alias:edit) expected=2 ;;
-        domain:add|domain:delete|account:add|account:edit|account:delete|alias:delete|dns:dns) ;;
+        domain:add|domain:delete|account:add|account:assign|account:edit|account:delete|alias:delete|dns:dns) ;;
         *) error "Unknown mail operation."; return 1 ;;
     esac
     if [[ "$action" == list && "$kind" != domain ]]; then
@@ -235,6 +273,6 @@ function init_lemper_mail() {
         status)
             systemctl status --no-pager postfix dovecot || return 1
             [[ ! -f "$(lemper_mail_root)/dkim-enabled" ]] || systemctl status --no-pager opendkim ;;
-        *) lemper_with_lock lemper_mail_change "$kind" "$action" "$address" "$target" "$password_file" "$login" "$purge" "$yes" ;;
+        *) lemper_with_lock lemper_mail_change "$kind" "$action" "$address" "$target" "$password_file" "$login" "$purge" "$yes" "$hosting_user" ;;
     esac
 }

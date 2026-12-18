@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"unicode"
 
 	"github.com/joglomedia/LEMPer/panel/internal/accountjobs"
 )
@@ -22,23 +23,41 @@ type accountRow struct {
 }
 
 type accountsPage struct {
-	Actor          string
-	CSRF           string
-	Catalog        *accountjobs.Catalog
-	Rows           []accountRow
-	OnboardRequest string
-	TLSRenewal     bool
-	Reauth         bool
-	Message        string
-	Result         *accountjobs.Result
-	Onboarded      bool
-	Stage          string
-	Retry          *accountjobs.Submission
-	RetryLabel     string
+	Actor            string
+	CSRF             string
+	PlansEnabled     bool
+	ContactsEnabled  bool
+	SitesEnabled     bool
+	LifecycleEnabled bool
+	RetentionEnabled bool
+	Search           string
+	Catalog          *accountjobs.Catalog
+	Rows             []accountRow
+	OnboardRequest   string
+	Reauth           bool
+	Message          string
+	Result           *accountjobs.Result
+	Onboarded        bool
+	Stage            string
+	Retry            *accountjobs.Submission
+	RetryLabel       string
 }
 
 func (h *accessHandler) serveAccounts(w http.ResponseWriter, r *http.Request, post bool) {
-	if !validAdminActionRequest(w, r, post) {
+	validated := r
+	var search string
+	if !post && r.URL.RawQuery != "" {
+		query, err := url.ParseQuery(r.URL.RawQuery)
+		search = strings.TrimSpace(query.Get("q"))
+		if err != nil || len(r.URL.RawQuery) > 1024 || len(query) != 1 || len(query["q"]) != 1 || len(search) > 256 ||
+			strings.ContainsFunc(query.Get("q"), unicode.IsControl) {
+			requestError(w, http.StatusBadRequest)
+			return
+		}
+		validated = r.Clone(r.Context())
+		validated.URL.RawQuery = ""
+	}
+	if !validAdminActionRequest(w, validated, post) {
 		return
 	}
 	cookies := r.CookiesNamed(h.sessionName)
@@ -70,10 +89,10 @@ func (h *accessHandler) serveAccounts(w http.ResponseWriter, r *http.Request, po
 		return
 	}
 	attempt.succeeded()
-	view := accountsPage{Actor: actor, TLSRenewal: h.tls != nil}
+	view := accountsPage{Actor: actor, Search: search}
 	if !h.enrolled(actor) {
 		view.Message = "Administrator access is unavailable for this account."
-		renderPage(w, http.StatusForbidden, "accounts", view)
+		h.renderPage(w, http.StatusForbidden, "accounts", view)
 		return
 	}
 	if post {
@@ -103,14 +122,22 @@ func (h *accessHandler) listAccounts(w http.ResponseWriter, r *http.Request, vie
 		if status == http.StatusServiceUnavailable && !errors.Is(err, accountjobs.ErrBusy) {
 			view.Message = "The hosting account catalog is temporarily unavailable."
 		}
-		renderPage(w, status, "accounts", view)
+		h.renderPage(w, status, "accounts", view)
 		return
 	}
 	view.Catalog, view.Reauth = &catalog, !fresh
+	_, view.PlansEnabled = h.accounts.(accountjobs.PlansBackend)
+	_, view.ContactsEnabled = h.accounts.(accountjobs.ContactsBackend)
+	_, view.SitesEnabled = h.accounts.(accountjobs.SiteBackend)
+	_, view.LifecycleEnabled = h.accounts.(accountjobs.LifecycleBackend)
+	_, view.RetentionEnabled = h.accounts.(accountjobs.RetentionBackend)
 	if fresh && len(catalog.Plans) != 0 {
 		view.OnboardRequest = newAccountRequestID()
 	}
 	for _, account := range catalog.Accounts {
+		if view.Search != "" && !strings.Contains(strings.ToLower(account.Subject+" "+account.Login+" "+account.Domain+" "+account.Plan), strings.ToLower(view.Search)) {
+			continue
+		}
 		row := accountRow{Account: account}
 		if fresh && account.State == "active" {
 			row.OffboardRequest = newAccountRequestID()
@@ -128,7 +155,7 @@ func (h *accessHandler) renderAccountsForm(w http.ResponseWriter, r *http.Reques
 	if view.CSRF == "" {
 		view.CSRF = h.newCSRF(w)
 	}
-	renderPage(w, status, "accounts", view)
+	h.renderPage(w, status, "accounts", view)
 }
 
 func (h *accessHandler) submitAccount(w http.ResponseWriter, r *http.Request, view accountsPage, fresh bool, form url.Values) {
@@ -161,7 +188,7 @@ func (h *accessHandler) submitAccount(w http.ResponseWriter, r *http.Request, vi
 			h.renderAccountsForm(w, r, status, view)
 			return
 		}
-		renderPage(w, status, "accounts", view)
+		h.renderPage(w, status, "accounts", view)
 		return
 	}
 	view.Result = &result
@@ -172,7 +199,7 @@ func (h *accessHandler) submitAccount(w http.ResponseWriter, r *http.Request, vi
 		return
 	}
 	view.Onboarded = input.Operation == "onboard"
-	renderPage(w, http.StatusOK, "accounts", view)
+	h.renderPage(w, http.StatusOK, "accounts", view)
 }
 
 func accountsError(err error) (int, string) {

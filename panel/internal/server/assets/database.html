@@ -1,0 +1,387 @@
+{{define "database"}}
+{{$nav := .Navigation}}{{with .Content}}{{$ := .}}
+<!DOCTYPE html>
+<html lang="en">
+<head>{{template "head" "Databases"}}</head>
+<body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <div class="panel-layout{{if not $nav.Visible}} panel-layout-public{{end}}">
+        {{template "panel-navigation" $nav}}
+        <main id="main" class="hosting" tabindex="-1">
+            <h1>Databases</h1>
+            {{if .List}}<p class="page-intro">Create a database and login inside your hosting plan. The panel generates the password and shows it once. Deleting a panel-managed database is permanent.</p>{{end}}
+            {{if .Message}}<p class="error" role="alert">{{.Message}}</p>{{end}}
+            {{if .Applied}}
+                <section id="database-result" class="card" aria-labelledby="database-created">
+                    <div role="status">
+                        <h2 id="database-created">Database created</h2>
+                        <dl class="facts">
+                            <dt>Database</dt><dd><code>{{.Applied.Database}}</code></dd>
+                            <dt>Login</dt><dd><code>{{.Applied.Login}}</code></dd>
+                            <dt>Password</dt><dd><pre class="well"><code>{{.Applied.Password}}</code></pre></dd>
+                        </dl>
+                        <p>Store this password now. It will not be shown again. Update the application configuration before starting another request.</p>
+                    </div>
+                    <p>Request ID <code>{{.Applied.RequestID}}</code></p>
+                </section>
+            {{end}}
+            {{if .Rotated}}
+                <section id="database-rotated" class="card" aria-labelledby="database-rotated-title">
+                    <div role="status">
+                        <h2 id="database-rotated-title">Database login password rotated</h2>
+                        <dl class="facts">
+                            <dt>Login</dt><dd><code>{{.Rotated.Login}}</code></dd>
+                            <dt>New password</dt><dd><pre class="well"><code>{{.Rotated.Password}}</code></pre></dd>
+                        </dl>
+                        <p>Store this password now. It will not be shown again. The previous password no longer works.</p>
+                    </div>
+                    <p>Request ID <code>{{.Rotated.RequestID}}</code></p>
+                </section>
+            {{end}}
+            {{if .Deleted}}
+                <section id="database-deleted" class="card" aria-labelledby="database-deleted-title">
+                    <div role="status">
+                        <h2 id="database-deleted-title">Database deleted</h2>
+                        <dl class="facts">
+                            <dt>Database</dt><dd><code>{{.Deleted.Database}}</code></dd>
+                        </dl>
+                        <p>The schema and its data were permanently removed. The login, backups and site ownership records are unchanged.</p>
+                    </div>
+                    <p>Request ID <code>{{.Deleted.RequestID}}</code></p>
+                </section>
+            {{end}}
+            {{if .LoginDeleted}}
+                <section id="database-login-deleted" class="card" aria-labelledby="database-login-deleted-title">
+                    <div role="status">
+                        <h2 id="database-login-deleted-title">Database login deleted</h2>
+                        <dl class="facts">
+                            <dt>Login</dt><dd><code>{{.LoginDeleted.Login}}</code></dd>
+                        </dl>
+                        <p>The login and its remaining grants were removed. Databases, backups and site ownership records are unchanged.</p>
+                    </div>
+                    <p>Request ID <code>{{.LoginDeleted.RequestID}}</code></p>
+                </section>
+            {{end}}
+            {{if .Exported}}
+                <section id="database-exported" class="card" aria-labelledby="database-exported-title">
+                    <div role="status">
+                        <h2 id="database-exported-title">Database export staged</h2>
+                        <dl class="facts">
+                            <dt>Database</dt><dd><code>{{.Exported.Database}}</code></dd>
+                            <dt>Archive</dt><dd><code>{{.Exported.Staging}}</code></dd>
+                            <dt>SHA-256</dt><dd><code>{{.Exported.SHA256}}</code></dd>
+                            <dt>Size</dt><dd>{{.Exported.Bytes}} bytes</dd>
+                        </dl>
+                        <p>The archive is held in a root-only staging directory. Downloading requires the separate <code>site.database.download</code> grant; restoring it to an isolated schema requires <code>site.database.restore</code>. Promotion over live data remains a reviewed operator action.</p>
+                    </div>
+                    <p>Request ID <code>{{.Exported.RequestID}}</code></p>
+                    {{with $.Download}}
+                        <form action="/database/export/download" method="post">
+                            {{template "csrf" .}}
+                            <input type="hidden" name="site" value="{{.Site}}">
+                            <input type="hidden" name="generation" value="{{.Generation}}">
+                            <input type="hidden" name="request_id" value="{{.RequestID}}">
+                            <input type="hidden" name="database" value="{{.Database}}">
+                            <button type="submit">Download staged archive</button>
+                        </form>
+                    {{end}}
+                    {{with $.Restore}}
+                        <form action="/database/restore" method="post">
+                            {{template "csrf" .}}
+                            <input type="hidden" name="site" value="{{.Site}}">
+                            <input type="hidden" name="generation" value="{{.Generation}}">
+                            <input type="hidden" name="request_id" value="{{.RequestID}}">
+                            <input type="hidden" name="source_request_id" value="{{.SourceRequestID}}">
+                            <input type="hidden" name="database" value="{{.Database}}">
+                            <button type="submit">Restore to isolated schema</button>
+                        </form>
+                    {{end}}
+                </section>
+            {{end}}
+            {{if .Restored}}
+                <section id="database-restored" class="card" aria-labelledby="database-restored-title">
+                    <div role="status">
+                        <h2 id="database-restored-title">Isolated restore complete</h2>
+                        <dl class="facts">
+                            <dt>Source database</dt><dd><code>{{.Restored.Database}}</code></dd>
+                            <dt>Isolated schema</dt><dd><code>{{.Restored.Target}}</code></dd>
+                            <dt>Tables</dt><dd>{{.Restored.Tables}}</dd>
+                            <dt>Archive size</dt><dd>{{.Restored.Bytes}} bytes</dd>
+                        </dl>
+                        <p>The copy is a separate panel-managed schema with no login or site binding. It consumes one database slot and can be deleted with the existing database-delete grant. Promotion over live data remains a separate reviewed operator action.</p>
+                    </div>
+                    <p>Request ID <code>{{.Restored.RequestID}}</code></p>
+                </section>
+            {{end}}
+            {{if .Recovery}}
+                <section id="database-recovery" class="card" aria-labelledby="database-recovery-title">
+                    <h2 id="database-recovery-title">Staged database exports</h2>
+                    <p>Applied exports remain available while the site grant stays current. Each action re-verifies the private archive before use.</p>
+                    {{range .Recovery}}
+                        <article>
+                            <h3><code>{{.Database}}</code> on <bdi>{{.SiteName}}</bdi></h3>
+                            <p>Request ID <code>{{.RequestID}}</code> · {{.Bytes}} bytes</p>
+                            {{with .Download}}
+                                <form action="/database/export/download" method="post">
+                                    {{template "csrf" .}}
+                                    <input type="hidden" name="site" value="{{.Site}}">
+                                    <input type="hidden" name="generation" value="{{.Generation}}">
+                                    <input type="hidden" name="request_id" value="{{.RequestID}}">
+                                    <input type="hidden" name="database" value="{{.Database}}">
+                                    <button type="submit">Download</button>
+                                </form>
+                            {{end}}
+                            {{with .Restore}}
+                                <form action="/database/restore" method="post">
+                                    {{template "csrf" .}}
+                                    <input type="hidden" name="site" value="{{.Site}}">
+                                    <input type="hidden" name="generation" value="{{.Generation}}">
+                                    <input type="hidden" name="request_id" value="{{.RequestID}}">
+                                    <input type="hidden" name="source_request_id" value="{{.SourceRequestID}}">
+                                    <input type="hidden" name="database" value="{{.Database}}">
+                                    <button type="submit">Restore to isolated schema</button>
+                                </form>
+                            {{end}}
+                        </article>
+                    {{end}}
+                </section>
+            {{end}}
+            {{if .RequestID}}<p>Request ID <code>{{.RequestID}}</code></p>{{end}}
+            {{with .Retry}}
+                <section class="card" aria-labelledby="database-retry">
+                    <h2 id="database-retry">Retry this request</h2>
+                    <p>The database and login names are fixed for this request. The panel never accepts a password from the browser.</p>
+                    <form action="/database" method="post">
+                        {{template "csrf" .}}
+                        <input type="hidden" name="site" value="{{.Site}}">
+                        <input type="hidden" name="generation" value="{{.Generation}}">
+                        <input type="hidden" name="request_id" value="{{.RequestID}}">
+                        <label for="retry-database">Database name</label>
+                        <input id="retry-database" name="database" value="{{.Database}}" readonly>
+                        <label for="retry-login">Login name</label>
+                        <input id="retry-login" name="login" value="{{.Login}}" readonly>
+                        <button type="submit">Retry database creation</button>
+                    </form>
+                </section>
+            {{end}}
+            {{with .RotateRetry}}
+                <section class="card" aria-labelledby="database-rotate-retry">
+                    <h2 id="database-rotate-retry">Retry this rotation</h2>
+                    <p>The login is fixed for this request. Retry until the panel confirms the new password.</p>
+                    <form action="/database/rotate" method="post">
+                        {{template "csrf" .}}
+                        <input type="hidden" name="site" value="{{.Site}}">
+                        <input type="hidden" name="generation" value="{{.Generation}}">
+                        <input type="hidden" name="request_id" value="{{.RequestID}}">
+                        <label for="rotate-retry-login">Login name</label>
+                        <input id="rotate-retry-login" name="login" value="{{.Login}}" readonly>
+                        <button type="submit">Retry password rotation</button>
+                    </form>
+                </section>
+            {{end}}
+            {{with .DeleteRetry}}
+                <section class="card" aria-labelledby="database-delete-retry">
+                    <h2 id="database-delete-retry">Retry this deletion</h2>
+                    <p>The database is fixed for this request. Retry until the panel confirms the deletion.</p>
+                    <form action="/database/delete" method="post">
+                        {{template "csrf" .}}
+                        <input type="hidden" name="site" value="{{.Site}}">
+                        <input type="hidden" name="generation" value="{{.Generation}}">
+                        <input type="hidden" name="request_id" value="{{.RequestID}}">
+                        <input type="hidden" name="database" value="{{.Database}}">
+                        <input type="hidden" name="confirm" value="delete">
+                        <p>Database <code>{{.Database}}</code></p>
+                        <button type="submit">Retry database deletion</button>
+                    </form>
+                </section>
+            {{end}}
+            {{with .LoginDeleteRetry}}
+                <section class="card" aria-labelledby="database-login-delete-retry">
+                    <h2 id="database-login-delete-retry">Retry this login deletion</h2>
+                    <p>The login is fixed for this request. Retry until the panel confirms the deletion.</p>
+                    <form action="/database/login-delete" method="post">
+                        {{template "csrf" .}}
+                        <input type="hidden" name="site" value="{{.Site}}">
+                        <input type="hidden" name="generation" value="{{.Generation}}">
+                        <input type="hidden" name="request_id" value="{{.RequestID}}">
+                        <input type="hidden" name="login" value="{{.Login}}">
+                        <input type="hidden" name="confirm" value="delete">
+                        <p>Login <code>{{.Login}}</code></p>
+                        <button type="submit">Retry login deletion</button>
+                    </form>
+                </section>
+            {{end}}
+            {{with .ExportRetry}}
+                <section class="card" aria-labelledby="database-export-retry">
+                    <h2 id="database-export-retry">Retry this export</h2>
+                    <p>The database is fixed for this request. Retry until the panel confirms the staged archive.</p>
+                    <form action="/database/export" method="post">
+                        {{template "csrf" .}}
+                        <input type="hidden" name="site" value="{{.Site}}">
+                        <input type="hidden" name="generation" value="{{.Generation}}">
+                        <input type="hidden" name="request_id" value="{{.RequestID}}">
+                        <input type="hidden" name="database" value="{{.Database}}">
+                        <p>Database <code>{{.Database}}</code></p>
+                        <button type="submit">Retry database export</button>
+                    </form>
+                </section>
+            {{end}}
+            {{with .DownloadRetry}}
+                <section class="card" aria-labelledby="database-download-retry">
+                    <h2 id="database-download-retry">Retry this download</h2>
+                    <p>The staged archive is fixed for this request. Retry until the panel confirms the download.</p>
+                    <form action="/database/export/download" method="post">
+                        {{template "csrf" .}}
+                        <input type="hidden" name="site" value="{{.Site}}">
+                        <input type="hidden" name="generation" value="{{.Generation}}">
+                        <input type="hidden" name="request_id" value="{{.RequestID}}">
+                        <input type="hidden" name="database" value="{{.Database}}">
+                        <p>Database <code>{{.Database}}</code></p>
+                        <button type="submit">Retry archive download</button>
+                    </form>
+                </section>
+            {{end}}
+            {{with .RestoreRetry}}
+                <section class="card" aria-labelledby="database-restore-retry">
+                    <h2 id="database-restore-retry">Retry this isolated restore</h2>
+                    <p>The source export is fixed for this request. Retry until the panel confirms the isolated schema.</p>
+                    <form action="/database/restore" method="post">
+                        {{template "csrf" .}}
+                        <input type="hidden" name="site" value="{{.Site}}">
+                        <input type="hidden" name="generation" value="{{.Generation}}">
+                        <input type="hidden" name="request_id" value="{{.RequestID}}">
+                        <input type="hidden" name="source_request_id" value="{{.SourceRequestID}}">
+                        <input type="hidden" name="database" value="{{.Database}}">
+                        <p>Source database <code>{{.Database}}</code></p>
+                        <button type="submit">Retry isolated restore</button>
+                    </form>
+                </section>
+            {{end}}
+            {{if .List}}
+                <section class="card" aria-labelledby="database-resources">
+                    <h2 id="database-resources">Managed databases and logins</h2>
+                    {{if .Resources}}
+                        <p>Database sizes come from the live local MariaDB catalog and may be unavailable while the service is stopped.</p>
+                        <dl class="facts well">
+                            {{range .Resources}}
+                                <dt>{{if eq .Kind "database"}}Database{{else}}Login{{end}}</dt>
+                                <dd><code>{{.Name}}</code>{{if eq .State "pending"}} <strong>pending</strong>{{else if .Managed}} <strong>panel-managed</strong>{{end}}{{if eq .Kind "database"}}{{with .Bytes}} · {{.}} bytes{{end}}{{end}}</dd>
+                            {{end}}
+                        </dl>
+                    {{else}}
+                        <p>No managed databases or logins are recorded for this account.</p>
+                    {{end}}
+                </section>
+                {{if .Sites}}
+                    <h2>Create a database</h2>
+                    {{range .Sites}}
+                        <section class="card" aria-labelledby="database-site-{{.Site}}">
+                            <h2 id="database-site-{{.Site}}">Site <bdi>{{.SiteName}}</bdi></h2>
+                            <form action="/database" method="post">
+                                {{template "csrf" .}}
+                                <input type="hidden" name="site" value="{{.Site}}">
+                                <input type="hidden" name="generation" value="{{.Generation}}">
+                                <input type="hidden" name="request_id" value="{{.RequestID}}">
+                                <label for="database-{{.Site}}">Database name</label>
+                                <input id="database-{{.Site}}" name="database" pattern="[A-Za-z_][A-Za-z0-9_]{0,63}" maxlength="64" autocomplete="off" required aria-describedby="database-hint-{{.Site}}">
+                                <small id="database-hint-{{.Site}}">Use a lowercase name with letters, digits or underscores.</small>
+                                <label for="login-{{.Site}}">Login name</label>
+                                <input id="login-{{.Site}}" name="login" pattern="[A-Za-z0-9_][A-Za-z0-9_.-]{0,31}" maxlength="32" autocomplete="off" required aria-describedby="login-hint-{{.Site}}">
+                                <small id="login-hint-{{.Site}}">Use up to 32 letters, digits, dots, underscores or hyphens.</small>
+                                <button type="submit">Create database</button>
+                            </form>
+                        </section>
+                    {{end}}
+                {{else}}
+                    <p class="card">No sites grant database creation to this account.</p>
+                {{end}}
+                {{if .RotateSites}}
+                    <h2>Rotate a database login</h2>
+                    {{range .RotateSites}}
+                        <section class="card" aria-labelledby="database-rotate-{{.Site}}">
+                            <h2 id="database-rotate-{{.Site}}">Site <bdi>{{.SiteName}}</bdi></h2>
+                            {{if .Logins}}
+                                <form action="/database/rotate" method="post">
+                                    {{template "csrf" .}}
+                                    <input type="hidden" name="site" value="{{.Site}}">
+                                    <input type="hidden" name="generation" value="{{.Generation}}">
+                                    <input type="hidden" name="request_id" value="{{.RequestID}}">
+                                    <label for="rotate-login-{{.Site}}">Managed login</label>
+                                    <select id="rotate-login-{{.Site}}" name="login" required>
+                                        {{range .Logins}}<option value="{{.}}">{{.}}</option>{{end}}
+                                    </select>
+                                    <small>Rotating a login changes the password for every database that uses it. Update each application immediately.</small>
+                                    <button type="submit">Rotate password</button>
+                                </form>
+                            {{else}}
+                                <p>No active managed login is available to rotate.</p>
+                            {{end}}
+                        </section>
+                    {{end}}
+                {{end}}
+                {{if .Deletes}}
+                    <h2>Delete a managed database</h2>
+                    {{range .Deletes}}
+                        <section class="card" aria-labelledby="database-delete-{{.Site}}-{{.Database}}">
+                            <h2 id="database-delete-{{.Site}}-{{.Database}}">Site <bdi>{{.SiteName}}</bdi></h2>
+                            <p>Delete <code>{{.Database}}</code>. The schema and all of its data are removed permanently. Logins, backups and site database records are not changed.</p>
+                            <form action="/database/delete" method="post">
+                                {{template "csrf" .}}
+                                <input type="hidden" name="site" value="{{.Site}}">
+                                <input type="hidden" name="generation" value="{{.Generation}}">
+                                <input type="hidden" name="request_id" value="{{.RequestID}}">
+                                <input type="hidden" name="database" value="{{.Database}}">
+                                <label><input name="confirm" type="checkbox" value="delete" required> I understand this permanently deletes the database and its data.</label>
+                                <button type="submit">Delete database permanently</button>
+                            </form>
+                        </section>
+                    {{end}}
+                {{else if .CanDelete}}
+                    <p class="card">No panel-managed active database is available to delete.</p>
+                {{end}}
+                {{if .Exports}}
+                    <h2>Export a managed database</h2>
+                    {{range .Exports}}
+                        <section class="card" aria-labelledby="database-export-{{.Site}}-{{.Database}}">
+                            <h2 id="database-export-{{.Site}}-{{.Database}}">Site <bdi>{{.SiteName}}</bdi></h2>
+                            <p>Export <code>{{.Database}}</code> to a root-private staging archive. Live data is read without stopping writes. No browser download is created by this action.</p>
+                            <form action="/database/export" method="post">
+                                {{template "csrf" .}}
+                                <input type="hidden" name="site" value="{{.Site}}">
+                                <input type="hidden" name="generation" value="{{.Generation}}">
+                                <input type="hidden" name="request_id" value="{{.RequestID}}">
+                                <input type="hidden" name="database" value="{{.Database}}">
+                                <button type="submit">Export database</button>
+                            </form>
+                        </section>
+                    {{end}}
+                {{else if .CanExport}}
+                    <p class="card">No panel-managed active database is available to export.</p>
+                {{end}}
+                {{if .LoginDeletes}}
+                    <h2>Delete a managed database login</h2>
+                    {{range .LoginDeletes}}
+                        <section class="card" aria-labelledby="database-login-delete-{{.Site}}-{{.Login}}">
+                            <h2 id="database-login-delete-{{.Site}}-{{.Login}}">Site <bdi>{{.SiteName}}</bdi></h2>
+                            <p>Delete login <code>{{.Login}}</code>. The panel refuses this while the login still grants access to a live database. The login and its remaining grants are removed permanently.</p>
+                            <form action="/database/login-delete" method="post">
+                                {{template "csrf" .}}
+                                <input type="hidden" name="site" value="{{.Site}}">
+                                <input type="hidden" name="generation" value="{{.Generation}}">
+                                <input type="hidden" name="request_id" value="{{.RequestID}}">
+                                <input type="hidden" name="login" value="{{.Login}}">
+                                <label><input name="confirm" type="checkbox" value="delete" required> I understand this permanently deletes the login and its remaining grants.</label>
+                                <button type="submit">Delete login permanently</button>
+                            </form>
+                        </section>
+                    {{end}}
+                {{else if .CanDeleteLogins}}
+                    <p class="card">No panel-managed active login is available to delete.</p>
+                {{end}}
+            {{end}}
+        </main>
+    </div>
+</body>
+</html>
+{{end}}
+{{end}}

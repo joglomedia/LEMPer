@@ -99,6 +99,23 @@ are not supported. Aliases target a managed mailbox, which avoids forwarding
 loops. Authenticate with the full mailbox address. A mailbox may send as its
 own address or an alias targeting it; another account cannot impersonate it.
 
+### Assign mailboxes to hosting accounts
+
+Specify the hosting login when creating a mailbox or record the verified owner
+of an existing unassigned mailbox.
+
+```bash
+sudo lemperctl mail account add billing@example.com --hosting-user=customer
+sudo lemperctl mail account assign sales@example.net --hosting-user=customer
+sudo lemperctl hosting mail-usage customer
+```
+
+Assignment charges the mailbox and all aliases currently pointing to it.
+Adding or retargeting an alias checks the destination mailbox owner's plan.
+Mailboxes without a hosting owner stay under the provider's management and
+consume no hosting account's slots. An existing ownership assignment is tied to
+the recorded Linux login and UID. [Mail plan limits](HOSTING.md#limit-managed-mailboxes-and-aliases)
+
 Change a password with `sudo lemperctl mail account edit sales@example.net`.
 For automation, pass `--password-file /root/mail-password` to account add/edit.
 The file must be root-owned, regular, mode `0600`, and contain one password line
@@ -171,6 +188,9 @@ DNS administration step, not performed by the CLI.
 ## Operations, backup, and recovery
 
 Use `lemperctl stack start|stop|restart|reload|status|update mailer` to control services.
+Administrators with the required panel grants can start or restart the
+managed Dovecot service or primary Postfix instance individually.
+[Panel mail service controls](panel/SERVICE_CONTROLS.md#start-or-restart-postfix-and-dovecot)
 `lemperctl mail check` validates Postfix, Dovecot, the submission author policy,
 and enabled DKIM configuration.
 Configuration is generated from tracked templates in `etc/mail/`; live map data

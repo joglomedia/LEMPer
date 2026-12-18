@@ -316,8 +316,9 @@ function db_operations() {
     local DBHOST="" DBPORT="" DBUSER="" DBPASS="" DBPASS_FILE="" DBNAME="" DBPREFIX=""
     local DBCOLLATION="" DBPRIVILEGES="" DBFILE="" DBQUERY="" DBSCHEDULE="" EXTRA_ARGS="" DBKEEP=""
     local DBUSER2="" DBHOST2="" DBPASS2="" DBROOTPASS="" USEROOT=false
+    local hosting_user=""
     local DRYRUN="${DRYRUN:-false}" VERBOSE="${VERBOSE:-false}"
-    lemper_parse_args 'a:H:P:u:p:n:b:C:g:f:q:x:DrhVv' 'action:,dbhost:,dbport:,dbuser:,dbpass:,dbpass-file:,dbname:,dbprefix:,dbcollation:,dbprivileges:,dbfile:,dbquery:,dbschedule:,keep:,extra-args:,dry-run,root,help,verbose,version' "$@" || return 1
+    lemper_parse_args 'a:H:P:u:p:n:b:C:g:f:q:x:DrhVv' 'action:,dbhost:,dbport:,dbuser:,dbpass:,dbpass-file:,dbname:,dbprefix:,dbcollation:,dbprivileges:,dbfile:,dbquery:,dbschedule:,keep:,extra-args:,hosting-user:,dry-run,root,help,verbose,version' "$@" || return 1
     set -- "${LEMPER_PARSED_ARGS[@]}"
 
     # Args counter
@@ -373,6 +374,11 @@ function db_operations() {
                 shift
                 DBPASS_FILE="${1}"
                 shift
+            ;;
+            --hosting-user)
+                hosting_user="$2"
+                is_valid_username "$hosting_user" && [[ "$hosting_user" != root ]] || return 1
+                shift 2
             ;;
             -P | --dbport)
                 shift
@@ -509,6 +515,24 @@ function db_operations() {
             MYSQLCLI=$(command -v mysql)
         else
             fail "MariaDB/MySQL is required to perform database operations, but it is not available in your current stack. Please install one of them first."
+        fi
+        if [[ -n "$hosting_user" ]]; then
+            [[ "$DBHOST:$DBPORT" == localhost:3306 && -z "$EXTRA_ARGS" ]] ||
+                { error "Managed database resources use the local MariaDB catalog."; return 1; }
+            lemper_load_module services/hosting/plans && lemper_load_module services/hosting/database || return 1
+            case "${ACTION}:${1:-}" in
+                create:|add:)
+                    [[ -n "$DBNAME" ]] || { error "Specify --dbname for a managed database."; return 1; }
+                    lemper_with_lock lemper_hosting_database_provision "$hosting_user" "$DBNAME" "$DBUSER" '' database
+                    ;;
+                account:create|account:add|account:new)
+                    [[ $# == 1 && -z "$DBNAME" && -n "$DBUSER" && ( -n "$DBPASS" || "$DRYRUN" == true ) ]] ||
+                        { error "Specify --dbuser and a protected password for a managed database user."; return 1; }
+                    lemper_with_lock lemper_hosting_database_provision "$hosting_user" '' "$DBUSER" "$DBPASS" login
+                    ;;
+                *) error "--hosting-user is supported by db create and db account create."; return 1 ;;
+            esac
+            return "$?"
         fi
 
         # Database operations based on supplied action argument.
@@ -852,6 +876,9 @@ GLOBAL PARAMETERS
 
   --dbname=<database_name>
       Selected database that will be used for operations.
+
+  --hosting-user=<login>
+      Bind a local db create or db account create to a Linux hosting account.
 
   --dbfile=<path>
       Backup directory, export filename, or restore/import input file.

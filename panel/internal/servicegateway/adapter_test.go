@@ -1,6 +1,7 @@
 package servicegateway
 
 import (
+	"encoding/json/v2"
 	"fmt"
 	"net"
 	"os"
@@ -64,5 +65,66 @@ func TestGatewayRejectsUntrustedListenerOrInstallation(t *testing.T) {
 		if _, err := adapter.Reload(t.Context(), servicejobs.Submission{}); err != servicejobs.ErrDenied {
 			t.Error("did not fence reload against the gateway installation")
 		}
+	}
+}
+
+func TestAdapterAllowsBoundedPolicyRequests(t *testing.T) {
+	a := commandAdapter{installation: strings.Repeat("a", 64)}
+	path := filepath.Join(t.TempDir(), adapterName)
+	script := "#!/bin/bash\ncat >/dev/null\nprintf '%s' '{\"rules\":[],\"current_ports\":[],\"warnings\":[]}'\n"
+	if err := os.WriteFile(path, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	rules := make([]servicejobs.FirewallPolicyRule, servicejobs.MaxPolicyRules)
+	for i := range rules {
+		sources := make([]string, servicejobs.MaxPolicySources)
+		for j := range sources {
+			sources[j] = fmt.Sprintf("198.51.100.%d/32", i*servicejobs.MaxPolicySources+j)
+		}
+		rules[i] = servicejobs.FirewallPolicyRule{Protocol: "tcp", Port: uint16(i + 1), Sources: sources}
+	}
+	input := servicejobs.FirewallPolicyReviewRequest{Subject: "provider", Rules: rules}
+	wire, err := json.Marshal(input)
+	if err != nil || len(wire) <= servicejobs.MaxRequest || len(wire) > servicejobs.MaxPolicyRequest {
+		t.Fatal("the policy fixture does not exercise the wider bound")
+	}
+	var result servicejobs.FirewallPolicyReview
+	if err := a.runCommandLimit(t.Context(), time.Second, path, "firewall-policy-review", input, &result, servicejobs.MaxPolicyRequest); err != nil {
+		t.Fatal("the policy request was rejected by its own bound")
+	}
+	if err := a.runCommandLimit(t.Context(), time.Second, path, "firewall-policy-review", input, &result, servicejobs.MaxRequest); err != servicejobs.ErrUnavailable {
+		t.Fatal("the policy request was not fenced by the smaller bound")
+	}
+}
+
+func TestAdapterAllowsBoundedPolicyApplyRequests(t *testing.T) {
+	a := commandAdapter{installation: strings.Repeat("a", 64)}
+	path := filepath.Join(t.TempDir(), adapterName)
+	script := "#!/bin/bash\n[[ $1 == firewall-policy-apply ]] || exit 1\ncat >/dev/null\nprintf '%s' '{}'\n"
+	if err := os.WriteFile(path, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	rules := make([]servicejobs.FirewallPolicyRule, servicejobs.MaxPolicyRules)
+	for i := range rules {
+		sources := make([]string, servicejobs.MaxPolicySources)
+		for j := range sources {
+			sources[j] = fmt.Sprintf("198.51.100.%d/32", i*servicejobs.MaxPolicySources+j)
+		}
+		rules[i] = servicejobs.FirewallPolicyRule{Protocol: "tcp", Port: uint16(i + 1), Sources: sources}
+	}
+	input := servicejobs.FirewallPolicyApplyRequest{
+		Subject: "provider", Generation: 7, RequestID: strings.Repeat("a", 64),
+		CandidateRevision: strings.Repeat("b", 64), Rules: rules,
+	}
+	wire, err := json.Marshal(input)
+	if err != nil || len(wire) <= servicejobs.MaxRequest || len(wire) >= servicejobs.MaxPolicyApplyRequest {
+		t.Fatal("the policy apply fixture does not exercise the wider bound")
+	}
+	var result servicejobs.FirewallPolicyApplyResult
+	if err := a.runCommandLimit(t.Context(), time.Second, path, "firewall-policy-apply", input, &result, servicejobs.MaxPolicyApplyRequest); err != nil {
+		t.Fatal("the policy apply request was rejected by its own bound")
+	}
+	if err := a.runCommandLimit(t.Context(), time.Second, path, "firewall-policy-apply", input, &result, len(wire)-1); err != servicejobs.ErrUnavailable {
+		t.Fatal("the policy apply request was not fenced at its wire size")
 	}
 }
