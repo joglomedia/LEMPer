@@ -114,6 +114,7 @@ var allowed = map[string][]string{
 		"service.fail2ban.start", "service.fail2ban.reload", "service.fail2ban.install", "service.fail2ban.update",
 		"service.monit.install", "service.monit.update",
 		"service.crowdsec.start", "service.crowdsec.restart",
+		"service.crowdsec.install", "service.crowdsec.update", "service.crowdsec.remove",
 		"service.monit.start", "service.monit.restart", "service.restic.install", "service.restic.update", "service.restic.remove",
 		"service.quota.install", "service.quota.update", "service.quota.remove",
 		"service.imagemagick.install", "service.imagemagick.update", "service.imagemagick.remove",

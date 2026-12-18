@@ -8,7 +8,7 @@ The console shows detected installation and LEMPer ownership, live systemd
 health and boot state, and the reviewed actions available for that component.
 Its action list is derived from those observations, registered operation
 support, package capabilities and the administrator's current grants. A
-component without a supported panel operation—such as an absent CrowdSec
+component without a supported panel operation—such as an absent Certbot
 installation—shows an explanatory notice instead of an **Install** button; use
 host tooling or `lemperctl` for operations the panel does not offer. Listed
 components can have distribution, architecture or package-source requirements.
@@ -556,6 +556,32 @@ sudo lemperctl panel acknowledge-fail2ban REQUEST_ID
 
 [Site jail management](../FEATURES.md#security)
 
+## Manage the CrowdSec package
+
+Grant only the required actions from `service.crowdsec.install`,
+`service.crowdsec.update` and `service.crowdsec.remove` alongside `health.read`.
+Advance the grant generation and republish. Choose **Manage** on the CrowdSec
+row and review the exact package version before confirming with fresh MFA.
+
+The job uses the existing trusted APT indexes. The simulation must change only
+`crowdsec`. Resolve dependencies on the host first. Installation requires a
+clean host without residual configuration or data. It installs the engine
+only. Bouncers and hub customization remain host tasks. Package scripts can
+activate the daemon. Updates require a running managed engine and can interrupt
+detection. The worker checks the packaged unit, configuration and authenticated
+loopback API before reporting success.
+
+Removal requires an already stopped, boot-disabled managed unit. Verify that
+no other systems depend on this API before retiring it. Local bouncer files
+under `/etc/crowdsec/bouncers` block removal. The job uses dpkg
+removal without purge. Back up credentials, policy and SQLite data on the host
+before maintenance. Retained files prevent automatic reinstallation.
+
+For an uncertain result, inspect the package, daemon and protection on the host.
+Use `sudo lemperctl panel package-job show REQUEST_ID crowdsec` and reconcile
+the host before using `sudo lemperctl panel package-job acknowledge REQUEST_ID crowdsec`.
+Runtime and package jobs block each other while a request is pending.
+
 ## Start or restart CrowdSec and Monit
 
 Keep `health.read` and grant the operations the operator needs from
@@ -564,13 +590,6 @@ and `service.monit.restart`. Advance the stack grant generation and republish
 inventory. Open the **CrowdSec** or **Monit** component console from **Stack
 overview**. Submit a reviewed action with a fresh sign-in and a new authenticator
 code.
-
-LEMPer does not currently register a panel installation operation for CrowdSec.
-An absent CrowdSec component therefore shows an unsupported-installation notice
-instead of an **Install** button. Install and manage CrowdSec with host tooling
-or `lemperctl`; the console offers start and restart only when the managed
-installation is present and the operator has the matching grant. Monit supports
-reviewed package install and update actions through the same console.
 
 CrowdSec uses the managed package unit with a loopback local API, local SQLite
 state and the standard protected configurations and hub paths. Optional
@@ -617,8 +636,8 @@ lifecycle actions.
 
 The review shows the host platform, installed version and candidate from the
 component's package or release source. Update and removal require LEMPer
-ownership. Restic and quota jobs change one package at a time. Use the host CLI
-to review and install any prerequisites for those two components.
+ownership. CrowdSec, Restic and quota jobs change one package at a time. Use the host CLI
+to review and install any prerequisites for those components.
 
 - **Restic** supports `service.restic.install`, `service.restic.update` and
   `service.restic.remove`. Update and removal check for active Restic processes.
@@ -846,7 +865,7 @@ are omitted or accompanied by an explanatory notice.
 | Mailer | Review and start or restart managed Dovecot, the primary Postfix instance, OpenDKIM and the dedicated submission author filter. Mailbox management has a separate panel workflow. |
 | Certbot | Inventory for service lifecycle. Certificate requests use their own panel workflow. |
 | Fail2ban | Review and queue APT package install or update, or start and reload the managed package unit. Package removal uses the core stack removal path. |
-| CrowdSec | Review and start or restart a managed local API and detection engine. No panel install operation is registered; absent installations show an unsupported notice and use host tooling or `lemperctl`. |
+| CrowdSec | Install, update or remove the managed APT package. Review and start or restart the local API and detection engine. |
 | Monit | Review and queue APT package install or update, or start and restart the dedicated LEMPer monitoring unit. Package removal uses the core stack removal path. |
 | ModSecurity | Review and queue connector and CRS installation, combined ModSecurity updates, standalone OWASP CRS updates, or dependency-checked connector removal. Review and switch the loaded policy between detection-only and enforcement. Review per-site enrollment or removal for one registered virtual host. |
 | nftables | Inventory. |

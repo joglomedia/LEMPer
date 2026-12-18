@@ -102,8 +102,10 @@ this deployment.
 These checks have **not yet run**. Run them on a disposable Debian or Ubuntu
 fixture with the generated assets and a disposable browser session:
 
-- An absent CrowdSec component has no **Install** control and shows the
-  unsupported-install notice with host-tooling guidance.
+- An absent CrowdSec component offers Install only with its install grant.
+  Check blocked dependency changes, stale reviews, receipt replay, process identity
+  before and after update, authenticated API readiness and host recovery.
+  Reject removal while active or enabled. Verify retained state after removal.
 - Installed components hide **Install** and show only applicable lifecycle,
   update or removal actions.
 - Action visibility follows live health, boot state, installation/ownership and

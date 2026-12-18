@@ -167,6 +167,7 @@ func ComponentOperations() []ComponentOperation {
 		{"modsec", "enroll"}, {"modsec", "unenroll"},
 		{"fail2ban", "install"}, {"fail2ban", "update"},
 		{"monit", "install"}, {"monit", "update"},
+		{"crowdsec", "install"}, {"crowdsec", "update"}, {"crowdsec", "remove"},
 	}
 }
 

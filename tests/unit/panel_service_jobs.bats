@@ -575,6 +575,12 @@ JSON
     [[ "$status" == 0 ]]
     jq -e '.ownership == "verified" and .validation == "invalid" and .revision == ""' <<< "$output"
     sed -i 's/elsewhere.fixture.test/127.0.0.1/' "$root/local_api_credentials.yaml"
+    install -d -m 0700 "$state/$LEMPER_PANEL_INSTALLATION" "$state/$LEMPER_PANEL_INSTALLATION/crowdsec-packages"
+    touch "$state/$LEMPER_PANEL_INSTALLATION/crowdsec-packages/pending"
+    run job crowdsec-review-restart "$preview"
+    [[ "$status" == 0 ]]
+    jq -e '.pending and .revision == ""' <<< "$output"
+    rm "$state/$LEMPER_PANEL_INSTALLATION/crowdsec-packages/pending"
     run job crowdsec-review-restart "$preview"
     [[ "$status" == 0 ]]
     jq -e '.health == "active" and .validation == "valid"' <<< "$output"
@@ -3018,4 +3024,44 @@ firewall_apply_driver() {
     flock -u "$fd"
     exec {fd}>&-
     [ "$status" -eq 5 ]
+}
+
+@test "CrowdSec install checks grants and runtime fences and rejects stale reviews before creating a receipt" {
+    local preview='{"subject":"oncall"}' submission revision
+    local dir="$state/$LEMPER_PANEL_INSTALLATION" candidate=1.0
+    lemper_load_module runtime/components/lifecycle
+    lemper_load_module services/security/crowdsec_package
+    lemper_load_module() { return 0; }
+    lemper_apt_component_plan() {
+        [[ "$2:$3" == install:crowdsec ]] || return 1
+        jq -ncS --arg candidate "$candidate" --arg sha "$(printf '%064d' 5)" \
+            '{distro:"debian",release:"12",arch:"arm64",installed:"",$candidate,reason:"ready",owner:"unmarked",$sha}'
+    }
+    lemper_panel_package_launch() { [[ "$3" == crowdsec ]] && printf '%s\n' "$2" >> "$tree/signals"; }
+    lemper_panel_package_unit_live() { return 0; }
+    crowdsec_job() { lemper_panel_package_job "$tree" "$lock" "$1" /fixture <<< "$2"; }
+    run crowdsec_job crowdsec-review-install "$preview"
+    [[ "$status" == 3 ]]
+    replace_json "$inputs/enrollments.json" '.resources[0].actions += ["service.crowdsec.install"]'
+    lemper_panel_inventory "$inputs/enrollments.json" \
+        <(jq '.+{aliases:[]}' "$inputs/current-bindings.json") oncall > "$snapshot"
+    install -d -m 0700 "$dir" "$dir/crowdsec"
+    touch "$dir/crowdsec/pending"
+    run crowdsec_job crowdsec-review-install "$preview"
+    [[ "$status" == 0 ]]
+    jq -e '.pending and .revision == ""' <<< "$output"
+    rm "$dir/crowdsec/pending"
+    run crowdsec_job crowdsec-review-install "$preview"
+    [[ "$status" == 0 ]]
+    revision=$(jq -er '.revision | select(length == 64)' <<< "$output")
+    submission=$(jq -nc --arg revision "$revision" --arg request_id "$request_id" '{subject:"oncall",generation:7,$revision,$request_id}')
+    candidate=2.0
+    run crowdsec_job crowdsec-install "$submission"
+    [[ "$status" == 4 && ! -e "$dir/crowdsec-packages/$request_id.json" && ! -s "$tree/signals" ]]
+    candidate=1.0
+    run crowdsec_job crowdsec-install "$submission"
+    [[ "$status" == 0 ]]
+    jq -e '.service == "crowdsec" and .state == "queued"' <<< "$output"
+    run crowdsec_job crowdsec-install "$submission"
+    [[ "$status" == 0 && "$(cat "$tree/signals")" == "$request_id" ]]
 }

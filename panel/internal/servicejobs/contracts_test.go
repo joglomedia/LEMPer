@@ -932,3 +932,15 @@ func TestPackagePhaseOnlyDescribesRunningTransactions(t *testing.T) {
 		t.Fatal("phase on a non-running job")
 	}
 }
+
+func TestCrowdSecPackageOperations(t *testing.T) {
+	id := strings.Repeat("c", 64)
+	for _, action := range []Action{"install", "update", "remove"} {
+		o := ComponentOperation{"crowdsec", action}
+		got, request := PackageReceiptOperation("/services/crowdsec/" + string(action) + "/jobs/" + id)
+		if !o.Valid() || !o.IsPackage() || ComponentGrantOperation(o.Grant()) != o ||
+			PackageStatusOperation(o.PackageStatusPath()) != o || got != o || request != id {
+			t.Fatalf("incorrect CrowdSec package route for %s", action)
+		}
+	}
+}

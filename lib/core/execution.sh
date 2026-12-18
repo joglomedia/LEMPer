@@ -92,7 +92,7 @@ function lemper_load_module() {
         services/panel/service-crowdsec | services/panel/service-monit | services/panel/service-postgres-lifecycle | services/panel/service-modsec | services/panel/service-modsec-site | services/panel/service-firewall) ;;
         services/panel/service-package | services/apt/component-package | services/apt/component-transaction) ;;
         services/restic/package | services/hosting/quota-package | services/imagemagick/package | services/bun/package | \
-            services/security/modsec_package | services/security/fail2ban_package | services/monitoring/monit_package) ;;
+            services/security/modsec_package | services/security/crowdsec_package | services/security/fail2ban_package | services/monitoring/monit_package) ;;
         services/hosting/sites | services/hosting/apps | services/hosting/database | services/hosting/mail) ;;
         runtime/components/lifecycle) ;;
         runtime/backup/commands | services/configuration/backup | runtime/benchmark/commands | services/system/benchmark | runtime/site/list | services/nginx/list | runtime/modsec/commands | services/security/modsec_config | runtime/account/adduser | runtime/site/permissions | services/accounts/permissions | core/encryption) ;;

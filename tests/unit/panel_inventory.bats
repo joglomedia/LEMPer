@@ -228,17 +228,19 @@ setup() {
     [ "$status" -ne 0 ]
 }
 
-@test "package install and update actions project for the localhost stack only" {
+@test "package lifecycle actions project for the localhost stack only" {
     local approved="$BATS_TEST_TMPDIR/packages.json" op
     op=$(jq -er '.resources[] | select(.kind=="stack") | .owner' "$enrollment")
     jq '(.resources[] | select(.kind=="stack")).actions +=
         ["service.fail2ban.install","service.fail2ban.update",
-         "service.monit.install","service.monit.update"]' "$enrollment" > "$approved"
+         "service.monit.install","service.monit.update",
+         "service.crowdsec.install","service.crowdsec.update","service.crowdsec.remove"]' "$enrollment" > "$approved"
     run lemper_panel_inventory "$approved" "$observed" "$op"
     [ "$status" -eq 0 ]
     jq -e 'any(.grants[]; .kind == "stack" and
         (.actions | contains(["service.fail2ban.install","service.fail2ban.update",
-                              "service.monit.install","service.monit.update"])))' <<< "$output"
+                              "service.monit.install","service.monit.update",
+                              "service.crowdsec.install","service.crowdsec.update","service.crowdsec.remove"])))' <<< "$output"
     jq '.resources[] | select(.kind=="stack") | .actions += ["service.monit.remove"]' "$approved" > "$changed"
     run lemper_panel_inventory "$changed" "$observed" "$op"
     [ "$status" -ne 0 ]

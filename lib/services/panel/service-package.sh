@@ -45,7 +45,7 @@ function lemper_panel_package_unit() {
     [[ "$id" =~ ^[a-f0-9]{64}$ ]] || return 1
     case "$component" in
         restic) printf 'lemper-panel-package-%s.service\n' "$id" ;;
-        quota|imagemagick|bun|modsec|fail2ban|monit) printf 'lemper-panel-package-%s-%s.service\n' "$component" "$id" ;;
+        quota|imagemagick|bun|modsec|fail2ban|monit|crowdsec) printf 'lemper-panel-package-%s-%s.service\n' "$component" "$id" ;;
         *) return 1 ;;
     esac
 }
@@ -127,7 +127,7 @@ function lemper_panel_package_launch() {
 
 function lemper_panel_package_operation() {
     local verb="$1" component action review status mode=submit
-    [[ "$verb" =~ ^(restic|quota|imagemagick|bun|modsec|fail2ban|monit)-(review-)?(install|update|update-crs|remove)(-status)?$ ]] || return 1
+    [[ "$verb" =~ ^(restic|quota|imagemagick|bun|modsec|fail2ban|monit|crowdsec)-(review-)?(install|update|update-crs|remove)(-status)?$ ]] || return 1
     component="${BASH_REMATCH[1]}" action="${BASH_REMATCH[3]}" review="${BASH_REMATCH[2]}" status="${BASH_REMATCH[4]}"
     [[ "$action" != update-crs || "$component" == modsec ]] || return 1
     [[ "$component" != fail2ban && "$component" != monit || "$action" =~ ^(install|update)$ ]] || return 1
@@ -195,6 +195,7 @@ function lemper_panel_package_job() (
         return 1
     }
     if [[ -e "$dir/pending" || -L "$dir/pending" ]]; then pending=true; fi
+    if [[ "$component" == crowdsec && ( -e "${dir%/*}/crowdsec/pending" || -L "${dir%/*}/crowdsec/pending" ) ]]; then pending=true; fi
     if [[ "$pending" == false ]] && jq -e '.reason == "ready"' <<< "$plan" >/dev/null; then
         revision=$(lemper_panel_package_revision "$policy" "$action" "$plan" "$component") || return 1
     fi

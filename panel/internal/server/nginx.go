@@ -211,7 +211,7 @@ func servicePage(php servicejobs.PHPService, action servicejobs.PHPAction, compo
 			view.Title, view.PackageOperation = "Fail2ban", component.IsPackage()
 			view.LocalEndpoint = "/run/fail2ban/fail2ban.sock"
 		case "crowdsec":
-			view.Title = "CrowdSec"
+			view.Title, view.PackageOperation = "CrowdSec", component.IsPackage()
 			view.LocalEndpoint = "127.0.0.1 (configured API port)"
 		case "monit":
 			view.Title, view.PackageOperation = "Monit", component.IsPackage()

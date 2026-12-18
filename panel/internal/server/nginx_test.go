@@ -242,6 +242,7 @@ func TestPackageReviewAndReceiptAreActionScoped(t *testing.T) {
 		{"modsec", "ModSecurity", "quota", "Nginx site configuration"},
 		{"fail2ban", "Fail2ban", "quota", "SSH protection configuration"},
 		{"monit", "Monit", "quota", "Monit configuration"},
+		{"crowdsec", "CrowdSec", "quota", "CrowdSec configuration"},
 	} {
 		t.Run(fixture.name, func(t *testing.T) {
 			service := "/services/" + fixture.name

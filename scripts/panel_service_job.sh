@@ -34,7 +34,7 @@ fi
     # shellcheck source=lib/core/loader.sh
     . "$root/lib/core/loader.sh" || exit 1
     if [[ "${2:-}" == --package-worker ||
-        "$1" =~ ^(restic|quota|imagemagick|bun)-(review-)?(install|update|remove)(-status)?$ ||
+        "$1" =~ ^(restic|quota|imagemagick|bun|crowdsec)-(review-)?(install|update|remove)(-status)?$ ||
         "$1" =~ ^modsec-(review-)?(install|update|update-crs|remove)(-status)?$ ||
         "$1" =~ ^(fail2ban|monit)-(review-)?(install|update)(-status)?$ ]]; then
         for module in services/panel/lifecycle services/panel/publication services/panel/inventory \

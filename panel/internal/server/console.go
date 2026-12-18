@@ -125,6 +125,12 @@ func (c *serviceConsole) actions(component string, links []panelLink, site, pack
 		}
 		switch link.ID {
 		case "update", "remove", "update-crs":
+			if component == "crowdsec" {
+				u := c.target(component, op)
+				if link.ID == "update" && u.Health != "active" || link.ID == "remove" && (u.Health != "stopped" || u.Boot != "disabled") {
+					continue
+				}
+			}
 			pkg = append(pkg, link)
 		case "detect", "enforce":
 			other = append(other, link)

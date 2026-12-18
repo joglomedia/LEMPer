@@ -105,6 +105,7 @@ local Milter negotiation checks. Fail2ban supports reviewed start and native
 reload for its managed package unit, with local socket and jail checks.
 CrowdSec and Monit support reviewed start and restart with authenticated
 checks against the local API and the LEMPer monitoring endpoint.
+CrowdSec also supports reviewed single-package APT installation, update and removal.
 ModSecurity supports reviewed detection-only and enforcement modes for the
 packaged connector and the LEMPer policy loaded by managed Nginx.
 Its reviewed installation job adds the packaged connector and CRS to managed

@@ -278,6 +278,7 @@ function lemper_panel_runtime_service_locked() {
     # physical target. A pending legacy request can predate a new cluster.
     if [[ "$cluster" == main ]]; then cross_pending="${dir%/*}/postgres/pending"
     elif [[ "$target" == postgres && -n "$major" ]]; then cross_pending="${dir%/*}/postgres-$major-main/pending"; fi
+    if [[ "$target" == crowdsec ]]; then cross_pending="${dir%/*}/crowdsec-packages/pending"; fi
     if [[ -e "$dir/pending" || -L "$dir/pending" || -e "$cross_pending" || -L "$cross_pending" ]]; then pending=true; fi
     local eligible=false
     case "$action:$health" in

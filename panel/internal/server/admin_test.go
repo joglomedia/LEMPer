@@ -314,6 +314,15 @@ func TestComponentConsole(t *testing.T) {
 		}
 	}
 	check("/services/crowdsec/", []string{"Install is unavailable"}, []string{"/start", "/restart", "/install"})
+	d.ServiceActions = append(d.ServiceActions, "service.crowdsec.install", "service.crowdsec.update", "service.crowdsec.remove")
+	check("/services/crowdsec/", []string{"crowdsec/install"}, []string{"crowdsec/start", "crowdsec/update", "crowdsec/remove"})
+	d.Catalog[0] = inventory.AdminCatalogEntry{Name: "crowdsec", Installation: "installed", Ownership: "managed", Units: []string{"crowdsec"}}
+	d.Components = append(d.Components, inventory.AdminComponent{Name: "crowdsec", State: "active"})
+	b.units = map[string]servicejobs.UnitState{"crowdsec": {Health: "active", Boot: "disabled"}}
+	check("/services/crowdsec/", []string{"crowdsec/update", "crowdsec/restart"}, []string{"crowdsec/install", "crowdsec/remove"})
+	b.units["crowdsec"] = servicejobs.UnitState{Health: "stopped", Boot: "disabled"}
+	check("/services/crowdsec/", []string{"crowdsec/remove", "crowdsec/start"}, []string{"crowdsec/update", "crowdsec/install"})
+	b.units = nil
 	check("/services/restic/", []string{"/restic/update", "/restic/remove"}, []string{"/restic/install"})
 	d.Catalog[2].Installation = "absent"
 	check("/services/restic/", []string{"/restic/install"}, []string{"/restic/update", "/restic/remove"})

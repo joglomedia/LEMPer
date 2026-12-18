@@ -91,6 +91,7 @@ def permitted($kind):
            "service.dns.enable","service.dns.disable","service.fail2ban.start","service.fail2ban.reload",
            "service.fail2ban.install","service.fail2ban.update",
            "service.monit.install","service.monit.update",
+           "service.crowdsec.install","service.crowdsec.update","service.crowdsec.remove",
            "service.restic.install","service.restic.update","service.restic.remove",
            "service.quota.install","service.quota.update","service.quota.remove",
            "service.imagemagick.install","service.imagemagick.update","service.imagemagick.remove",
