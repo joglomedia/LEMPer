@@ -333,8 +333,8 @@ refute_grep() {
     grep -qF '/etc/nginx/modules-enabled/50-mod-http-modsecurity.conf' "${install}"
     refute_grep -q '/usr/share/modsecurity/modsecurity.conf' "${install}"
 
-    # CRS lives under /etc/modsecurity/crs and ships a setup template.
-    grep -qF '/etc/modsecurity/crs/rules/*.conf' "${install}"
+    # CRS setup lives under /etc/modsecurity/crs and rules under /usr/share/modsecurity-crs/rules.
+    grep -qF '/usr/share/modsecurity-crs/rules/*.conf' "${install}"
     grep -qF 'crs-setup.conf.example' "${install}"
     refute_grep -q 'git clone' "${install}"
     refute_grep -q 'MODSEC_CRS_VERSION' "${BASE_DIR}/.env.dist"

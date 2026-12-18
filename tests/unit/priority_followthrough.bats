@@ -20,7 +20,9 @@ priority_child='
 @test "repository migration covers PGDG Redis MongoDB and remaining PPA families without deleting unrelated sources" {
     run bash -c "$priority_child"'
         lemper_load_module services/apt/catalog
+        lemper_load_module services/apt/repositories
         DISTRIB_NAME=ubuntu RELEASE_NAME=noble
+        curl() { echo UNEXPECTED-DOWNLOAD >&2; return 1; }
         lemper_apt_install_key() { install -d "${2%/*}"; printf "synthetic-public-key" > "$2"; }
         for family in pgdg redis mongodb deadsnakes maxmind golang; do
             row=$(lemper_apt_repository_spec "$family") || exit 1

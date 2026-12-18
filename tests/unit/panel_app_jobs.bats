@@ -693,7 +693,7 @@ db_restore() { lemper_panel_app_job "$tree" "$lock" database-restore <<< "${1:-$
 
     run db_catalog
     [ "$status" -eq 0 ]
-    jq -e '.resources == [{kind:"database",name:"app_db",state:"active",managed:true},
+    jq -e '.resources == [{kind:"database",name:"app_db",state:"active",managed:true,bytes:4096},
         {kind:"login",name:"app.user",state:"active",managed:true}]' <<< "$output"
     [[ "$output" != *"$password"* ]]
 }
