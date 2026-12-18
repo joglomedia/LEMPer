@@ -27,6 +27,7 @@ setup() {
     # shellcheck source=lib/services/restic/site-backups.sh
     . "$REAL_BASE_DIR/lib/services/restic/site-backups.sh"
     fixture_id=$(printf '%064d' 1)
+    installation_id="$fixture_id"
     scenario=ok
 }
 
@@ -42,7 +43,7 @@ lemper_panel_site_backup_binding() {
         *) return 1 ;;
     esac
     if [[ "$2" == site-b && "$scenario" == reassign && -e "$fixture/read-back" ]]; then generation=6; fi
-    jq -cnS --arg site "$2" --arg root "$source_path" --arg login "$login" --arg installation "$fixture_id" \
+    jq -cnS --arg site "$2" --arg root "$source_path" --arg login "$login" --arg installation "$installation_id" \
         --argjson generation "$generation" --argjson uid "$(id -u "$login")" \
         --arg dev "$(stat -c %d -- "$source_path")" --arg ino "$(stat -c %i -- "$source_path")" \
         '{site:$site,domain:($site + ".example"),subject:$login,$login,$uid,$generation,$root,$dev,$ino,$installation}'
@@ -228,6 +229,13 @@ restic() {
         fixture_id=$(printf '%064d' "$i")
         run backup_sites site-a site-b
         [ "$status" -eq 0 ]
+        if [[ "$i" == 2 ]]; then
+            jq -e --arg old "$old_snapshot" '
+                .version == 3 and (.recovery_points | length == 2)
+                and .recovery_points[0].snapshot == ("0" * 63 + "2")
+                and .recovery_points[1].snapshot == $old
+            ' "$receipts/site-a.json"
+        fi
     done
     jq -e --arg old "$old_snapshot" '
         .version == 3 and (.recovery_points | length == 8)

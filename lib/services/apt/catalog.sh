@@ -72,7 +72,7 @@ function lemper_apt_repository_spec() {
 }
 function lemper_apt_prepare_repository() {
     local family="$1" row repo suite component key_url fingerprint root="${LEMPER_APT_ROOT:-/etc/apt}" file key
-    lemper_load_module services/apt/repositories || return 1
+    declare -F lemper_apt_scope_file >/dev/null || lemper_load_module services/apt/repositories || return 1
     row=$(lemper_apt_repository_spec "$family") || return 1
     IFS=$'\t' read -r repo suite component key_url fingerprint <<<"$row"
     [[ "$root" == /* && ! -L "$root" && ! -L "$root/keyrings" && ! -L "$root/sources.list.d" ]] || return 1

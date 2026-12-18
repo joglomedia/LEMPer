@@ -86,7 +86,7 @@ function lemper_restic_site_history() {
         def point: type == "object" and keys == ["backed_up_at","snapshot","verified_at"]
             and (.snapshot | snapshot) and (.backed_up_at | timestamp)
             and (.verified_at | timestamp) and .backed_up_at <= .verified_at;
-        select(type == "object" and .binding == $binding)
+        select(length == 1) | .[0] | select(type == "object" and .binding == $binding)
         | if .version == 2 and keys == ["backed_up_at","binding","snapshot","verified_at","version"]
              and (.snapshot | snapshot) and (.backed_up_at | timestamp)
              and (.verified_at | timestamp) and .backed_up_at <= .verified_at then
@@ -168,7 +168,7 @@ function lemper_restic_backup_sites() (
     trap 'exit 143' TERM
     for site in "$@"; do
         history=$(lemper_restic_site_history "$store/$site.json" "${bindings[$site]}") || return 1
-        jq -ce --argjson binding "${bindings[$site]}" --argjson history "$history" \
+        jq -nce --argjson binding "${bindings[$site]}" --argjson history "$history" \
             --argjson backed_up_at "$backed_up_at" --argjson verified_at "$verified_at" \
             --arg snapshot "$snapshot" '
             [ {snapshot:$snapshot, backed_up_at:$backed_up_at, verified_at:$verified_at} ]
