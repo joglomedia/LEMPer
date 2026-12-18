@@ -82,8 +82,8 @@ function lemper_cache_configure() {
             -d "$directory" && ! -L "$directory" ]] && lemper_directory_trusted /etc || return 1
         metadata=$(stat -c '%U:%G:%a' -- "$directory") || return 1
         [[ "$metadata" == "$backend:$backend:2770" || "$metadata" == "root:$backend:2770" ]] || return 1
-        lemper_exec chown --no-dereference "root:$backend" "$directory" &&
-            lemper_exec chmod 0750 "$directory" && lemper_directory_trusted "$directory" || return 1
+        lemper_exec chown --no-dereference "root:$backend" "$directory" \
+            && lemper_exec chmod 0750 "$directory" && lemper_directory_trusted "$directory" || return 1
     fi
     [[ -f "$config" && ! -L "$config" && "$(stat -c %h -- "$config")" == 1 ]] || return 1
     staged=$(mktemp "$config.XXXXXXXX") || return 1

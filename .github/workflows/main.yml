@@ -225,10 +225,7 @@ jobs:
           shellcheck -s bash -x lib/lemper-*.sh
           shellcheck -s bash -x lib/core/*.sh
           shellcheck -s bash -x lib/runtime/*.sh lib/runtime/*/*.sh lib/services/*.sh lib/services/*/*.sh lib/compat/*.sh
-          shellcheck -s bash -x scripts/utils.sh
-          shellcheck -s bash -x scripts/server_*.sh
-          shellcheck -s bash -x scripts/install_*.sh
-          shellcheck -s bash -x scripts/remove_*.sh
+          shellcheck -s bash -x scripts/*.sh
           shellcheck -s bash -x scripts/nginx/*.sh
           shellcheck -s bash -x tests/uat/*.sh
           shellcheck -s bash -x tests/uat/*.bash tests/report_coverage.sh sbin/pure-ftpd-wrapper \
@@ -579,12 +576,8 @@ jobs:
           shellcheck -s bash -x lib/lemper-*.sh
           shellcheck -s bash -x lib/core/*.sh
           shellcheck -s bash -x lib/runtime/*.sh lib/runtime/*/*.sh lib/services/*.sh lib/services/*/*.sh lib/compat/*.sh
-          shellcheck -s bash -x scripts/utils.sh
-          shellcheck -s bash -x scripts/server_*.sh
-          shellcheck -s bash -x scripts/install_*.sh
-          shellcheck -s bash -x scripts/remove_*.sh
+          shellcheck -s bash -x scripts/*.sh
           shellcheck -s bash -x scripts/nginx/*.sh
-          shellcheck -s bash -x scripts/test_podman.sh
           shellcheck -s bash -x tests/uat/*.sh
       - name: Run bats tests
         env:

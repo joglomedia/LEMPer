@@ -12,6 +12,17 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v6
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.2
+      - name: Verify panel web islands
+        working-directory: panel/web
+        run: |
+          bun install --frozen-lockfile --ignore-scripts
+          bun test src/api.test.js
+          bun --bun run build
+          git diff --exit-code -- ../internal/server/assets/web
+          test -z "$(git ls-files --others --exclude-standard ../internal/server/assets/web)"
       - uses: actions/setup-go@v6
         with:
           go-version-file: panel/go.mod

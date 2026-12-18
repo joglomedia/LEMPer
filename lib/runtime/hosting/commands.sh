@@ -153,7 +153,7 @@ function lemper_hosting_command() {
     lemper_load_module services/hosting/quota || return 1
     lemper_load_module services/hosting/plans || return 1
     [[ -z "$max_sites$max_apps$max_databases$max_db_users$max_mailboxes$max_aliases" ||
-        ( "$action" == plan && "$sub" == put ) ]] || return 1
+        ("$action" == plan && "$sub" == put) ]] || return 1
     case "$action" in
         check)
             [[ -z "$name$plan$disk_soft$disk_hard$file_soft$file_hard" ]] || return 1
@@ -163,53 +163,62 @@ function lemper_hosting_command() {
             [[ -z "$name$plan$disk_soft$disk_hard$file_soft$file_hard" ]] || return 1
             lemper_hosting_status
             ;;
-        site-usage|release-site)
+        site-usage | release-site)
             [[ -n "$name" && -z "$plan$disk_soft$disk_hard$file_soft$file_hard" ]] || return 1
             lemper_load_module services/hosting/sites || return 1
             if [[ "$action" == release-site ]]; then
-                [[ "$yes" == true ]] || { error "Releasing a site reservation requires --yes."; return 1; }
+                [[ "$yes" == true ]] || {
+                    error "Releasing a site reservation requires --yes."
+                    return 1
+                }
                 lemper_with_lock lemper_hosting_site_finish "$name" "$domain" release
             else
                 is_valid_username "$name" || return 1
                 local uid usage
-                uid=$(id -u -- "$name") &&
-                    usage=$(lemper_with_lock lemper_hosting_site_usage "$name" "$uid" true) || return 1
+                uid=$(id -u -- "$name") \
+                    && usage=$(lemper_with_lock lemper_hosting_site_usage "$name" "$uid" true) || return 1
                 printf 'REGISTERED RESERVED\n%s\n' "$usage"
             fi
             ;;
-        app-usage|release-app)
+        app-usage | release-app)
             [[ -n "$name" && -z "$plan$disk_soft$disk_hard$file_soft$file_hard" ]] || return 1
             lemper_load_module services/hosting/sites && lemper_load_module services/hosting/apps || return 1
             if [[ "$action" == release-app ]]; then
-                [[ "$yes" == true ]] || { error "Releasing an app reservation requires --yes."; return 1; }
+                [[ "$yes" == true ]] || {
+                    error "Releasing an app reservation requires --yes."
+                    return 1
+                }
                 lemper_with_lock lemper_hosting_app_finish "$name" "$domain" "$mount" release
             else
                 is_valid_username "$name" || return 1
                 local app_uid app_usage
-                app_uid=$(id -u -- "$name") &&
-                    app_usage=$(lemper_with_lock lemper_hosting_app_usage "$name" "$app_uid" true) || return 1
+                app_uid=$(id -u -- "$name") \
+                    && app_usage=$(lemper_with_lock lemper_hosting_app_usage "$name" "$app_uid" true) || return 1
                 printf 'REGISTERED RESERVED\n%s\n' "$app_usage"
             fi
             ;;
-        db-usage|confirm-db|release-db)
+        db-usage | confirm-db | release-db)
             [[ -n "$name" && -z "$plan$disk_soft$disk_hard$file_soft$file_hard" ]] || return 1
             lemper_load_module services/hosting/database || return 1
             if [[ "$action" == db-usage ]]; then
                 local db_uid db_usage
-                is_valid_username "$name" && db_uid=$(id -u -- "$name") &&
-                    db_usage=$(lemper_with_lock lemper_hosting_database_usage "$name" "$db_uid" true) || return 1
+                is_valid_username "$name" && db_uid=$(id -u -- "$name") \
+                    && db_usage=$(lemper_with_lock lemper_hosting_database_usage "$name" "$db_uid" true) || return 1
                 printf 'DATABASES RESERVED_DATABASES DB_USERS RESERVED_DB_USERS\n%s\n' "$db_usage"
             else
-                [[ "$yes" == true ]] || { error "Reconciling database records requires --yes."; return 1; }
+                [[ "$yes" == true ]] || {
+                    error "Reconciling database records requires --yes."
+                    return 1
+                }
                 lemper_with_lock lemper_hosting_database_reconcile "$name" "$domain" "$mount" "$action"
             fi
             ;;
         mail-usage)
-            [[ -n "$name" && -z "$plan$disk_soft$disk_hard$file_soft$file_hard" ]] &&
-                is_valid_username "$name" || return 1
+            [[ -n "$name" && -z "$plan$disk_soft$disk_hard$file_soft$file_hard" ]] \
+                && is_valid_username "$name" || return 1
             local mail_uid mail_usage
-            lemper_load_module services/hosting/mail && mail_uid=$(id -u -- "$name") &&
-                mail_usage=$(lemper_with_lock lemper_hosting_mail_usage "$name" "$mail_uid") || return 1
+            lemper_load_module services/hosting/mail && mail_uid=$(id -u -- "$name") \
+                && mail_usage=$(lemper_with_lock lemper_hosting_mail_usage "$name" "$mail_uid") || return 1
             printf 'MAILBOXES ALIASES\n%s\n' "$mail_usage"
             ;;
         plan)
@@ -220,7 +229,7 @@ function lemper_hosting_command() {
                     lemper_with_lock lemper_hosting_plan_put "$name" "$disk_soft" "$disk_hard" "$file_soft" "$file_hard" \
                         "$max_sites" "$max_apps" "$max_databases" "$max_db_users" "$max_mailboxes" "$max_aliases"
                     ;;
-                retire|delete)
+                retire | delete)
                     [[ "$yes" == true && -z "$disk_soft$disk_hard$file_soft$file_hard" ]] || {
                         error "Plan $sub requires --yes and a plan name."
                         return 1

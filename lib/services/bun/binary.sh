@@ -22,8 +22,8 @@ function lemper_bun_version() {
 
 function lemper_bun_release_archive() {
     case "$1" in
-        aarch64|arm64) printf 'bun-linux-aarch64.zip\n' ;;
-        x86_64|amd64) printf 'bun-linux-x64.zip\n' ;;
+        aarch64 | arm64) printf 'bun-linux-aarch64.zip\n' ;;
+        x86_64 | amd64) printf 'bun-linux-x64.zip\n' ;;
         *) return 1 ;;
     esac
 }
@@ -46,9 +46,9 @@ function lemper_bun_release_version() (
     local version="$1" tag
     if [[ "$version" == latest ]]; then
         tag=$(lemper_bun_release_fetch --max-time 6 --retry 1 --retry-max-time 7 --max-filesize 2097152 \
-            https://api.github.com/repos/oven-sh/bun/releases/latest |
-            jq -er 'select(.draft == false and .prerelease == false) | .tag_name | strings') &&
-            [[ "$tag" == bun-v* ]] || return 1
+            https://api.github.com/repos/oven-sh/bun/releases/latest \
+            | jq -er 'select(.draft == false and .prerelease == false) | .tag_name | strings') \
+            && [[ "$tag" == bun-v* ]] || return 1
         version="${tag#bun-v}"
     fi
     lemper_bun_version "$version" && printf '%s\n' "$version"
@@ -59,16 +59,16 @@ function lemper_bun_release_checksum() (
     local version="$1" asset="$2" checksum
     lemper_bun_version "$version" && [[ "$asset" =~ ^bun-linux-(aarch64|x64)[.]zip$ ]] || return 1
     checksum=$(lemper_bun_release_fetch --max-time 6 --retry 1 --retry-max-time 7 --max-filesize 131072 \
-        "https://github.com/oven-sh/bun/releases/download/bun-v$version/SHASUMS256.txt" |
-        awk -v asset="$asset" '$2 == asset || $2 == "*" asset {print tolower($1)}') &&
-        [[ "$checksum" =~ ^[a-f0-9]{64}$ ]] && printf '%s\n' "$checksum"
+        "https://github.com/oven-sh/bun/releases/download/bun-v$version/SHASUMS256.txt" \
+        | awk -v asset="$asset" '$2 == asset || $2 == "*" asset {print tolower($1)}') \
+        && [[ "$checksum" =~ ^[a-f0-9]{64}$ ]] && printf '%s\n' "$checksum"
 )
 
 function lemper_bun_binary_version() (
     cd / || return 1
     local version
-    version=$(timeout -k 1s 5s /usr/bin/env -i LC_ALL=C "$1" --version) &&
-        lemper_bun_version "$version" && printf '%s\n' "$version"
+    version=$(timeout -k 1s 5s /usr/bin/env -i LC_ALL=C "$1" --version) \
+        && lemper_bun_version "$version" && printf '%s\n' "$version"
 )
 
 function lemper_bun_prepare_binary() (
@@ -84,9 +84,9 @@ function lemper_bun_prepare_binary() (
     # Extract only the expected payload as bytes into the private staging directory.
     member="${asset%.zip}/bun"
     zipinfo -1 "$work/$asset" | awk -v name="$member" '$0 == name {n++} END {exit n != 1}' || return 1
-    unzip -p "$work/$asset" "$member" | head -c 268435457 > "$work/bun" || return 1
-    [[ -s "$work/bun" && "$(stat -c %s -- "$work/bun")" -le 268435456 ]] &&
-        chmod 0700 -- "$work/bun" && [[ "$(lemper_bun_binary_version "$work/bun")" == "$version" ]]
+    unzip -p "$work/$asset" "$member" | head -c 268435457 >"$work/bun" || return 1
+    [[ -s "$work/bun" && "$(stat -c %s -- "$work/bun")" -le 268435456 ]] \
+        && chmod 0700 -- "$work/bun" && [[ "$(lemper_bun_binary_version "$work/bun")" == "$version" ]]
 )
 
 function lemper_bun_activate_binary() (
@@ -96,8 +96,8 @@ function lemper_bun_activate_binary() (
     for directory in "$destination" "${selector%/*}" "${marker%/*}"; do
         lemper_directory_trusted "$directory" || return 1
     done
-    [[ ! -L "$marker" && ( ! -e "$marker" || -f "$marker" ) &&
-        ( ! -d "$selector" || -L "$selector" ) && ! -d "$destination/bun.previous" ]] || return 1
+    [[ ! -L "$marker" && (! -e "$marker" || -f "$marker") &&
+        (! -d "$selector" || -L "$selector") && ! -d "$destination/bun.previous" ]] || return 1
     for directory in "$destination" "${selector%/*}"; do
         if [[ ! -d "$directory" ]]; then lemper_exec install -d -m 0755 -- "$directory" || return 1; fi
     done
@@ -106,17 +106,20 @@ function lemper_bun_activate_binary() (
     trap 'lemper_exec rm -rf -- "$stage"' EXIT
     lemper_exec install -m 0755 -- "$binary" "$stage/bun" && lemper_exec sync -- "$stage/bun" || return 1
     if [[ -e "$destination/bun" || -L "$destination/bun" ]]; then
-        [[ -f "$destination/bun" && ! -L "$destination/bun" ]] &&
-            lemper_exec cp -p -- "$destination/bun" "$stage/previous" &&
-            lemper_exec sync -- "$stage/previous" &&
-            lemper_exec mv -Tf -- "$stage/previous" "$destination/bun.previous" || return 1
+        [[ -f "$destination/bun" && ! -L "$destination/bun" ]] \
+            && lemper_exec cp -p -- "$destination/bun" "$stage/previous" \
+            && lemper_exec sync -- "$stage/previous" \
+            && lemper_exec mv -Tf -- "$stage/previous" "$destination/bun.previous" || return 1
     fi
     lemper_exec mv -Tf -- "$stage/bun" "$destination/bun" || return 1
     if [[ ! -L "$selector" || "$(readlink -- "$selector")" != "$destination/bun" ]]; then
         lemper_exec ln -sfnT -- "$destination/bun" "$selector" || return 1
     fi
     if [[ ! -e "$marker" ]]; then
-        [[ ! -L "$marker" ]] && (umask 077; lemper_exec touch -- "$marker") || return 1
+        [[ ! -L "$marker" ]] && (
+            umask 077
+            lemper_exec touch -- "$marker"
+        ) || return 1
     fi
     lemper_exec sync -- "$destination" "${selector%/*}" "$marker" "${marker%/*}"
 )
@@ -129,21 +132,30 @@ function lemper_bun_directory_empty() {
 
 function lemper_bun_install_binary() (
     local selection="${BUNJS_VERSION:-latest}" prefix="${LEMPER_BUN_PREFIX:-}" asset work checksum version destination marker selector
-    asset=$(lemper_bun_release_archive "$(uname -m)") || { error "Unsupported Bun binary architecture."; return 1; }
-    selection=$(lemper_bun_release_selection "$selection") || { error "Invalid Bun release version."; return 1; }
+    asset=$(lemper_bun_release_archive "$(uname -m)") || {
+        error "Unsupported Bun binary architecture."
+        return 1
+    }
+    selection=$(lemper_bun_release_selection "$selection") || {
+        error "Invalid Bun release version."
+        return 1
+    }
     [[ -z "$prefix" || ("$prefix" == /* && "$prefix" != *..* && "$prefix" =~ ^/[A-Za-z0-9_/-]+$) ]] || return 1
     destination="$prefix/opt/bun" marker="$prefix/etc/lemper/installed/bun" selector="$prefix/usr/local/bin/bun"
-    [[ ! -L "$marker" ]] && lemper_directory_trusted "$destination" &&
-        lemper_directory_trusted "${selector%/*}" && lemper_directory_trusted "${marker%/*}" || return 1
+    [[ ! -L "$marker" ]] && lemper_directory_trusted "$destination" \
+        && lemper_directory_trusted "${selector%/*}" && lemper_directory_trusted "${marker%/*}" || return 1
     if [[ ! -f "$marker" ]] && { [[ -e "$selector" || -L "$selector" ]] || ! lemper_bun_directory_empty "$destination"; }; then
         error "Refusing to replace an unowned Bun installation."
         return 1
     fi
-    if [[ "${DRYRUN:-false}" == true ]]; then info "Would install a checksummed official Bun binary from $asset."; return 0; fi
+    if [[ "${DRYRUN:-false}" == true ]]; then
+        info "Would install a checksummed official Bun binary from $asset."
+        return 0
+    fi
     work=$(mktemp -d) || return 1
     trap 'rm -rf -- "$work"' EXIT
-    version=$(lemper_bun_release_version "$selection") && checksum=$(lemper_bun_release_checksum "$version" "$asset") &&
-        lemper_bun_prepare_binary "$version" "$asset" "$checksum" "$work" &&
-        lemper_bun_activate_binary "$prefix" "$work/bun" || return 1
+    version=$(lemper_bun_release_version "$selection") && checksum=$(lemper_bun_release_checksum "$version" "$asset") \
+        && lemper_bun_prepare_binary "$version" "$asset" "$checksum" "$work" \
+        && lemper_bun_activate_binary "$prefix" "$work/bun" || return 1
     info "Installed official Bun bun-v$version from $asset."
 )

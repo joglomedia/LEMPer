@@ -95,28 +95,31 @@ function hosted_counts() {
     # This test isolates mail admission from the filesystem quota backend.
     for user in daemon bin; do
         file="$hosting/assignments/$user.conf"
-        (umask 077; printf '1 mail-count-uat %s /home 11111111-1111-1111-1111-111111111111 0 0 0 0 0 0 0 0 0 10240 0 1000 active\n' \
-            "$(id -u "$user")" > "$file") || return 1
+        (
+            umask 077
+            printf '1 mail-count-uat %s /home 11111111-1111-1111-1111-111111111111 0 0 0 0 0 0 0 0 0 10240 0 1000 active\n' \
+                "$(id -u "$user")" >"$file"
+        ) || return 1
     done
-    lemperctl mail account add count-a@first-uat.test --hosting-user daemon --password-file /run/mail-uat/password &&
-        lemperctl mail account add count-b@second-uat.test --password-file /run/mail-uat/password &&
-        lemperctl mail alias add slot-a@second-uat.test count-a@first-uat.test &&
-        lemperctl mail alias add slot-b@first-uat.test count-b@second-uat.test &&
-        lemperctl mail account assign count-b@second-uat.test --hosting-user bin || return 1
+    lemperctl mail account add count-a@first-uat.test --hosting-user daemon --password-file /run/mail-uat/password \
+        && lemperctl mail account add count-b@second-uat.test --password-file /run/mail-uat/password \
+        && lemperctl mail alias add slot-a@second-uat.test count-a@first-uat.test \
+        && lemperctl mail alias add slot-b@first-uat.test count-b@second-uat.test \
+        && lemperctl mail account assign count-b@second-uat.test --hosting-user bin || return 1
     selected=$(readlink /etc/lemper-mail/current) || return 1
-    if lemperctl mail account add denied@first-uat.test --hosting-user daemon --password-file /run/mail-uat/password ||
-        lemperctl mail alias edit slot-b@first-uat.test count-a@first-uat.test; then return 1; fi
+    if lemperctl mail account add denied@first-uat.test --hosting-user daemon --password-file /run/mail-uat/password \
+        || lemperctl mail alias edit slot-b@first-uat.test count-a@first-uat.test; then return 1; fi
     [[ "$(readlink /etc/lemper-mail/current)" == "$selected" ]] || return 1
-    lemperctl mail alias delete slot-a@second-uat.test --yes &&
-        lemperctl mail alias edit slot-b@first-uat.test count-a@first-uat.test || return 1
+    lemperctl mail alias delete slot-a@second-uat.test --yes \
+        && lemperctl mail alias edit slot-b@first-uat.test count-a@first-uat.test || return 1
     [[ "$(lemperctl hosting mail-usage daemon | tail -n 1)" == "1 1" &&
-        "$(lemperctl hosting mail-usage bin | tail -n 1)" == "1 0" ]] || return 1
-    lemperctl mail alias delete slot-b@first-uat.test --yes &&
-        lemperctl mail account delete count-a@first-uat.test --yes &&
-        lemperctl mail account delete count-b@second-uat.test --yes || return 1
+    "$(lemperctl hosting mail-usage bin | tail -n 1)" == "1 0" ]] || return 1
+    lemperctl mail alias delete slot-b@first-uat.test --yes \
+        && lemperctl mail account delete count-a@first-uat.test --yes \
+        && lemperctl mail account delete count-b@second-uat.test --yes || return 1
     [[ "$(lemperctl hosting mail-usage daemon | tail -n 1)" == "0 0" ]] || return 1
-    rm -- "$hosting/assignments/daemon.conf" "$hosting/assignments/bin.conf" &&
-        lemperctl hosting plan delete mail-count-uat --yes
+    rm -- "$hosting/assignments/daemon.conf" "$hosting/assignments/bin.conf" \
+        && lemperctl hosting plan delete mail-count-uat --yes
 }
 function submission_author() {
     local subject
