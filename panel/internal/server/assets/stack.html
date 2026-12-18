@@ -138,14 +138,18 @@
                     </table>
                 {{else}}<p>No systemd units reported.</p>{{end}}
             </section>
-            <section class="card">
+            <section class="card console-manage">
                 <h2>Manage</h2>
                 {{if .Notice}}<p>{{.Notice}}</p>{{else}}
                     <p>Review each change before confirming it.</p>
-                    {{range .Groups}}
-                        <h3>{{.Title}}</h3>
-                        <div class="console-links">{{range .Links}}<a class="button" href="{{.URL}}">{{.Label}}</a>{{end}}</div>
-                    {{end}}
+                    <div class="console-actions">
+                        {{range .Groups}}
+                            <h3>{{.Title}}</h3>
+                            <div class="console-links">
+                                {{range .Links}}<a class="button" href="{{.URL}}" data-action="{{.ID}}">{{.Label}}</a>{{end}}
+                            </div>
+                        {{end}}
+                    </div>
                 {{end}}
             </section>
         </div>

@@ -99,7 +99,7 @@ func object(data []byte, fields map[string]any) error {
 	return err
 }
 
-var phpServiceGrant = regexp.MustCompile(`^service\.php8[2-5]\.(start|restart|enable|disable)$`)
+var phpServiceGrant = regexp.MustCompile(`^service\.php8[2-5]\.(start|restart|stop|enable|disable)$`)
 
 var allowed = map[string][]string{
 	"stack": {"health.read", "security.read", "firewall.review", "firewall.apply", "service.nginx.reload", "service.dns.reload", "service.dns.start", "service.dns.restart", "service.dns.stop", "service.dns.enable", "service.dns.disable",
@@ -113,7 +113,12 @@ var allowed = map[string][]string{
 		"service.lemper-mail-author.start", "service.lemper-mail-author.restart",
 		"service.fail2ban.start", "service.fail2ban.reload", "service.fail2ban.install", "service.fail2ban.update",
 		"service.monit.install", "service.monit.update",
+		"service.redis.stop", "service.valkey.stop", "service.mariadb.stop", "service.mongodb.stop",
+		"service.memcached-memcache.stop", "service.memcached-www-data.stop", "service.pureftpd.stop", "service.vsftpd.stop",
+		"service.postfix.stop", "service.dovecot.stop", "service.opendkim.stop", "service.lemper-mail-author.stop",
+		"service.crowdsec.stop", "service.monit.stop", "service.fail2ban.stop",
 		"service.crowdsec.start", "service.crowdsec.restart",
+		"service.crowdsec.reload", "service.crowdsec.enable", "service.crowdsec.disable",
 		"service.crowdsec.install", "service.crowdsec.update", "service.crowdsec.remove",
 		"service.monit.start", "service.monit.restart", "service.restic.install", "service.restic.update", "service.restic.remove",
 		"service.quota.install", "service.quota.update", "service.quota.remove",

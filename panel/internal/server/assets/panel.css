@@ -333,7 +333,39 @@ button:disabled { cursor: wait; opacity: 0.65; }
 .stack-catalog { grid-column: 1 / -1; }
 .stack-catalog-table th:first-child { width: 20%; }
 .stack-catalog-table .aliases { margin: 0; }
-.console-links { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+.console-manage { container-type: inline-size; }
+.console-actions {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    align-items: baseline;
+    gap: 12px;
+    margin-top: 16px;
+}
+.console-actions h3 { margin: 0; font-size: 0.875rem; }
+.console-links { display: flex; flex-wrap: wrap; gap: 6px; }
+.console-links .button {
+    min-height: 32px;
+    padding: 5px 10px;
+    border-radius: 6px;
+    font-size: 0.8125rem;
+    text-align: center;
+}
+.console-links :is([data-action="stop"], [data-action="remove"]) {
+    border-color: currentColor;
+    background: var(--surface);
+    color: var(--error);
+}
+.console-links :is([data-action="stop"], [data-action="remove"]):hover {
+    background: var(--error-bg);
+    color: var(--error);
+}
+@container (max-width: 18rem) {
+    .console-actions { grid-template-columns: minmax(0, 1fr); row-gap: 6px; }
+    .console-links + h3 { margin-top: 6px; }
+}
+@media (pointer: coarse) {
+    .console-links .button { min-height: 44px; }
+}
 .stack-summary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 20px 0 0; }
 .stack-summary > div { margin: 0; padding: 14px 16px; }
 .stack-summary dt { color: var(--muted); font-size: 0.8125rem; }

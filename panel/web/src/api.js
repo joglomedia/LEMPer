@@ -1,10 +1,10 @@
 // Schedule after each response. Never overlap slow probes or repeat a POST.
-export function follow(url, receive, interrupted, delay = 2500) {
+export function follow(url, receive, interrupted, delay = 2500, background = false) {
   let timer, stopped = false, busy = false;
   const lifetime = new AbortController();
   async function refresh() {
     clearTimeout(timer);
-    if (busy || stopped || document.hidden) return;
+    if (busy || stopped || (!background && document.hidden)) return;
     busy = true;
     try {
       const response = await fetch(url, {
@@ -23,10 +23,11 @@ export function follow(url, receive, interrupted, delay = 2500) {
       if (!lifetime.signal.aborted) interrupted(false);
     } finally {
       busy = false;
-      if (!stopped && !document.hidden) timer = setTimeout(refresh, delay);
+      if (!stopped && (background || !document.hidden)) timer = setTimeout(refresh, delay);
     }
   }
   document.addEventListener("visibilitychange", refresh, {signal: lifetime.signal});
+  if (background) window.addEventListener("focus", refresh, {signal: lifetime.signal});
   window.addEventListener("pageshow", e => { if (e.persisted) refresh(); }, {signal: lifetime.signal});
   refresh();
   return () => { stopped = true; clearTimeout(timer); lifetime.abort(); };

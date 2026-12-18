@@ -68,13 +68,17 @@ function lemper_panel_package_result() {
         created=$(jq -er .created_at <<< "$record") || return 1
     if [[ "$state" == running ]] || { [[ "$state" == queued ]] && (( EPOCHSECONDS - created >= 10 )); }; then
         lemper_panel_package_unit_live "$id" "$component" || rc=$?
+        if [[ "$rc" == 2 ]]; then return 1; fi
         if [[ "$rc" == 1 ]]; then
             record=$(lemper_panel_package_receipt "$file" "$id" "$component") && state=$(jq -er .state <<< "$record") || return 1
             if [[ "$state" == queued || "$state" == running ]]; then state=interrupted; fi
         fi
     fi
-    jq -c --arg state "$state" '{service,action,request_id:.request.request_id,$state,
+    jq -c --arg state "$state" --argjson now "$EPOCHSECONDS" '
+        (if $state == "running" or $state == "queued" then $now else .finished_at end) as $ended |
+        {service,action,request_id:.request.request_id,$state,
         health:(if $state != "succeeded" then "unknown" elif .action == "remove" then "absent" else "active" end)}
+        + (if ($ended | type) == "number" and $ended >= .created_at then {elapsed_seconds:($ended - .created_at)} else {} end)
         + (if $state == "running" and (.phase | IN("preparing","applying","verifying")) then {phase} else {} end)' <<< "$record"
 }
 
@@ -108,7 +112,8 @@ function lemper_panel_package_plan() {
 
 function lemper_panel_package_finish() {
     local file="$1" record="$2" state="$3" dir="${1%/*}"
-    record=$(jq -c --arg state "$state" '.state = $state' <<< "$record") &&
+    record=$(jq -c --arg state "$state" --argjson now "$EPOCHSECONDS" '
+        .state = $state | if $state == "interrupted" then . else .finished_at = $now end' <<< "$record") &&
         lemper_panel_service_note "$file" "$record" || return 1
     if [[ "$state" == succeeded || "$state" == rejected ]]; then
         lemper_exec rm -- "$dir/pending" && lemper_exec sync -- "$dir" || return 1
@@ -121,7 +126,7 @@ function lemper_panel_package_launch() {
     [[ "$installation" =~ ^[a-f0-9]{64}$ ]] && unit=$(lemper_panel_package_unit "$id" "$component") || return 1
     lemper_exec timeout -k 1s 8s systemd-run --no-block --quiet --collect --service-type=exec \
         --unit="$unit" --setenv="LEMPER_PANEL_INSTALLATION=$installation" --setenv="LEMPER_PANEL_PACKAGE_COMPONENT=$component" \
-        --property=RuntimeMaxSec=12min --property=TimeoutStopSec=30s --property=UMask=0077 \
+        --property=IgnoreSIGPIPE=no --property=RuntimeMaxSec=12min --property=TimeoutStopSec=30s --property=UMask=0077 \
         --property=LimitCORE=0 -- "$adapter" "$id" --package-worker
 }
 

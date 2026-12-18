@@ -97,10 +97,52 @@ retained PID 263 through reload. Knot and Fail2ban kept PIDs 23384 and
 No authenticated browser action or package transaction was exercised during
 this deployment.
 
+## Podman redeployment and CrowdSec review, 2026-12-18
+
+Deployed commit `65e290b` to `lemper-panel-live-uat` on Ubuntu 24.04.5 arm64.
+The existing UAT home image was remounted after container startup. Systemd
+returned to running. The release builder used Go 1.27.4 for Linux amd64 and
+arm64. Only arm64 ran. The host verified the v0.16.0 bundle against its
+existing public key and checked both digests. The admin, tenant and service
+gateway processes matched the arm64 binary with SHA-256
+`8b1986e0e9b575e2b1539415ee95b41531129907195e2c0ad577c59c5914adad`.
+
+The new CLI snapshot is `local-jIbliD1N`. The previous snapshot is
+`local-yMncfSqm`. The previous bundle and installation ID are under
+`/var/tmp/lemper-uat-refresh.KcLtvscy/previous`. The account checkpoint is
+`uat-65e290b16d2b-052849`. The installation ID and account totals remained
+unchanged (one admin and four tenants).
+
+Both HTTPS login and health endpoints returned 200 with the UAT CA. All ten
+island assets matched the release. Anonymous admin requests for the stack,
+stack API and CrowdSec console redirected to sign-in. The tenant origin
+returned 404 for those paths and the admin runtime. Nginx 1.30.8 is outside
+dpkg ownership. Its master retained PID 289. Knot (272) and Fail2ban (218)
+retained their PIDs and passed native checks. Stack reconciliation succeeded.
+
+The gateway denied the CrowdSec install review before the grant change (403).
+The UAT operator retains install, update and remove alongside start and restart
+at generation 19. After a transient busy response, the install review returned
+valid with a revision for Ubuntu arm64 `crowdsec` version
+`1.4.6-6ubuntu0.24.04.2` from noble-updates / noble-security universe.
+Update and removal returned absent with no revision. No package change was
+submitted. CrowdSec remains absent and no pending jobs were found.
+
+In a separate disposable Ubuntu 24.04 arm64 container, Chromium exercised
+the same signed binary with an isolated MFA account and a copy of the UAT
+stack grant and catalog. The fixture used distribution Nginx and a
+certificate-verified HTTPS relay to the published loopback port. The stock
+web unit could not set up its mount namespace in this container, so the
+fixture used a dedicated unprivileged Unix socket via systemd-socket-activate.
+All 24 rows had one Manage link each. The CrowdSec filter survived a polling
+refresh. Manage opened the CrowdSec console with Install as its sole action.
+Navigation to that console also worked with JavaScript disabled. This was
+separate from the shared host's gateway checks and did not use its admin login.
+
 ## Manage/detail verification
 
-These checks have **not yet run**. Run them on a disposable Debian or Ubuntu
-fixture with the generated assets and a disposable browser session:
+Use this checklist for full acceptance on a disposable Debian or Ubuntu
+fixture. Review and navigation checks alone do not establish package recovery.
 
 - An absent CrowdSec component offers Install only with its install grant.
   Check blocked dependency changes, stale reviews, receipt replay, process identity
@@ -120,3 +162,81 @@ fixture with the generated assets and a disposable browser session:
   style exception.
 - Inventory-only components, unmanaged installations and components with no
   registered panel operations show clear notices and no misleading action.
+
+## CrowdSec recovery and package progress, 2026-12-18
+
+Shared Podman UAT ran Ubuntu 24.04.5 arm64. The operator's install request
+`1d4beb20076522e66d9497ddc66bcd5fff88b17b1d99501ffb88fb44533b0b38`
+started at 06:11:47 UTC. The worker reached its systemd limit at 06:23:47.
+The browser counted 10,323 seconds until it observed the interruption.
+The Ubuntu postinst password pipeline stalled with SIGPIPE ignored. The
+same pipeline completed with IgnoreSIGPIPE=no.
+
+The staged archive matched APT metadata for Ubuntu noble-updates and
+noble-security universe, crowdsec 1.4.6-6ubuntu0.24.04.2 arm64. The
+package was previously absent and now half-configured with no daemon.
+After a private backup, host recovery moved the empty local credential
+placeholder aside, completed dpkg configuration and restricted credentials.
+Package files, native configuration and authenticated loopback API checks
+passed before restoring the ownership markers and acknowledging the request.
+The receipt remains interrupted with no pending fence. PID 370573 stayed
+active and enabled through both panel refreshes.
+
+A separate Ubuntu 24.04.5 arm64 fixture exercised the patched systemd
+launcher and package driver with the same APT version. Installation went
+from absent to active (PID 1281), with private credentials and marker.
+Reload and disable/enable kept that process. After stopping and disabling
+the disposable engine, enabling kept it stopped and Start authenticated
+successfully with PID 3159. The fixture lacked GeoLite databases and
+several log sources. These checks do not establish detection coverage.
+
+The final signed build used Git tree
+`10dd939894dc729a0df479c44837f0c1e26e7b68` based on `65e290b`.
+Both amd64 and arm64 artifacts verified. Only arm64 ran. Checkpoint
+`uat-10dd939894dc-094306` retained the installation and account counts.
+Generation 20 retained install, update, remove, start and restart and added
+reload, enable and disable. Gateway reviews on the first refresh returned
+valid revisions for reload, restart and disable. Update reported current,
+remove in-use and install installed. Final inventory showed managed ownership.
+Both HTTPS health endpoints returned 200. The admin console redirected to
+sign-in and the tenant console returned 404. No authenticated browser
+submission was made during this recovery.
+
+## Reviewed Stop, 2026-12-18
+
+The signed deployment used Git tree
+`dfb3e02eb11fea9eb1a0cf09650c31e710005a6c`. Both amd64 and arm64 builds
+verified. Runtime checks used Ubuntu 24.04.5 arm64. The shared host retained
+the installation and account totals at checkpoint `uat-dfb3e02eb11f-095500`.
+Generation 21 added separate Stop grants to the UAT operator for the newly
+supported instances, retaining CrowdSec Install, Update and Remove.
+
+In a separate Ubuntu Podman container, the package driver installed Ubuntu
+noble-updates / noble-security universe CrowdSec 1.4.6-6ubuntu0.24.04.2.
+The runtime adapter used a fixture authority and a real systemd unit.
+Review and Stop took PID 1276 to inactive with PID 0 and boot enabled.
+Start restored active health with PID 4466. Both replays returned their
+recorded results. The disposable container was removed.
+
+Shared gateway Stop reviews returned valid revisions for CrowdSec, Monit,
+Pure-FTPd, Postfix and Fail2ban. Dovecot was blocked while Postfix was active.
+PHP 8.5 reported four dependent sites. MariaDB and the www-data Memcached
+instance had extra systemd drop-ins and did not pass package ownership proof.
+Those four reviews had no revision. The CrowdSec PID stayed 370573. HTTPS
+health returned 200 on both origins. The Stop route redirected unauthenticated
+admin requests to sign-in and returned 404 on the tenant origin. These checks
+did not submit a shared-host stop or exercise an authenticated browser.
+
+## Compact console actions, 2026-12-18
+
+Git tree `58638a3e29b9b4ac5ffd8efc82aa5300f45ee0d7` passed the Linux
+server tests. Chrome rendered a Go test fixture at 1184, 1024, 390 and
+320 CSS pixels. Reload, Restart and Stop occupied one row at every width.
+Buttons measured 32 pixels on desktop and 44 pixels with touch emulation.
+
+The signed amd64 and arm64 builds verified. Shared Podman UAT ran Ubuntu
+24.04.5 arm64, checkpoint `uat-58638a3e29b9-100658`. Both origins returned
+healthy responses. Admin CSS matched the tested file byte for byte. The
+CrowdSec console redirected to sign-in. CrowdSec remained inactive with
+startup enabled. No package changes or authenticated browser actions ran
+on the shared host during this layout check.

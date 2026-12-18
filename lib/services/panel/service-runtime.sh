@@ -40,6 +40,7 @@ function lemper_panel_runtime_service_unit_name() {
 
 function lemper_panel_runtime_service_unit() {
     local props=Id,LoadState,ActiveState,SubState,MainPID,UnitFileState,FragmentPath,DropInPaths,NeedDaemonReload,InvocationID
+    props+=,CanStop,RefuseManualStop,RequiredBy,BoundBy,ConsistsOf,PropagatesStopTo,TriggeredBy
     case "$1" in pure-ftpd.service|vsftpd.service) props+=,SourcePath ;; esac
     timeout -k 1s 3s /usr/bin/systemctl show --all --no-pager \
         -p "$props" "$1"
@@ -52,9 +53,13 @@ function lemper_panel_runtime_service_package() {
 
 function lemper_panel_runtime_service_action() {
     case "$1:$2" in
-        fail2ban:start|fail2ban:reload) return 0 ;;
+        fail2ban:start|fail2ban:reload|crowdsec:reload|crowdsec:enable|crowdsec:disable) return 0 ;;
+        postgres:stop) return 1 ;;
+        *:stop)
+            if [[ "$1" == postgres-* ]]; then lemper_panel_postgres_cluster_target "$1" >/dev/null
+            else lemper_panel_runtime_service_unit_name "$1" >/dev/null; fi ;;
         fail2ban:*) return 1 ;;
-        postgres-*:stop|postgres-*:disable) lemper_panel_postgres_cluster_target "$1" >/dev/null ;;
+        postgres-*:disable) lemper_panel_postgres_cluster_target "$1" >/dev/null ;;
         *:start|*:restart) return 0 ;;
         *) return 1 ;;
     esac
@@ -62,7 +67,7 @@ function lemper_panel_runtime_service_action() {
 
 function lemper_panel_runtime_service_change() {
     local tree="$1" target="$2" action="$3" unit limit=20
-    [[ -z "$tree" && "$action" != disable ]] && lemper_panel_runtime_service_action "$target" "$action" &&
+    [[ -z "$tree" && "$action" != disable && "$action" != enable ]] && lemper_panel_runtime_service_action "$target" "$action" &&
         unit=$(lemper_panel_runtime_service_unit_name "$target" "${4:-}") || return 1
     case "$target" in mariadb|postgres|postgres-*|mongodb) limit=30 ;; esac
     lemper_exec timeout -k 1s "${limit}s" /usr/bin/systemctl "$action" "$unit"
@@ -75,7 +80,7 @@ function lemper_panel_runtime_service_confirm() {
         [[ "${live[Id]:-}:${live[LoadState]:-}:${live[ActiveState]:-}" == "$unit:loaded:active" &&
             "${live[InvocationID]:-}" =~ ^[0-9a-f]{32}$ ]] || return 1
     if [[ "$action" == reload ]]; then
-        [[ "$target" == fail2ban && "${live[InvocationID]}" == "$previous" && "${live[MainPID]:-}" == "$6" ]] || return 1
+        [[ ( "$target" == fail2ban || "$target" == crowdsec ) && "${live[InvocationID]}" == "$previous" && "${live[MainPID]:-}" == "$6" ]] || return 1
     else
         [[ "${live[InvocationID]}" != "$previous" ]] || return 1
     fi
@@ -100,7 +105,7 @@ function lemper_panel_runtime_service_confirm() {
             lemper_panel_fail2ban_ready "${live[MainPID]}" "$7/fail2ban.jails" &&
                 [[ "$(lemper_panel_runtime_service_unit "$unit")" == "$data" ]] ;;
         crowdsec)
-            [[ "${live[MainPID]}" != "$6" ]] && lemper_panel_crowdsec_ready "$7/crowdsec.ports" &&
+            [[ "$action" == reload || "${live[MainPID]}" != "$6" ]] && lemper_panel_crowdsec_ready "$7/crowdsec.ports" &&
                 [[ "$(lemper_panel_runtime_service_unit "$unit")" == "$data" ]] ;;
         monit)
             [[ "${live[MainPID]}" != "$6" ]] && lemper_panel_monit_ready "${live[MainPID]}" "$5" &&
@@ -263,6 +268,11 @@ function lemper_panel_runtime_service_locked() {
             success=stopped
         fi
     fi
+    if [[ "$action" == stop ]]; then success=stopped; fi
+    if [[ "$target" == crowdsec && ( "$action" == enable || "$action" == disable ) ]]; then
+        success="${action}d"
+        output_boot="$boot"
+    fi
     if [[ "$review" == false ]]; then
         [[ "$generation" == "$(jq -er .generation <<< "$request")" ]] || return 4
         lemper_panel_service_state_dir "${dir%/*}" && lemper_panel_service_state_dir "$dir" || return 1
@@ -278,16 +288,32 @@ function lemper_panel_runtime_service_locked() {
     # physical target. A pending legacy request can predate a new cluster.
     if [[ "$cluster" == main ]]; then cross_pending="${dir%/*}/postgres/pending"
     elif [[ "$target" == postgres && -n "$major" ]]; then cross_pending="${dir%/*}/postgres-$major-main/pending"; fi
-    if [[ "$target" == crowdsec ]]; then cross_pending="${dir%/*}/crowdsec-packages/pending"; fi
+    case "$target" in
+        crowdsec|fail2ban|monit) cross_pending="${dir%/*}/$target-packages/pending" ;;
+    esac
     if [[ -e "$dir/pending" || -L "$dir/pending" || -e "$cross_pending" || -L "$cross_pending" ]]; then pending=true; fi
     local eligible=false
     case "$action:$health" in
-        start:stopped|disable:stopped)
+        start:stopped|enable:stopped|disable:stopped)
             if [[ "${unit[MainPID]:-}" == 0 ]]; then eligible=true; fi ;;
-        restart:active|reload:active|stop:active|disable:active)
+        restart:active|reload:active|stop:active|enable:active|disable:active)
             if [[ "${runtime_pid:-${unit[MainPID]:-}}" =~ ^[1-9][0-9]*$ &&
                 "${unit[InvocationID]:-}" =~ ^[0-9a-f]{32}$ ]]; then eligible=true; fi ;;
     esac
+    if [[ "$action" == stop && -z "$cluster" ]]; then
+        if ! lemper_panel_service_can_stop unit; then eligible=false; fi
+        case "$target" in
+            dovecot|opendkim|lemper-mail-author)
+                local smtp_data
+                local -A smtp=()
+                if ! smtp_data=$(lemper_panel_runtime_service_unit postfix@-.service) ||
+                    ! lemper_panel_service_props smtp "$smtp_data" ||
+                    [[ "${smtp[Id]:-}:${smtp[LoadState]:-}:${smtp[ActiveState]:-}:${smtp[SubState]:-}:${smtp[MainPID]:-}" != postfix@-.service:loaded:inactive:dead:0 ]]; then
+                    eligible=false
+                fi ;;
+        esac
+    fi
+    if [[ "$action" == enable && "$boot" != disabled ]]; then eligible=false; fi
     if [[ "$action" == disable && "$boot" != enabled ]]; then eligible=false; fi
     if [[ "$ownership" == verified && "$pending" == false && "$eligible" == true ]]; then
         case "$target" in
@@ -331,9 +357,11 @@ function lemper_panel_runtime_service_locked() {
             fail2ban)
                 if ! stamp=$(lemper_panel_fail2ban_config "$tree" "$action" "$runtime_pid" "$scratch"); then validation=invalid; fi ;;
             crowdsec)
-                if ! stamp=$(lemper_panel_crowdsec_config "$tree" "$action" "$scratch"); then validation=invalid; fi ;;
+                local mode=active
+                if [[ "$health" == stopped ]]; then mode=start; elif [[ "$action" == restart ]]; then mode=restart; fi
+                if ! stamp=$(lemper_panel_crowdsec_config "$tree" "$mode" "$scratch"); then validation=invalid; fi ;;
             monit)
-                if profile=$(lemper_panel_monit_config "$tree" "$action"); then
+                if profile=$(lemper_panel_monit_config "$tree" "${action/stop/active}"); then
                     read -r port stamp <<< "$profile" || return 1
                 else validation=invalid; fi ;;
             *)
@@ -364,13 +392,28 @@ function lemper_panel_runtime_service_locked() {
         lemper_panel_service_note "$dir/pending" "$id" || return 1
     local confirmed=false result_health=active
     lemper_panel_service_phase applying
-    case "$action" in
-        stop)
+    case "$target:$action" in
+        crowdsec:enable|crowdsec:disable)
+            result_health="$health"
+            if lemper_panel_service_set_boot "$action" "$unit_name" >/dev/null 2>&1 &&
+                lemper_panel_service_phase verifying &&
+                [[ "$(lemper_panel_runtime_service_unit "$unit_name")" == "${data/UnitFileState=$boot/UnitFileState=$success}" ]]; then
+                output_boot="$success"
+                confirmed=true
+            fi ;;
+        postgres-*:stop)
             result_health=stopped
             if lemper_panel_runtime_service_change "$tree" "$target" "$action" "$major" >/dev/null 2>&1 &&
                 lemper_panel_service_phase verifying &&
                 lemper_panel_postgres_confirm_stop "$tree" "$unit_name" "$port"; then confirmed=true; fi ;;
-        disable)
+        *:stop)
+            result_health=stopped
+            if lemper_panel_runtime_service_change "$tree" "$target" stop >/dev/null 2>&1 &&
+                lemper_panel_service_phase verifying &&
+                lemper_panel_service_confirm_stopped "$tree" "$unit_name" "${runtime_pid:-${unit[MainPID]}}" "$boot"; then
+                confirmed=true
+            fi ;;
+        *:disable)
             result_health="$health"
             local start_file="$tree/etc/postgresql/$major/$cluster/start.conf"
             if lemper_panel_postgres_disable_boot "$unit_name" "${unit[UnitFileState]}" "$start_file" "$dir/$id.start.conf" \

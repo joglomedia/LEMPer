@@ -545,12 +545,17 @@ JSON
     lemper_panel_runtime_service_package() { [[ "$1" == crowdsec ]] && printf 'install ok installed\t1.4.6-6\tcrowdsec\n'; }
     lemper_panel_runtime_service_unit() {
         [[ "$1" == crowdsec.service ]] || return 1
+        printf '%s\n' CanStop=yes RefuseManualStop=no RequiredBy= BoundBy= ConsistsOf= PropagatesStopTo= "TriggeredBy=${trigger:-}"
+        if [[ -e "$tree/stopped" ]]; then
+            printf '%s\n' "Id=$1" LoadState=loaded ActiveState=inactive SubState=dead MainPID=0 UnitFileState=enabled
+            return
+        fi
         if [[ -s "$tree/signals" ]]; then
             printf 'MainPID=97\nInvocationID=%032d\n' 2
         else
             printf 'MainPID=96\nInvocationID=%032d\n' 1
         fi
-        printf '%s\n' "Id=$1" LoadState=loaded ActiveState=active SubState=running UnitFileState=enabled \
+        printf '%s\n' "Id=$1" LoadState=loaded ActiveState=active SubState=running "UnitFileState=$(cat "$tree/boot" 2>/dev/null || echo enabled)" \
             'FragmentPath=/usr/lib/systemd/system/crowdsec.service' DropInPaths= NeedDaemonReload=no
     }
     lemper_panel_crowdsec_native() {
@@ -596,6 +601,42 @@ JSON
     run job crowdsec-restart "$submission"
     [[ "$status" == 0 && "$(<"$tree/signals")" == restart ]]
     jq -e '.service == "crowdsec" and .state == "restarted" and .health == "active"' <<< "$output"
+
+    lemper_panel_service_loopback() { [[ "$2:$3" == crowdsec.service:active ]]; }
+    lemper_panel_runtime_service_change() { [[ "$2:$3" == crowdsec:reload ]]; }
+    lemper_panel_service_set_boot() { [[ "$2" == crowdsec.service ]] && echo "${1}d" > "$tree/boot"; }
+    for action in reload disable enable stop; do
+        run job "crowdsec-review-$action" "$preview"
+        [[ "$status" != 0 ]]
+        replace_json "$inputs/enrollments.json" ".resources[0].actions += [\"service.crowdsec.$action\"]"
+        replace_json "$snapshot" ".grants[0].actions += [\"service.crowdsec.$action\"]"
+        run job "crowdsec-review-$action" "$preview"
+        [[ "$status" == 0 ]]
+        revision=$(jq -er 'select(.validation=="valid")|.revision' <<< "$output")
+        submission=$(jq --arg revision "$revision" '.revision = $revision | .request_id = $revision' <<< "$submission")
+        if [[ "$action" == stop ]]; then
+            trigger=other.socket
+            run job crowdsec-stop "$submission"
+            [[ "$status" == 4 && ! -e "$state/$LEMPER_PANEL_INSTALLATION/crowdsec/$revision.json" ]]
+            trigger=''
+            lemper_panel_runtime_service_change() {
+                [[ "$2:$3" == crowdsec:stop ]] && echo stop >> "$tree/signals" && touch "$tree/stopped"
+            }
+        fi
+        run job "crowdsec-$action" "$submission"
+        [[ "$status" == 0 ]]
+        if [[ "$action" == stop ]]; then
+            jq -e '.state=="stopped" and .health=="stopped"' <<< "$output"
+            run job crowdsec-stop "$submission"
+            [[ "$status" == 0 && "$(grep -cx stop "$tree/signals")" == 1 ]]
+            run job crowdsec-review-stop "$preview"
+            jq -e '.revision=="" and .health=="stopped"' <<< "$output"
+        elif [[ "$action" == reload ]]; then
+            jq -e '.state=="reloaded" and .health=="active"' <<< "$output"
+        else
+            jq -e --arg boot "${action}d" '.state==$boot and .boot==$boot and .health=="active"' <<< "$output"
+        fi
+    done
 }
 
 @test "PHP 8.3 start requires current authority, stock package files and a fresh review" {
@@ -662,7 +703,7 @@ JSON
     touch "$fragment" "$tree/etc/lemper/installed/php-8.4"
     printf 'enabled\n' > "$tree/boot"
     lemper_panel_service_authority() {
-        [[ "$3" =~ ^service[.]php84[.](restart|enable|disable)$ ]] || return 3
+        [[ "$3" =~ ^service[.]php84[.](restart|stop|enable|disable)$ ]] || return 3
         printf '{"id":"actual-stack-72","generation":7,"login":"daemon","uid":1}\n'
     }
     lemper_panel_php_vendor() { :; }
@@ -670,6 +711,7 @@ JSON
     lemper_panel_php_package() { [[ "$1" == 8.4 ]] || return 1; printf 'install ok installed\t8.4.1-1\tphp8.4\n'; }
     lemper_panel_php_unit() {
         [[ "$1" == 8.4 ]] || return 1
+        printf '%s\n' CanStop=yes RefuseManualStop=no RequiredBy= BoundBy= ConsistsOf= PropagatesStopTo= TriggeredBy=
         printf 'Id=php8.4-fpm.service\nLoadState=loaded\nUnitFileState=%s\n' "$(< "$tree/boot")"
         printf 'FragmentPath=/usr/lib/systemd/system/php8.4-fpm.service\nDropInPaths=\nNeedDaemonReload=no\n'
         printf 'ActiveState=active\nSubState=running\nMainPID=50\nInvocationID=%032d\n' "${fixture_invocation:-1}"
@@ -695,6 +737,9 @@ JSON
     run job php84-review-disable '{"subject":"oncall"}'
     [[ "$status" == 0 ]]
     jq -e '.sites == ["alpha.example"] and .revision == ""' <<< "$output"
+    run job php84-review-stop '{"subject":"oncall"}'
+    [[ "$status" == 0 ]]
+    jq -e '.sites == ["alpha.example"] and .revision == ""' <<< "$output"
     run job php84-disable "$disable"
     [[ "$status" == 4 && ! -s "$tree/signals" ]]
     : > "$nginx_dir/sites-available/alpha.example.conf"
@@ -718,6 +763,11 @@ JSON
     jq -e '.action == "enable" and .state == "enabled" and .health == "active" and .boot == "enabled"' <<< "$output"
     run job php84-enable "$enable"
     [[ "$status" == 0 && "$(wc -l < "$tree/signals")" == 3 ]]
+    lemper_panel_runtime_service_unit() { lemper_panel_php_unit 8.4; }
+    run job php84-stop "$(php_form stop 4)"
+    [[ "$status" == 0 ]]
+    jq -e '.action=="stop" and .state=="unconfirmed"' <<< "$output"
+    [[ -e "$state/$LEMPER_PANEL_INSTALLATION/php84/pending" ]]
 }
 
 fixture_site() {
@@ -1957,6 +2007,23 @@ CONTROL
     jq -e '.state == "disabled" and .boot == "disabled" and .health == "stopped"' <<< "$output"
 }
 
+@test "Package status never counts a polling gap as interrupted runtime" {
+    local record
+    record=$(jq -nc --argjson created "$((EPOCHSECONDS - 10323))" \
+        '{service:"crowdsec",action:"install",request:{request_id:"fixture"},created_at:$created,state:"running",phase:"applying"}')
+    lemper_panel_package_unit_live() { return 2; }
+    run lemper_panel_package_result "$record" /fixture crowdsec
+    [[ "$status" != 0 ]]
+    lemper_panel_package_unit_live() { return 1; }
+    lemper_panel_package_receipt() { echo "$record"; }
+    run lemper_panel_package_result "$record" /fixture crowdsec
+    [[ "$status" == 0 ]]
+    jq -e '.state=="interrupted" and .elapsed_seconds==null and .phase==null' <<< "$output"
+    record=$(jq -c '.state="succeeded" | .finished_at=(.created_at+48)' <<< "$record")
+    run lemper_panel_package_result "$record" /fixture crowdsec
+    jq -e '.state=="succeeded" and .elapsed_seconds==48' <<< "$output"
+}
+
 @test "Restic package jobs recheck queued reviews and expose durable receipts without the mutation lock" {
     local preview='{"subject":"oncall"}' submission revision status_request receipt fd
     local adapter=/opt/lemper/current/scripts/panel_service_job.sh
@@ -2035,7 +2102,7 @@ CONTROL
     [[ "$status" != 0 ]]
     run lemper_panel_package_worker "$tree" "$lock" "$request_id" restic "$tree"
     [[ "$status" == 0 && "$(<"$tree/transactions")" == applied ]]
-    jq -e '.phase == "applying" and .state == "running"' "$tree/progress"
+    jq -e '.phase == "applying" and .state == "running" and (.elapsed_seconds | type == "number")' "$tree/progress"
     [[ "$(<"$tree/publications")" == refresh && -s "$tree/messages" ]]
     run package_job restic-install-status "$status_request"
     [[ "$status" == 0 ]]

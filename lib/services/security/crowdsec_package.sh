@@ -90,9 +90,20 @@ function lemper_crowdsec_package_plan() {
     fi
 }
 
+# Distribution postinst can create API credentials with mode 0644.
+function lemper_crowdsec_package_private_files() {
+    local root="$1/etc/crowdsec" file
+    for file in "$root"/{local,online}_api_credentials.yaml; do
+        if [[ ! -e "$file" && ! -L "$file" ]]; then continue; fi
+        lemper_panel_root_file "$file" &&
+            lemper_exec chmod 0600 -- "$file" || return 1
+    done
+}
+
 # dpkg may already have started a replacement. Validate before requesting
 # activation and require a new invocation with an authenticated local API.
 function lemper_crowdsec_package_probe() {
+    lemper_crowdsec_package_private_files '' || return 1
     local -A unit=()
     local change
     lemper_crowdsec_package_unit '' unit || return 1

@@ -400,6 +400,18 @@ lemper_component_present() {
 
 dpkg-query() { return 1; }
 
+@test "CrowdSec unit presence does not imply completed package configuration" {
+    lemper_component_ids() { echo crowdsec; }
+    dpkg-query() { [[ "${*: -1}" == crowdsec ]] && echo "$fixture_status"; }
+    printf 'crowdsec\tstopped\tcrowdsec\n' > "$tree/observed"
+    fixture_status=half-configured
+    run lemper_panel_stack_catalog "$tree" "$tree/observed"
+    [[ "$status" == 0 && "$output" == $'crowdsec\tunknown\tunmarked' ]]
+    fixture_status=installed
+    run lemper_panel_stack_catalog "$tree" "$tree/observed"
+    [[ "$status" == 0 && "$output" == $'crowdsec\tinstalled\tunmarked' ]]
+}
+
 systemctl() {
     case "$1:${*: -1}" in
         'list-unit-files:php*-fpm.service') printf 'php8.3-fpm.service disabled\nphp8.4-fpm.service enabled\n' ;;

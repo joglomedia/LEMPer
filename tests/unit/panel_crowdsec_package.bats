@@ -8,6 +8,9 @@ setup() {
     . "$BATS_TEST_DIRNAME/../../lib/core/execution.sh"
     # shellcheck source=lib/core/registry.sh
     . "$BATS_TEST_DIRNAME/../../lib/core/registry.sh"
+    # shellcheck source=lib/core/security.sh
+    . "$BATS_TEST_DIRNAME/../../lib/core/security.sh"
+    lemper_load_module services/panel/lifecycle
     lemper_load_module services/panel/service-jobs
     lemper_load_module services/panel/service-package
     lemper_load_module services/security/crowdsec_package
@@ -84,7 +87,19 @@ setup() {
     lemper_crowdsec_package_plan "$tree" remove | jq -e '.reason == "in-use"'
 }
 
+@test "CrowdSec restricts package credentials without following links" {
+    local root="$tree/etc/crowdsec"
+    mkdir -p "$root"
+    install -m 0644 /dev/null "$root/local_api_credentials.yaml"
+    lemper_crowdsec_package_private_files "$tree"
+    [[ "$(stat -c %a "$root/local_api_credentials.yaml")" == 600 ]]
+    ln -s local_api_credentials.yaml "$root/online_api_credentials.yaml"
+    run lemper_crowdsec_package_private_files "$tree"
+    [[ "$status" != 0 ]]
+}
+
 @test "CrowdSec validates before activation and confirms a replacement only once" {
+    lemper_crowdsec_package_private_files() { return 0; }
     # shellcheck disable=SC2034 # Dynamic inputs to the probe callback.
     local crowdsec_previous crowdsec_pid=95 crowdsec_scratch="$tree"
     # shellcheck disable=SC2034 # Previous systemd invocation for the callback.

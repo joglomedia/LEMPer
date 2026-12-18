@@ -141,7 +141,7 @@ function lemper_panel_fail2ban_config() (
                 print $4
             }
         ' "$scratch/fail2ban.commands" | sort > "$scratch/fail2ban.jails" || return 1
-    if [[ "$action" == reload ]]; then
+    if [[ "$action" == reload || "$action" == stop ]]; then
         lemper_panel_fail2ban_probe "$tree" "$pid" "$scratch/fail2ban.jails" || return 1
     fi
     stamp=$({

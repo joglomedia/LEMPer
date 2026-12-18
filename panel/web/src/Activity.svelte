@@ -26,7 +26,8 @@
   let review = $state("");
   let pending = $state(false);
   let started = $state(0);
-  let elapsed = $state(0);
+  let elapsed = $state(null);
+  let checked = $state("");
   let activity;
   function add(phase) {
     const text = labels[phase] ?? "Service " + phase;
@@ -41,15 +42,18 @@
     review = location.pathname;
     let stop;
     const clock = setInterval(() => {
-      if (pending) elapsed = Math.floor((Date.now() - started) / 1000);
+      if (pending && !receipt) elapsed = Math.floor((Date.now() - started) / 1000);
     }, 1000);
-    function track(path, state) {
+    function track(path, state, seconds) {
+      elapsed = seconds ?? null;
       receipt = path;
       requestID = path.split("/").at(-1);
       add(state);
       if (!["queued","running"].includes(state)) { pending = false; return; }
       stop = follow("/api/v1" + path, result => {
         message = "";
+        checked = new Date().toLocaleTimeString();
+        elapsed = result.elapsed_seconds ?? null;
         if (result.state === "running" && result.phase) {
           add(({preparing:"preparing", applying:"transaction", verifying:"checkingPackage"})[result.phase]);
         } else add(result.state);
@@ -58,7 +62,7 @@
       }, denied => {
         if (denied) { location.replace(path); return; }
         message = "Receipt temporarily unavailable. Retrying the status check.";
-      }, 1800);
+      }, 1800, true);
     }
     if (existing) {
       if (!["queued", "running"].includes(existing.dataset.state)) return () => clearInterval(clock);
@@ -84,7 +88,7 @@
           message = response.error;
         } else if (response.receipt) {
           history.replaceState(null, "", response.receipt);
-          track(response.receipt, response.result.state);
+          track(response.receipt, response.result.state, response.result.elapsed_seconds);
           return;
         } else {
           add(response.result.state);
@@ -105,7 +109,8 @@
 
 {#if started}
   <section class="card activity" aria-label="Operation progress" tabindex="-1" bind:this={activity}>
-    <h2>{pending ? "In progress" : "Operation record"} · {elapsed}s</h2>
+    <h2>{pending ? "In progress" : "Operation record"}{#if elapsed !== null} · {elapsed >= 60 ? Math.floor(elapsed / 60) + "m " : ""}{elapsed % 60}s{/if}</h2>
+    {#if receipt && checked}<p>Last status check at {checked}. Times below show when updates arrived.</p>{/if}
     <ol role="log" aria-live="polite">
       {#each events as event}
         <li><time>{event.time}</time> {event.text}</li>

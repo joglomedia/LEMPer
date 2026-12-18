@@ -26,7 +26,7 @@ function lemper_panel_php_package() {
 function lemper_panel_php_unit() {
     local branch="$1"
     timeout -k 1s 3s /usr/bin/systemctl show --all --no-pager \
-        -p Id,LoadState,ActiveState,SubState,MainPID,UnitFileState,FragmentPath,DropInPaths,NeedDaemonReload,InvocationID "php$branch-fpm.service"
+        -p Id,LoadState,ActiveState,SubState,MainPID,UnitFileState,FragmentPath,DropInPaths,NeedDaemonReload,InvocationID,CanStop,RefuseManualStop,RequiredBy,BoundBy,ConsistsOf,PropagatesStopTo,TriggeredBy "php$branch-fpm.service"
 }
 
 function lemper_panel_php_vendor() {
@@ -118,6 +118,7 @@ function lemper_panel_php_change() {
     [[ -z "$tree" ]] || return 1
     case "$action" in
         start) lemper_exec timeout -k 1s 8s /usr/bin/systemctl start "$unit" ;;
+        stop) lemper_exec timeout -k 1s 15s /usr/bin/systemctl stop "$unit" ;;
         restart)
             lemper_exec timeout -k 1s 15s /usr/bin/systemctl restart "$unit" ;;
         enable|disable) lemper_panel_service_set_boot "$action" "$unit" ;;
@@ -182,6 +183,7 @@ function lemper_panel_php_locked() {
     esac
     case "$action" in
         start) ;;
+        stop) wire_action="$action"; success=stopped ;;
         restart) wire_action="$action"; success=restarted ;;
         enable|disable) wire_action="$action"; success="${action}d"; boot_action=true ;;
         *) return 3 ;;
@@ -239,7 +241,7 @@ function lemper_panel_php_locked() {
     if [[ -e "$directory/pending" || -L "$directory/pending" ]]; then pending=true; fi
     case "$action:$health:$boot" in
         start:stopped:*) eligible=true ;;
-        restart:active:*)
+        restart:active:*|stop:active:*)
             old_invocation="${prop[InvocationID]:-}"
             if [[ "$old_invocation" =~ ^[a-f0-9]{32}$ && "${prop[MainPID]:-}" =~ ^[1-9][0-9]*$ ]]; then eligible=true; fi ;;
         enable:active:disabled|enable:stopped:disabled|disable:active:enabled|disable:stopped:enabled)
@@ -247,6 +249,7 @@ function lemper_panel_php_locked() {
                 "${prop[InvocationID]:-}" =~ ^[a-f0-9]{32}$ ]] ||
                 [[ "$health" == stopped && "${prop[MainPID]:-}" == 0 ]]; then eligible=true; fi ;;
     esac
+    if [[ "$action" == stop ]] && { [[ "$sites" != '[]' ]] || ! lemper_panel_service_can_stop prop; }; then eligible=false; fi
     if [[ "$action" == disable && "$sites" != '[]' ]]; then eligible=false; fi
     if [[ "$ownership" == verified && "$eligible" == true && "$pending" == false ]]; then
         rc=0
@@ -283,6 +286,10 @@ function lemper_panel_php_locked() {
         lemper_panel_service_phase verifying
         if [[ "$boot_action" == true ]]; then
             if lemper_panel_php_confirm_boot "$success" "$state" "$health" "$branch"; then confirmed=true; output_boot="$success"; fi
+        elif [[ "$action" == stop ]]; then
+            if lemper_panel_service_confirm_stopped "$tree" "$unit" "${prop[MainPID]}" "$boot"; then
+                confirmed=true health=stopped
+            fi
         elif lemper_panel_php_confirm "$scratch" "$old_invocation" "$branch"; then
             confirmed=true health=active
         fi

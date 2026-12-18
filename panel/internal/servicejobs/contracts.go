@@ -62,12 +62,13 @@ type PHPAction = Action
 const (
 	PHPStart   PHPAction = "start"
 	PHPRestart PHPAction = "restart"
+	PHPStop    PHPAction = "stop"
 	PHPEnable  PHPAction = "enable"
 	PHPDisable PHPAction = "disable"
 )
 
 func (a PHPAction) Valid() bool {
-	return a == PHPStart || a == PHPRestart || a == PHPEnable || a == PHPDisable
+	return a == PHPStart || a == PHPRestart || a == PHPStop || a == PHPEnable || a == PHPDisable
 }
 
 // Start predates the action field and retains its original JSON shape and routes.
@@ -112,7 +113,7 @@ func (s PHPService) GatewayPath(a PHPAction, review bool) string {
 
 func PHPGatewayAction(path string, review bool) (PHPService, PHPAction) {
 	for _, service := range PHPServices() {
-		for _, action := range [...]PHPAction{PHPStart, PHPRestart, PHPEnable, PHPDisable} {
+		for _, action := range [...]PHPAction{PHPStart, PHPRestart, PHPStop, PHPEnable, PHPDisable} {
 			if path == service.GatewayPath(action, review) {
 				return service, action
 			}
@@ -147,6 +148,10 @@ type ComponentOperation struct {
 func ComponentOperations() []ComponentOperation {
 	return []ComponentOperation{
 		{"dns", "reload"}, {"dns", "start"}, {"dns", "restart"}, {"dns", "stop"}, {"dns", "enable"}, {"dns", "disable"},
+		{"redis", "stop"}, {"valkey", "stop"}, {"mariadb", "stop"}, {"mongodb", "stop"},
+		{"memcached-memcache", "stop"}, {"memcached-www-data", "stop"}, {"pureftpd", "stop"}, {"vsftpd", "stop"},
+		{"postfix", "stop"}, {"dovecot", "stop"}, {"opendkim", "stop"}, {"lemper-mail-author", "stop"},
+		{"crowdsec", "stop"}, {"monit", "stop"}, {"fail2ban", "stop"},
 		{"redis", "start"}, {"redis", "restart"}, {"valkey", "start"}, {"valkey", "restart"},
 		{"memcached-memcache", "start"}, {"memcached-memcache", "restart"},
 		{"memcached-www-data", "start"}, {"memcached-www-data", "restart"},
@@ -158,7 +163,8 @@ func ComponentOperations() []ComponentOperation {
 		{"opendkim", "start"}, {"opendkim", "restart"},
 		{"lemper-mail-author", "start"}, {"lemper-mail-author", "restart"},
 		{"fail2ban", "start"}, {"fail2ban", "reload"},
-		{"crowdsec", "start"}, {"crowdsec", "restart"}, {"monit", "start"}, {"monit", "restart"},
+		{"crowdsec", "start"}, {"crowdsec", "restart"}, {"crowdsec", "reload"},
+		{"crowdsec", "enable"}, {"crowdsec", "disable"}, {"monit", "start"}, {"monit", "restart"},
 		{"restic", "install"}, {"restic", "update"}, {"restic", "remove"},
 		{"quota", "install"}, {"quota", "update"}, {"quota", "remove"},
 		{"imagemagick", "install"}, {"imagemagick", "update"}, {"imagemagick", "remove"},
@@ -498,6 +504,7 @@ func (r Review) Valid() bool {
 		stable := r.Health == "active" || r.Health == "stopped"
 		eligible := (r.Action == "" && r.Health == "stopped") ||
 			(r.Action == PHPRestart && r.Health == "active") ||
+			(r.Action == PHPStop && r.Health == "active" && len(r.Sites) == 0) ||
 			(r.Action == PHPEnable && stable && r.Boot == "disabled") ||
 			(r.Action == PHPDisable && stable && r.Boot == "enabled")
 		if eligible && r.Ownership == "verified" && !r.Pending {
@@ -569,18 +576,19 @@ func (s Submission) ValidFor(o ComponentOperation) bool {
 }
 
 type Result struct {
-	Phase     string    `json:"phase,omitempty"`
-	Service   string    `json:"service"`
-	RequestID string    `json:"request_id"`
-	State     string    `json:"state"`
-	Health    string    `json:"health"`
-	Action    PHPAction `json:"action,omitempty"`
-	Boot      string    `json:"boot,omitempty"`
-	Site      string    `json:"site,omitempty"`
+	Phase          string    `json:"phase,omitempty"`
+	ElapsedSeconds *int64    `json:"elapsed_seconds,omitempty"`
+	Service        string    `json:"service"`
+	RequestID      string    `json:"request_id"`
+	State          string    `json:"state"`
+	Health         string    `json:"health"`
+	Action         PHPAction `json:"action,omitempty"`
+	Boot           string    `json:"boot,omitempty"`
+	Site           string    `json:"site,omitempty"`
 }
 
 func validPHPWireAction(action PHPAction) bool {
-	return action == "" || action == PHPRestart || action == PHPEnable || action == PHPDisable
+	return action == "" || action == PHPRestart || action == PHPStop || action == PHPEnable || action == PHPDisable
 }
 
 func validBoot(boot string) bool {
@@ -602,6 +610,9 @@ func (r Result) validBootResult() bool {
 }
 
 func (r Result) Valid() bool {
+	if r.ElapsedSeconds != nil && (*r.ElapsedSeconds < 0 || !(ComponentOperation{r.Service, r.Action}).IsPackage()) {
+		return false
+	}
 	if r.Phase != "" && (r.State != "running" || !(ComponentOperation{r.Service, r.Action}).IsPackage() ||
 		(r.Phase != "preparing" && r.Phase != "applying" && r.Phase != "verifying")) {
 		return false
@@ -644,6 +655,9 @@ func (r Result) Valid() bool {
 		}
 		if r.Action == PHPEnable || r.Action == PHPDisable {
 			return r.validBootResult()
+		}
+		if r.Action == PHPStop {
+			return r.Boot == "" && (r.State == "unconfirmed" || (r.State == "stopped" && r.Health == "stopped"))
 		}
 		wanted := "started"
 		if r.Action == PHPRestart {

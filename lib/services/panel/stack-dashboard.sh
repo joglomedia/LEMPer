@@ -236,7 +236,7 @@ function lemper_panel_stack_components() {
 }
 
 function lemper_panel_stack_catalog() {
-    local tree="$1" observed="$2" ids component row state marker branch versions installation ownership
+    local tree="$1" observed="$2" ids component row state marker branch versions installation ownership package_state
     local -A present=() unknown=() php_managed=()
     while IFS=$'\t' read -r row state component; do
         case "$state" in active|stopped|failed|installed) present[$component]=1 ;; unknown) unknown[$component]=1 ;; esac
@@ -262,6 +262,16 @@ function lemper_panel_stack_catalog() {
         if [[ "$component" != php ]] && lemper_panel_root_file "$marker"; then ownership=managed; fi
         if [[ -n "${present[$component]:-}" ]]; then installation=installed
         elif [[ -n "${unknown[$component]:-}" ]]; then installation=unknown; fi
+        # dpkg unpacks the unit before postinst finishes. Do not offer a
+        # second installation or claim success while configuration is incomplete.
+        if [[ "$component" == crowdsec ]]; then
+            # shellcheck disable=SC2016 # dpkg-query expands its own format fields.
+            package_state=$(dpkg-query -W -f='${db:Status-Status}' crowdsec 2>/dev/null) || package_state=''
+            case "$package_state" in
+                installed) installation=installed ;;
+                unpacked|half-installed|half-configured|triggers-awaited|triggers-pending) installation=unknown ;;
+            esac
+        fi
         printf '%s\t%s\t%s\n' "$component" "$installation" "$ownership" || return 1
     done <<< "$ids"
 }

@@ -63,6 +63,7 @@ func phpServiceLinks(d *inventory.AdminDashboard, service servicejobs.PHPService
 	for _, link := range []panelLink{
 		{"start", "Start", ""},
 		{"restart", "Restart", ""},
+		{"stop", "Stop", ""},
 		{"enable", "Enable at boot", ""},
 		{"disable", "Disable at boot", ""},
 	} {
@@ -77,7 +78,7 @@ func phpServiceLinks(d *inventory.AdminDashboard, service servicejobs.PHPService
 
 func phpServiceRoute(path, method string) (servicejobs.PHPService, servicejobs.PHPAction, bool) {
 	for _, service := range servicejobs.PHPServices() {
-		for _, action := range [...]servicejobs.PHPAction{servicejobs.PHPStart, servicejobs.PHPRestart, servicejobs.PHPEnable, servicejobs.PHPDisable} {
+		for _, action := range [...]servicejobs.PHPAction{servicejobs.PHPStart, servicejobs.PHPRestart, servicejobs.PHPStop, servicejobs.PHPEnable, servicejobs.PHPDisable} {
 			review, submit := phpRoutes(service, action)
 			if path == review || path == submit {
 				return service, action, path == submit && (submit != review || method == http.MethodPost)

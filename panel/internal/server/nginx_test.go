@@ -425,6 +425,8 @@ func (b *phpServiceBackend) PHPSubmit(_ context.Context, service servicejobs.PHP
 	switch action {
 	case servicejobs.PHPStart:
 		result.State = "started"
+	case servicejobs.PHPStop:
+		result.State, result.Health = "stopped", "stopped"
 	case servicejobs.PHPRestart:
 		result.State = "restarted"
 	case servicejobs.PHPEnable:
@@ -523,6 +525,16 @@ func TestPHPStartUsesItsOwnGrantAndReview(t *testing.T) {
 		form.Set("totp", code())
 		requireResponse(t, sendAccess(h, formRequest(enablePath, form.Encode()), session, csrf), 403)
 		requireResponse(t, sendAccess(h, formRequest(disablePath, form.Encode()), session, csrf), 200, "PHP 8.3 FPM disabled at boot")
+		const stopPath = "/services/php-fpm/stop"
+		requireResponse(t, getAccess(h, stopPath, session), 403)
+		dashboard.ServiceActions = append(dashboard.ServiceActions, "service.php83.stop")
+		b.phpReview.Action, b.phpReview.Validation = servicejobs.PHPStop, "valid"
+		page = getAccess(h, stopPath, session, csrf)
+		requireResponse(t, page, 200, "Stop PHP 8.3 FPM", "Stopping PHP-FPM", `action="/services/php-fpm/stop"`)
+		form = dnsFields(t, page, stopPath)
+		time.Sleep(time.Minute)
+		form.Set("totp", code())
+		requireResponse(t, sendAccess(h, formRequest(stopPath, form.Encode()), session, csrf), 200, "PHP 8.3 FPM stopped")
 	})
 }
 

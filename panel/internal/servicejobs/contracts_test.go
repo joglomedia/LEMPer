@@ -500,8 +500,17 @@ func TestStartRestartComponentReviewAndResult(t *testing.T) {
 					t.Fatalf("valid %s result rejected", action)
 				}
 			}
-			if !strings.HasPrefix(component, "postgres-") && (ComponentOperation{component, "stop"}).Valid() {
-				t.Fatal("stop must require the host CLI")
+			stop := ComponentOperation{component, "stop"}
+			if !stop.Valid() || !stop.eligible("active", "enabled", 0) || stop.eligible("stopped", "enabled", 0) {
+				t.Fatal("stop requires an active service")
+			}
+			result := Result{Service: component, Action: "stop", State: "stopped", Health: "stopped", RequestID: strings.Repeat("b", 64)}
+			if !result.Valid() {
+				t.Fatal("stopped result rejected")
+			}
+			result.Health = "active"
+			if result.Valid() {
+				t.Fatal("active service reported stopped")
 			}
 		})
 	}

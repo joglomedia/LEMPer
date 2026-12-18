@@ -51,3 +51,22 @@ test("a hidden tab pauses job reads and a denied receipt stops polling", async (
   expect(calls).toBe(1);
   stop();
 });
+
+test("background receipt reads stop on interruption even when focus returns", async () => {
+  globalThis.document = new EventTarget();
+  globalThis.window = new EventTarget();
+  document.hidden = true;
+  let calls = 0;
+  globalThis.fetch = async () => Response.json({state: ++calls === 1 ? "running" : "interrupted"});
+  let stop;
+  await new Promise((resolve, reject) => {
+    stop = follow("/receipt", result => {
+      if (result.state === "running") return true;
+      resolve();
+      return false;
+    }, reject, 1, true);
+  });
+  window.dispatchEvent(new Event("focus"));
+  stop();
+  expect(calls).toBe(2);
+});

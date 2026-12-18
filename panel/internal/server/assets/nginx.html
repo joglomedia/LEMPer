@@ -2,13 +2,13 @@
 {{$nav := .Navigation}}{{with .Content}}{{$ := .}}
 {{$title := .Title}}{{$button := "Reload Nginx"}}
 {{if .PHP}}{{$button = printf "Start %s" $title}}{{end}}
+{{if eq .Action "stop"}}{{$button = printf "Stop %s" $title}}{{end}}
 {{if eq .Action "restart"}}{{$button = printf "Restart %s" $title}}{{end}}
 {{if eq .Action "enable"}}{{$button = printf "Enable %s at boot" $title}}{{end}}
 {{if eq .Action "disable"}}{{$button = printf "Disable %s at boot" $title}}{{end}}
 {{if .Component}}
     {{if eq .Action "reload"}}{{$button = printf "Reload %s" $title}}{{end}}
     {{if eq .Action "start"}}{{$button = printf "Start %s" $title}}{{end}}
-    {{if eq .Action "stop"}}{{$button = printf "Stop %s" $title}}{{end}}
     {{if eq .Action "install"}}{{$button = printf "Install %s" $title}}{{end}}
     {{if eq .Action "update"}}{{$button = printf "Update %s" $title}}{{end}}
     {{if eq .Action "remove"}}{{$button = printf "Remove %s" $title}}{{end}}
@@ -158,16 +158,23 @@
                         {{else if eq $.TargetWAFMode "On"}}<p>Enforcement applies the configured blocking rules. Nginx will reload the reviewed policy.</p>
                         {{else}}<p>Detection only evaluates requests in audit mode. Nginx will reload the reviewed policy.</p>{{end}}
                     {{else if $.PHP}}
-                        {{if eq $.Action "restart"}}<p>Restarting replaces the PHP-FPM process. PHP requests across its pools may be interrupted.</p>
+                        {{if eq $.Action "stop"}}<p>Stopping PHP-FPM shuts down all pools in this branch. Boot settings stay unchanged.</p>
+                        {{else if eq $.Action "restart"}}<p>Restarting replaces the PHP-FPM process. PHP requests across its pools may be interrupted.</p>
                         {{else if eq $.Action "enable"}}<p>PHP-FPM will be scheduled to start at boot. Its current running state stays the same.</p>
                         {{else if eq $.Action "disable"}}{{if not .Sites}}<p>PHP-FPM will be removed from automatic startup at boot. Its current running state stays the same.</p>{{end}}
                         {{else}}<p>Starting PHP-FPM makes its configured pools available to every application using this instance.</p>{{end}}
                         {{if .Pending}}<p class="error">An earlier PHP-FPM operation needs reconciliation on the host.</p>
+                        {{else if and (eq $.Action "stop") .Sites}}<p class="error">Move the listed sites to another PHP branch before stopping this one.</p>
                         {{else if and (eq $.Action "disable") .Sites}}<p class="error">The listed sites use this PHP branch. Move them to another branch before disabling automatic startup.</p>
                         {{else if eq .Validation "invalid"}}<p class="error">Fix the PHP-FPM configuration and review this operation again.</p>
                         {{else if not .Revision}}<p>This operation is unavailable for the current service and boot state.</p>{{end}}
                     {{else if $endpoint}}
-                        {{if eq $.Component "mariadb"}}
+                        {{if and (eq $.Action "stop") (not $.PostgresCluster)}}
+                            <p>Stopping {{$title}} interrupts service for all clients. Boot settings stay unchanged. Check dependencies and drain active work before confirming.</p>
+                            {{if eq $.Component "crowdsec"}}<p>Detection and the local API will stop. Bouncers may lose access to decisions.</p>
+                            {{else if eq $.Component "fail2ban"}}<p>Jails will stop and bans may be removed. Keep independent host access available.</p>
+                            {{else if eq $.Component "monit"}}<p>Monitoring and alerts will stop.</p>{{end}}
+                        {{else if eq $.Component "mariadb"}}
                             {{if eq $.Action "restart"}}<p>Restarting disconnects clients across this MariaDB instance. Sites, mail services, and jobs that use its databases may be interrupted.</p>
                             {{else}}<p>Starting MariaDB makes its databases available to applications connected to this instance.</p>{{end}}
                         {{else if $.PostgresCluster}}
@@ -216,6 +223,8 @@
                             {{else}}<p>Starting Fail2ban activates the jails in its current configuration.</p>{{end}}
                         {{else if eq $.Component "crowdsec"}}
                             <p>This action targets the CrowdSec detection engine and its local API.</p>
+                            {{if eq $.Action "disable"}}<p>Detection will not start automatically after reboot. This leaves the current process unchanged.</p>{{end}}
+                            {{if eq $.Action "reload"}}<p>Reloading may briefly interrupt detection and local API access.</p>{{end}}
                             {{if eq $.Action "restart"}}<p>Detection and access to the local API can be interrupted while CrowdSec restarts.</p>{{end}}
                         {{else if eq $.Component "monit"}}
                             <p>This action targets the LEMPer monitoring service.</p>
@@ -229,7 +238,7 @@
                         {{else if eq .Validation "invalid"}}<p>{{if eq $.Component "mariadb"}}Check the local standalone MariaDB configuration on the host.{{else if $.PostgresCluster}}Check the local PostgreSQL cluster configuration on the host.{{else if eq $.Component "mongodb"}}Check the package configuration and managed MongoDB service on the host.{{else if or (eq $.Component "pureftpd") (eq $.Component "vsftpd")}}Check the FTPS configuration, certificate and port 21 on the host.{{else}}Review the managed endpoint settings on the host.{{end}}</p>
                         {{else if and (not .Revision) (eq $.Component "postgres")}}<p>This operation requires one managed PostgreSQL cluster named main in the requested service state.</p>
                         {{else if and (not .Revision) $.PostgresCluster (ne .Ownership "verified")}}<p>Check the registration for this PostgreSQL cluster on the host.</p>
-                        {{else if and (not .Revision) (eq .Health "stopped") (eq $.Action "stop")}}<p>The cluster is already stopped.</p>
+                        {{else if and (not .Revision) (eq .Health "stopped") (eq $.Action "stop")}}<p>The service is already stopped.</p>
                         {{else if and (not .Revision) (not .Impact)}}<p>This operation requires a supported managed package and service state.</p>
                         {{else if and (not .Revision) .Impact (eq .Boot "unknown") (eq $.Action "disable")}}<p>Check the cluster’s startup configuration on the host.</p>{{end}}
                     {{else if $.Component}}
@@ -272,7 +281,9 @@
                         {{else if eq .State "queued"}}<h2 id="result-title">Package job queued</h2>
                         {{else if eq .State "running"}}<h2 id="result-title">Package job running</h2>
                         {{else if eq .State "rejected"}}<h2 id="result-title">Package job rejected</h2><p>Open a fresh review before trying again.</p>
+                        {{else if eq .State "interrupted"}}<h2 id="result-title">Package worker interrupted</h2><p>The worker exited without reporting a result. Check the host and acknowledge any pending request before retrying.</p>
                         {{else}}<h2 id="result-title">Package job needs reconciliation</h2><p>Check the package state on the host, then acknowledge this request ID.</p>{{end}}
+                        {{if .ElapsedSeconds}}<p>Elapsed time {{.ElapsedSeconds}}s</p>{{end}}
                         {{if or (eq .State "queued") (eq .State "running")}}<p><a href="{{$.PostURL}}/jobs/{{.RequestID}}">Refresh job status</a></p>{{end}}
                     {{else if eq .State "started"}}
                         <h2 id="result-title">{{$title}} started</h2>

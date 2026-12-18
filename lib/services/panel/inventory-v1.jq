@@ -91,6 +91,7 @@ def permitted($kind):
            "service.dns.enable","service.dns.disable","service.fail2ban.start","service.fail2ban.reload",
            "service.fail2ban.install","service.fail2ban.update",
            "service.monit.install","service.monit.update",
+           "service.crowdsec.reload", "service.crowdsec.enable", "service.crowdsec.disable",
            "service.crowdsec.install","service.crowdsec.update","service.crowdsec.remove",
            "service.restic.install","service.restic.update","service.restic.remove",
            "service.quota.install","service.quota.update","service.quota.remove",
@@ -100,7 +101,8 @@ def permitted($kind):
            "service.modsec.update-crs","service.modsec.remove","service.modsec.enroll","service.modsec.unenroll"] +
           [("redis","valkey","mariadb","postgres","mongodb","memcached-memcache","memcached-www-data","pureftpd","vsftpd","postfix","dovecot",
             "opendkim","lemper-mail-author","crowdsec","monit") as $runtime | ("start","restart") | "service.\($runtime).\(.)"] +
-          [range(2;6) as $minor | ("start","restart","enable","disable") | "service.php8\($minor).\(.)"]),
+          [("redis","valkey","mariadb","mongodb","memcached-memcache","memcached-www-data","pureftpd","vsftpd","postfix","dovecot","opendkim","lemper-mail-author","crowdsec","monit","fail2ban") | "service.\(.).stop"] +
+          [range(2;6) as $minor | ("start","restart","stop","enable","disable") | "service.php8\($minor).\(.)"]),
    site:["site.read","files.list","files.download","files.write","site.database.read","site.database.create","site.database.rotate","site.database.delete","site.database.login.delete","site.database.export","site.database.download","site.database.restore","site.backup.read","site.backup.restore","site.app.deploy"],
    app:["app.read","app.runtime.switch","files.list","files.download"], directory:["files.list","files.download"],
    mailbox:["mailbox.read","mailbox.password.rotate"], zone:["zone.read","zone.edit"]}[$kind];

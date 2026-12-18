@@ -276,6 +276,27 @@ func TestStackLiveState(t *testing.T) {
 	}
 }
 
+func TestConsoleActionOrder(t *testing.T) {
+	for _, component := range []string{"crowdsec", "dns"} {
+		c := serviceConsole{Installation: "installed", Ownership: "managed",
+			Units: []consoleUnit{{Health: "active", Boot: "enabled", CanStop: true}}}
+		var links []panelLink
+		for _, action := range []string{"stop", "disable", "restart", "start", "reload"} {
+			links = append(links, panelLink{action, action, "/services/" + component + "/" + action})
+		}
+		c.actions(component, links, false, true)
+		var got []string
+		for _, group := range c.Groups {
+			for _, link := range group.Links {
+				got = append(got, link.ID)
+			}
+		}
+		if strings.Join(got, " ") != "reload restart stop disable" {
+			t.Errorf("%s actions: %v", component, got)
+		}
+	}
+}
+
 func TestComponentConsole(t *testing.T) {
 	store := openStore(t, filepath.Join(t.TempDir(), "admin.db"), Admin)
 	session := stackSession(t, store, Admin)
@@ -314,14 +335,20 @@ func TestComponentConsole(t *testing.T) {
 		}
 	}
 	check("/services/crowdsec/", []string{"Install is unavailable"}, []string{"/start", "/restart", "/install"})
-	d.ServiceActions = append(d.ServiceActions, "service.crowdsec.install", "service.crowdsec.update", "service.crowdsec.remove")
+	d.ServiceActions = append(d.ServiceActions, "service.crowdsec.install", "service.crowdsec.update", "service.crowdsec.remove", "service.crowdsec.reload", "service.crowdsec.enable", "service.crowdsec.disable")
 	check("/services/crowdsec/", []string{"crowdsec/install"}, []string{"crowdsec/start", "crowdsec/update", "crowdsec/remove"})
+	d.Catalog[0].Installation = "unknown"
+	check("/services/crowdsec/", []string{"dpkg --audit"}, []string{"crowdsec/start", "crowdsec/install", "crowdsec/enable"})
 	d.Catalog[0] = inventory.AdminCatalogEntry{Name: "crowdsec", Installation: "installed", Ownership: "managed", Units: []string{"crowdsec"}}
 	d.Components = append(d.Components, inventory.AdminComponent{Name: "crowdsec", State: "active"})
 	b.units = map[string]servicejobs.UnitState{"crowdsec": {Health: "active", Boot: "disabled"}}
-	check("/services/crowdsec/", []string{"crowdsec/update", "crowdsec/restart"}, []string{"crowdsec/install", "crowdsec/remove"})
-	b.units["crowdsec"] = servicejobs.UnitState{Health: "stopped", Boot: "disabled"}
-	check("/services/crowdsec/", []string{"crowdsec/remove", "crowdsec/start"}, []string{"crowdsec/update", "crowdsec/install"})
+	check("/services/crowdsec/", []string{"crowdsec/update", "crowdsec/restart", "crowdsec/reload", "crowdsec/enable"}, []string{"crowdsec/install", "crowdsec/remove"})
+	d.ServiceActions = append(d.ServiceActions, "service.crowdsec.stop")
+	check("/services/crowdsec/", []string{"crowdsec/restart"}, []string{"crowdsec/stop"})
+	b.units["crowdsec"] = servicejobs.UnitState{Health: "active", Boot: "enabled", CanStop: true}
+	check("/services/crowdsec/", []string{"crowdsec/stop", "Stop"}, []string{"crowdsec/start"})
+	b.units["crowdsec"] = servicejobs.UnitState{Health: "stopped", Boot: "disabled", CanStop: true}
+	check("/services/crowdsec/", []string{"crowdsec/remove", "crowdsec/start", "crowdsec/enable"}, []string{"crowdsec/stop", "crowdsec/reload", "crowdsec/update", "crowdsec/install"})
 	b.units = nil
 	check("/services/restic/", []string{"/restic/update", "/restic/remove"}, []string{"/restic/install"})
 	d.Catalog[2].Installation = "absent"
