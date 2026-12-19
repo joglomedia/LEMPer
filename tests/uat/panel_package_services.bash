@@ -274,11 +274,15 @@ panel_services_withdraw() {
     panel_services_post 403 unmanaged
     mv -T -- "$services_work/marker" "$services_marker"
     panel_services_form revoked
+    panel_otp_fresh "$work" admin-initial
+    # Pause periodic stack reconciliation during the intentional unpublished-grant check
+    # so the timer does not withdraw the dashboard before the gateway rechecks enrollment.
+    systemctl stop lemper-panel-reconcile.timer lemper-panel-reconcile.service
     panel_services_grant health
     # No republication: the gateway must recheck current enrollment on submit.
-    panel_otp_fresh "$work" admin-initial
     panel_services_post 403 revoked
     "$panel_publisher"
+    systemctl start lemper-panel-reconcile.timer
     panel_admin_expect_snapshot
     panel_services_request 403 "$admin_host" "$services_browser" "$services_path"
     panel_otp_fresh "$work" admin-initial
