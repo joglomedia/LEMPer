@@ -47,16 +47,27 @@ function lemper_with_lock() {
         return $?
     fi
     (
-        local fd caller_umask
+        local fd caller_umask reconcile_lock reconcile_fd
         caller_umask=$(umask)
         umask 077
         lemper_lock_path "$lock" || return 1
         exec {fd}>>"$lock" || return 1
         umask "$caller_umask"
-        flock -n "$fd" || {
-            error "Another LEMPer operation is running."
-            return 1
-        }
+        if ! flock -n "$fd"; then
+            reconcile_lock="${lock%/*}/reconcile.lock"
+            if [[ -f "$reconcile_lock" && ! -L "$reconcile_lock" ]] \
+                && lemper_lock_path "$reconcile_lock" \
+                && exec {reconcile_fd}<"$reconcile_lock" 2>/dev/null; then
+                if ! flock -n "$reconcile_fd"; then
+                    flock -w 15 "$reconcile_fd" || true
+                fi
+                exec {reconcile_fd}>&-
+            fi
+            flock -n "$fd" || {
+                error "Another LEMPer operation is running."
+                return 1
+            }
+        fi
         "$callback" "$@"
     )
 }

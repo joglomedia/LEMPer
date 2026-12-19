@@ -97,6 +97,6 @@ if [[ -n ${3:-} ]]; then
     podman exec "$container" journalctl --no-pager -b -u 'lemper-panel@*' -u 'lemper-panel-worker@*' \
         -u 'lemper-panel-gateway.*' -u 'lemper-panel-tenant-tls.*' -u 'lemper-panel-accounts.*' -u 'lemper-panel-apps.*' \
         -u 'lemper-panel-mail.*' -u 'lemper-panel-dns.*' -u 'lemper-panel-dns-edit.*' \
-        -u 'lemper-panel-services.*' -u 'lemper-cache-operator@*' >"$3/panel-journal.log" || true
+        -u 'lemper-panel-services.*' -u 'lemper-panel-reconcile.*' -u 'lemper-cache-operator@*' >"$3/panel-journal.log" || true
 fi
 exit 1
