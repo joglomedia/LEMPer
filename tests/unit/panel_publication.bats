@@ -556,6 +556,18 @@ systemctl() {
     [ "$status" -eq 0 ]
     [ "$output" = ACQUIRED_AFTER_RECONCILE ]
     jq -e '.components == [{name:"knot",state:"stopped"}]' "$dashboard"
+    # When reconcile.lock exists but another operation holds operation.lock, stderr must not be silenced.
+    exec {fd}>>"$lock"
+    flock "$fd"
+    run env LEMPER_OPERATION_LOCK="$lock" bash -c '
+        . "$1/lib/core/security.sh"
+        . "$1/lib/core/execution.sh"
+        error() { printf "%s\n" "$*" >&2; }
+        lemper_with_lock printf "%s\n" SHOULD_NOT_RUN
+    ' _ "$base"
+    exec {fd}>&-
+    [ "$status" -ne 0 ]
+    [[ "$output" == *'Another LEMPer operation is running.'* ]]
     edit_json "$enrollment" '.resources[1].generation += 1'
     run lemper_panel_reconcile_stack "$tree"
     [ "$status" -ne 0 ]

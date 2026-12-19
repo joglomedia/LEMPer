@@ -57,7 +57,7 @@ function lemper_with_lock() {
             reconcile_lock="${lock%/*}/reconcile.lock"
             if [[ -f "$reconcile_lock" && ! -L "$reconcile_lock" ]] \
                 && lemper_lock_path "$reconcile_lock" \
-                && exec {reconcile_fd}<"$reconcile_lock" 2>/dev/null; then
+                && exec {reconcile_fd}<"$reconcile_lock"; then
                 if ! flock -n "$reconcile_fd"; then
                     flock -w 15 "$reconcile_fd" || true
                 fi
