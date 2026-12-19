@@ -2881,6 +2881,10 @@ firewall_policy_tools() {
 
 @test "firewall policy review marks missing probes and nft checks as incomplete" {
     firewall_grant
+    command() {
+        if [[ "$1" == -v && "$2" == nft ]]; then return 1; fi
+        builtin command "$@"
+    }
     lemper_panel_firewall_ssh_current_ports() { return 1; }
     lemper_panel_firewall_policy_sockets() { return 1; }
     local policy='{"subject":"oncall","rules":[{"protocol":"tcp","port":22,"sources":["0.0.0.0/0"]}]}'

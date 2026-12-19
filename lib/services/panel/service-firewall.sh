@@ -42,7 +42,7 @@ function lemper_panel_firewall_ssh_request() (
 function lemper_panel_firewall_ssh_current_ports() (
     set -o pipefail
     timeout -k 1s 2s sshd -T 2>/dev/null | awk '
-        $1 == "port" && $2 ~ /^[0-9]{1,5}$/ {
+        $1 == "port" && $2 ~ /^[0-9]+$/ && length($2) <= 5 {
             port = $2 + 0
             if (port < 1 || port > 65535 || seen[port]++) next
             if (++count > 20) exit 1
@@ -221,7 +221,7 @@ function lemper_panel_firewall_policy_sockets() (
             if (match($0, /users:\(\("/)) {
                 rest = substr($0, RSTART + RLENGTH)
                 if (match(rest, /^[A-Za-z0-9._+-]+/)) service = substr(rest, RSTART, RLENGTH)
-                if (service !~ /^[A-Za-z0-9._+-]{1,64}$/) service = ""
+                if (service !~ /^[A-Za-z0-9._+-]+$/ || length(service) > 64) service = ""
             }
             key = protocol "\t" address "\t" port "\t" service
             if (seen[key]++) next

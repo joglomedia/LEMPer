@@ -388,9 +388,10 @@ jobs:
           set -ex
           vsftpd -v
           sudo grep -qx 'ssl_enable=YES' /etc/vsftpd.conf
-          sudo grep -qx 'ssl_tlsv12=YES' /etc/vsftpd.conf
-          sudo grep -qx 'ssl_tlsv13=YES' /etc/vsftpd.conf
-          sudo grep -q '^ssl_ciphers=' /etc/vsftpd.conf
+          sudo grep -qx 'ssl_sslv2=NO' /etc/vsftpd.conf
+          sudo grep -qx 'ssl_sslv3=NO' /etc/vsftpd.conf
+          sudo grep -qx 'ssl_tlsv1=NO' /etc/vsftpd.conf
+          sudo grep -qx 'ssl_ciphers=HIGH+TLSv1.2:!aNULL:!MD5' /etc/vsftpd.conf
           cert_file=$(sudo awk -F= '/^rsa_cert_file=/{print $2}' /etc/vsftpd.conf)
           key_file=$(sudo awk -F= '/^rsa_private_key_file=/{print $2}' /etc/vsftpd.conf)
           sudo test -s "${cert_file}"
