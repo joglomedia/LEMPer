@@ -83,7 +83,7 @@ panel_services_fixtures() {
 panel_services_boundaries() {
     panel_services_fixtures
     panel_admin_expect_status 200 "$admin_host" admin-session /stack
-    panel_admin_expect_xpath "not(//a[@href='$services_path'])" 'health-only stack navigation'
+    panel_admin_expect_xpath "not(//nav//a[@href='$services_path/'])" 'health-only stack navigation'
     panel_services_request 403 "$admin_host" admin-session "$services_path"
     panel_admin_expect_xpath "not($services_form)" 'health-only operator cannot submit a reload'
     panel_services_request 303 "$admin_host" services-anonymous "$services_path"
@@ -144,7 +144,9 @@ panel_services_preview() {
     panel_account_login accept "$admin_host" "$services_browser" "$admin_subject" admin-initial \
         --data-urlencode "otp@$work/admin-initial.otp"
     panel_admin_expect_status 200 "$admin_host" "$services_browser" /stack
-    panel_admin_expect_xpath "//a[@href='$services_path']" 'granted administrator navigation'
+    panel_admin_expect_xpath "//nav//a[@href='$services_path/']" 'granted administrator navigation'
+    panel_admin_expect_status 200 "$admin_host" "$services_browser" "$services_path/"
+    panel_admin_expect_xpath "//main//a[@href='$services_path']" 'granted nginx console reload link'
 
     [[ -S "$services_socket" && ! -L "$services_socket" &&
         $(stat -c '%U:%G:%a' "$services_socket") == root:lemper-panel-admin:660 ]]
@@ -282,7 +284,9 @@ panel_services_withdraw() {
     panel_otp_fresh "$work" admin-initial
     panel_services_post 403 revoked
     panel_admin_expect_status 200 "$admin_host" "$services_browser" /stack
-    panel_admin_expect_xpath "not(//a[@href='$services_path'])" 'withdrawn service control'
+    panel_admin_expect_xpath "not(//nav//a[@href='$services_path/'])" 'withdrawn service control'
+    panel_admin_expect_status 200 "$admin_host" "$services_browser" "$services_path/"
+    panel_admin_expect_xpath "not(//main//a[@href='$services_path'])" 'withdrawn nginx console reload link'
     [[ $(systemctl show -p ExecReload --value nginx.service) == "$reload_before" ]]
     panel_services_probe replacement
 }

@@ -165,7 +165,8 @@ panel_admin_health() {
     jq -e 'any(.components[]; .name == "nginx" and .state == "stopped")' "$admin_dashboard" >/dev/null
     stopped=$(jq -er '.observed_at' "$admin_dashboard")
     panel_admin_expect_status 200 "$admin_host" admin-session /stack
-    panel_admin_expect_service nginx Stopped
+    # /stack probes live systemd unit states while displaying the published inventory timestamp.
+    panel_admin_expect_service nginx Active
     panel_admin_expect_observed_at "$stopped"
 
     # A restart does not refresh the snapshot. Give the next publication a distinct UTC second.
