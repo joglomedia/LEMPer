@@ -233,4 +233,5 @@ staging_tree() { printf '%s\n' "$fx_tree/var/lib/lemper-panel-restores/$fx_insta
     grep -Fqx 'StateDirectory=lemper-panel-apps lemper-panel-restores lemper-panel-exports' "$base/etc/systemd/lemper-panel-apps.service"
     grep -Fqx 'StateDirectoryMode=0700' "$base/etc/systemd/lemper-panel-apps.service"
     grep -Fqx 'ProtectSystem=strict' "$base/etc/systemd/lemper-panel-apps.service"
+    grep -Fqx 'ReadWritePaths=/etc/lemper/hosting -/run/mysqld' "$base/etc/systemd/lemper-panel-apps.service"
 }

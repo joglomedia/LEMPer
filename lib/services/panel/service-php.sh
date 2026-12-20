@@ -47,10 +47,10 @@ function lemper_panel_php_config() (
     for file in "${files[@]}"; do
         lemper_panel_root_file "$file" && [[ "$(stat -c %s -- "$file")" -le 1048576 ]] || return 3
     done
-    awk -F= -v include="/etc/php/$branch/fpm/pool.d/*.conf" '
+    awk -F= -v expected_include="/etc/php/$branch/fpm/pool.d/*.conf" '
         /^[[:space:]]*include[[:space:]]*=/ {
             path=$2; sub(/^[[:space:]]*/, "", path); sub(/[[:space:]]*$/, "", path)
-            if (NF != 2 || FILENAME != ARGV[1] || path != include) exit 1
+            if (NF != 2 || FILENAME != ARGV[1] || path != expected_include) exit 1
             includes++
         }
         END {if (includes != 1) exit 1}

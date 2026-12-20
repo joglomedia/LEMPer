@@ -21,7 +21,7 @@ panel_apps_first_activation() {
     systemctl start "$apps_gateway_unit.service"
     pid=$(systemctl show -p MainPID --value "$apps_gateway_unit.service")
     [[ "$pid" =~ ^[1-9][0-9]*$ ]]
-    for directory in /etc/nginx/site-apps /etc/lemper/site-apps; do
+    for directory in /etc/nginx/site-apps /etc/lemper/site-apps /etc/lemper/hosting; do
         [[ -d "$directory" ]]
         options=$(findmnt --task "$pid" -no VFS-OPTIONS --target "$directory")
         [[ ",$options," == *,rw,* ]]

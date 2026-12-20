@@ -83,7 +83,7 @@ panel_services_fixtures() {
 panel_services_boundaries() {
     panel_services_fixtures
     panel_admin_expect_status 200 "$admin_host" admin-session /stack
-    panel_admin_expect_xpath "not(//a[@href='$services_path'])" 'health-only stack navigation'
+    panel_admin_expect_xpath "not(//nav//a[@href='$services_path/'])" 'health-only stack navigation'
     panel_services_request 403 "$admin_host" admin-session "$services_path"
     panel_admin_expect_xpath "not($services_form)" 'health-only operator cannot submit a reload'
     panel_services_request 303 "$admin_host" services-anonymous "$services_path"
@@ -144,7 +144,9 @@ panel_services_preview() {
     panel_account_login accept "$admin_host" "$services_browser" "$admin_subject" admin-initial \
         --data-urlencode "otp@$work/admin-initial.otp"
     panel_admin_expect_status 200 "$admin_host" "$services_browser" /stack
-    panel_admin_expect_xpath "//a[@href='$services_path']" 'granted administrator navigation'
+    panel_admin_expect_xpath "//nav//a[@href='$services_path/']" 'granted administrator navigation'
+    panel_admin_expect_status 200 "$admin_host" "$services_browser" "$services_path/"
+    panel_admin_expect_xpath "//main//a[@href='$services_path']" 'granted nginx console reload link'
 
     [[ -S "$services_socket" && ! -L "$services_socket" &&
         $(stat -c '%U:%G:%a' "$services_socket") == root:lemper-panel-admin:660 ]]
@@ -272,17 +274,23 @@ panel_services_withdraw() {
     panel_services_post 403 unmanaged
     mv -T -- "$services_work/marker" "$services_marker"
     panel_services_form revoked
+    panel_otp_fresh "$work" admin-initial
+    # Pause periodic stack reconciliation during the intentional unpublished-grant check
+    # so the timer does not withdraw the dashboard before the gateway rechecks enrollment.
+    systemctl stop lemper-panel-reconcile.timer lemper-panel-reconcile.service
     panel_services_grant health
     # No republication: the gateway must recheck current enrollment on submit.
-    panel_otp_fresh "$work" admin-initial
     panel_services_post 403 revoked
     "$panel_publisher"
+    systemctl start lemper-panel-reconcile.timer
     panel_admin_expect_snapshot
     panel_services_request 403 "$admin_host" "$services_browser" "$services_path"
     panel_otp_fresh "$work" admin-initial
     panel_services_post 403 revoked
     panel_admin_expect_status 200 "$admin_host" "$services_browser" /stack
-    panel_admin_expect_xpath "not(//a[@href='$services_path'])" 'withdrawn service control'
+    panel_admin_expect_xpath "not(//nav//a[@href='$services_path/'])" 'withdrawn service control'
+    panel_admin_expect_status 200 "$admin_host" "$services_browser" "$services_path/"
+    panel_admin_expect_xpath "not(//main//a[@href='$services_path'])" 'withdrawn nginx console reload link'
     [[ $(systemctl show -p ExecReload --value nginx.service) == "$reload_before" ]]
     panel_services_probe replacement
 }

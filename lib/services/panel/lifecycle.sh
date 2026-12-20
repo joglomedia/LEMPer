@@ -511,10 +511,10 @@ function lemper_panel_lifecycle() (
                 > "$stage/next/lemper-panel-$role.conf" || return 1
         done
         lemper_panel_receipt "$stage/next" > "$stage/next/panel" || return 1
-        # A gateway can be activated before the first app mount or managed mailbox.
+        # A gateway can be activated before the first app mount, hosting state, or managed mailbox.
         # systemd resolves its ReadWritePaths when the service starts.
         for file in "${destination[lemper-panel]%/*}" "${marker%/*}" "${identities%/*}" \
-            /etc/lemper/site-apps /etc/nginx/site-apps /etc/lemper-mail /var/www/lemper-panel-projects; do
+            /etc/lemper/site-apps /etc/lemper/hosting /etc/nginx/site-apps /etc/lemper-mail /var/www/lemper-panel-projects; do
             lemper_directory_trusted "$file" || { error "Unsafe panel directory: $file."; return 1; }
             if [[ -d "$file" ]]; then continue; fi
             if [[ "$file" == /var/www/lemper-panel-projects ]]; then

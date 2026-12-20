@@ -29,8 +29,8 @@ function lemper_apt_repository_spec() {
             ;;
         redis)
             repo=https://packages.redis.io/deb
-            key_url=https://packages.redis.io/gpg
-            fingerprint=54318FA4052D1E61A6B6F7BB5F4349D6BF53AA0C
+            key_url=https://packages.redis.io/keys/deb
+            fingerprint=7D18B3118601AE8E7164060C1DAFBC586C45B649
             ;;
         mongodb)
             [[ "$version" =~ ^[0-9]{1,2}\.[0-9]{1,2}$ ]] || return 1

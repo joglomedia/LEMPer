@@ -387,7 +387,7 @@ type Review struct {
 	Source     string          `json:"source,omitempty"`
 	Boot       string          `json:"boot,omitempty"`
 	Ownership  string          `json:"ownership,omitempty"`
-	Pending    bool            `json:"pending,omitempty"`
+	Pending    bool            `json:"pending,omitzero"`
 	ObservedAt string          `json:"observed_at,omitempty"`
 	Action     Action          `json:"action,omitempty"`
 	Impact     *PostgresImpact `json:"impact,omitempty"`

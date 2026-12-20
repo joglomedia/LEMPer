@@ -39,6 +39,27 @@ function lemper_lock_path() {
     fi
 }
 
+# Acquire an operation lock non-blockingly, waiting briefly only when the
+# periodic stack-reconcile timer holds operation.lock.
+function lemper_acquire_operation_lock() {
+    local lock="$1" fd="$2" mode="${3:--x}" status=0
+    local reconcile_lock="${lock%/*}/reconcile.lock" reconcile_fd
+    flock "$mode" -n -E 5 "$fd" && return 0 || status=$?
+    if [[ "$status" != 5 ]]; then
+        return "$status"
+    fi
+    if [[ -f "$reconcile_lock" && ! -L "$reconcile_lock" ]] \
+        && lemper_lock_path "$reconcile_lock" \
+        && exec {reconcile_fd}<"$reconcile_lock"; then
+        if ! flock -sn "$reconcile_fd"; then
+            flock -s -w 15 "$reconcile_fd" || true
+        fi
+        exec {reconcile_fd}>&-
+        flock "$mode" -n -E 5 "$fd" && return 0 || status=$?
+    fi
+    return "$status"
+}
+
 function lemper_with_lock() {
     local callback="$1" lock="${LEMPER_OPERATION_LOCK:-/run/lemper/operation.lock}"
     shift
@@ -53,7 +74,7 @@ function lemper_with_lock() {
         lemper_lock_path "$lock" || return 1
         exec {fd}>>"$lock" || return 1
         umask "$caller_umask"
-        flock -n "$fd" || {
+        lemper_acquire_operation_lock "$lock" "$fd" || {
             error "Another LEMPer operation is running."
             return 1
         }

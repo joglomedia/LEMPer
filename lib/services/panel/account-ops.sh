@@ -232,7 +232,7 @@ function lemper_panel_accounts_entry() (
     actor=$(jq -er '.actor' <<< "$request") || return 4
     installation="${LEMPER_PANEL_ACCOUNTS_INSTALLATION:-}"
     lemper_lock_path "$lock" && exec {fd}>>"$lock" || return 1
-    flock -n -E 5 "$fd" || { status=$?; [[ "$status" != 5 ]] || return 5; return 1; }
+    lemper_acquire_operation_lock "$lock" "$fd" || { status=$?; [[ "$status" != 5 ]] || return 5; return 1; }
     trap 'flock -u "$fd"' EXIT
     lemper_directory_trusted "$store" && [[ -d "$store" ]] || return 3
     exec {panel_accounts_store_fd}<"$store" || return 1

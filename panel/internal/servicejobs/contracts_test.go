@@ -18,6 +18,9 @@ func TestReviewContract(t *testing.T) {
 	if err != nil || !review.Valid() || len(review.Sites[0]) != 253 || len(wire) > MaxResponse {
 		t.Fatal("maximum review does not fit the wire contract")
 	}
+	if strings.Contains(string(wire), `"pending"`) {
+		t.Fatal("nginx review unexpectedly serialized pending")
+	}
 	for _, sites := range [][]string{
 		nil, append(review.Sites, "z.example"), {"a.test", "a.test"}, {"b.test", "a.test"},
 		{"A.test"}, {"a.test."}, {"test"}, {"bad-."}, {"/etc/nginx"}, {"*.example"}, {"a." + review.Sites[0]},

@@ -169,7 +169,7 @@ function lemper_panel_tls_entry() (
     lemper_lock_path "$lock" && exec {fd}>>"$lock" || return 1
     # The installed CLI uses this same lock path. Reserve status 5 for
     # nonblocking contention from flock itself.
-    flock -n -E 5 "$fd" || {
+    lemper_acquire_operation_lock "$lock" "$fd" || {
         status=$?
         [[ "$status" != 5 ]] || return 5
         return 1

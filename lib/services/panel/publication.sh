@@ -854,17 +854,24 @@ function lemper_panel_publication_withdraw_locked() {
 # replace each dashboard only when both the identity and grants still match.
 function lemper_panel_reconcile_stack() (
     local tree="$1" store="$1/run/lemper-panel-inventory" lock="$1/run/lemper/operation.lock"
-    local current="$store/current" stage fd inventory_fd primary subject dashboard rc
+    local reconcile_lock="$1/run/lemper/reconcile.lock"
+    local current="$store/current" stage="" fd="" inventory_fd="" reconcile_fd="" primary subject dashboard rc
     local DRYRUN=false
     umask 077
     [[ -d "$current/admin" ]] || return 0
+    lemper_lock_path "$reconcile_lock" && exec {reconcile_fd}>>"$reconcile_lock" || return 1
+    flock -n -E 5 "$reconcile_fd" || { [[ $? == 5 ]] && return 0; return 1; }
     lemper_lock_path "$lock" && exec {fd}>>"$lock" || return 1
     flock -n -E 5 "$fd" || { [[ $? == 5 ]] && return 0; return 1; }
+    # Release the operation and inventory locks before the subshell closes reconcile_fd
+    # so callers waiting on reconcile_lock can acquire operation.lock immediately.
+    trap 'if [[ -n "$stage" ]]; then lemper_exec rm -rf --one-file-system -- "$stage"; fi
+        if [[ -n "$inventory_fd" ]]; then flock -u "$inventory_fd" 2>/dev/null || true; fi
+        flock -u "$fd" 2>/dev/null || true' EXIT
     lemper_directory_trusted "$store" && exec {inventory_fd}<"$store" || return 1
     flock -n -E 5 "$inventory_fd" || { [[ $? == 5 ]] && return 0; return 1; }
     lemper_directory_trusted "$current/admin" && lemper_directory_trusted "$current/account-operators" || return 1
     stage=$(lemper_exec mktemp -d "$store/.stack.XXXXXXXX") || return 1
-    trap 'lemper_exec rm -rf --one-file-system -- "$stage"' EXIT
     lemper_panel_publication_build "$tree" "$stage" "$stage/next" '' true || return 1
     rc=0
     for primary in "$current"/admin/*.json; do

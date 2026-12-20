@@ -178,14 +178,12 @@ EOL
     run cd /usr/share/nginx/html/lcp || return 1
 
     if [ ! -f redisadmin/includes/config.inc.php ]; then
-        run "${COMPOSER_BIN}" -q create-project erik-dubbelboer/php-redis-admin redisadmin \
+        run "${COMPOSER_BIN}" -q --no-interaction create-project erik-dubbelboer/php-redis-admin redisadmin \
             && run cd redisadmin \
-            && run "${COMPOSER_BIN}" -q update \
             && run cp includes/config.sample.inc.php includes/config.inc.php || return 1
     else
         run cd redisadmin || return 1
-        [[ ! -f composer.lock ]] || run mv composer.lock composer.lock~
-        run "${COMPOSER_BIN}" -q update || return 1
+        run "${COMPOSER_BIN}" -q --no-interaction install || return 1
     fi
     lemper_redis_panel_auth includes/config.inc.php includes/config.sample.inc.php || return 1
 
