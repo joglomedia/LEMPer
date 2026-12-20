@@ -147,7 +147,7 @@ function lemper_panel_firewall_job() (
     [[ $# == 3 && "$EUID" == 0 && "${DRYRUN:-false}" != true && "$verb" == review ]] || return 3
     request=$(lemper_panel_firewall_ssh_request) || return "$?"
     lemper_lock_path "$lock" && exec {fd}>>"$lock" || return 1
-    flock -n -E 5 "$fd" || { [[ $? == 5 ]] && return 5; return 1; }
+    lemper_acquire_operation_lock "$lock" "$fd" || { [[ $? == 5 ]] && return 5; return 1; }
     lemper_panel_firewall_ssh_review "$tree" "$request"
 ) 2>/dev/null
 
@@ -441,7 +441,7 @@ function lemper_panel_firewall_policy_job() (
         apply) request=$(lemper_panel_firewall_policy_apply_request) || return "$?" ;;
     esac
     lemper_lock_path "$lock" && exec {fd}>>"$lock" || return 1
-    flock -n -E 5 "$fd" || { [[ $? == 5 ]] && return 5; return 1; }
+    lemper_acquire_operation_lock "$lock" "$fd" || { [[ $? == 5 ]] && return 5; return 1; }
     case "$verb" in
         review) lemper_panel_firewall_policy_review "$tree" "$request" ;;
         apply) lemper_panel_firewall_policy_apply "$tree" "$request" ;;

@@ -556,6 +556,20 @@ systemctl() {
     [ "$status" -eq 0 ]
     [ "$output" = ACQUIRED_AFTER_RECONCILE ]
     jq -e '.components == [{name:"knot",state:"stopped"}]' "$dashboard"
+    # A concurrent gateway adapter (lemper_acquire_operation_lock) also waits for reconcile.lock
+    # and returns status 5 immediately when a real operation holds operation.lock.
+    rm -f -- "$started"
+    lemper_panel_reconcile_stack "$tree" &
+    pid=$!
+    while [[ ! -f "$started" ]]; do sleep 0.05; done
+    run bash -c '
+        . "$1/lib/core/security.sh"
+        . "$1/lib/core/execution.sh"
+        exec {fd}>>"$2"
+        lemper_acquire_operation_lock "$2" "$fd"
+    ' _ "$base" "$lock"
+    wait "$pid"
+    [ "$status" -eq 0 ]
     # When reconcile.lock exists but another operation holds operation.lock, stderr must not be silenced.
     exec {fd}>>"$lock"
     flock "$fd"
@@ -565,9 +579,16 @@ systemctl() {
         error() { printf "%s\n" "$*" >&2; }
         lemper_with_lock printf "%s\n" SHOULD_NOT_RUN
     ' _ "$base"
-    exec {fd}>&-
     [ "$status" -ne 0 ]
     [[ "$output" == *'Another LEMPer operation is running.'* ]]
+    run bash -c '
+        . "$1/lib/core/security.sh"
+        . "$1/lib/core/execution.sh"
+        exec {fd}>>"$2"
+        lemper_acquire_operation_lock "$2" "$fd"
+    ' _ "$base" "$lock"
+    exec {fd}>&-
+    [ "$status" -eq 5 ]
     edit_json "$enrollment" '.resources[1].generation += 1'
     run lemper_panel_reconcile_stack "$tree"
     [ "$status" -ne 0 ]

@@ -348,7 +348,7 @@ function lemper_panel_service_job() (
     [[ "$verb" =~ ^($existing|$runtime|$cluster|crowdsec-(review-)?(reload|enable|disable)|fail2ban-(review-)?(start|reload|stop)|modsec-(review-)?(detect|enforce|enroll|unenroll))$ ]] || return 3
     request=$(lemper_panel_service_request "$verb") || return "$?"
     lemper_lock_path "$lock" && exec {fd}>>"$lock" || return 1
-    flock -n -E 5 "$fd" || { [[ $? == 5 ]] && return 5; return 1; }
+    lemper_acquire_operation_lock "$lock" "$fd" || { [[ $? == 5 ]] && return 5; return 1; }
     lemper_directory_trusted "$store" && [[ -d "$store" ]] && exec {inventory_fd}<"$store" || return 3
     flock -sn -E 5 "$inventory_fd" || { [[ $? == 5 ]] && return 5; return 1; }
     scratch=$(lemper_exec mktemp -d /tmp/.lemper-service.XXXXXXXX) || return 1

@@ -267,7 +267,7 @@ function lemper_panel_app_job() (
     esac
     subject=$(jq -er '.subject' <<< "$request") || return 3
     lemper_lock_path "$lock" && exec {fd}>>"$lock" || return 1
-    flock -n -E 5 "$fd" || return "$?"
+    lemper_acquire_operation_lock "$lock" "$fd" || return "$?"
     lemper_directory_trusted "$store" && [[ -d "$store" ]] && exec {inventory_fd}<"$store" || return 3
     flock -n -E 5 "$inventory_fd" || return "$?"
     [[ "$installation" =~ ^[a-f0-9]{64}$ ]] && lemper_panel_publication_root_file "$fence" &&

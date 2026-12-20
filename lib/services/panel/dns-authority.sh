@@ -85,7 +85,7 @@ function lemper_panel_dns_with_locks() (
     shift 4
     [[ "$mode" == -s || "$mode" == -x ]] || return 1
     lemper_lock_path "$lock" && exec {fd}>>"$lock" || return 1
-    flock "$mode" -n -E 5 "$fd" || { [[ $? == 5 ]] && return 5; return 1; }
+    lemper_acquire_operation_lock "$lock" "$fd" "$mode" || { [[ $? == 5 ]] && return 5; return 1; }
     lemper_directory_trusted "$store" && [[ -d "$store" ]] && exec {inventory_fd}<"$store" || return 3
     flock -sn -E 5 "$inventory_fd" || { [[ $? == 5 ]] && return 5; return 1; }
     "$callback" "$tree" "$@"

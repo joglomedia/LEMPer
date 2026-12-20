@@ -156,7 +156,7 @@ function lemper_panel_package_job() (
     request=$(lemper_panel_service_request "$verb") || return "$?"
     if [[ "$mode" != status ]]; then
         lemper_lock_path "$lock" && exec {fd}>>"$lock" || return 1
-        flock -n -E 5 "$fd" || return "$?"
+        lemper_acquire_operation_lock "$lock" "$fd" || return "$?"
     fi
     lemper_directory_trusted "$inventory" && exec {inventory_fd}<"$inventory" || return 3
     flock -sn -E 5 "$inventory_fd" || return "$?"
